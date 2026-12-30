@@ -45,11 +45,6 @@ import 'package:server_box/view/widget/tag_manager_sheet.dart';
 
 part 'tab_add.dart';
 
-ServerPickerSortPref get _sshSortPref => ServerPickerSortPref(
-  sortBy: Stores.setting.sshPageSortBy,
-  sortAsc: Stores.setting.sshPageSortAsc,
-);
-
 /// Every open terminal, one tab each, plus a launchpad at the head of the strip.
 class SSHTabPage extends ConsumerStatefulWidget {
   const SSHTabPage({super.key});
@@ -295,10 +290,7 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
 
   /// Notified whenever the picker's stored sort order changes (from the sort
   /// sheet, sync restore, or MCP).
-  late final Listenable _sortListenable = Listenable.merge([
-    Stores.setting.sshPageSortBy.listenable(),
-    Stores.setting.sshPageSortAsc.listenable(),
-  ]);
+  late final Listenable _sortListenable = ServerPickerSortPref.ssh.listenable();
 
   /// The bar's search: what is typed, and whether the bar is a field at all.
   final _search = InlineSearchController();
@@ -415,14 +407,8 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
       (_, session) => _floating.value = session,
     );
     ref.listen(tagRegistryProvider(TagScope.server), (prev, next) {
-      final rename = next.lastRename;
-      if (rename != null &&
-          rename != prev?.lastRename &&
-          _tag.value == rename.from) {
-        _tag.value = next.isEnabled(rename.to)
-            ? rename.to
-            : TagSwitcher.kDefaultTag;
-      }
+      final resolved = next.followFilter(prev, _tag.value, strict: false);
+      if (resolved != _tag.value) _tag.value = resolved;
     });
     return ListenBuilder(
       listenable: _sessions,
@@ -1576,14 +1562,8 @@ extension _Actions on _SSHTabPageState {
   void _openTextView() =>
       _sessions.current?.data.pageKey.currentState?.openTextView();
 
-  BarAction get _sortAction => BarAction.listen(
-    listenable: _sortListenable,
-    build: (_) => BarAction(
-      icon: _sshSortPref.read().icon,
-      label: libL10n.sort,
-      onTap: _showSortMenu,
-    ),
-  );
+  BarAction get _sortAction =>
+      ServerPickerSortPref.ssh.barAction(listenable: _sortListenable);
 
   BarAction get _searchAction => BarAction(
     icon: Icons.search,
@@ -1601,7 +1581,4 @@ extension _Actions on _SSHTabPageState {
       target: NavTarget.root,
     ),
   );
-
-  Future<void> _showSortMenu() =>
-      showServerPickerSortSheet(context, _sshSortPref);
 }

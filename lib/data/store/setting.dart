@@ -1262,32 +1262,25 @@ class SettingStore extends SqliteStore with ThemeSettings {
   /// other, and the two are not the same risk.
   late final linuxBetaWarned = propertyDefault('linuxBetaWarned', false);
 
-  late final sshPageSortBy = propertyDefault<String>(
-    'sshPageSortBy',
+  SqlitePropDefault<String> _pickerSortBy(String key) => propertyDefault<String>(
+    key,
     ServerPickerSortField.manual.name,
     // TODO(migration): remove once no device syncs legacy int indices.
     fromObj: (obj) => ServerPickerSortField.fromStored(obj).name,
   );
+
+  late final sshPageSortBy = _pickerSortBy('sshPageSortBy');
   late final sshPageSortAsc = propertyDefault('sshPageSortAsc', true);
 
   /// The file tab's server picker shares the terminal picker's sort orders,
   /// keeping its own choice so changing tabs does not change the ordering.
-  late final filePageSortBy = propertyDefault<String>(
-    'filePageSortBy',
-    ServerPickerSortField.manual.name,
-    fromObj: (obj) => ServerPickerSortField.fromStored(obj).name,
-  );
+  late final filePageSortBy = _pickerSortBy('filePageSortBy');
   late final filePageSortAsc = propertyDefault('filePageSortAsc', true);
 
   /// The remote desktop server picker shares the terminal picker's sort
   /// orders, but keeps its own choice so changing tabs does not change the
   /// ordering.
-  late final remoteDesktopSortBy = propertyDefault<String>(
-    'remoteDesktopSortBy',
-    ServerPickerSortField.manual.name,
-    // TODO(migration): remove once no device syncs legacy int indices.
-    fromObj: (obj) => ServerPickerSortField.fromStored(obj).name,
-  );
+  late final remoteDesktopSortBy = _pickerSortBy('remoteDesktopSortBy');
   late final remoteDesktopSortAsc = propertyDefault(
     'remoteDesktopSortAsc',
     true,

@@ -15,7 +15,6 @@ import 'package:server_box/data/provider/app/session_requests.dart';
 import 'package:server_box/data/provider/file_transfer.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/tag_registry.dart';
-import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/agent/screen.dart';
 import 'package:server_box/view/page/file/file_pane.dart';
 import 'package:server_box/view/page/file/file_workspace_scope.dart';
@@ -34,11 +33,6 @@ import 'package:server_box/view/widget/tag_manager_sheet.dart';
 part 'tab_pane.dart';
 part 'tab_rail.dart';
 part 'tab_transfers.dart';
-
-ServerPickerSortPref get _fileSortPref => ServerPickerSortPref(
-  sortBy: Stores.setting.filePageSortBy,
-  sortAsc: Stores.setting.filePageSortAsc,
-);
 
 /// Every open file browser, one session each, shown either as a single-column
 /// tab strip on narrow screens or a multi-pane workspace beside a Scheme A
@@ -298,10 +292,7 @@ class _FileTabPageState extends ConsumerState<FileTabPage>
 
   /// Notified whenever the file picker's stored sort order changes (from the
   /// sort sheet, sync restore, or MCP).
-  late final Listenable _sortListenable = Listenable.merge([
-    Stores.setting.filePageSortBy.listenable(),
-    Stores.setting.filePageSortAsc.listenable(),
-  ]);
+  late final Listenable _sortListenable = ServerPickerSortPref.file.listenable();
 
   /// The bar's search: narrows the rail and narrow picker server lists.
   final _search = InlineSearchController();
@@ -384,14 +375,7 @@ class _FileTabPageState extends ConsumerState<FileTabPage>
   }
 
   void _onTagRegistryChanged(TagRegistryState? prev, TagRegistryState next) {
-    final rename = next.lastRename;
-    if (rename != null &&
-        rename != prev?.lastRename &&
-        _tag.value == rename.from) {
-      _tag.value = next.resolveFilter(rename.to);
-      return;
-    }
-    final resolved = next.resolveFilter(_tag.value);
+    final resolved = next.followFilter(prev, _tag.value);
     if (resolved != _tag.value) _tag.value = resolved;
   }
 
@@ -410,9 +394,9 @@ class _FileTabPageState extends ConsumerState<FileTabPage>
           sessions: _sessions,
           visiblePaneIds: tabState.paneIds,
           refreshListenable: _railVersion,
+          sortListenable: _sortListenable,
           search: _search,
           tag: _tag,
-          onSort: _showSortMenu,
           canSplitMore: tabState.paneIds.length < _kMaxSplitPanes,
           transfersOpen: tabState.paneView != null,
           onToggleTransfers: _toggleTransfersOverlay,
@@ -995,14 +979,9 @@ extension _Sessions on _FileTabPageState {
 final _noActions = ValueNotifier<List<BarAction>>(const []);
 
 extension _Actions on _FileTabPageState {
-  BarAction get _sortAction => BarAction.listen(
+  BarAction get _sortAction => ServerPickerSortPref.file.barAction(
     key: const ValueKey('file-server-sort'),
     listenable: _sortListenable,
-    build: (_) => BarAction(
-      icon: _fileSortPref.read().icon,
-      label: libL10n.sort,
-      onTap: _showSortMenu,
-    ),
   );
 
   BarAction get _searchAction => BarAction(
@@ -1010,9 +989,6 @@ extension _Actions on _FileTabPageState {
     label: libL10n.search,
     onTap: _search.start,
   );
-
-  Future<void> _showSortMenu() =>
-      showServerPickerSortSheet(context, _fileSortPref);
 }
 
 bool _canBrowse(WidgetRef ref, Spi spi) => canTransferTo(ref, spi);
@@ -1043,7 +1019,7 @@ class _PickPage extends ConsumerWidget {
       listenable: sortVersion,
       builder: () {
         final needle = search.needle;
-        final orderedIds = _fileSortPref.read().apply(
+        final orderedIds = ServerPickerSortPref.file.read().apply(
           browsableIds,
           state.servers,
         );

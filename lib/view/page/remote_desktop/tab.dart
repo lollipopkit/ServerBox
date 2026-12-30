@@ -15,7 +15,6 @@ import 'package:server_box/data/provider/app/session_requests.dart';
 import 'package:server_box/data/provider/remote_desktop.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/tag_registry.dart';
-import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/remote_desktop.dart' as ffi;
 import 'package:server_box/view/page/remote_desktop/hub.dart';
 import 'package:server_box/view/page/remote_desktop/pane_slide.dart';
@@ -88,17 +87,12 @@ final class _RemoteDesktopTabUiNotifier
 
   // ignore: unused_field
   final Object _key;
-  late final _sortBySetting = Stores.setting.remoteDesktopSortBy.listenable();
-  late final _sortAscSetting = Stores.setting.remoteDesktopSortAsc.listenable();
+  late final _sortListenable = ServerPickerSortPref.remoteDesktop.listenable();
 
   @override
   _RemoteDesktopTabUiState build() {
-    _sortBySetting.addListener(_onSortChanged);
-    _sortAscSetting.addListener(_onSortChanged);
-    ref.onDispose(() {
-      _sortBySetting.removeListener(_onSortChanged);
-      _sortAscSetting.removeListener(_onSortChanged);
-    });
+    _sortListenable.addListener(_onSortChanged);
+    ref.onDispose(() => _sortListenable.removeListener(_onSortChanged));
     return const _RemoteDesktopTabUiState();
   }
 
@@ -162,10 +156,7 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
   (String sessionId, String sha256)? _shownCertificate;
   int _certificateAskToken = 0;
   String? _testingSessionId;
-  late final _sortPref = ServerPickerSortPref(
-    sortBy: Stores.setting.remoteDesktopSortBy,
-    sortAsc: Stores.setting.remoteDesktopSortAsc,
-  );
+  late final _sortListenable = ServerPickerSortPref.remoteDesktop.listenable();
 
   /// Read once and kept, because [dispose] cannot read it.
   ///
@@ -232,7 +223,10 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     final state = ref.read(remoteDesktopSessionsProvider);
     final profiles = ref.watch(allRemoteDesktopProfilesProvider);
     final servers = ref.watch(serversProvider);
-    final order = _sortPref.read().apply(servers.serverOrder, servers.servers);
+    final order = ServerPickerSortPref.remoteDesktop.read().apply(
+      servers.serverOrder,
+      servers.servers,
+    );
     final tagOrder = ref.watch(
       tagRegistryProvider(TagScope.server).select((s) => s.allNames),
     );
@@ -512,10 +506,8 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     );
   }
 
-  BarAction get _sortAction => BarAction(
-    icon: _sortPref.read().icon,
-    label: libL10n.sort,
-    onTap: _showSortSheet,
+  BarAction get _sortAction => ServerPickerSortPref.remoteDesktop.barAction(
+    listenable: _sortListenable,
   );
 
   String _sessionDetail(RemoteDesktopSessionView session) =>
@@ -616,9 +608,6 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
       onMenu: (at) => _showSessionMenu(session, at),
     );
   }
-
-  Future<void> _showSortSheet() =>
-      showServerPickerSortSheet(context, _sortPref);
 
   Future<void> _selectServer(Spi spi) async {
     final ui = _ui;

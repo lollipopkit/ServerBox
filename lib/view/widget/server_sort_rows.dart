@@ -17,3 +17,18 @@ List<Widget> serverSortRows(BuildContext sheetContext, String tag, VoidCallback 
       },
     ),
 ];
+
+/// Presents the shared server-tab sort sheet for [tag].
+Future<void> showServerSortSheet(
+  BuildContext context,
+  String tag,
+  VoidCallback onPicked, {
+  String? title,
+}) async {
+  if (!context.mounted) return;
+  await showRowsSheet<void>(
+    context,
+    title: title,
+    rows: (ctx) => serverSortRows(ctx, tag, onPicked),
+  );
+}

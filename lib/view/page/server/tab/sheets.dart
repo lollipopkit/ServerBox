@@ -30,10 +30,8 @@ extension _Sheets on _ServerPageState {
   }
 
   /// How to order the list.
-  Future<void> _showSortSheet() => showRowsSheet<void>(
-    context,
-    rows: (ctx) => serverSortRows(ctx, _tag.value, _sortVersion.notify),
-  );
+  Future<void> _showSortSheet() =>
+      showServerSortSheet(context, _tag.value, _sortVersion.notify);
 
   /// Opens the live tag & category filter sheet with a direct entry to Manage tags.
   Future<void> _showTagSheet({bool includeKinds = true}) => showManagedTagSheet(

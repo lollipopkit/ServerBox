@@ -199,6 +199,70 @@ final class TagOptionChip extends StatelessWidget {
   }
 }
 
+/// Shared horizontal compact tag filter strip (`All`, enabled [tags], optional
+/// `Ungrouped`, and optional tag-manager button) wrapped in an [EdgeFadeRow].
+final class CompactTagFilterStrip extends StatelessWidget {
+  const CompactTagFilterStrip({
+    super.key,
+    required this.tags,
+    required this.activeTag,
+    required this.showUngrouped,
+    required this.onSelect,
+    this.onManage,
+  });
+
+  final List<String> tags;
+  final String activeTag;
+  final bool showUngrouped;
+  final ValueChanged<String> onSelect;
+  final VoidCallback? onManage;
+
+  @override
+  Widget build(BuildContext context) {
+    return EdgeFadeRow(
+      child: Row(
+        spacing: 6,
+        children: [
+          TagOptionChip(
+            label: libL10n.all,
+            showHashPrefix: false,
+            compact: true,
+            selected: isAllTagFilter(activeTag),
+            onTap: () => onSelect(TagSwitcher.kDefaultTag),
+          ),
+          for (final tag in tags)
+            TagOptionChip(
+              label: tag,
+              showHashPrefix: false,
+              compact: true,
+              selected: tag == activeTag,
+              onTap: () => onSelect(tag),
+            ),
+          if (showUngrouped)
+            TagOptionChip(
+              label: l10n.ungrouped,
+              leadingIcon: Icons.label_off_outlined,
+              showHashPrefix: false,
+              compact: true,
+              selected: isUngroupedTagFilter(activeTag),
+              onTap: () => onSelect(kUngroupedTag),
+            ),
+          if (onManage case final onManage?)
+            Btn.icon(
+              text: l10n.tagManage,
+              icon: Icon(
+                Icons.tune_rounded,
+                size: 15,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+              onTap: onManage,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Opens the multi-select tag picker for an entity editor, backed by
 /// [tagRegistryProvider] for [scope] with direct entry into
 /// [showTagManagerSheet] on the same [SheetStack].

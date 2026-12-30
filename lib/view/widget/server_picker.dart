@@ -248,16 +248,9 @@ final class _ServerPickerNotifier extends Notifier<_ServerPickerState> {
   @override
   _ServerPickerState build() {
     ref.listen(tagRegistryProvider(TagScope.server), (prev, next) {
-      final rename = next.lastRename;
-      if (rename != null &&
-          rename != prev?.lastRename &&
-          state.tag == rename.from) {
-        final resolved = next.isEnabled(rename.to)
-            ? rename.to
-            : TagSwitcher.kDefaultTag;
-        if (resolved != state.tag) {
-          state = state.copyWith(tag: resolved);
-        }
+      final resolved = next.followFilter(prev, state.tag, strict: false);
+      if (resolved != state.tag) {
+        state = state.copyWith(tag: resolved);
       }
     });
     return _ServerPickerState(chosen: Set<String>.unmodifiable(_arg.$2));
@@ -357,37 +350,15 @@ class _ServerPickerSheetState extends ConsumerState<_ServerPickerSheet> {
           spi,
     ];
 
-    final tagCounts = <String, int>{};
-    var ungroupedCount = 0;
-    for (final spi in offered) {
-      final itemTags = spi.tags;
-      if (itemTags == null || itemTags.isEmpty) {
-        ungroupedCount++;
-      } else {
-        for (final t in itemTags.toSet()) {
-          tagCounts[t] = (tagCounts[t] ?? 0) + 1;
-        }
-      }
-    }
-
-    final tags = <String>[
-      for (final t in registry.enabledNames)
-        if (tagCounts.containsKey(t)) t,
-      for (final t in tagCounts.keys)
-        if (registry.isEnabled(t) && !registry.enabledNames.contains(t)) t,
-    ];
-    final showUngrouped =
-        registry.hasUngroupedFilter &&
-        ungroupedCount > 0 &&
-        (tags.isNotEmpty || ungroupedCount < offered.length);
-
-    final activeTag = switch (ui.tag) {
-      final t when isAllTagFilter(t) => t,
-      final t when isUngroupedTagFilter(t) =>
-        showUngrouped ? t : TagSwitcher.kDefaultTag,
-      final t when tags.contains(t) => t,
-      _ => TagSwitcher.kDefaultTag,
-    };
+    final tagSummary = TagFilterSummary.of(
+      offered.map((spi) => spi.tags),
+      registry: registry,
+    );
+    final tags = tagSummary.visibleTags;
+    final tagCounts = tagSummary.tagCounts;
+    final ungroupedCount = tagSummary.ungroupedCount;
+    final showUngrouped = tagSummary.showUngrouped;
+    final activeTag = tagSummary.resolveVisibleTag(ui.tag);
     if (activeTag != ui.tag) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _notifier.setTag(activeTag);
@@ -671,12 +642,13 @@ extension _Widgets on _ServerPickerSheetState {
   }
 
   /// The server tab's own setting: one answer for both lists.
-  Future<void> _showSort(String activeTag) => showRowsSheet<void>(
+  Future<void> _showSort(String activeTag) => showServerSortSheet(
     context,
-    title: libL10n.sort,
-    rows: (ctx) => serverSortRows(ctx, activeTag, () {
+    activeTag,
+    () {
       if (mounted) _notifier.bumpSort();
-    }),
+    },
+    title: libL10n.sort,
   );
 
   Widget _buildEmpty(bool hasFilter) {

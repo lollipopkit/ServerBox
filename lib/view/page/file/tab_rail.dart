@@ -10,9 +10,9 @@ final class _FileSideRail extends ConsumerWidget {
     required this.sessions,
     required this.visiblePaneIds,
     required this.refreshListenable,
+    required this.sortListenable,
     required this.search,
     required this.tag,
-    required this.onSort,
     required this.canSplitMore,
     required this.transfersOpen,
     required this.onToggleTransfers,
@@ -26,9 +26,9 @@ final class _FileSideRail extends ConsumerWidget {
   final SessionTabsController<FileSession> sessions;
   final List<String> visiblePaneIds;
   final Listenable refreshListenable;
+  final Listenable sortListenable;
   final InlineSearchController search;
   final ValueNotifier<String> tag;
-  final VoidCallback onSort;
   final bool canSplitMore;
   final bool transfersOpen;
   final VoidCallback onToggleTransfers;
@@ -57,45 +57,22 @@ final class _FileSideRail extends ConsumerWidget {
       builder: () {
         final needle = search.needle;
         final activeTag = tagRegistry.resolveFilter(tag.value);
-        final sortOrder = _fileSortPref.read();
-        final orderedIds = sortOrder.apply(browsableIds, state.servers);
+        final orderedIds = ServerPickerSortPref.file.read().apply(
+          browsableIds,
+          state.servers,
+        );
         final browsable = [
           for (final id in orderedIds) ?state.servers[id],
         ];
-
-        final tagCounts = <String, int>{};
-        var ungroupedCount = 0;
-        for (final spi in browsable) {
-          final itemTags = spi.tags;
-          if (itemTags == null || itemTags.isEmpty) {
-            ungroupedCount++;
-          } else {
-            for (final t in itemTags.toSet()) {
-              tagCounts[t] = (tagCounts[t] ?? 0) + 1;
-            }
-          }
-        }
-        final visibleTags = <String>[
-          ...tagRegistry.enabledNames,
-          for (final t in tagCounts.keys)
-            if (tagRegistry.isEnabled(t) &&
-                !tagRegistry.enabledNames.contains(t))
-              t,
-          if (!isAllTagFilter(activeTag) &&
-              !isUngroupedTagFilter(activeTag) &&
-              !tagRegistry.enabledNames.contains(activeTag) &&
-              !tagCounts.containsKey(activeTag))
-            activeTag,
-        ];
-        final showUngrouped =
-            tagRegistry.hasUngroupedFilter &&
-            (isUngroupedTagFilter(activeTag) ||
-                (ungroupedCount > 0 &&
-                    (visibleTags.isNotEmpty ||
-                        ungroupedCount < browsable.length)));
+        final tagSummary = TagFilterSummary.of(
+          browsable.map((s) => s.tags),
+          registry: tagRegistry,
+          includeEmptyRegistered: true,
+          preserveActiveTag: activeTag,
+        );
         final showTagStrip =
-            visibleTags.isNotEmpty ||
-            showUngrouped ||
+            tagSummary.visibleTags.isNotEmpty ||
+            tagSummary.showUngrouped ||
             tagRegistry.entries.isNotEmpty;
 
         final filtered = [
@@ -224,16 +201,10 @@ final class _FileSideRail extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(width: 2),
-                    Btn.icon(
+                    ServerPickerSortButton(
                       key: const ValueKey('file-server-sort'),
-                      text: libL10n.sort,
-                      padding: const EdgeInsets.all(4),
-                      icon: Icon(
-                        sortOrder.icon,
-                        size: 15,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                      onTap: onSort,
+                      pref: ServerPickerSortPref.file,
+                      listenable: sortListenable,
                     ),
                     if (!showTagStrip)
                       Btn.icon(
@@ -257,49 +228,13 @@ final class _FileSideRail extends ConsumerWidget {
               if (showTagStrip)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-                  child: EdgeFadeRow(
-                    child: Row(
-                      spacing: 6,
-                      children: [
-                        TagOptionChip(
-                          label: libL10n.all,
-                          showHashPrefix: false,
-                          compact: true,
-                          selected: isAllTagFilter(activeTag),
-                          onTap: () => tag.value = TagSwitcher.kDefaultTag,
-                        ),
-                        for (final t in visibleTags)
-                          TagOptionChip(
-                            label: t,
-                            showHashPrefix: false,
-                            compact: true,
-                            selected: t == activeTag,
-                            onTap: () => tag.value = t,
-                          ),
-                        if (showUngrouped)
-                          TagOptionChip(
-                            label: l10n.ungrouped,
-                            leadingIcon: Icons.label_off_outlined,
-                            showHashPrefix: false,
-                            compact: true,
-                            selected: isUngroupedTagFilter(activeTag),
-                            onTap: () => tag.value = kUngroupedTag,
-                          ),
-                        Btn.icon(
-                          text: l10n.tagManage,
-                          icon: Icon(
-                            Icons.tune_rounded,
-                            size: 15,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                          onTap: () => unawaited(
-                            showTagManagerSheet(
-                              context,
-                              scope: TagScope.server,
-                            ),
-                          ),
-                        ),
-                      ],
+                  child: CompactTagFilterStrip(
+                    tags: tagSummary.visibleTags,
+                    activeTag: activeTag,
+                    showUngrouped: tagSummary.showUngrouped,
+                    onSelect: (t) => tag.value = t,
+                    onManage: () => unawaited(
+                      showTagManagerSheet(context, scope: TagScope.server),
                     ),
                   ),
                 ),

@@ -67,6 +67,30 @@ final class TagRegistryState {
     return TagSwitcher.kDefaultTag;
   }
 
+  /// Updates [current] when the registry transitions from [prev] to `this`.
+  ///
+  /// Follows a tag rename when [current] matches `lastRename.from`. When
+  /// [strict] is true (default), resolves via [resolveFilter]; when false (for
+  /// pickers that also display unregistered item tags), only drops tags
+  /// explicitly disabled or hidden.
+  String followFilter(
+    TagRegistryState? prev,
+    String current, {
+    bool strict = true,
+  }) {
+    final rename = lastRename;
+    final candidate =
+        rename != null && rename != prev?.lastRename && current == rename.from
+        ? rename.to
+        : current;
+    if (strict) return resolveFilter(candidate);
+    if (isAllTagFilter(candidate)) return candidate;
+    if (isUngroupedTagFilter(candidate)) {
+      return hasUngroupedFilter ? candidate : TagSwitcher.kDefaultTag;
+    }
+    return isEnabled(candidate) ? candidate : TagSwitcher.kDefaultTag;
+  }
+
   TagRegistryState copyWith({
     List<TagEntry>? entries,
     bool? showUngrouped,
@@ -88,6 +112,94 @@ final class TagRegistryState {
   @override
   int get hashCode =>
       Object.hash(Object.hashAll(entries), showUngrouped, lastRename);
+}
+
+/// Tag counts and derived strip visibility for a collection of tagged items.
+@immutable
+final class TagFilterSummary {
+  const TagFilterSummary({
+    required this.tagCounts,
+    required this.ungroupedCount,
+    required this.totalCount,
+    required this.visibleTags,
+    required this.showUngrouped,
+  });
+
+  final Map<String, int> tagCounts;
+  final int ungroupedCount;
+  final int totalCount;
+  final List<String> visibleTags;
+  final bool showUngrouped;
+
+  /// Computes tag counts and ordered visible tags for [itemTags] against
+  /// [registry].
+  ///
+  /// - [includeEmptyRegistered]: keeps registered enabled tags even when zero
+  ///   items carry them.
+  /// - [preserveActiveTag]: keeps a non-all active tag / ungrouped chip visible
+  ///   even if its count drops to zero.
+  factory TagFilterSummary.of(
+    Iterable<Iterable<String>?> itemTags, {
+    required TagRegistryState registry,
+    bool includeEmptyRegistered = false,
+    String? preserveActiveTag,
+  }) {
+    final tagCounts = <String, int>{};
+    var ungroupedCount = 0;
+    var totalCount = 0;
+    for (final tags in itemTags) {
+      totalCount++;
+      if (tags == null || tags.isEmpty) {
+        ungroupedCount++;
+      } else {
+        for (final t in tags.toSet()) {
+          tagCounts[t] = (tagCounts[t] ?? 0) + 1;
+        }
+      }
+    }
+
+    final enabledNames = registry.enabledNames;
+    final enabledSet = enabledNames.toSet();
+    final visibleTags = <String>[
+      for (final t in enabledNames)
+        if (includeEmptyRegistered || tagCounts.containsKey(t)) t,
+      for (final t in tagCounts.keys)
+        if (registry.isEnabled(t) && !enabledSet.contains(t)) t,
+    ];
+    if (preserveActiveTag != null &&
+        !isAllTagFilter(preserveActiveTag) &&
+        !isUngroupedTagFilter(preserveActiveTag) &&
+        registry.isEnabled(preserveActiveTag) &&
+        !visibleTags.contains(preserveActiveTag)) {
+      visibleTags.add(preserveActiveTag);
+    }
+
+    final keepUngrouped =
+        preserveActiveTag != null && isUngroupedTagFilter(preserveActiveTag);
+    final showUngrouped =
+        registry.hasUngroupedFilter &&
+        (keepUngrouped ||
+            (ungroupedCount > 0 &&
+                (visibleTags.isNotEmpty || ungroupedCount < totalCount)));
+
+    return TagFilterSummary(
+      tagCounts: tagCounts,
+      ungroupedCount: ungroupedCount,
+      totalCount: totalCount,
+      visibleTags: visibleTags,
+      showUngrouped: showUngrouped,
+    );
+  }
+
+  /// Resolves [selected] against [visibleTags] and [showUngrouped], falling
+  /// back to [TagSwitcher.kDefaultTag] ("All").
+  String resolveVisibleTag(String selected) => switch (selected) {
+    final t when isAllTagFilter(t) => t,
+    final t when isUngroupedTagFilter(t) =>
+      showUngrouped ? t : TagSwitcher.kDefaultTag,
+    final t when visibleTags.contains(t) => t,
+    _ => TagSwitcher.kDefaultTag,
+  };
 }
 
 final tagRegistryProvider = NotifierProvider.family<

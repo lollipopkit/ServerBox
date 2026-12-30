@@ -121,15 +121,7 @@ final class _ManagedTagCurrentNotifier extends Notifier<String> {
   @override
   String build() {
     ref.listen(tagRegistryProvider(_arg.$2), (prev, next) {
-      final rename = next.lastRename;
-      if (rename != null &&
-          rename != prev?.lastRename &&
-          state == rename.from) {
-        final resolved = next.resolveFilter(rename.to);
-        if (resolved != state) state = resolved;
-        return;
-      }
-      final resolved = next.resolveFilter(state);
+      final resolved = next.followFilter(prev, state);
       if (resolved != state) state = resolved;
     });
     return _arg.$3;

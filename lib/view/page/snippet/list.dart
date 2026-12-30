@@ -147,14 +147,7 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
   }
 
   void _onTagRegistryChanged(TagRegistryState? prev, TagRegistryState next) {
-    final rename = next.lastRename;
-    if (rename != null &&
-        rename != prev?.lastRename &&
-        _tag.value == rename.from) {
-      _tag.value = next.resolveFilter(rename.to);
-      return;
-    }
-    final resolved = next.resolveFilter(_tag.value);
+    final resolved = next.followFilter(prev, _tag.value);
     if (resolved != _tag.value) {
       _tag.value = resolved;
     }
@@ -280,26 +273,6 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
       listenable: _search,
       builder: () {
         final needle = _search.needle;
-        final tagCounts = <String, int>{};
-        var ungroupedCount = 0;
-        for (final s in snippets) {
-          final itemTags = s.tags;
-          if (itemTags == null || itemTags.isEmpty) {
-            ungroupedCount++;
-          } else {
-            for (final t in itemTags.toSet()) {
-              tagCounts[t] = (tagCounts[t] ?? 0) + 1;
-            }
-          }
-        }
-        final visibleTags = <String>[
-          for (final t in tagRegistry.enabledNames)
-            if (tagCounts.containsKey(t)) t,
-          for (final t in tagCounts.keys)
-            if (tagRegistry.isEnabled(t) &&
-                !tagRegistry.enabledNames.contains(t))
-              t,
-        ];
         final activeTag = tagRegistry.resolveFilter(tag);
         if (activeTag != tag) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -307,18 +280,13 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
           });
         }
 
-        final stripTags = <String>[
-          ...visibleTags,
-          if (!isAllTagFilter(activeTag) &&
-              !isUngroupedTagFilter(activeTag) &&
-              !visibleTags.contains(activeTag))
-            activeTag,
-        ];
-        final showUngrouped =
-            tagRegistry.hasUngroupedFilter &&
-            (isUngroupedTagFilter(activeTag) ||
-                (ungroupedCount > 0 &&
-                    (stripTags.isNotEmpty || ungroupedCount < snippets.length)));
+        final tagSummary = TagFilterSummary.of(
+          snippets.map((s) => s.tags),
+          registry: tagRegistry,
+          preserveActiveTag: activeTag,
+        );
+        final stripTags = tagSummary.visibleTags;
+        final showUngrouped = tagSummary.showUngrouped;
         final showTagStrip =
             split &&
             (stripTags.isNotEmpty ||
@@ -629,10 +597,12 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
           if (showTagStrip)
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-              child: _buildTagStripContent(
-                visibleTags: visibleTags,
-                showUngrouped: showUngrouped,
+              child: CompactTagFilterStrip(
+                tags: visibleTags,
                 activeTag: activeTag,
+                showUngrouped: showUngrouped,
+                onSelect: (t) => _tag.value = t,
+                onManage: _openTagManager,
               ),
             ),
           for (var g = 0; g < groups.length; g++) ...[
@@ -667,57 +637,12 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
   }) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      child: _buildTagStripContent(
-        visibleTags: visibleTags,
-        showUngrouped: showUngrouped,
+      child: CompactTagFilterStrip(
+        tags: visibleTags,
         activeTag: activeTag,
-      ),
-    );
-  }
-
-  Widget _buildTagStripContent({
-    required List<String> visibleTags,
-    required bool showUngrouped,
-    required String activeTag,
-  }) {
-    return EdgeFadeRow(
-      child: Row(
-        spacing: 6,
-        children: [
-          TagOptionChip(
-            label: libL10n.all,
-            showHashPrefix: false,
-            compact: true,
-            selected: isAllTagFilter(activeTag),
-            onTap: () => _tag.value = TagSwitcher.kDefaultTag,
-          ),
-          for (final tag in visibleTags)
-            TagOptionChip(
-              label: tag,
-              showHashPrefix: false,
-              compact: true,
-              selected: tag == activeTag,
-              onTap: () => _tag.value = tag,
-            ),
-          if (showUngrouped)
-            TagOptionChip(
-              label: l10n.ungrouped,
-              leadingIcon: Icons.label_off_outlined,
-              showHashPrefix: false,
-              compact: true,
-              selected: isUngroupedTagFilter(activeTag),
-              onTap: () => _tag.value = kUngroupedTag,
-            ),
-          Btn.icon(
-            text: l10n.tagManage,
-            icon: Icon(
-              Icons.tune_rounded,
-              size: 15,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-            onTap: _openTagManager,
-          ),
-        ],
+        showUngrouped: showUngrouped,
+        onSelect: (t) => _tag.value = t,
+        onManage: _openTagManager,
       ),
     );
   }

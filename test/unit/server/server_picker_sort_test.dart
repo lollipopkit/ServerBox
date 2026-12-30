@@ -257,14 +257,15 @@ void main() {
     });
 
     test('filePageSort settings are independent from sshPageSort and sanitize invalid stored values', () {
-      final filePref = ServerPickerSortPref(
-        sortBy: Stores.setting.filePageSortBy,
-        sortAsc: Stores.setting.filePageSortAsc,
-      );
-      final sshPref = ServerPickerSortPref(
-        sortBy: Stores.setting.sshPageSortBy,
-        sortAsc: Stores.setting.sshPageSortAsc,
-      );
+      final filePref = ServerPickerSortPref.file;
+      final sshPref = ServerPickerSortPref.ssh;
+      final rdPref = ServerPickerSortPref.remoteDesktop;
+
+      var notifications = 0;
+      final listenable = filePref.listenable();
+      void listener() => notifications++;
+      listenable.addListener(listener);
+      addTearDown(() => listenable.removeListener(listener));
 
       expect(
         filePref.read(),
@@ -280,9 +281,11 @@ void main() {
           ascending: false,
         ),
       );
+      expect(notifications, greaterThanOrEqualTo(1));
       expect(Stores.setting.filePageSortBy.fetch(), 'name');
       expect(Stores.setting.filePageSortAsc.fetch(), isFalse);
       expect(sshPref.read().field, ServerPickerSortField.manual);
+      expect(rdPref.read().field, ServerPickerSortField.manual);
 
       // Corrupt or future-version stored values fall back cleanly to manual.
       Stores.setting.set(

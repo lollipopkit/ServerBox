@@ -492,4 +492,97 @@ void main() {
       expect(container.read(snippetProvider).snippets.single.tags, isNull);
     });
   });
+
+  group('TagRegistryState.followFilter & TagFilterSummary', () {
+    test('followFilter handles renames, strict vs non-strict, and ungrouped', () {
+      const prev = TagRegistryState(
+        entries: [
+          TagEntry(name: 'prod', enabled: true),
+          TagEntry(name: 'hidden', enabled: false),
+        ],
+      );
+      const renamed = TagRegistryState(
+        entries: [
+          TagEntry(name: 'production', enabled: true),
+          TagEntry(name: 'hidden', enabled: false),
+        ],
+        lastRename: (from: 'prod', to: 'production', seq: 1),
+      );
+
+      expect(renamed.followFilter(prev, 'prod'), 'production');
+      expect(renamed.followFilter(prev, 'prod', strict: false), 'production');
+      // Same rename already observed should not re-trigger on a later update.
+      expect(renamed.followFilter(renamed, 'prod'), TagSwitcher.kDefaultTag);
+      // Unregistered tag falls back under strict=true, stays under strict=false.
+      expect(renamed.followFilter(prev, 'ad-hoc'), TagSwitcher.kDefaultTag);
+      expect(renamed.followFilter(prev, 'ad-hoc', strict: false), 'ad-hoc');
+      // Explicitly disabled tag falls back in both modes.
+      expect(renamed.followFilter(prev, 'hidden'), TagSwitcher.kDefaultTag);
+      expect(
+        renamed.followFilter(prev, 'hidden', strict: false),
+        TagSwitcher.kDefaultTag,
+      );
+      // Ungrouped respects showUngrouped.
+      const noUngrouped = TagRegistryState(
+        entries: [TagEntry(name: 'production', enabled: true)],
+        showUngrouped: false,
+      );
+      expect(renamed.followFilter(prev, kUngroupedTag), kUngroupedTag);
+      expect(
+        noUngrouped.followFilter(renamed, kUngroupedTag, strict: false),
+        TagSwitcher.kDefaultTag,
+      );
+    });
+
+    test('TagFilterSummary counts deduplicated tags and derives strip visibility', () {
+      const registry = TagRegistryState(
+        entries: [
+          TagEntry(name: 'prod', enabled: true),
+          TagEntry(name: 'empty', enabled: true),
+          TagEntry(name: 'muted', enabled: false),
+        ],
+      );
+      final items = <List<String>?>[
+        ['prod', 'prod', 'extra', 'muted'],
+        null,
+        const [],
+      ];
+
+      final compact = TagFilterSummary.of(items, registry: registry);
+      expect(compact.totalCount, 3);
+      expect(compact.ungroupedCount, 2);
+      expect(compact.tagCounts, {'prod': 1, 'extra': 1, 'muted': 1});
+      expect(compact.visibleTags, ['prod', 'extra']);
+      expect(compact.showUngrouped, isTrue);
+      expect(compact.resolveVisibleTag('prod'), 'prod');
+      expect(compact.resolveVisibleTag('empty'), TagSwitcher.kDefaultTag);
+      expect(compact.resolveVisibleTag(kUngroupedTag), kUngroupedTag);
+
+      final withEmpty = TagFilterSummary.of(
+        items,
+        registry: registry,
+        includeEmptyRegistered: true,
+        preserveActiveTag: 'kept',
+      );
+      expect(withEmpty.visibleTags, ['prod', 'empty', 'extra', 'kept']);
+
+      // Disabled tags are not re-introduced via preserveActiveTag.
+      final disabledPreserved = TagFilterSummary.of(
+        items,
+        registry: registry,
+        preserveActiveTag: 'muted',
+      );
+      expect(disabledPreserved.visibleTags, ['prod', 'extra']);
+
+      // Preserve active ungrouped chip even when all items are tagged.
+      final allTagged = TagFilterSummary.of(
+        const [
+          ['prod'],
+        ],
+        registry: registry,
+        preserveActiveTag: kUngroupedTag,
+      );
+      expect(allTagged.showUngrouped, isTrue);
+    });
+  });
 }

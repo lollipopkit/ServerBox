@@ -824,14 +824,7 @@ class _ServerPageState extends ConsumerState<ServerPage>
     if (!listEquals(_tags.value, enabled)) {
       _tags.value = enabled;
     }
-    final rename = next.lastRename;
-    if (rename != null &&
-        rename != prev?.lastRename &&
-        _tag.value == rename.from) {
-      _tag.value = next.resolveFilter(rename.to);
-      return;
-    }
-    final resolved = next.resolveFilter(_tag.value);
+    final resolved = next.followFilter(prev, _tag.value);
     if (resolved != _tag.value) {
       _tag.value = resolved;
     }

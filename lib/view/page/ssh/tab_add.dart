@@ -69,7 +69,7 @@ _ServerFilterResult _filterServers({
 }) {
   final state = ref.watch(serversProvider);
   final registry = ref.watch(tagRegistryProvider(TagScope.server));
-  final orderedIds = _sshSortPref.read().apply(
+  final orderedIds = ServerPickerSortPref.ssh.read().apply(
     state.serverOrder,
     state.servers,
   );
@@ -77,37 +77,11 @@ _ServerFilterResult _filterServers({
     for (final id in orderedIds) ?state.servers[id],
   ];
 
-  final tagCounts = <String, int>{};
-  var ungroupedCount = 0;
-  for (final spi in all) {
-    final itemTags = spi.tags;
-    if (itemTags == null || itemTags.isEmpty) {
-      ungroupedCount++;
-    } else {
-      for (final tag in itemTags.toSet()) {
-        tagCounts[tag] = (tagCounts[tag] ?? 0) + 1;
-      }
-    }
-  }
-
-  final tags = <String>[
-    for (final tag in registry.enabledNames)
-      if (tagCounts.containsKey(tag)) tag,
-    for (final tag in tagCounts.keys)
-      if (registry.isEnabled(tag) && !registry.enabledNames.contains(tag)) tag,
-  ];
-  final showUngrouped =
-      registry.hasUngroupedFilter &&
-      ungroupedCount > 0 &&
-      (tags.isNotEmpty || ungroupedCount < all.length);
-
-  final activeTag = switch (selectedTag) {
-    final t when isAllTagFilter(t) => t,
-    final t when isUngroupedTagFilter(t) =>
-      showUngrouped ? t : TagSwitcher.kDefaultTag,
-    final t when tags.contains(t) => t,
-    _ => TagSwitcher.kDefaultTag,
-  };
+  final summary = TagFilterSummary.of(
+    all.map((spi) => spi.tags),
+    registry: registry,
+  );
+  final activeTag = summary.resolveVisibleTag(selectedTag);
 
   final filtered = <Spi>[
     for (final spi in all)
@@ -120,8 +94,8 @@ _ServerFilterResult _filterServers({
 
   return (
     servers: filtered,
-    tags: tags,
-    showUngrouped: showUngrouped,
+    tags: summary.visibleTags,
+    showUngrouped: summary.showUngrouped,
     activeTag: activeTag,
   );
 }
@@ -243,8 +217,10 @@ class _Launchpad extends StatelessWidget {
               if (filtered.tags.isNotEmpty || filtered.showUngrouped)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 9),
-                  child: _TagFilterStrip(
-                    filtered: filtered,
+                  child: CompactTagFilterStrip(
+                    tags: filtered.tags,
+                    activeTag: filtered.activeTag,
+                    showUngrouped: filtered.showUngrouped,
                     onSelect: (t) => tag.value = t,
                   ),
                 ),
@@ -692,8 +668,10 @@ class _SideBar extends StatelessWidget {
                 if (filtered.tags.isNotEmpty || filtered.showUngrouped)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-                    child: _TagFilterStrip(
-                      filtered: filtered,
+                    child: CompactTagFilterStrip(
+                      tags: filtered.tags,
+                      activeTag: filtered.activeTag,
+                      showUngrouped: filtered.showUngrouped,
                       onSelect: (t) => tag.value = t,
                     ),
                   ),
@@ -1392,49 +1370,6 @@ final class _GroupedCardList extends StatelessWidget {
             ],
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// Horizontal tag filter strip reusing shared [TagOptionChip] components.
-final class _TagFilterStrip extends StatelessWidget {
-  const _TagFilterStrip({required this.filtered, required this.onSelect});
-
-  final _ServerFilterResult filtered;
-  final ValueChanged<String> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    return EdgeFadeRow(
-      child: Row(
-        spacing: 6,
-        children: [
-          TagOptionChip(
-            label: libL10n.all,
-            showHashPrefix: false,
-            compact: true,
-            selected: isAllTagFilter(filtered.activeTag),
-            onTap: () => onSelect(TagSwitcher.kDefaultTag),
-          ),
-          for (final tag in filtered.tags)
-            TagOptionChip(
-              label: tag,
-              showHashPrefix: false,
-              compact: true,
-              selected: tag == filtered.activeTag,
-              onTap: () => onSelect(tag),
-            ),
-          if (filtered.showUngrouped)
-            TagOptionChip(
-              label: l10n.ungrouped,
-              leadingIcon: Icons.label_off_outlined,
-              showHashPrefix: false,
-              compact: true,
-              selected: isUngroupedTagFilter(filtered.activeTag),
-              onTap: () => onSelect(kUngroupedTag),
-            ),
-        ],
       ),
     );
   }

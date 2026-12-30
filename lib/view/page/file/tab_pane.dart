@@ -112,7 +112,7 @@ final class _FilePaneHeader extends ConsumerWidget {
                                 ContextMenuButton(
                                   tooltip: l10n.workspaceSplitRight,
                                   actions: () {
-                                    final orderedIds = _fileSortPref
+                                    final orderedIds = ServerPickerSortPref.file
                                         .read()
                                         .apply(browsableIds, servers.servers);
                                     return [
