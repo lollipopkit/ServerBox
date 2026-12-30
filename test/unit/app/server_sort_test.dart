@@ -1,3 +1,5 @@
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/model/app/scripts/cmd_types.dart';
 import 'package:server_box/data/model/server/server.dart';
@@ -215,4 +217,98 @@ void main() {
     expect(ServerSortField.uptime.readsStatus, isTrue);
     expect(ServerSortField.status.readsStatus, isTrue);
   });
+
+  testWidgets(
+    'applyWith watches only the selected sort key and skips unrelated status ticks',
+    (tester) async {
+      final initial = {
+        'a': state('a', conn: ServerConn.finished, uptime: '1:00'),
+        'b': state('b', conn: ServerConn.disconnected, uptime: '2:00'),
+      };
+      final servers = {for (final e in initial.entries) e.key: e.value.spi};
+      final container = ProviderContainer(
+        overrides: [
+          serverProvider.overrideWith2((_) => _MutableServerNotifier(initial)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      var watchedBuilds = 0;
+      var readOnlyBuilds = 0;
+      var watchedOrder = const <String>[];
+      const statusSort = ServerSortOrder(
+        ServerSortField.status,
+        ascending: true,
+      );
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Column(
+              children: [
+                Consumer(
+                  builder: (_, ref, _) {
+                    watchedBuilds++;
+                    watchedOrder = statusSort.applyWith(
+                      ref,
+                      const ['a', 'b'],
+                      servers,
+                    );
+                    return const SizedBox.shrink();
+                  },
+                ),
+                Consumer(
+                  builder: (_, ref, _) {
+                    readOnlyBuilds++;
+                    statusSort.applyWith(
+                      ref,
+                      const ['a', 'b'],
+                      servers,
+                      watch: false,
+                    );
+                    return const SizedBox.shrink();
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(watchedBuilds, 1);
+      expect(readOnlyBuilds, 1);
+      expect(watchedOrder, ['b', 'a']);
+
+      // Unrelated telemetry tick (uptime changes, conn stays finished):
+      // status sort key is unchanged, so neither consumer rebuilds.
+      (container.read(serverProvider('a').notifier) as _MutableServerNotifier)
+          .setState(state('a', conn: ServerConn.finished, uptime: '5:00'));
+      await tester.pump();
+      expect(watchedBuilds, 1);
+      expect(readOnlyBuilds, 1);
+
+      // Changing the watched sort key (conn) rebuilds only the watched caller.
+      (container.read(serverProvider('a').notifier) as _MutableServerNotifier)
+          .setState(state('a', conn: ServerConn.disconnected, uptime: '5:00'));
+      (container.read(serverProvider('b').notifier) as _MutableServerNotifier)
+          .setState(state('b', conn: ServerConn.finished, uptime: '2:00'));
+      await tester.pump();
+      expect(watchedBuilds, 2);
+      expect(readOnlyBuilds, 1);
+      expect(watchedOrder, ['a', 'b']);
+    },
+  );
+}
+
+final class _MutableServerNotifier extends ServerNotifier {
+  _MutableServerNotifier(this._initial);
+
+  final Map<String, ServerState> _initial;
+
+  @override
+  ServerState build(String id) => _initial[id]!;
+
+  void setState(ServerState next) => state = next;
 }

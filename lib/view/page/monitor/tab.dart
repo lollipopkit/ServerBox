@@ -117,13 +117,7 @@ class MonitorTabPage extends StatelessWidget {
         if (all.servers[id] case final spi? when _isAgent(spi)) id,
     ];
     final sortOrder = ServerSortOrder.of(TagSwitcher.kDefaultTag);
-    final orderedIds = sortOrder.apply(
-      agentIds,
-      all.servers,
-      (id) => sortOrder.field.readsStatus
-          ? ref.watch(serverProvider(id))
-          : ref.read(serverProvider(id)),
-    );
+    final orderedIds = sortOrder.applyWith(ref, agentIds, all.servers);
     final servers = <Spi>[
       for (final id in orderedIds) ?all.servers[id],
     ];

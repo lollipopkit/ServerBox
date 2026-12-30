@@ -106,13 +106,7 @@ extension _FullScreen on _ServerPageState {
               if (matchesTagFilter(tag, state.servers[id]?.tags)) id,
           ];
     final sortOrder = ServerSortOrder.of(tag);
-    return sortOrder.apply(
-      base,
-      state.servers,
-      (id) => watch && sortOrder.field.readsStatus
-          ? targetRef.watch(serverProvider(id))
-          : targetRef.read(serverProvider(id)),
-    );
+    return sortOrder.applyWith(targetRef, base, state.servers, watch: watch);
   }
 
   Widget _buildFullScreenBody(List<String> order) {

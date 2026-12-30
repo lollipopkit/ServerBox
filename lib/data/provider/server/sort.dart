@@ -1,5 +1,6 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/app/scripts/cmd_types.dart';
@@ -205,6 +206,28 @@ class ServerSortOrder {
     List<String> order,
     Map<String, Spi> servers,
     ServerState Function(String id) stateOf,
+  ) => _applyWithKey(order, servers, (id) => serverSortKey(stateOf(id)));
+
+  /// Applies this sort order using [ref], watching only [serverSortKey] per
+  /// server when [watch] is true and [ServerSortField.readsStatus] is set so
+  /// unrelated status ticks do not rebuild the caller.
+  List<String> applyWith(
+    WidgetRef ref,
+    List<String> order,
+    Map<String, Spi> servers, {
+    bool watch = true,
+  }) => _applyWithKey(
+    order,
+    servers,
+    (id) => watch
+        ? ref.watch(serverProvider(id).select(serverSortKey))
+        : serverSortKey(ref.read(serverProvider(id))),
+  );
+
+  List<String> _applyWithKey(
+    List<String> order,
+    Map<String, Spi> servers,
+    double? Function(String id) keyOf,
   ) {
     switch (field) {
       case ServerSortField.manual:
@@ -229,7 +252,7 @@ class ServerSortOrder {
       case ServerSortField.cpu:
       case ServerSortField.alert:
       case ServerSortField.uptime:
-        return _by(order, (id) => serverSortKey(stateOf(id)));
+        return _by(order, keyOf);
     }
   }
 

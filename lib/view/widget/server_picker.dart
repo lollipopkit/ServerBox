@@ -437,13 +437,7 @@ class _ServerPickerSheetState extends ConsumerState<_ServerPickerSheet> {
     // Watched for an order that reads a machine's state, as the tab does: a
     // reading that changes while this is open moves the row.
     final offeredIds = [for (final spi in offered) spi.id];
-    final sorted = sort.apply(
-      offeredIds,
-      byId,
-      (id) => sort.field.readsStatus
-          ? ref.watch(serverProvider(id))
-          : ref.read(serverProvider(id)),
-    );
+    final sorted = sort.applyWith(ref, offeredIds, byId);
 
     _all = [for (final id in sorted) ?byId[id]];
 
