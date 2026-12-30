@@ -54,7 +54,9 @@ ConnectionResult classifyConnectionError(Object e) {
         TailscaleErrType.notStarted ||
         TailscaleErrType.internal ||
         TailscaleErrType.accountNotFound ||
-        TailscaleErrType.unavailable => ConnectionResult.unknownError,
+        TailscaleErrType.unavailable ||
+        TailscaleErrType.notPeer => ConnectionResult.unknownError,
+        TailscaleErrType.leftTailnet => ConnectionResult.networkError,
       };
     case CloudflareAccessErr(:final type):
       return switch (type) {
