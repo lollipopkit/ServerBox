@@ -4,10 +4,15 @@
 from __future__ import annotations
 
 import json
+import os
 import posixpath
 import re
+import shlex
 import shutil
+import stat
 import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
@@ -49,9 +54,12 @@ BUILT_IN_SECRETS = frozenset({"GITHUB_TOKEN"})
 IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 OP_CLI_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\Z")
 OP_CLI_RE = re.compile(
-    r"""(?:^|[\s;|&`(/'"\\])op['"]?(?:\s+--?[A-Za-z0-9_-]+(?:=\S+|\s+\S+)?)*"""
+    r"""(?:^|[\s;|&`(/'"\\])op(?:\.exe)?['"]?(?:\s+--?[A-Za-z0-9_-]+(?:=\S+|\s+\S+)?)*"""
     r"\s+(?:run|read|inject|signin|item|account|vault|document)\b",
-    re.MULTILINE,
+    re.MULTILINE | re.IGNORECASE,
+)
+SIGNING_WRAPPER_INVOCATION_RE = re.compile(
+    r"""^[ \t]*(?:[^#\n]*?[;&|][ \t]*)?(?:bash[ \t]+)?(?:(?:\./)?scripts/release/android-signing\.sh|['"](?:\./)?scripts/release/android-signing\.sh['"])[ \t]+\S+"""
 )
 BUILD_TOOL_RE = re.compile(
     r"""(?:^|[\s;|&`(/'"\\])(?:flutter|dart|gradle|gradlew|cargo|rustc|rustup|go|npm|npx|pnpm|bun|pip3?|make|cmake|ninja|xcodebuild|build-fdroid\.sh|plugin-dev\.py)(?:['"]|\b)""",
@@ -274,6 +282,17 @@ def _check_uses_pin(uses: str, where: str, *, local_prefix: str) -> list[str]:
     return []
 
 
+def _invokes_signing_wrapper(run_cmd: str) -> bool:
+    """Return True only when an executable (non-comment) shell command invokes android-signing.sh."""
+    for raw_line in run_cmd.splitlines():
+        stripped = raw_line.lstrip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if SIGNING_WRAPPER_INVOCATION_RE.match(raw_line):
+            return True
+    return False
+
+
 def _audit_workflow_doc(relpath: str, doc: dict[str, Any]) -> list[str]:
     """Return a list of policy violations for a single workflow or composite action document."""
     violations: list[str] = []
@@ -410,7 +429,7 @@ def _audit_workflow_doc(relpath: str, doc: dict[str, Any]) -> list[str]:
             if allowed:
                 if uses is not None:
                     violations.append(f"{step_where}: secret-bearing step must not use `uses:` (must run signing wrapper)")
-                if not isinstance(run_cmd, str) or "scripts/release/android-signing.sh" not in run_cmd:
+                if not isinstance(run_cmd, str) or not _invokes_signing_wrapper(run_cmd):
                     violations.append(f"{step_where}: secret-bearing step must invoke scripts/release/android-signing.sh")
                 else:
                     if "verify" in run_cmd or "python3" in run_cmd:
@@ -455,11 +474,87 @@ class WorkflowSecretsGuardTests(unittest.TestCase):
         self.assertEqual(all_violations, [], "\n".join(all_violations))
 
     def test_android_signing_wrapper_strips_op_tokens_before_exec(self) -> None:
-        script = SIGNING_SCRIPT.read_text(encoding="utf-8")
-        self.assertIn("OP_UNSET_ARGS=(-u OP_SERVICE_ACCOUNT_TOKEN)", script)
-        self.assertIn("OP_SESSION_", script)
-        self.assertIn('op run -- env "${OP_UNSET_ARGS[@]}" -- "$@"', script)
-        self.assertIn("trap cleanup EXIT", script)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_bin = tmp_path / "bin"
+            fake_bin.mkdir()
+            fake_op_py = fake_bin / "op_impl.py"
+            fake_op_py.write_text(
+                "import os, sys\n"
+                "args = sys.argv[1:]\n"
+                "if args and args[0] == 'read':\n"
+                "    out_idx = args.index('--out-file') + 1\n"
+                "    with open(args[out_idx], 'wb') as f:\n"
+                "        f.write(b'dummy-keystore')\n"
+                "    sys.exit(0)\n"
+                "if args and args[0] == 'run':\n"
+                "    sep = args.index('--')\n"
+                "    cmd = args[sep + 1:]\n"
+                "    os.execvp(cmd[0], cmd)\n"
+                "sys.exit(2)\n",
+                encoding="utf-8",
+            )
+            fake_op = fake_bin / "op"
+            fake_op.write_text(
+                f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(fake_op_py))} \"$@\"\n",
+                encoding="utf-8",
+            )
+            fake_op.chmod(0o755)
+
+            base_env = {
+                k: v
+                for k, v in os.environ.items()
+                if not k.startswith("OP_SESSION_")
+                and k not in ("ORG_GRADLE_PROJECT_allowDebugReleaseSigning", "ORG_GRADLE_PROJECT_allowUnsignedRelease")
+            }
+            base_env["PATH"] = f"{fake_bin}{os.pathsep}{base_env.get('PATH', '')}"
+            base_env["OP_SERVICE_ACCOUNT_TOKEN"] = "dummy-service-account-token"
+            base_env["OP_SESSION_my"] = "dummy-session-token"
+
+            probe = (
+                "import json, os, sys; "
+                "ks = os.environ.get('SBX_KEYSTORE', ''); "
+                "open(sys.argv[1], 'w').write(json.dumps({"
+                "'keys': sorted(os.environ.keys()), "
+                "'keystore': ks, "
+                "'exists': os.path.isfile(ks), "
+                "'dir_mode': (os.stat(os.path.dirname(ks)).st_mode & 0o777) if ks else 0"
+                "})); "
+                "sys.exit(int(sys.argv[2]))"
+            )
+
+            # 1. Success path: OP_* tokens are stripped and temp keystore dir is deleted on exit.
+            ok_report = tmp_path / "ok.json"
+            ok_res = subprocess.run(
+                ["bash", str(SIGNING_SCRIPT), sys.executable, "-c", probe, str(ok_report), "0"],
+                env=base_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            self.assertEqual(ok_res.returncode, 0, ok_res.stderr)
+            ok_data = json.loads(ok_report.read_text(encoding="utf-8"))
+            self.assertNotIn("OP_SERVICE_ACCOUNT_TOKEN", ok_data["keys"])
+            self.assertEqual([k for k in ok_data["keys"] if k.startswith("OP_SESSION_")], [])
+            self.assertTrue(ok_data["exists"])
+            self.assertEqual(ok_data["dir_mode"], stat.S_IRWXU)
+            self.assertFalse(Path(ok_data["keystore"]).parent.exists())
+
+            # 2. Failure path: temp keystore dir is still deleted when the signing command fails.
+            fail_report = tmp_path / "fail.json"
+            fail_res = subprocess.run(
+                ["bash", str(SIGNING_SCRIPT), sys.executable, "-c", probe, str(fail_report), "7"],
+                env=base_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            self.assertEqual(fail_res.returncode, 7)
+            fail_data = json.loads(fail_report.read_text(encoding="utf-8"))
+            self.assertNotIn("OP_SERVICE_ACCOUNT_TOKEN", fail_data["keys"])
+            self.assertEqual([k for k in fail_data["keys"] if k.startswith("OP_SESSION_")], [])
+            self.assertTrue(fail_data["exists"])
+            self.assertFalse(Path(fail_data["keystore"]).parent.exists())
 
     def test_guard_accepts_case_variants_of_permitted_secrets(self) -> None:
         ok_ci = {
@@ -483,28 +578,34 @@ class WorkflowSecretsGuardTests(unittest.TestCase):
         }
         self.assertEqual(_audit_workflow_doc(".github/workflows/ci.yml", ok_ci), [])
 
-        ok_sign = {
-            "jobs": {
-                "signAndroid": {
-                    "if": "needs.reproducibilityCheck.outputs.isRelease == 'true'",
-                    "environment": "release",
-                    "permissions": {"contents": "read"},
-                    "steps": [
-                        {
-                            "name": "Install 1Password CLI",
-                            "uses": f"1password/install-cli-action@{'0' * 40}",
-                            "with": {"version": "2.42.0"},
-                        },
-                        {
-                            "name": "Sign",
-                            "env": {"OP_SERVICE_ACCOUNT_TOKEN": "${{ secrets.op_service_account_token }}"},
-                            "run": "scripts/release/android-signing.sh true",
-                        },
-                    ],
+        for wrapper_cmd in (
+            "scripts/release/android-signing.sh true",
+            '"./scripts/release/android-signing.sh" true',
+            "bash scripts/release/android-signing.sh true",
+        ):
+            ok_sign = {
+                "jobs": {
+                    "signAndroid": {
+                        "if": "needs.reproducibilityCheck.outputs.isRelease == 'true'",
+                        "environment": "release",
+                        "permissions": {"contents": "read"},
+                        "steps": [
+                            {
+                                "name": "Install 1Password CLI",
+                                "uses": f"1password/install-cli-action@{'0' * 40}",
+                                "with": {"version": "2.42.0"},
+                            },
+                            {
+                                "name": "Sign",
+                                "env": {"OP_SERVICE_ACCOUNT_TOKEN": "${{ secrets.op_service_account_token }}"},
+                                "run": wrapper_cmd,
+                            },
+                        ],
+                    }
                 }
             }
-        }
-        self.assertEqual(_audit_workflow_doc(".github/workflows/build.yml", ok_sign), [])
+            with self.subTest(wrapper_cmd=wrapper_cmd):
+                self.assertEqual(_audit_workflow_doc(".github/workflows/build.yml", ok_sign), [])
 
     def test_guard_rejects_leaks_bypasses_and_build_signing_mixing(self) -> None:
         sha = "0" * 40
@@ -764,6 +865,52 @@ class WorkflowSecretsGuardTests(unittest.TestCase):
                 "composite action calling quoted op path",
                 ".github/actions/setup-foo/action.yml",
                 {"runs": {"steps": [{"run": '"/usr/local/bin/op" --format json read op://Dev/x/y'}]}},
+            ),
+            (
+                "workflow calling Windows op.exe",
+                ".github/workflows/ci.yml",
+                {"jobs": {"win": {"steps": [{"run": "op.exe read op://vault/item/password"}]}}},
+            ),
+            (
+                "composite action calling uppercase Windows OP.EXE",
+                ".github/actions/setup-foo/action.yml",
+                {"runs": {"steps": [{"run": r'"C:\Program Files\1Password CLI\OP.EXE" --format json read op://Dev/x/y'}]}},
+            ),
+            (
+                "Sign step only mentioning wrapper in a comment",
+                ".github/workflows/build.yml",
+                {
+                    "jobs": {
+                        "signAndroid": {
+                            **valid_sign_base,
+                            "steps": [
+                                {
+                                    "name": "Sign",
+                                    "env": {"OP_SERVICE_ACCOUNT_TOKEN": "${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}"},
+                                    "run": "# scripts/release/android-signing.sh\ntrue",
+                                }
+                            ],
+                        }
+                    }
+                },
+            ),
+            (
+                "Sign step only echoing wrapper path",
+                ".github/workflows/build.yml",
+                {
+                    "jobs": {
+                        "signAndroid": {
+                            **valid_sign_base,
+                            "steps": [
+                                {
+                                    "name": "Sign",
+                                    "env": {"OP_SERVICE_ACCOUNT_TOKEN": "${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}"},
+                                    "run": "echo scripts/release/android-signing.sh true",
+                                }
+                            ],
+                        }
+                    }
+                },
             ),
             (
                 "Sign step persisting token to GITHUB_ENV",

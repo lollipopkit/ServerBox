@@ -882,6 +882,7 @@ jobs:
           mkdir -p signed
           # `op run` masks passwords in anything printed; `android-signing.sh`
           # strips OP_* tokens before invoking the signing command.
+          # shellcheck disable=SC2016
           scripts/release/android-signing.sh bash -euo pipefail -c '
             for spec in \
               "arm64:app-arm64-v8a-release-unsigned.apk" \
