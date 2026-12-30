@@ -890,11 +890,10 @@ jobs:
     # needs to write.
     permissions:
       contents: read
-    # TODO(2027-04, #2252): upgrade to ubuntu-24.04 once Ubuntu 22.04 standard support ends.
-    # Built on ubuntu-22.04 (glibc 2.35) so the single AppImage, .deb, .rpm, and
-    # Flathub tarball run across Ubuntu 22.04+, Debian 12+, Fedora, and
-    # openSUSE without requiring GLIBC_2.38+.
-    runs-on: ubuntu-22.04
+    # Built on ubuntu-24.04 (glibc 2.39) so the single AppImage, .deb, .rpm, and
+    # Flathub tarball run across Ubuntu 24.04+, Debian 13+, Fedora, and
+    # openSUSE Tumbleweed.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Checkout
