@@ -7,15 +7,15 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/connection.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/dial_trace.dart';
 import 'package:server_box/core/route/dial_trace_exporter.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/route/node_dialers.dart';
 import 'package:server_box/core/route/route_dialer.dart';
-import 'package:server_box/core/route/route_transport.dart';
 import 'package:server_box/core/ssh/dial_hooks.dart';
 import 'package:server_box/core/tailscale/errors.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/route_transport.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
@@ -1794,7 +1794,9 @@ void main() {
         nodesById: {proxy.id: proxy, monDest.id: monDest},
         credentialsById: {cred.id: cred},
         tailscaleAccountsById: const {},
-        dialers: NodeDialerRegistry(proxy: proxyDialer),
+        options: RouteDialOptions(
+          dialers: NodeDialerRegistry(proxy: proxyDialer),
+        ),
       );
 
       await expectLater(

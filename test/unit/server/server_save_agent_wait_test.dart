@@ -11,6 +11,7 @@ import 'package:server_box/data/store/stores.dart';
 
 import '../../helpers/route_fixture.dart';
 import '../../helpers/rust_lib_helper.dart';
+import '../../helpers/test_db.dart';
 
 /// Saving or deleting a server must not wait on the agent it is leaving.
 ///
@@ -41,15 +42,9 @@ void main() {
 
   tearDownAll(() async => tempDir.delete(recursive: true));
 
-  setUp(() async {
-    SqliteDb.openInMemory();
-    await Stores.init();
-  });
+  setUp(() => openTestDb(initStores: true));
 
-  tearDown(() async {
-    await getIt.reset();
-    await SqliteDb.close();
-  });
+  tearDown(closeTestDb);
 
   const agentAddr = 'http://127.0.0.1:3770';
   const movedAddr = 'http://127.0.0.1:3771';

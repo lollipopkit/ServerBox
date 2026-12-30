@@ -23,15 +23,11 @@ MonitorMetrics _$MonitorMetricsFromJson(
   topProcs: (json['top_procs'] as List<dynamic>?)
       ?.map((e) => MonitorTopProcess.fromJson(e as Map<String, dynamic>))
       .toList(),
-  tcpStates: (json['tcp_states'] as List<dynamic>?)
-      ?.map((e) => e as List<dynamic>)
-      .toList(),
+  tcpStates: _tcpStatesFromJson(json['tcp_states']),
   ifaceAddrs: (json['iface_addrs'] as List<dynamic>?)
       ?.map((e) => (e as List<dynamic>).map((e) => e as String).toList())
       .toList(),
-  ifaceSpeeds: (json['iface_speeds'] as List<dynamic>?)
-      ?.map((e) => e as List<dynamic>)
-      .toList(),
+  ifaceSpeeds: _ifaceSpeedsFromJson(json['iface_speeds']),
   serverName: json['server_name'] as String,
   cpuUsage: (json['cpu_usage'] as num).toDouble(),
   cpuCores:
@@ -126,9 +122,9 @@ Map<String, dynamic> _$MonitorMetricsToJson(MonitorMetrics instance) =>
       'kernel': instance.kernel,
       'arch': instance.arch,
       'top_procs': instance.topProcs,
-      'tcp_states': instance.tcpStates,
+      'tcp_states': _tcpStatesToJson(instance.tcpStates),
       'iface_addrs': instance.ifaceAddrs,
-      'iface_speeds': instance.ifaceSpeeds,
+      'iface_speeds': _ifaceSpeedsToJson(instance.ifaceSpeeds),
     };
 
 MonitorCpuCoreTime _$MonitorCpuCoreTimeFromJson(Map<String, dynamic> json) =>

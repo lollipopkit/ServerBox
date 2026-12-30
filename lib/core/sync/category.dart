@@ -1,5 +1,6 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' show LlmStores;
+import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/data/store/picked_files.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -84,6 +85,7 @@ enum SyncCategory {
     SyncThemes.c: settings,
     PickedFiles.c: files,
     SyncSkills.c: files,
+    PluginBackup.syncCollection: plugins,
     for (final store in [LlmStores.llm, LlmStores.tool, LlmStores.memory]) 'kv:${store.name}': ai,
     for (final store in [LlmStores.credential, LlmStores.mcpSecret]) 'kv:${store.name}': secrets,
     'kv:sudoPassword': secrets,

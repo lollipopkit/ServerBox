@@ -44,13 +44,13 @@ void main() {
   });
 
   test('SshCredential resolves ordered keyIds with legacy pubKeyId fallback', () {
-    final legacy = SshCredential.fromJson({
+    final legacy = LegacySshCredential.fromJson({
       'ip': '10.0.0.1',
       'pubKeyId': 'k1',
     });
     expect(legacy.resolvedKeyIds, ['k1']);
 
-    const multi = SshCredential(
+    const multi = LegacySshCredential(
       ip: '10.0.0.1',
       keyIds: ['k2', 'k1', 'k2', ''],
     );
@@ -60,13 +60,13 @@ void main() {
     expect(json['pubKeyId'], 'k2');
     expect(json['keyIds'], ['k2', 'k1']);
 
-    final decoded = SshCredential.fromJson(json);
+    final decoded = LegacySshCredential.fromJson(json);
     expect(decoded.resolvedKeyIds, ['k2', 'k1']);
     expect(decoded, multi);
     expect(decoded.hashCode, multi.hashCode);
 
     // Order matters: the keys are tried in it.
-    const reordered = SshCredential(ip: '10.0.0.1', keyIds: ['k1', 'k2']);
+    const reordered = LegacySshCredential(ip: '10.0.0.1', keyIds: ['k1', 'k2']);
     expect(multi, isNot(reordered));
 
     // Legacy copyWith(keyId: ...) and copyWith(keyIds: ...) normalize cleanly.
@@ -120,11 +120,11 @@ void main() {
       keyIds: const ['k2', 'k1'],
     );
 
-    expect(ServerShare.omissionsOf(spi), isEmpty);
-    final share = ServerShare.of(spi);
+    expect(ServerShareCodec.omissionsOf(spi), isEmpty);
+    final share = ServerShareCodec.of(spi);
     expect(share.version, ServerShare.formatVer);
     expect(share.keys.map((k) => k.id).toList(), ['k2', 'k1']);
-    final shareCred = share.decodedCredentials
+    final shareCred = share.credentials
         .whereType<route.SshCredential>()
         .single;
     expect(shareCred.keyIds, ['k2', 'k1']);
@@ -135,15 +135,15 @@ void main() {
       host: '10.0.0.8',
       keyId: 'k1',
     );
-    expect(ServerShare.of(singleKeySpi).version, ServerShare.formatVer);
-    expect(ServerShare.of(singleKeySpi).keys.map((k) => k.id), ['k1']);
+    expect(ServerShareCodec.of(singleKeySpi).version, ServerShare.formatVer);
+    expect(ServerShareCodec.of(singleKeySpi).keys.map((k) => k.id), ['k1']);
     final noKeySpi = seedSshServer(
       id: 'srv-nokey',
       name: 'nokey',
       host: '10.0.0.7',
     );
-    expect(ServerShare.of(noKeySpi).version, ServerShare.formatVer);
-    expect(ServerShare.of(noKeySpi).keys, isEmpty);
+    expect(ServerShareCodec.of(noKeySpi).version, ServerShare.formatVer);
+    expect(ServerShareCodec.of(noKeySpi).keys, isEmpty);
 
     // Simulate installing on a clean device with different existing key ids.
     Stores.server.deleteById('srv-1');
@@ -181,7 +181,7 @@ void main() {
   test('EntityRecords.write links credential_key when legacy server op precedes key ops', () {
     const serverSpi = LegacySpiData(
       base: Spi(id: 'srv-sync', name: 'synced'),
-      ssh: SshCredential(ip: '10.0.0.2', keyIds: ['k2', 'k1']),
+      ssh: LegacySshCredential(ip: '10.0.0.2', keyIds: ['k2', 'k1']),
     );
     const key1 = PrivateKeyInfo(id: 'k1', name: 'first', key: 'PEM-1');
     const key2 = PrivateKeyInfo(id: 'k2', name: 'second', key: 'PEM-2');
@@ -223,7 +223,7 @@ void main() {
           json.encode(
             const LegacySpiData(
               base: Spi(id: 'srv-bak', name: 'bak-server'),
-              ssh: SshCredential(ip: '10.0.0.3', keyIds: ['k1']),
+              ssh: LegacySshCredential(ip: '10.0.0.3', keyIds: ['k1']),
             ).toJson(),
           ),
         ),
@@ -266,7 +266,7 @@ void main() {
           json.encode(
             const LegacySpiData(
               base: Spi(id: 'srv-remote', name: 'remote-server'),
-              ssh: SshCredential(ip: '10.0.0.4', keyIds: ['k-remote']),
+              ssh: LegacySshCredential(ip: '10.0.0.4', keyIds: ['k-remote']),
             ).toJson(),
           ),
         ),

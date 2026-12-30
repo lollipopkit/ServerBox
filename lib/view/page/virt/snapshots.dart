@@ -96,10 +96,7 @@ final _virtSnapshotsUiProvider = NotifierProvider.autoDispose
     );
 
 final class _VirtSnapshotsUiNotifier extends Notifier<_VirtSnapshotsUiState> {
-  _VirtSnapshotsUiNotifier(this._key);
-
-  // ignore: unused_field
-  final Object _key;
+  _VirtSnapshotsUiNotifier(Object _);
 
   @override
   _VirtSnapshotsUiState build() => const _VirtSnapshotsUiState();
@@ -141,22 +138,6 @@ final class _VirtSnapshotsUiNotifier extends Notifier<_VirtSnapshotsUiState> {
   void clearDiffs() {
     if (state.diffs.isNotEmpty) state = state.copyWith(diffs: const {});
   }
-}
-
-final _virtRevertStartProvider = NotifierProvider.autoDispose
-    .family<_VirtRevertStartNotifier, bool, (Object, bool)>(
-      _VirtRevertStartNotifier.new,
-    );
-
-final class _VirtRevertStartNotifier extends Notifier<bool> {
-  _VirtRevertStartNotifier(this._key);
-
-  final (Object, bool) _key;
-
-  @override
-  bool build() => _key.$2;
-
-  void set(bool value) => state = value;
 }
 
 class _VirtSnapshotsViewState extends ConsumerState<VirtSnapshotsView>
@@ -791,7 +772,6 @@ extension _SnapshotActions on _VirtSnapshotsViewState {
   Future<void> _revert(VirtGuestSnapshot snap) async {
     final guest = widget.guest;
     final stops = !snap.withMemory && widget.guest.runsAs(widget.state);
-    final startKey = (Object(), stops);
     var start = stops;
     // The design shows the revert with what it changes; a read that fails is
     // shown in the dialog rather than holding the revert up.
@@ -802,11 +782,8 @@ extension _SnapshotActions on _VirtSnapshotsViewState {
     if (!mounted) return;
     final ok = await context.showSheet<bool>(
       title: libL10n.attention,
-      child: Consumer(
-        builder: (context, sheetRef, _) {
-          final startChecked = sheetRef.watch(
-            _virtRevertStartProvider(startKey),
-          );
+      child: StatefulBuilder(
+        builder: (context, setSheetState) {
           return SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -846,15 +823,9 @@ extension _SnapshotActions on _VirtSnapshotsViewState {
                     key: const ValueKey('snapshot:startAfter'),
                     contentPadding: EdgeInsets.zero,
                     controlAffinity: ListTileControlAffinity.leading,
-                    value: startChecked,
+                    value: start,
                     title: Text(l10n.virtSnapshotStartAfter),
-                    onChanged: (v) {
-                      final next = v ?? false;
-                      start = next;
-                      sheetRef
-                          .read(_virtRevertStartProvider(startKey).notifier)
-                          .set(next);
-                    },
+                    onChanged: (v) => setSheetState(() => start = v ?? false),
                   ),
                 ],
               ],

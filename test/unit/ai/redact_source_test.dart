@@ -1,8 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/data/provider/ai/redact_source.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/agent/redact_source.dart';
 
 import '../../helpers/llm_lib_helper.dart';
 import '../../helpers/test_db.dart';

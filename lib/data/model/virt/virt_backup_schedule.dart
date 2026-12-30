@@ -42,7 +42,7 @@ import 'package:server_box/src/rust/api/virt_model.dart' show BackupIssue, Sched
 
 /// Why [schedule] cannot be a backup job's schedule, or null when it has the
 /// shape of one PVE would take. A value this accepts can still be refused by
-/// the host, so the form asks [`VirtBackend.checkSchedule`] for the answer.
+/// the host, so the form asks [`VirtBackupBackend.checkSchedule`] for the answer.
 VirtBackupScheduleIssue? virtScheduleIssue(String schedule) =>
     switch (ffi.virtScheduleIssue(schedule: schedule)) {
       null => null,

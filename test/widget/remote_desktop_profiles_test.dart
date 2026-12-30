@@ -17,7 +17,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
-import 'package:server_box/core/route.dart';
 import 'package:server_box/core/utils/app_auth.dart';
 import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/server/remote_desktop.dart';
@@ -32,6 +31,7 @@ import 'package:server_box/generated/l10n/l10n_zh.dart';
 import 'package:server_box/view/page/remote_desktop/profile_edit.dart';
 import 'package:server_box/view/page/remote_desktop/profiles.dart';
 import 'package:server_box/view/page/remote_desktop/tab.dart';
+import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/widget/group_title.dart';
 
 import '../helpers/route_fixture.dart';
@@ -465,7 +465,7 @@ void main() {
     final container = ProviderScope.containerOf(
       tester.element(find.byType(RemoteDesktopTabPage)),
     );
-    await container
+    container
         .read(remoteDesktopSessionsProvider.notifier)
         .close(profile.id);
     await tester.pumpAndSettle();

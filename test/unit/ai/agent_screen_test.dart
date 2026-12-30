@@ -4,7 +4,6 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:server_box/core/route.dart';
 import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/workspace/workspace.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
@@ -15,6 +14,7 @@ import 'package:server_box/data/provider/workspace.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/view/agent/screen.dart';
+import 'package:server_box/view/page/routes.dart';
 
 import '../../helpers/route_fixture.dart';
 import '../../helpers/test_db.dart';

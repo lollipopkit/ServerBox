@@ -190,14 +190,7 @@ class SettingStore extends SqliteStore with ThemeSettings {
   late final sshKnownHostFingerprints = propertyDefault<Map<String, String>>(
     'sshKnownHostFingerprints',
     const {},
-    fromObj: (raw) {
-      if (raw is Map) {
-        return raw.map(
-          (key, value) => MapEntry(key.toString(), value.toString()),
-        );
-      }
-      return <String, String>{};
-    },
+    fromObj: _stringMap,
   );
 
   /// Device-local `ProxyCommand` approvals keyed by `CommandNode.id` to the
@@ -205,14 +198,7 @@ class SettingStore extends SqliteStore with ThemeSettings {
   late final approvedProxyCommands = propertyDefault<Map<String, String>>(
     'approvedProxyCommands',
     const {},
-    fromObj: (raw) {
-      if (raw is Map) {
-        return raw.map(
-          (key, value) => MapEntry(key.toString(), value.toString()),
-        );
-      }
-      return <String, String>{};
-    },
+    fromObj: _stringMap,
   );
 
   /// Certificate authorities trusted to sign host keys, as OpenSSH's
@@ -258,14 +244,7 @@ class SettingStore extends SqliteStore with ThemeSettings {
   late final linuxMirrors = propertyDefault<Map<String, String>>(
     'linuxMirrors',
     const {},
-    fromObj: (raw) {
-      if (raw is Map) {
-        return raw.map(
-          (key, value) => MapEntry(key.toString(), value.toString()),
-        );
-      }
-      return <String, String>{};
-    },
+    fromObj: _stringMap,
   );
 
   /// The resolvers written into the guest's `/etc/resolv.conf`.
@@ -642,10 +621,6 @@ class SettingStore extends SqliteStore with ThemeSettings {
     'appCustomBackgroundPath',
     'appImportedFontPath',
     'themeStoreCache',
-    // What this device's themes directory holds, like `appThemePackage`.
-    // TODO: remove with the key; no theme is bundled any more, it only
-    // records the ones seeded before.
-    'bundledThemesSeeded',
     // The rootfs manifest this device last verified: a cache, re-verified
     // when read.
     'rootfsManifestSerial',
@@ -953,15 +928,20 @@ class SettingStore extends SqliteStore with ThemeSettings {
   /// branch below is what reads it until then.
   late final windowState = property<WindowState>(
     'windowState',
-    fromObj: (raw) => switch (raw) {
-      // TODO: delete the string branch once no install can still hold one.
-      final String s => WindowState.fromJson(
-        jsonDecode(s) as Map<String, dynamic>,
-      ),
-      final Map<Object?, Object?> m => WindowState.fromJson(
-        Map<String, dynamic>.from(m),
-      ),
-      _ => null,
+    fromObj: (raw) {
+      try {
+        final Object? decoded = switch (raw) {
+          // TODO: delete the string branch once no install can still hold one.
+          final String s => jsonDecode(s),
+          final Map<Object?, Object?> m => m,
+          _ => null,
+        };
+        if (decoded is! Map) return null;
+        return WindowState.fromJson(Map<String, dynamic>.from(decoded));
+      } catch (e, s) {
+        Loggers.app.warning('Failed to decode windowState', e, s);
+        return null;
+      }
     },
     toObj: (state) => state?.toJson(),
   );
@@ -997,13 +977,7 @@ class SettingStore extends SqliteStore with ThemeSettings {
     'keybindings',
     const {},
     // Decoded JSON is a `Map<String, dynamic>`, which is not this type.
-    fromObj: (raw) {
-      if (raw is! Map) return <String, String>{};
-      return {
-        for (final e in raw.entries)
-          if (e.value is String) e.key.toString(): e.value as String,
-      };
-    },
+    fromObj: _stringMap,
   );
 
   /// The connection count (`2/4`) on the server tab (#1637).
@@ -1037,14 +1011,7 @@ class SettingStore extends SqliteStore with ThemeSettings {
   late final distNameMap = propertyDefault<Map<String, String>>(
     'distNameMap',
     const {},
-    fromObj: (raw) {
-      if (raw is Map) {
-        return raw.map(
-          (key, value) => MapEntry(key.toString(), value.toString()),
-        );
-      }
-      return <String, String>{};
-    },
+    fromObj: _stringMap,
   );
 
   /// Per-plugin server-detail card placement overrides, keyed by plugin ID
@@ -1205,8 +1172,7 @@ class SettingStore extends SqliteStore with ThemeSettings {
   ///
   /// A new key rather than the old `showDistIcon`, which defaulted to on and
   /// would have carried that answer past the terms for anyone who had it
-  /// stored. TODO: the old key sits unread in the `setting` table on installs
-  /// that wrote it; nothing looks at it.
+  /// stored.
   late final showDistMark = propertyDefault('showDistMark', false);
 
   /// Hide port forward beta warning
@@ -1307,7 +1273,7 @@ class SettingStore extends SqliteStore with ThemeSettings {
   late final serverCardMetric = propertyDefault<Map<String, String>>(
     'serverCardMetric',
     const {},
-    fromObj: (obj) => Map<String, String>.from(obj as Map),
+    fromObj: _stringMap,
   );
 
   /// Whether a server's card has its rows unfolded, for the servers somebody
@@ -1323,7 +1289,7 @@ class SettingStore extends SqliteStore with ThemeSettings {
   late final serverCardExpandedOverride = propertyDefault<Map<String, bool>>(
     'serverCardExpandedOverride',
     const {},
-    fromObj: (obj) => Map<String, bool>.from(obj as Map),
+    fromObj: _boolMap,
   );
 
   /// How much of each server the list shows, by tag.
@@ -1337,7 +1303,7 @@ class SettingStore extends SqliteStore with ThemeSettings {
   late final serverListDensity = propertyDefault<Map<String, String>>(
     'serverListDensity',
     const {},
-    fromObj: (obj) => Map<String, String>.from(obj as Map),
+    fromObj: _stringMap,
   );
 
   /// Primary metric shown in Status grid tiles (`cpu`, `mem`, `disk`, `temp`).
@@ -1353,7 +1319,7 @@ class SettingStore extends SqliteStore with ThemeSettings {
   late final serverListSort = propertyDefault<Map<String, String>>(
     'serverListSort',
     const {},
-    fromObj: (obj) => Map<String, String>.from(obj as Map),
+    fromObj: _stringMap,
   );
 
   /// Whether the list is cut into sections, by tag.
@@ -1369,7 +1335,7 @@ class SettingStore extends SqliteStore with ThemeSettings {
   late final serverListGroup = propertyDefault<Map<String, String>>(
     'serverListGroup',
     const {},
-    fromObj: (obj) => Map<String, String>.from(obj as Map),
+    fromObj: _stringMap,
   );
 
   /// Ordered persisted tag definitions (`{name, enabled}`) for the server tab
@@ -1418,6 +1384,24 @@ class SettingStore extends SqliteStore with ThemeSettings {
     'snippetShowUngroupedTag',
     true,
   );
+
+  static Map<String, String> _stringMap(Object? raw) {
+    if (raw is! Map) return <String, String>{};
+    return <String, String>{
+      for (final entry in raw.entries)
+        if (entry.key is String && entry.value is String)
+          entry.key as String: entry.value as String,
+    };
+  }
+
+  static Map<String, bool> _boolMap(Object? raw) {
+    if (raw is! Map) return <String, bool>{};
+    return <String, bool>{
+      for (final entry in raw.entries)
+        if (entry.key is String && entry.value is bool)
+          entry.key as String: entry.value as bool,
+    };
+  }
 
   static List<Map<String, Object?>> _mapList(Object? raw) => [
     if (raw is List)
@@ -1545,6 +1529,8 @@ class SettingStore extends SqliteStore with ThemeSettings {
         'serverPageSortAsc',
         'noNotiPerm',
         'showDistIcon',
+        // No theme is bundled anymore; drop the historical seeding marker.
+        'bundledThemesSeeded',
         // The platform now selects launcher icon appearances automatically.
         'appIconPreset',
         // The detail page no longer has a user-defined card order. Its remaining

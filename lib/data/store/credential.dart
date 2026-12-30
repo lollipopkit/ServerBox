@@ -1,7 +1,7 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/store/entity_store.dart';
-import 'package:server_box/data/store/node.dart' show nodeDependants, serversRoutingThrough;
+import 'package:server_box/data/store/node_graph_query.dart';
 import 'package:server_box/data/store/pending_ref.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -106,6 +106,19 @@ class CredentialStore extends EntityStore<Credential> {
     for (final c in fetch())
       if (c.ownerServerId == serverId) c,
   ];
+
+  /// Whether writing an owned credential of [kind] under [id] for
+  /// [ownerServerId] would collide with an unrelated, shared, held, mismatched-
+  /// kind, or pending sync row.
+  bool collidesForOwned(
+    String id, {
+    required String ownerServerId,
+    required CredentialKind kind,
+  }) => hasOwnedRowCollision(
+    id,
+    ownerServerId: ownerServerId,
+    expectedKind: kind.name,
+  );
 
   Map<String, List<String>> _group(String sql, String col) =>
       _groupWhere(sql, const [], col);

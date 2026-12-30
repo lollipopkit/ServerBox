@@ -4,15 +4,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/route/route_planner.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
-import 'package:server_box/data/model/route/credential.dart' as rc;
+import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/tailscale_account.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/page/server/edit/route_draft.dart';
+import 'package:server_box/view/page/route/route_draft.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 
 /// How template routes from the canvas are merged onto each target server.
@@ -47,9 +48,9 @@ final class RouteBatchTargetPlan {
   final Spi target;
   final Spi? nextSpi;
   final Map<String, Node> expectedOwnedNodes;
-  final Map<String, rc.Credential> expectedOwnedCredentials;
+  final Map<String, Credential> expectedOwnedCredentials;
   final List<Node> ownedNodes;
-  final List<rc.Credential> ownedCredentials;
+  final List<Credential> ownedCredentials;
   final Map<String, TailscaleNode> pendingTailscaleNodes;
   final Set<String> clearedPendingViaNodeIds;
   final List<RouteValidationError> validationErrors;
@@ -72,7 +73,7 @@ List<RouteBatchTargetPlan> buildRouteBatchPlans({
   required RouteDraftState sourceDraft,
   required List<Spi> targetServers,
   required Map<String, Node> storeNodes,
-  required Map<String, rc.Credential> storeCreds,
+  required Map<String, Credential> storeCreds,
   required RoutePlanner basePlanner,
   RouteBatchApplyMode mode = RouteBatchApplyMode.replace,
   bool preserveTargetEndpoints = true,
@@ -115,7 +116,7 @@ List<RouteBatchTargetPlan> buildRouteBatchPlans({
   return [
     for (final target in targetServers)
       if (target.id != sourceServerId)
-        _planOneTarget(
+        _TargetClonePlanner(
           sourceServerId: sourceServerId,
           sourceServerName: sourceServerName,
           rekeyedSource: rekeyedSource,
@@ -129,152 +130,281 @@ List<RouteBatchTargetPlan> buildRouteBatchPlans({
           mode: mode,
           preserveTargetEndpoints: preserveTargetEndpoints,
           idGenerator: idGenerator,
-        ),
+        ).plan(),
   ];
 }
 
-RouteBatchTargetPlan _planOneTarget({
-  required String sourceServerId,
-  required String? sourceServerName,
-  required RouteDraftState rekeyedSource,
-  required ({Map<String, Node> nodesById, Map<String, rc.Credential> credsById})
-  sourceMerged,
-  required SshNode? sourcePrimarySsh,
-  required MonitorNode? sourcePrimaryMonitor,
-  required Spi target,
+bool _reachesTargetOwned(
+  String startId, {
+  required String targetServerId,
+  required Map<String, Node> sourceNodes,
   required Map<String, Node> storeNodes,
-  required Map<String, rc.Credential> storeCreds,
-  required RoutePlanner basePlanner,
-  required RouteBatchApplyMode mode,
-  required bool preserveTargetEndpoints,
-  required String Function() idGenerator,
 }) {
-  final expectedOwnedNodes = {
-    for (final n in storeNodes.values)
-      if (n.ownerServerId == target.id) n.id: n,
+  final seen = <String>{};
+  String? cur = startId;
+  while (cur != null && seen.add(cur)) {
+    final n = sourceNodes[cur] ?? storeNodes[cur];
+    if (n == null) break;
+    if (n.ownerServerId == targetServerId) return true;
+    cur = n.via;
+  }
+  return false;
+}
+
+Object _credSignature(String credId, Map<String, Credential> creds) {
+  final c = creds[credId];
+  if (c == null) return ('missing_cred', credId);
+  if (c.isShared) return ('shared_cred', c.id);
+  return (
+    'owned_cred',
+    c.withId('').withOwnership(name: null, ownerServerId: null),
+  );
+}
+
+Object _routeSignature(
+  ServerRoute r,
+  Map<String, Node> nodes,
+  Map<String, Credential> creds, {
+  Map<String, String> pendingVias = const {},
+}) {
+  final n = nodes[r.nodeId];
+  if (n == null) return ('missing', r.nodeId);
+  final effectiveVia =
+      n.via ??
+      (pendingVias.containsKey(n.id) ? ('pending', pendingVias[n.id]) : null);
+  return switch (n) {
+    SshNode(:final host, :final port, :final credentialId) => (
+      'ssh',
+      host,
+      port,
+      _credSignature(credentialId, creds),
+      effectiveVia,
+    ),
+    MonitorNode(:final url, :final credentialId) => (
+      'mon',
+      url,
+      _credSignature(credentialId, creds),
+      effectiveVia,
+    ),
+    LocalNode() => 'local',
+    _ => (n.kind, n.id, effectiveVia),
   };
-  final expectedOwnedCreds = {
-    for (final c in storeCreds.values)
-      if (c.ownerServerId == target.id) c.id: c,
-  };
+}
 
-  // Discover target's existing primary SSH & Monitor endpoints/credentials.
-  SshNode? targetPrimarySsh;
-  MonitorNode? targetPrimaryMonitor;
-  for (final pass in const [true, false]) {
-    for (final r in target.routes) {
-      if (pass && !r.enabled) continue;
-      final n = storeNodes[r.nodeId];
-      if (targetPrimarySsh == null &&
-          n is SshNode &&
-          n.host != TailcatNode.displayHost &&
-          storeNodes[n.via] is! TailcatNode) {
-        targetPrimarySsh = n;
-      }
-      if (targetPrimaryMonitor == null && n is MonitorNode) {
-        targetPrimaryMonitor = n;
-      }
-    }
-  }
-
-  final targetOwnedNodes = <String, Node>{...expectedOwnedNodes};
-  final targetOwnedCreds = <String, rc.Credential>{...expectedOwnedCreds};
-  final targetPendingTs = <String, TailscaleNode>{};
-  final clearedPendingViaIds = <String>{};
-  final reusedTargetNodeIds = <String>{};
-
-  // In replace mode, reuse target's existing owned destination node IDs when
-  // matching kind + address (preferring exact via match) so host keys, Monitor
-  // device registrations, and third-party jump references stay intact.
-  String allocSshDestId(String host, int port, String? via) {
-    if (mode != RouteBatchApplyMode.replace) return idGenerator();
-    String? fallbackId;
-    for (final r in target.routes) {
-      if (reusedTargetNodeIds.contains(r.nodeId)) continue;
-      final existing = expectedOwnedNodes[r.nodeId];
-      if (existing is SshNode &&
-          existing.host == host &&
-          existing.port == port) {
-        if (existing.via == via) {
-          reusedTargetNodeIds.add(existing.id);
-          clearedPendingViaIds.add(existing.id);
-          return existing.id;
+final class _TargetClonePlanner {
+  _TargetClonePlanner({
+    required this.sourceServerId,
+    required this.sourceServerName,
+    required this.rekeyedSource,
+    required this.sourceMerged,
+    required this.sourcePrimarySsh,
+    required this.sourcePrimaryMonitor,
+    required this.target,
+    required this.storeNodes,
+    required this.storeCreds,
+    required this.basePlanner,
+    required this.mode,
+    required this.preserveTargetEndpoints,
+    required this.idGenerator,
+  }) : _expectedOwnedNodes = {
+         for (final n in storeNodes.values)
+           if (n.ownerServerId == target.id) n.id: n,
+       },
+       _expectedOwnedCreds = {
+         for (final c in storeCreds.values)
+           if (c.ownerServerId == target.id) c.id: c,
+       } {
+    _targetOwnedNodes.addAll(_expectedOwnedNodes);
+    _targetOwnedCreds.addAll(_expectedOwnedCreds);
+    for (final pass in const [true, false]) {
+      for (final r in target.routes) {
+        if (pass && !r.enabled) continue;
+        final n = storeNodes[r.nodeId];
+        if (_targetPrimarySsh == null &&
+            n is SshNode &&
+            n.host != TailcatNode.displayHost &&
+            storeNodes[n.via] is! TailcatNode) {
+          _targetPrimarySsh = n;
         }
-        fallbackId ??= existing.id;
+        if (_targetPrimaryMonitor == null && n is MonitorNode) {
+          _targetPrimaryMonitor = n;
+        }
       }
     }
-    if (fallbackId != null) {
-      reusedTargetNodeIds.add(fallbackId);
-      clearedPendingViaIds.add(fallbackId);
-      return fallbackId;
-    }
-    return idGenerator();
   }
 
-  String allocMonitorDestId(Uri url, String? via) {
-    if (mode != RouteBatchApplyMode.replace) return idGenerator();
-    String? fallbackId;
-    for (final r in target.routes) {
-      if (reusedTargetNodeIds.contains(r.nodeId)) continue;
-      final existing = expectedOwnedNodes[r.nodeId];
-      if (existing is MonitorNode && existing.url == url) {
-        if (existing.via == via) {
-          reusedTargetNodeIds.add(existing.id);
-          clearedPendingViaIds.add(existing.id);
-          return existing.id;
-        }
-        fallbackId ??= existing.id;
-      }
-    }
-    if (fallbackId != null) {
-      reusedTargetNodeIds.add(fallbackId);
-      clearedPendingViaIds.add(fallbackId);
-      return fallbackId;
-    }
-    return idGenerator();
-  }
+  final String sourceServerId;
+  final String? sourceServerName;
+  final RouteDraftState rekeyedSource;
+  final ({Map<String, Node> nodesById, Map<String, Credential> credsById})
+  sourceMerged;
+  final SshNode? sourcePrimarySsh;
+  final MonitorNode? sourcePrimaryMonitor;
+  final Spi target;
+  final Map<String, Node> storeNodes;
+  final Map<String, Credential> storeCreds;
+  final RoutePlanner basePlanner;
+  final RouteBatchApplyMode mode;
+  final bool preserveTargetEndpoints;
+  final String Function() idGenerator;
+
+  final Map<String, Node> _expectedOwnedNodes;
+  final Map<String, Credential> _expectedOwnedCreds;
+  SshNode? _targetPrimarySsh;
+  MonitorNode? _targetPrimaryMonitor;
+
+  final Map<String, Node> _targetOwnedNodes = {};
+  final Map<String, Credential> _targetOwnedCreds = {};
+  final Map<String, TailscaleNode> _targetPendingTs = {};
+  final Set<String> _clearedPendingViaIds = {};
+  final Set<String> _reusedTargetNodeIds = {};
 
   // Memoize cloned source-owned hops & credentials per target so converging
   // routes keep converging after cloning.
-  final clonedHopIds = <String, String>{};
-  final clonedCredIds = <String, String>{};
-  var sawSelfCycle = false;
+  final Map<String, String> _clonedHopIds = {};
+  final Map<String, String> _clonedCredIds = {};
+  var _sawSelfCycle = false;
   // A route left out because what it needs has not synced in yet.
-  var sawPending = false;
+  var _sawPending = false;
+  var _skippedDueToMissingEndpoint = false;
 
-  String? cloneCredIfOwned(String srcCredId) {
+  RouteBatchTargetPlan plan() {
+    final appliedRoutes = <ServerRoute>[];
+    for (final r in rekeyedSource.routes) {
+      final planned = _planRoute(r);
+      if (planned != null) appliedRoutes.add(planned);
+    }
+
+    // If any template route would cycle through `target` (e.g. applying a
+    // bastion-routed template onto the bastion itself), skip the whole target
+    // rather than applying a partial subset that could delete the bastion node.
+    if (_sawSelfCycle) {
+      return RouteBatchTargetPlan(
+        target: target,
+        expectedOwnedNodes: _expectedOwnedNodes,
+        expectedOwnedCredentials: _expectedOwnedCreds,
+        skipReason: RouteBatchSkipReason.selfCycle,
+      );
+    }
+
+    // In replace mode, if any template route required a matching target
+    // endpoint that does not exist (e.g. an SSH+Monitor template targeting an
+    // SSH-only server), mark the target ineligible rather than silently
+    // dropping routes.
+    if (appliedRoutes.isEmpty ||
+        (mode == RouteBatchApplyMode.replace && _skippedDueToMissingEndpoint)) {
+      return RouteBatchTargetPlan(
+        target: target,
+        expectedOwnedNodes: _expectedOwnedNodes,
+        expectedOwnedCredentials: _expectedOwnedCreds,
+        skipReason: _skippedDueToMissingEndpoint
+            ? RouteBatchSkipReason.noMatchingEndpoint
+            : appliedRoutes.isEmpty && _sawPending
+            ? RouteBatchSkipReason.pendingReference
+            : RouteBatchSkipReason.invalidAfterApply,
+      );
+    }
+
+    final finalRoutes = _mergeFinalRoutes(appliedRoutes);
+    final targetDraft = RouteDraftState(
+      routes: finalRoutes,
+      ownedNodes: _targetOwnedNodes,
+      ownedCredentials: _targetOwnedCreds,
+      pendingTailscaleNodes: _targetPendingTs,
+      clearedPendingViaNodeIds: _clearedPendingViaIds,
+      dialMode: mode == RouteBatchApplyMode.replace
+          ? rekeyedSource.dialMode
+          : (target.dialMode ?? rekeyedSource.dialMode),
+    ).rekeyCollidingPendingTailscale(storeNodes).draft.pruned(storeNodes);
+
+    final nextSpi = target.copyWith(
+      routes: targetDraft.routes,
+      dialMode: targetDraft.dialMode,
+    );
+    final planner = targetDraft.buildPlanner(
+      serverId: target.id,
+      basePlanner: basePlanner,
+    );
+    final validation = planner.validate(
+      nextSpi,
+      requireEnabledDestination: true,
+    );
+    if (!validation.isValid) {
+      return RouteBatchTargetPlan(
+        target: target,
+        expectedOwnedNodes: _expectedOwnedNodes,
+        expectedOwnedCredentials: _expectedOwnedCreds,
+        validationErrors: validation.errors,
+        skipReason: RouteBatchSkipReason.invalidAfterApply,
+      );
+    }
+
+    return RouteBatchTargetPlan(
+      target: target,
+      nextSpi: nextSpi,
+      expectedOwnedNodes: _expectedOwnedNodes,
+      expectedOwnedCredentials: _expectedOwnedCreds,
+      ownedNodes: targetDraft.ownedNodes.values.toList(),
+      ownedCredentials: targetDraft.ownedCredentials.values.toList(),
+      pendingTailscaleNodes: targetDraft.pendingTailscaleNodes,
+      clearedPendingViaNodeIds: targetDraft.clearedPendingViaNodeIds,
+    );
+  }
+
+  /// In replace mode, reuses the target's existing owned destination node ID
+  /// matching [matches] (preferring an exact [via] match) so host keys,
+  /// Monitor device registrations, and third-party jump references stay intact.
+  String _allocReusedDestId(bool Function(Node) matches, String? via) {
+    if (mode != RouteBatchApplyMode.replace) return idGenerator();
+    String? fallbackId;
+    for (final r in target.routes) {
+      if (_reusedTargetNodeIds.contains(r.nodeId)) continue;
+      final existing = _expectedOwnedNodes[r.nodeId];
+      if (existing != null && matches(existing)) {
+        if (existing.via == via) {
+          _reusedTargetNodeIds.add(existing.id);
+          _clearedPendingViaIds.add(existing.id);
+          return existing.id;
+        }
+        fallbackId ??= existing.id;
+      }
+    }
+    if (fallbackId != null) {
+      _reusedTargetNodeIds.add(fallbackId);
+      _clearedPendingViaIds.add(fallbackId);
+      return fallbackId;
+    }
+    return idGenerator();
+  }
+
+  String? _cloneCredIfOwned(String srcCredId) {
     final cred = sourceMerged.credsById[srcCredId];
     if (cred == null) return null;
     if (cred.isShared) return cred.id;
-    final cached = clonedCredIds[cred.id];
+    final cached = _clonedCredIds[cred.id];
     if (cached != null) return cached;
     final nextId = idGenerator();
-    targetOwnedCreds[nextId] = cred
+    _targetOwnedCreds[nextId] = cred
         .withId(nextId)
         .withOwnership(name: null, ownerServerId: target.id);
-    clonedCredIds[cred.id] = nextId;
+    _clonedCredIds[cred.id] = nextId;
     return nextId;
   }
 
-  bool reachesTargetOwned(String startId) {
-    final seen = <String>{};
-    String? cur = startId;
-    while (cur != null && seen.add(cur)) {
-      final n = sourceMerged.nodesById[cur] ?? storeNodes[cur];
-      if (n == null) break;
-      if (n.ownerServerId == target.id) return true;
-      cur = n.via;
-    }
-    return false;
-  }
+  bool _reachesTarget(String startId) => _reachesTargetOwned(
+    startId,
+    targetServerId: target.id,
+    sourceNodes: sourceMerged.nodesById,
+    storeNodes: storeNodes,
+  );
 
-  String? resolveHop(String hopId, Set<String> visiting) {
+  String? _resolveHop(String hopId, Set<String> visiting) {
     if (!visiting.add(hopId)) {
-      sawSelfCycle = true;
+      _sawSelfCycle = true;
       return null;
     }
     try {
-      final cached = clonedHopIds[hopId];
+      final cached = _clonedHopIds[hopId];
       if (cached != null) return cached;
 
       final hop = sourceMerged.nodesById[hopId];
@@ -282,19 +412,19 @@ RouteBatchTargetPlan _planOneTarget({
       if (hop.via == null &&
           !rekeyedSource.clearedPendingViaNodeIds.contains(hop.id) &&
           basePlanner.pendingNodeVias.containsKey(hop.id)) {
-        sawPending = true;
+        _sawPending = true;
         return null;
       }
       if (hop.kind.credentialOptional &&
           hop.credentialId == null &&
           basePlanner.pendingNodeCreds.containsKey(hop.id)) {
-        sawPending = true;
+        _sawPending = true;
         return null;
       }
 
       if (hop.isShared) {
-        if (reachesTargetOwned(hop.id)) {
-          sawSelfCycle = true;
+        if (_reachesTarget(hop.id)) {
+          _sawSelfCycle = true;
           return null;
         }
         if (rekeyedSource.pendingTailscaleNodes[hop.id] case final pendingTs?) {
@@ -307,13 +437,13 @@ RouteBatchTargetPlan _planOneTarget({
               return existing.id;
             }
           }
-          targetPendingTs[hop.id] = pendingTs;
+          _targetPendingTs[hop.id] = pendingTs;
         }
         return hop.id;
       }
 
-      if (hop.ownerServerId == target.id || reachesTargetOwned(hop.id)) {
-        sawSelfCycle = true;
+      if (hop.ownerServerId == target.id || _reachesTarget(hop.id)) {
+        _sawSelfCycle = true;
         return null;
       }
 
@@ -325,13 +455,24 @@ RouteBatchTargetPlan _planOneTarget({
       // Owned by sourceServerId: clone hop + upstream closure for `target.id`.
       String? clonedVia;
       if (hop.via case final upstreamId?) {
-        clonedVia = resolveHop(upstreamId, visiting);
+        clonedVia = _resolveHop(upstreamId, visiting);
         if (clonedVia == null) return null;
       }
       final nextId = idGenerator();
-      final clonedNode = switch (hop) {
+      final clonedNode = _cloneOwnedHop(hop, nextId, clonedVia);
+      if (clonedNode == null) return null;
+      _targetOwnedNodes[nextId] = clonedNode;
+      _clonedHopIds[hopId] = nextId;
+      return nextId;
+    } finally {
+      visiting.remove(hopId);
+    }
+  }
+
+  Node? _cloneOwnedHop(Node hop, String nextId, String? clonedVia) =>
+      switch (hop) {
         SshNode n => () {
-          final cid = cloneCredIfOwned(n.credentialId);
+          final cid = _cloneCredIfOwned(n.credentialId);
           if (cid == null) return null;
           return SshNode(
             id: nextId,
@@ -346,7 +487,7 @@ RouteBatchTargetPlan _planOneTarget({
           );
         }(),
         MonitorNode n => () {
-          final cid = cloneCredIfOwned(n.credentialId);
+          final cid = _cloneCredIfOwned(n.credentialId);
           if (cid == null) return null;
           return MonitorNode(
             id: nextId,
@@ -361,7 +502,7 @@ RouteBatchTargetPlan _planOneTarget({
         ProxyNode n => () {
           String? cid;
           if (n.credentialId case final srcCid?) {
-            cid = cloneCredIfOwned(srcCid);
+            cid = _cloneCredIfOwned(srcCid);
             if (cid == null) return null;
           }
           return ProxyNode(
@@ -388,7 +529,7 @@ RouteBatchTargetPlan _planOneTarget({
         CloudflareNode n => () {
           String? cid;
           if (n.credentialId case final srcCid?) {
-            cid = cloneCredIfOwned(srcCid);
+            cid = _cloneCredIfOwned(srcCid);
             if (cid == null) return null;
           }
           return CloudflareNode(
@@ -400,259 +541,202 @@ RouteBatchTargetPlan _planOneTarget({
         }(),
         TailscaleNode() || LocalNode() => null,
       };
-      if (clonedNode == null) return null;
-      targetOwnedNodes[nextId] = clonedNode;
-      clonedHopIds[hopId] = nextId;
-      return nextId;
-    } finally {
-      visiting.remove(hopId);
-    }
-  }
 
-  final appliedRoutes = <ServerRoute>[];
-  var skippedDueToMissingEndpoint = false;
-
-  for (final r in rekeyedSource.routes) {
+  ServerRoute? _planRoute(ServerRoute r) {
     final dest = sourceMerged.nodesById[r.nodeId];
-    if (dest == null || dest is LocalNode) continue;
+    if (dest == null || dest is LocalNode) return null;
 
     if (dest.isShared) {
-      if (reachesTargetOwned(dest.id)) {
-        sawSelfCycle = true;
-        continue;
+      if (_reachesTarget(dest.id)) {
+        _sawSelfCycle = true;
+        return null;
       }
-      appliedRoutes.add(ServerRoute(nodeId: dest.id, enabled: r.enabled));
-      continue;
+      return ServerRoute(nodeId: dest.id, enabled: r.enabled);
     }
 
     if (dest.ownerServerId != sourceServerId) {
-      if (dest.ownerServerId == target.id || reachesTargetOwned(dest.id)) {
-        sawSelfCycle = true;
-        continue;
+      if (dest.ownerServerId == target.id || _reachesTarget(dest.id)) {
+        _sawSelfCycle = true;
+        return null;
       }
-      appliedRoutes.add(ServerRoute(nodeId: dest.id, enabled: r.enabled));
-      continue;
+      return ServerRoute(nodeId: dest.id, enabled: r.enabled);
     }
 
     if (dest.via == null &&
         !rekeyedSource.clearedPendingViaNodeIds.contains(dest.id) &&
         basePlanner.pendingNodeVias.containsKey(dest.id)) {
-      sawPending = true;
-      continue;
+      _sawPending = true;
+      return null;
     }
 
     String? clonedVia;
     if (dest.via case final viaId?) {
-      clonedVia = resolveHop(viaId, <String>{});
-      if (clonedVia == null) continue;
+      clonedVia = _resolveHop(viaId, <String>{});
+      if (clonedVia == null) return null;
     }
 
     final viaNode = clonedVia == null
         ? null
-        : (targetOwnedNodes[clonedVia] ??
-              targetPendingTs[clonedVia] ??
+        : (_targetOwnedNodes[clonedVia] ??
+              _targetPendingTs[clonedVia] ??
               storeNodes[clonedVia]);
     final isTailcatVia = viaNode is TailcatNode;
 
-    switch (dest) {
-      case final SshNode n:
-        final matchesSourcePrimary =
-            preserveTargetEndpoints &&
-            !isTailcatVia &&
-            sourcePrimarySsh != null &&
-            n.host == sourcePrimarySsh.host;
-        if (matchesSourcePrimary && targetPrimarySsh == null) {
-          skippedDueToMissingEndpoint = true;
-          continue;
-        }
-        final host = matchesSourcePrimary ? targetPrimarySsh!.host : n.host;
-        final port =
-            (matchesSourcePrimary && n.port == sourcePrimarySsh.port)
-            ? targetPrimarySsh!.port
-            : n.port;
-        final srcCred = sourceMerged.credsById[n.credentialId];
-        final String? credId;
-        if (matchesSourcePrimary && targetPrimarySsh != null) {
-          credId = targetPrimarySsh.credentialId;
-        } else if (srcCred != null && srcCred.isShared) {
-          credId = srcCred.id;
-        } else {
-          credId = cloneCredIfOwned(n.credentialId);
-        }
-        if (credId == null) continue;
-        final nextId = allocSshDestId(host, port, clonedVia);
-        targetOwnedNodes[nextId] = SshNode(
-          id: nextId,
-          ownerServerId: target.id,
-          host: host,
-          port: port,
-          credentialId: credId,
-          via: clonedVia,
-          legacyAlgorithms: matchesSourcePrimary
-              ? targetPrimarySsh!.legacyAlgorithms
-              : n.legacyAlgorithms,
-          controlPath: clonedVia != null
-              ? null
-              : (matchesSourcePrimary
-                    ? targetPrimarySsh!.controlPath
-                    : n.controlPath),
-          alias: matchesSourcePrimary
-              ? targetPrimarySsh!.normalizedAlias
-              : n.normalizedAlias,
-        );
-        appliedRoutes.add(ServerRoute(nodeId: nextId, enabled: r.enabled));
-
-      case final MonitorNode n:
-        final matchesSourcePrimary =
-            preserveTargetEndpoints &&
-            sourcePrimaryMonitor != null &&
-            n.url == sourcePrimaryMonitor.url;
-        if (matchesSourcePrimary && targetPrimaryMonitor == null) {
-          skippedDueToMissingEndpoint = true;
-          continue;
-        }
-        final url = matchesSourcePrimary ? targetPrimaryMonitor!.url : n.url;
-        final String? certSha256;
-        if (matchesSourcePrimary) {
-          final targetHasPendingVia =
-              targetPrimaryMonitor!.via == null &&
-              basePlanner.pendingNodeVias.containsKey(targetPrimaryMonitor.id);
-          final oldHopScope = RouteDraftState.hopEndpointSnapshot(
-            targetPrimaryMonitor.via,
-            storeNodes,
-          );
-          final newHopScope = RouteDraftState.hopEndpointSnapshot(
-            clonedVia,
-            {...storeNodes, ...targetOwnedNodes, ...targetPendingTs},
-          );
-          // Carry the target's existing TLS pin only when both URL and
-          // effective hop scope match; a new hop path requires fresh review.
-          certSha256 = (!targetHasPendingVia && oldHopScope == newHopScope)
-              ? targetPrimaryMonitor.certSha256
-              : null;
-        } else {
-          final srcHopScope = RouteDraftState.hopEndpointSnapshot(
-            n.via,
-            sourceMerged.nodesById,
-          );
-          final newHopScope = RouteDraftState.hopEndpointSnapshot(
-            clonedVia,
-            {...storeNodes, ...targetOwnedNodes, ...targetPendingTs},
-          );
-          certSha256 = srcHopScope == newHopScope ? n.certSha256 : null;
-        }
-        final allowInsecure = matchesSourcePrimary
-            ? targetPrimaryMonitor!.allowInsecure
-            : n.allowInsecure;
-        final srcCred = sourceMerged.credsById[n.credentialId];
-        final String? credId;
-        if (matchesSourcePrimary && targetPrimaryMonitor != null) {
-          credId = targetPrimaryMonitor.credentialId;
-        } else if (srcCred != null && srcCred.isShared) {
-          credId = srcCred.id;
-        } else {
-          credId = cloneCredIfOwned(n.credentialId);
-        }
-        if (credId == null) continue;
-        final nextId = allocMonitorDestId(url, clonedVia);
-        targetOwnedNodes[nextId] = MonitorNode(
-          id: nextId,
-          ownerServerId: target.id,
-          url: url,
-          credentialId: credId,
-          certSha256: certSha256,
-          allowInsecure: allowInsecure,
-          via: clonedVia,
-        );
-        appliedRoutes.add(ServerRoute(nodeId: nextId, enabled: r.enabled));
-
-      default:
-        continue;
-    }
-  }
-
-  // If any template route would cycle through `target` (e.g. applying a
-  // bastion-routed template onto the bastion itself), skip the whole target
-  // rather than applying a partial subset that could delete the bastion node.
-  if (sawSelfCycle) {
-    return RouteBatchTargetPlan(
-      target: target,
-      expectedOwnedNodes: expectedOwnedNodes,
-      expectedOwnedCredentials: expectedOwnedCreds,
-      skipReason: RouteBatchSkipReason.selfCycle,
-    );
-  }
-
-  // In replace mode, if any template route required a matching target endpoint
-  // that does not exist (e.g. an SSH+Monitor template targeting an SSH-only
-  // server), mark the target ineligible rather than silently dropping routes.
-  if (appliedRoutes.isEmpty ||
-      (mode == RouteBatchApplyMode.replace && skippedDueToMissingEndpoint)) {
-    return RouteBatchTargetPlan(
-      target: target,
-      expectedOwnedNodes: expectedOwnedNodes,
-      expectedOwnedCredentials: expectedOwnedCreds,
-      skipReason: skippedDueToMissingEndpoint
-          ? RouteBatchSkipReason.noMatchingEndpoint
-          : appliedRoutes.isEmpty && sawPending
-          ? RouteBatchSkipReason.pendingReference
-          : RouteBatchSkipReason.invalidAfterApply,
-    );
-  }
-
-  Object credSignature(String credId, Map<String, rc.Credential> creds) {
-    final c = creds[credId];
-    if (c == null) return ('missing_cred', credId);
-    if (c.isShared) return ('shared_cred', c.id);
-    return (
-      'owned_cred',
-      c.withId('').withOwnership(name: null, ownerServerId: null),
-    );
-  }
-
-  Object routeSignature(
-    ServerRoute r,
-    Map<String, Node> nodes,
-    Map<String, rc.Credential> creds, {
-    Map<String, String> pendingVias = const {},
-  }) {
-    final n = nodes[r.nodeId];
-    if (n == null) return ('missing', r.nodeId);
-    final effectiveVia =
-        n.via ??
-        (pendingVias.containsKey(n.id) ? ('pending', pendingVias[n.id]) : null);
-    return switch (n) {
-      SshNode(:final host, :final port, :final credentialId) => (
-        'ssh',
-        host,
-        port,
-        credSignature(credentialId, creds),
-        effectiveVia,
+    return switch (dest) {
+      final SshNode n => _planSshDestination(
+        n,
+        enabled: r.enabled,
+        clonedVia: clonedVia,
+        isTailcatVia: isTailcatVia,
       ),
-      MonitorNode(:final url, :final credentialId) => (
-        'mon',
-        url,
-        credSignature(credentialId, creds),
-        effectiveVia,
+      final MonitorNode n => _planMonitorDestination(
+        n,
+        enabled: r.enabled,
+        clonedVia: clonedVia,
       ),
-      LocalNode() => 'local',
-      _ => (n.kind, n.id, effectiveVia),
+      _ => null,
     };
   }
 
-  final List<ServerRoute> finalRoutes;
-  if (mode == RouteBatchApplyMode.replace) {
-    finalRoutes = appliedRoutes;
-  } else {
-    final mergedForSig = {...storeNodes, ...targetOwnedNodes};
-    final mergedCredsForSig = {...storeCreds, ...targetOwnedCreds};
+  ServerRoute? _planSshDestination(
+    SshNode n, {
+    required bool enabled,
+    required String? clonedVia,
+    required bool isTailcatVia,
+  }) {
+    final matchesSourcePrimary =
+        preserveTargetEndpoints &&
+        !isTailcatVia &&
+        sourcePrimarySsh != null &&
+        n.host == sourcePrimarySsh!.host;
+    if (matchesSourcePrimary && _targetPrimarySsh == null) {
+      _skippedDueToMissingEndpoint = true;
+      return null;
+    }
+    final host = matchesSourcePrimary ? _targetPrimarySsh!.host : n.host;
+    final port = (matchesSourcePrimary && n.port == sourcePrimarySsh!.port)
+        ? _targetPrimarySsh!.port
+        : n.port;
+    final srcCred = sourceMerged.credsById[n.credentialId];
+    final String? credId;
+    if (matchesSourcePrimary && _targetPrimarySsh != null) {
+      credId = _targetPrimarySsh!.credentialId;
+    } else if (srcCred != null && srcCred.isShared) {
+      credId = srcCred.id;
+    } else {
+      credId = _cloneCredIfOwned(n.credentialId);
+    }
+    if (credId == null) return null;
+    final nextId = _allocReusedDestId(
+      (existing) =>
+          existing is SshNode && existing.host == host && existing.port == port,
+      clonedVia,
+    );
+    _targetOwnedNodes[nextId] = SshNode(
+      id: nextId,
+      ownerServerId: target.id,
+      host: host,
+      port: port,
+      credentialId: credId,
+      via: clonedVia,
+      legacyAlgorithms: matchesSourcePrimary
+          ? _targetPrimarySsh!.legacyAlgorithms
+          : n.legacyAlgorithms,
+      controlPath: clonedVia != null
+          ? null
+          : (matchesSourcePrimary
+                ? _targetPrimarySsh!.controlPath
+                : n.controlPath),
+      alias: matchesSourcePrimary
+          ? _targetPrimarySsh!.normalizedAlias
+          : n.normalizedAlias,
+    );
+    return ServerRoute(nodeId: nextId, enabled: enabled);
+  }
+
+  ServerRoute? _planMonitorDestination(
+    MonitorNode n, {
+    required bool enabled,
+    required String? clonedVia,
+  }) {
+    final matchesSourcePrimary =
+        preserveTargetEndpoints &&
+        sourcePrimaryMonitor != null &&
+        n.url == sourcePrimaryMonitor!.url;
+    if (matchesSourcePrimary && _targetPrimaryMonitor == null) {
+      _skippedDueToMissingEndpoint = true;
+      return null;
+    }
+    final url = matchesSourcePrimary ? _targetPrimaryMonitor!.url : n.url;
+    final String? certSha256;
+    if (matchesSourcePrimary) {
+      final targetHasPendingVia =
+          _targetPrimaryMonitor!.via == null &&
+          basePlanner.pendingNodeVias.containsKey(_targetPrimaryMonitor!.id);
+      final oldHopScope = RouteDraftState.hopEndpointSnapshot(
+        _targetPrimaryMonitor!.via,
+        storeNodes,
+      );
+      final newHopScope = RouteDraftState.hopEndpointSnapshot(
+        clonedVia,
+        {...storeNodes, ..._targetOwnedNodes, ..._targetPendingTs},
+      );
+      // Carry the target's existing TLS pin only when both URL and
+      // effective hop scope match; a new hop path requires fresh review.
+      certSha256 = (!targetHasPendingVia && oldHopScope == newHopScope)
+          ? _targetPrimaryMonitor!.certSha256
+          : null;
+    } else {
+      final srcHopScope = RouteDraftState.hopEndpointSnapshot(
+        n.via,
+        sourceMerged.nodesById,
+      );
+      final newHopScope = RouteDraftState.hopEndpointSnapshot(
+        clonedVia,
+        {...storeNodes, ..._targetOwnedNodes, ..._targetPendingTs},
+      );
+      certSha256 = srcHopScope == newHopScope ? n.certSha256 : null;
+    }
+    final allowInsecure = matchesSourcePrimary
+        ? _targetPrimaryMonitor!.allowInsecure
+        : n.allowInsecure;
+    final srcCred = sourceMerged.credsById[n.credentialId];
+    final String? credId;
+    if (matchesSourcePrimary && _targetPrimaryMonitor != null) {
+      credId = _targetPrimaryMonitor!.credentialId;
+    } else if (srcCred != null && srcCred.isShared) {
+      credId = srcCred.id;
+    } else {
+      credId = _cloneCredIfOwned(n.credentialId);
+    }
+    if (credId == null) return null;
+    final nextId = _allocReusedDestId(
+      (existing) => existing is MonitorNode && existing.url == url,
+      clonedVia,
+    );
+    _targetOwnedNodes[nextId] = MonitorNode(
+      id: nextId,
+      ownerServerId: target.id,
+      url: url,
+      credentialId: credId,
+      certSha256: certSha256,
+      allowInsecure: allowInsecure,
+      via: clonedVia,
+    );
+    return ServerRoute(nodeId: nextId, enabled: enabled);
+  }
+
+  List<ServerRoute> _mergeFinalRoutes(List<ServerRoute> appliedRoutes) {
+    if (mode == RouteBatchApplyMode.replace) return appliedRoutes;
+    final mergedForSig = {...storeNodes, ..._targetOwnedNodes};
+    final mergedCredsForSig = {...storeCreds, ..._targetOwnedCreds};
     // Key deduplication on `(signature, enabled)` so a disabled target route
     // stays intact without suppressing an enabled appended equivalent, while
     // distinct credentials remain separate login alternatives.
     final existingSigs = {
       for (final r in target.routes)
         (
-          routeSignature(
+          _routeSignature(
             r,
             mergedForSig,
             mergedCredsForSig,
@@ -661,11 +745,11 @@ RouteBatchTargetPlan _planOneTarget({
           r.enabled,
         ),
     };
-    finalRoutes = [
+    return [
       ...target.routes,
       for (final r in appliedRoutes)
         if (existingSigs.add((
-          routeSignature(
+          _routeSignature(
             r,
             mergedForSig,
             mergedCredsForSig,
@@ -676,47 +760,6 @@ RouteBatchTargetPlan _planOneTarget({
           r,
     ];
   }
-
-  final targetDraft = RouteDraftState(
-    routes: finalRoutes,
-    ownedNodes: targetOwnedNodes,
-    ownedCredentials: targetOwnedCreds,
-    pendingTailscaleNodes: targetPendingTs,
-    clearedPendingViaNodeIds: clearedPendingViaIds,
-    dialMode: mode == RouteBatchApplyMode.replace
-        ? rekeyedSource.dialMode
-        : (target.dialMode ?? rekeyedSource.dialMode),
-  ).rekeyCollidingPendingTailscale(storeNodes).draft.pruned(storeNodes);
-
-  final nextSpi = target.copyWith(
-    routes: targetDraft.routes,
-    dialMode: targetDraft.dialMode,
-  );
-  final planner = targetDraft.buildPlanner(
-    serverId: target.id,
-    basePlanner: basePlanner,
-  );
-  final validation = planner.validate(nextSpi, requireEnabledDestination: true);
-  if (!validation.isValid) {
-    return RouteBatchTargetPlan(
-      target: target,
-      expectedOwnedNodes: expectedOwnedNodes,
-      expectedOwnedCredentials: expectedOwnedCreds,
-      validationErrors: validation.errors,
-      skipReason: RouteBatchSkipReason.invalidAfterApply,
-    );
-  }
-
-  return RouteBatchTargetPlan(
-    target: target,
-    nextSpi: nextSpi,
-    expectedOwnedNodes: expectedOwnedNodes,
-    expectedOwnedCredentials: expectedOwnedCreds,
-    ownedNodes: targetDraft.ownedNodes.values.toList(),
-    ownedCredentials: targetDraft.ownedCredentials.values.toList(),
-    pendingTailscaleNodes: targetDraft.pendingTailscaleNodes,
-    clearedPendingViaNodeIds: targetDraft.clearedPendingViaNodeIds,
-  );
 }
 
 /// Opens the batch-apply sheet so the user can apply the current canvas routes
@@ -1001,8 +1044,8 @@ class _RouteBatchApplySheetBodyState
   String _previewRoutesText(
     RouteBatchTargetPlan plan, {
     required Map<String, Node> storeNodes,
-    required Map<String, rc.Credential> storeCreds,
-    required Map<String, dynamic> tsAccounts,
+    required Map<String, Credential> storeCreds,
+    required Map<String, TailscaleAccount> tsAccounts,
     required Map<String, Spi> serversById,
   }) {
     final next = plan.nextSpi;
@@ -1012,7 +1055,7 @@ class _RouteBatchApplySheetBodyState
       ...plan.pendingTailscaleNodes,
       for (final n in plan.ownedNodes) n.id: n,
     };
-    final mergedCreds = <String, rc.Credential>{
+    final mergedCreds = <String, Credential>{
       ...storeCreds,
       for (final c in plan.ownedCredentials) c.id: c,
     };
@@ -1029,7 +1072,7 @@ class _RouteBatchApplySheetBodyState
         n,
         allNodes: mergedNodes,
         allCreds: mergedCreds,
-        tsAccounts: tsAccounts.cast(),
+        tsAccounts: tsAccounts,
         serversById: serversById,
       );
       parts.add(hop == null ? endpoint : '$endpoint → $hop');

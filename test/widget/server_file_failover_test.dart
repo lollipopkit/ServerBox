@@ -7,8 +7,10 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:server_box/app.dart' show installAppRoutes;
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/core/monitor/monitor_login_devices.dart';
+import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/data/file/transfer.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
@@ -119,7 +121,7 @@ void main() {
       final res = req.response..headers.contentType = ContentType.json;
       switch (req.uri.path) {
         case '/api/v1/login':
-          res.write(jsonEncode({'token': 'tok', 'device': 'd1'}));
+          res.write(jsonEncode({'token': 'tok'}));
         case '/api/v1/capabilities':
           res.write(jsonEncode({
             'platform': 'linux',
@@ -130,7 +132,7 @@ void main() {
             'features': ['metrics', 'exec'],
           }));
         case '/api/v1/fs/list':
-          res.write(jsonEncode({'entries': const []}));
+          res.write(jsonEncode(const <Object>[]));
         case '/api/v1/fs/roots':
           res.write(jsonEncode({'roots': const ['/']}));
         default:
@@ -142,6 +144,7 @@ void main() {
   });
 
   tearDown(() async {
+    await RouteDialService.resetPoolsForTesting();
     await agent.close(force: true);
     await closeTestDb();
   });
@@ -164,6 +167,9 @@ void main() {
     required _TestServerNotifier notifier,
     MonitorFileCapabilitiesProbe? probe,
     FileTransferNotifier Function()? queue,
+    void Function(ServerTransport transport)? onTransportChanged,
+    void Function(String? path, String? nodeId, String? routeSignature)?
+    onMonitorNodeChanged,
   }) async {
     late ProviderContainer container;
     await tester.pumpWidget(
@@ -182,7 +188,11 @@ void main() {
               context.setLibL10n();
               container = ProviderScope.containerOf(context);
               return ServerFilePage(
-                args: ServerFilePageArgs(spi: initialState.spi),
+                args: ServerFilePageArgs(
+                  spi: initialState.spi,
+                  onTransportChanged: onTransportChanged,
+                  onMonitorNodeChanged: onMonitorNodeChanged,
+                ),
                 probeMonitorCapabilities: probe,
               );
             },
@@ -341,8 +351,12 @@ void main() {
         openSsh: (_, args) async => terminals.add(args),
         openLocalFiles: (_, _) => pickLocal(),
         openServerFiles: (_, _) async => null,
+        openServerEdit: (_, _) async => null,
+        openPluginRun: (_, _) async {},
       );
     });
+
+    tearDown(installAppRoutes);
 
     Future<ServerFileActions> open(WidgetTester tester, {bool windows = false}) async {
       final spi = dualSpi(
@@ -533,6 +547,55 @@ void main() {
       expect(refFailedOver, isA<MonitorFileRef>());
       expect(refMonitorLead, isA<MonitorFileRef>());
       expect(refSshOk, isA<SshFileRef>());
+    },
+  );
+
+  testWidgets(
+    'ServerFilePageArgs.onMonitorNodeChanged clears on resolve and reports answering Monitor node after listing',
+    (tester) async {
+      final spi = dualSpi(
+        preferred: ServerTransport.monitorHttp,
+        id: 'monitor-node-cb',
+      );
+      final initial = ServerState(
+        spi: spi,
+        status: InitStatus.status,
+        conn: ServerConn.finished,
+        agentAccess: MonitorAccess.granted,
+        activeTransport: ServerTransport.monitorHttp,
+      );
+      final events =
+          <({String? path, String? nodeId, String? sig})>[];
+      ServerTransport? seenTransport;
+
+      await pumpPage(
+        tester,
+        initialState: initial,
+        notifier: _TestServerNotifier(initial),
+        onTransportChanged: (t) => seenTransport = t,
+        onMonitorNodeChanged: (path, nodeId, sig) =>
+            events.add((path: path, nodeId: nodeId, sig: sig)),
+      );
+      for (
+        var i = 0;
+        i < 40 && !events.any((e) => e.path == '/' && e.nodeId != null);
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(seenTransport, ServerTransport.monitorHttp);
+      expect(events.first, (path: null, nodeId: null, sig: null));
+      final listed = events.last;
+      expect(listed.path, '/');
+      expect(listed.nodeId, isNotNull);
+      expect(listed.sig, isNotNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(minutes: 2));
     },
   );
 }

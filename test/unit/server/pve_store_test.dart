@@ -37,7 +37,10 @@ void main() {
     );
   });
 
-  tearDown(closeTestDb);
+  tearDown(() async {
+    SyncClock.offsetMs = 0;
+    await closeTestDb();
+  });
 
   int serverStamp() => Stores.server.timestamps[_server.id]!;
 
@@ -59,19 +62,19 @@ void main() {
     expect(row['auth'], 'token');
   });
 
-  test('a change stamps the server, and writing the same thing does not', () async {
+  test('a change stamps the server, and writing the same thing does not', () {
     final before = serverStamp();
-    await Future<void>.delayed(const Duration(milliseconds: 2));
+    SyncClock.offsetMs += 10;
 
     Stores.pve.put(_server.id, _token);
     final afterPut = serverStamp();
     expect(afterPut, greaterThan(before));
 
-    await Future<void>.delayed(const Duration(milliseconds: 2));
+    SyncClock.offsetMs += 10;
     Stores.pve.put(_server.id, _token);
     expect(serverStamp(), afterPut, reason: 'nothing changed');
 
-    await Future<void>.delayed(const Duration(milliseconds: 2));
+    SyncClock.offsetMs += 10;
     Stores.pve.remove(_server.id);
     expect(serverStamp(), greaterThan(afterPut));
     expect(Stores.pve.fetch(_server.id), isNull);
@@ -116,15 +119,15 @@ void main() {
     expect(Stores.pve.fetch(_server.id), isNull);
   });
 
-  test('a restore does not stamp the server', () async {
+  test('a restore does not stamp the server', () {
     final before = serverStamp();
-    await Future<void>.delayed(const Duration(milliseconds: 2));
+    SyncClock.offsetMs += 10;
 
     expect(Stores.pve.restoreOne(_server.id, _token.toJson()), isTrue);
     expect(Stores.pve.fetch(_server.id), _token);
     expect(serverStamp(), before, reason: 'set by the server merge alone');
 
-    await Future<void>.delayed(const Duration(milliseconds: 2));
+    SyncClock.offsetMs += 10;
     expect(Stores.pve.restoreOne(_server.id, null), isTrue);
     expect(Stores.pve.fetch(_server.id), isNull);
     expect(serverStamp(), before);

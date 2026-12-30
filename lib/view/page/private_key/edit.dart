@@ -23,6 +23,7 @@ import 'package:server_box/data/res/misc.dart';
 import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
+import 'package:server_box/view/widget/embedded_edit_scaffold.dart';
 import 'package:server_box/view/widget/group_title.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 
@@ -105,7 +106,7 @@ class _PrivateKeyEditPageState extends ConsumerState<PrivateKeyEditPage> {
 
   late FocusScopeNode _focusScope;
 
-  final _loading = ValueNotifier<Widget?>(null);
+  final _saving = ValueNotifier<bool>(false);
 
   late final _notifier = ref.read(privateKeyProvider.notifier);
 
@@ -195,7 +196,7 @@ class _PrivateKeyEditPageState extends ConsumerState<PrivateKeyEditPage> {
     _nameNode.dispose();
     _keyNode.dispose();
     _pwdNode.dispose();
-    _loading.dispose();
+    _saving.dispose();
     _keyShown.dispose();
     _pwdShown.dispose();
   }
@@ -261,22 +262,20 @@ class _PrivateKeyEditPageState extends ConsumerState<PrivateKeyEditPage> {
   );
 
   Widget _buildPage(BuildContext context) {
+    final pki = this.pki;
     final content = GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTap: () => FocusScope.of(context).unfocus(),
       child: _buildBody(),
     );
-    if (_embedded) {
-      return Scaffold(
-        body: Column(
-          children: [
-            _buildEmbeddedHeader(context),
-            Expanded(child: content),
-          ],
-        ),
-      );
-    }
-    return Scaffold(appBar: _buildAppBar(), body: content);
+    return EmbeddedEditScaffold(
+      embedded: _embedded,
+      title: _buildHeaderTitle(context),
+      onSave: _onTapSave,
+      onDelete: pki == null ? null : () => _onTapDelete(pki),
+      saving: _saving,
+      body: content,
+    );
   }
 
   Widget _buildHeaderTitle(BuildContext context) {
@@ -312,75 +311,11 @@ class _PrivateKeyEditPageState extends ConsumerState<PrivateKeyEditPage> {
     );
   }
 
-  List<Widget> _buildHeaderActions() {
-    final pki = this.pki;
-    return [
-      if (pki != null)
-        Btn.icon(
-          text: libL10n.delete,
-          onTap: () => _onTapDelete(pki),
-          icon: const Icon(Icons.delete_outline, size: 18),
-        ),
-      ValBuilder(
-        listenable: _loading,
-        builder: (loading) => Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 10, 0),
-          child: FilledButton(
-            onPressed: loading != null ? null : _onTapSave,
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 15),
-              visualDensity: VisualDensity.compact,
-            ),
-            child: loading != null
-                ? const SizedLoading(
-                    15,
-                    padding: 0,
-                    builder: SizedLoading.circularBuilder,
-                  )
-                : Text(libL10n.save),
-          ),
-        ),
-      ),
-    ];
-  }
-
-  Widget _buildEmbeddedHeader(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SizedBox(
-          height: CustomAppBar.appBarHeight,
-          child: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 2, 0),
-            child: Row(
-              children: [
-                Expanded(child: _buildHeaderTitle(context)),
-                ..._buildHeaderActions(),
-              ],
-            ),
-          ),
-        ),
-        Divider(
-          height: Hairline.thickness,
-          thickness: Hairline.thickness,
-          color: Hairline.color(context),
-        ),
-      ],
-    );
-  }
-
-  CustomAppBar _buildAppBar() {
-    return CustomAppBar(
-      title: _buildHeaderTitle(context),
-      actions: _buildHeaderActions(),
-    );
-  }
-
   Future<void> _onTapDelete(PrivateKeyInfo pki) async {
     final confirmed = await confirmDeletePrivateKey(context, pki);
     if (!confirmed || !mounted) return;
     try {
-      await _notifier.delete(pki);
+      await _notifier.delete(pki.id);
     } catch (e, s) {
       if (mounted) context.showErrSheet(e, s);
       return;
@@ -795,7 +730,7 @@ extension _Actions on _PrivateKeyEditPageState {
   }
 
   void _onTapSave() async {
-    if (_loading.value != null) return;
+    if (_saving.value) return;
     final name = _nameController.text;
     final rawKey = _keyController.text.trim();
     final rawSize = privateKeyUtf8Length(rawKey);
@@ -829,7 +764,7 @@ extension _Actions on _PrivateKeyEditPageState {
       return;
     }
     FocusScope.of(context).unfocus();
-    _loading.value = SizedLoading.medium;
+    _saving.value = true;
     PrivateKeyInfo? saved;
     try {
       // Stored as it was given. An encrypted key stays encrypted — the
@@ -905,8 +840,8 @@ extension _Actions on _PrivateKeyEditPageState {
       return;
     } finally {
       // `decryptPem` runs on another isolate, so the page can be gone by the
-      // time this runs — and `_loading` is disposed with it.
-      if (mounted) _loading.value = null;
+      // time this runs — and `_saving` is disposed with it.
+      if (mounted) _saving.value = false;
     }
     if (!mounted) return;
     if (_embedded) {

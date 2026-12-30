@@ -16,7 +16,7 @@ import 'package:server_box/src/rust/api/files.dart' as files;
 /// isolate's — because who owns the SSH connection is not a question this
 /// answers. [close] therefore closes the SFTP channel and leaves the client
 /// alone.
-class SftpFileBackend implements FileBackend {
+class SftpFileBackend extends FileBackend {
   SftpFileBackend(this._sftp, {this.escalation, this.timeout});
 
   /// Opens one on [client]. The caller owns [client]; this owns the channel.

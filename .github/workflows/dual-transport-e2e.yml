@@ -1,11 +1,32 @@
 name: Dual-transport failover e2e
 
 on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - "lib/core/route/**"
+      - "lib/core/monitor/**"
+      - "lib/core/transport/**"
+      - "lib/core/ssh/**"
+      - "lib/core/utils/transport_failover.dart"
+      - "lib/data/terminal/**"
+      - "lib/data/file/**"
+      - "lib/data/provider/server/**"
+      - "lib/data/provider/port_forward.dart"
+      - "crates/sbm_parser/**"
+      - "monitor/**"
+      - "test/e2e/dual_transport_failover_e2e_test.dart"
+      - "test/e2e/routes_local_e2e_test.dart"
+      - "test/helpers/route_e2e_harness.dart"
+      - "test/helpers/route_fixture.dart"
+      - ".github/workflows/dual-transport-e2e.yml"
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart' hide Provider;
+import 'package:fl_lib/generated/l10n/lib_l10n.dart';
 import 'package:fl_lib/theme.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -226,6 +227,32 @@ class TrayService with WidgetsBindingObserver {
     );
   }
 
+  /// Resolves the tray menu labels directly from [localeSetting] (stored in
+  /// `Stores.setting.locale`) or [platformLocales] without depending on the
+  /// widget-synced global [libL10n], which may still be English before the
+  /// first frame when starting minimized or right after a locale change.
+  @visibleForTesting
+  static TrayMenuLabels resolveMenuLabels({
+    required String localeSetting,
+    List<Locale>? platformLocales,
+  }) {
+    final stored = localeSetting.toLocale;
+    final candidates = stored != null
+        ? [stored]
+        : (platformLocales ?? PlatformDispatcher.instance.locales);
+    final resolved =
+        LocaleUtil.resolve(candidates, LibLocalizations.supportedLocales) ??
+        const Locale('en');
+    final strings = lookupLibLocalizations(resolved);
+    return TrayMenuLabels(
+      open: '${strings.open} ServerBox',
+      servers: strings.servers,
+      empty: strings.empty,
+      settings: strings.setting,
+      quit: strings.exit,
+    );
+  }
+
   Future<void> _sync() async {
     if (_disposed || !isDesktop) return;
 
@@ -259,12 +286,8 @@ class TrayService with WidgetsBindingObserver {
       lines: lines,
       config: settings,
       themeMode: ThemePackages.effectiveMode,
-      labels: TrayMenuLabels(
-        open: '${libL10n.open} ServerBox',
-        servers: libL10n.servers,
-        empty: libL10n.empty,
-        settings: libL10n.setting,
-        quit: libL10n.exit,
+      labels: resolveMenuLabels(
+        localeSetting: Stores.setting.locale.fetch(),
       ),
     );
     if (model == _shown) return;
@@ -295,7 +318,7 @@ class TrayService with WidgetsBindingObserver {
         // Past the keep-running interception, which is the point of the item:
         // the window hides on close while the app is meant to stay resident,
         // and this is the way out that leaves.
-        await _quitWindow();
+        _quitWindow();
       case 'server':
         final id = call.arguments;
         if (id is String) _openServer(id);
@@ -305,7 +328,7 @@ class TrayService with WidgetsBindingObserver {
 
   // macOS terminates directly via `NSApp.terminate(nil)` in `TrayIcon.swift`;
   // Windows and Linux route the tray Quit item through this window close path.
-  Future<void> _quitWindow() async {
+  void _quitWindow() {
     _quitting = true;
     try {
       final window = _ensureWindow();

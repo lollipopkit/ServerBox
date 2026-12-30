@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/connection.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/route_planner.dart';
-import 'package:server_box/core/ssh/client.dart';
+import 'package:server_box/core/ssh/disconnect.dart';
 import 'package:server_box/core/tailscale/engine.dart';
 import 'package:server_box/core/tailscale/errors.dart';
 import 'package:server_box/core/tailscale/manager.dart';
@@ -20,6 +20,7 @@ import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/snippet_runner.dart';
 
 import '../../helpers/idle_ssh_socket.dart';
 import '../../helpers/route_fixture.dart';
@@ -466,8 +467,8 @@ void main() {
       await expectLater(
         RouteDialService.dialSsh(
           spi,
-          timeout: const Duration(seconds: 2),
           hostCertAuthorities: const [],
+          options: const RouteDialOptions(timeout: Duration(seconds: 2)),
         ),
         throwsA(anything),
       );
@@ -487,8 +488,8 @@ void main() {
       await expectLater(
         () => RouteDialService.dialSsh(
           spi,
-          timeout: const Duration(seconds: 2),
           hostCertAuthorities: const [],
+          options: const RouteDialOptions(timeout: Duration(seconds: 2)),
         ),
         throwsA(isA<SSHErr>().having((e) => e.type, 'type', SSHErrType.connect)),
       );

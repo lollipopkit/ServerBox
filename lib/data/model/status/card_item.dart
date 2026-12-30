@@ -1,4 +1,3 @@
-import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/uptimer/uptimer.dart';
@@ -27,9 +26,6 @@ sealed class StatusCardItem {
   /// Display title used for alphabetical sorting and text search.
   String get name;
 
-  /// Address or host string included in text search.
-  String get displayAddr;
-
   /// Tags associated with this item for filtering and tag grouping.
   List<String> get tags;
 }
@@ -52,9 +48,6 @@ final class ServerCardItem extends StatusCardItem {
 
   @override
   String get name => spi.name;
-
-  @override
-  String get displayAddr => SpiRouteQuery.displayAddrOf(spi);
 
   @override
   List<String> get tags => spi.tags ?? const [];
@@ -86,7 +79,6 @@ final class BmcCardItem extends StatusCardItem {
   @override
   String get name => target.name;
 
-  @override
   String get displayAddr => target.displayAddr;
 
   @override
@@ -120,7 +112,6 @@ final class UptimerCardItem extends StatusCardItem {
   @override
   String get name => monitor.name;
 
-  @override
   String get displayAddr => monitor.displayAddr;
 
   @override

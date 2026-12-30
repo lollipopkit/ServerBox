@@ -10,10 +10,7 @@ import 'package:server_box/core/service/report_filter.dart';
 import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/data/model/app/diagnostics_level.dart';
 import 'package:server_box/data/res/build_data.dart';
-import 'package:server_box/data/store/credential.dart';
-import 'package:server_box/data/store/node.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/data/store/tailscale_account.dart';
 
 /// The revision of the crash-collection notice.
 ///
@@ -243,18 +240,15 @@ abstract final class DiagnosticsUpload {
   static sentry.SentryEvent? scrubWithStoredIdentifiers(
     sentry.SentryEvent event,
   ) {
+    if (!Stores.isRegistered) return null;
     final Map<String, String> identifiers;
     try {
       identifiers = KnownIdentifiers.of(
         Stores.server.fetch(),
-        nodes: getIt.isRegistered<NodeStore>() ? Stores.node.fetch() : const [],
-        credentials: getIt.isRegistered<CredentialStore>()
-            ? Stores.credential.fetch()
-            : const [],
+        nodes: Stores.node.fetch(),
+        credentials: Stores.credential.fetch(),
         bmcTargets: Stores.bmcTarget.fetch(),
-        tailscaleAccounts: getIt.isRegistered<TailscaleAccountStore>()
-            ? Stores.tailscaleAccount.fetch()
-            : const [],
+        tailscaleAccounts: Stores.tailscaleAccount.fetch(),
         tailscaleStates: TailscaleManager.shared.currentStates,
       );
     } catch (e, s) {

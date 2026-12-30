@@ -13,6 +13,7 @@ import 'package:server_box/view/page/ssh/page/page.dart';
 
 import '../helpers/fake_shell.dart';
 import '../helpers/route_fixture.dart';
+import '../helpers/test_db.dart';
 
 void main() {
   late Directory tempDir;
@@ -24,15 +25,9 @@ void main() {
 
   tearDownAll(() => tempDir.delete(recursive: true));
 
-  setUp(() async {
-    SqliteDb.openInMemory();
-    await Stores.init();
-  });
+  setUp(() => openTestDb(initStores: true));
 
-  tearDown(() async {
-    await getIt.reset();
-    await SqliteDb.close();
-  });
+  tearDown(closeTestDb);
 
   testWidgets('a tab for a server deleted since still opens', (tester) async {
     // The route carries a snapshot of the server. Restored after the server

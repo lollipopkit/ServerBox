@@ -242,7 +242,7 @@ mixin _SshStatus on _ScriptStatus {
       _recordConnection(
         spi,
         startedAt,
-        ConnectionResult.fromError(e),
+        classifyConnectionError(e),
         durationMs: elapsed.elapsedMilliseconds,
         error: e,
       );
@@ -438,9 +438,14 @@ mixin _SshStatus on _ScriptStatus {
         systemType: state.status.system,
         customDir: spi.custom?.scriptDir,
       );
-      final read = await _runStatusCommand(statusCmd);
+      final read = await _runStatusCommand(
+        statusCmd,
+        operation: operation,
+        spi: spi,
+      );
       final raw = read.raw;
-      if (!_isRefreshCurrent(operation, spi)) {
+      if (!_isRefreshCurrent(operation, spi) ||
+          (initialClient != null && !identical(state.client, initialClient))) {
         return (raw: '', latencyMs: null, stop: const _RefreshStopped());
       }
 
@@ -604,6 +609,8 @@ mixin _SshStatus on _ScriptStatus {
             : (cmd) async => (await _runStatusCommandWithExec(
                 client,
                 cmd,
+                operation: operation,
+                spi: spi,
                 isWindows: state.status.system == SystemType.windows,
               )).raw,
       );
@@ -644,10 +651,11 @@ mixin _SshStatus on _ScriptStatus {
   ///
   /// [elapsedMs] is null when there was nothing to time.
   Future<({String raw, int? elapsedMs})> _runStatusCommand(
-    String statusCmd,
-  ) async {
+    String statusCmd, {
+    required int operation,
+    required Spi spi,
+  }) async {
     final client = state.client;
-    final spi = state.spi;
 
     if (client == null) {
       Loggers.app.warning(
@@ -657,11 +665,22 @@ mixin _SshStatus on _ScriptStatus {
     }
 
     if (state.status.system == SystemType.windows) {
-      return _runStatusCommandWithExec(client, statusCmd, isWindows: true);
+      return _runStatusCommandWithExec(
+        client,
+        statusCmd,
+        operation: operation,
+        spi: spi,
+        isWindows: true,
+      );
     }
 
     if (!_usePersistentShellForStatus) {
-      return _runStatusCommandWithExec(client, statusCmd);
+      return _runStatusCommandWithExec(
+        client,
+        statusCmd,
+        operation: operation,
+        spi: spi,
+      );
     }
 
     try {
@@ -672,14 +691,27 @@ mixin _SshStatus on _ScriptStatus {
       elapsed.stop();
       return (raw: result.output, elapsedMs: elapsed.elapsedMilliseconds);
     } on TimeoutException catch (e, s) {
+      if (!_isRefreshCurrent(operation, spi) ||
+          !identical(state.client, client)) {
+        return (raw: '', elapsedMs: null);
+      }
       _usePersistentShellForStatus = false;
       await _disposePersistentShell(clearExec: false);
+      if (!_isRefreshCurrent(operation, spi) ||
+          !identical(state.client, client)) {
+        return (raw: '', elapsedMs: null);
+      }
       Loggers.app.warning(
         'Persistent shell status command timed out for ${spi.name}; fallback to exec for this connection',
         e,
         s,
       );
-      return _runStatusCommandWithExec(client, statusCmd);
+      return _runStatusCommandWithExec(
+        client,
+        statusCmd,
+        operation: operation,
+        spi: spi,
+      );
     }
   }
 
@@ -689,9 +721,14 @@ mixin _SshStatus on _ScriptStatus {
   Future<({String raw, int? elapsedMs})> _runStatusCommandWithExec(
     SSHClient client,
     String statusCmd, {
+    required int operation,
+    required Spi spi,
     bool isWindows = false,
   }) async {
-    final spi = state.spi;
+    if (!_isRefreshCurrent(operation, spi) ||
+        !identical(state.client, client)) {
+      return (raw: '', elapsedMs: null);
+    }
     // Windows PowerShell serializes progress and information records (including
     // Write-Host) as CLIXML on stderr when invoked with -EncodedCommand. Status
     // parsing is a stdout protocol: merging stderr lets those records land in

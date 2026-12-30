@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:server_box/data/model/bmc/bmc_credential.dart';
@@ -20,6 +21,24 @@ import 'package:server_box/src/rust/api/bmc.dart';
 import 'package:server_box/view/page/server/card/notices.dart';
 
 const _cred = BmcCredential(id: 'c1', name: 'bmc', user: 'root', pwd: 'pw');
+
+Future<BmcSummaryState> _waitForState(
+  ProviderContainer container,
+  String targetId,
+  bool Function(BmcSummaryState state) predicate,
+) async {
+  final completer = Completer<BmcSummaryState>();
+  final sub = container.listen(bmcSummaryProvider(targetId), (_, next) {
+    if (!completer.isCompleted && predicate(next)) {
+      completer.complete(next);
+    }
+  }, fireImmediately: true);
+  try {
+    return await completer.future.timeout(const Duration(seconds: 5));
+  } finally {
+    sub.close();
+  }
+}
 
 final class _FakeCreds extends BmcCredentialNotifier {
   @override
@@ -119,7 +138,7 @@ void main() {
     container.dispose();
 
     // Flush queued microtasks; must neither throw nor issue a poll.
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await pumpEventQueue();
     expect(reads, 0);
   });
 
@@ -155,7 +174,7 @@ void main() {
 
     // Renaming / tagging must not trigger another summary poll.
     targets.replace(ok.copyWith(name: 'renamed', tags: const ['prod']));
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await pumpEventQueue();
     expect(reads, 1);
   });
 
@@ -208,8 +227,11 @@ void main() {
     expect(result, BmcPowerResult.accepted);
 
     // Wait for follow-up refresh triggered by power().
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    final updated = container.read(bmcSummaryProvider(target.id));
+    final updated = await _waitForState(
+      container,
+      target.id,
+      (s) => reads >= 2 && !s.isBusy,
+    );
     expect(updated.powerState, PowerState.on_);
     expect(updated.watts, 145.0);
     expect(reads, greaterThanOrEqualTo(2));
@@ -260,15 +282,17 @@ void main() {
 
     // Trigger a connection rebuild (changing certSha256) while power() is in flight.
     targets.replace(target.copyWith(certSha256: 'newpin'));
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await pumpEventQueue();
     expect(container.read(bmcSummaryProvider(target.id)).isPowering, isTrue);
 
     // Complete power(): isPowering must clear and the skipped refresh must run.
     powerGate.complete();
     await powerFuture;
-    await Future<void>.delayed(const Duration(milliseconds: 30));
-
-    final after = container.read(bmcSummaryProvider(target.id));
+    final after = await _waitForState(
+      container,
+      target.id,
+      (s) => !s.isPowering && !s.isBusy,
+    );
     expect(after.isPowering, isFalse);
     expect(after.isBusy, isFalse);
     expect(reads, greaterThanOrEqualTo(2));
@@ -412,4 +436,81 @@ void main() {
     final whenOn = ServerNotice.of(srv, bmcPower: PowerState.on_);
     expect(whenOn.kind, isNot(ServerNoticeKind.poweredOff));
   });
+
+  testWidgets(
+    'BmcSummaryNotifier starts paused when detached or hidden, resumes on onShow, and pauses on hide/pause/detach',
+    (tester) async {
+      addTearDown(
+        () => tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        ),
+      );
+      var reads = 0;
+      BmcSummaryNotifier.testReadSummary = (_, _) async {
+        reads++;
+        return BmcSummary(topology: _topology(PowerState.on_), watts: 80.0);
+      };
+      const target = BmcTarget(
+        id: 'bmc-lifecycle',
+        name: 'lifecycle',
+        addr: 'https://10.0.0.35',
+        credId: 'c1',
+      );
+      final provider = bmcSummaryProvider(target.id);
+
+      // Starting while detached keeps the poller paused (isAppForeground == false).
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.detached);
+      final detachedContainer = ProviderContainer(
+        overrides: [
+          bmcCredentialProvider.overrideWith(_FakeCreds.new),
+          bmcTargetsProvider.overrideWith(() => _FakeTargets([target])),
+        ],
+      );
+      final detachedSub = detachedContainer.listen(provider, (_, _) {});
+      expect(detachedSub.read().isBusy, isFalse);
+      await tester.pump();
+      await tester.pump(const Duration(minutes: 5));
+      expect(reads, 0);
+      detachedSub.close();
+      detachedContainer.dispose();
+
+      // Starting while hidden stays paused until hidden -> inactive (onShow).
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      final container = ProviderContainer(
+        overrides: [
+          bmcCredentialProvider.overrideWith(_FakeCreds.new),
+          bmcTargetsProvider.overrideWith(() => _FakeTargets([target])),
+        ],
+      );
+      final sub = container.listen(provider, (_, _) {});
+      expect(sub.read().isBusy, isFalse);
+      await tester.pump();
+      await tester.pump(const Duration(minutes: 5));
+      expect(reads, 0);
+
+      // hidden -> inactive fires onShow and starts polling.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(reads, 1);
+
+      // inactive -> resumed keeps polling on periodic ticks.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(reads, 1);
+      await tester.pump(const Duration(seconds: 91));
+      expect(reads, 2);
+
+      // Valid background + detach path: resumed -> inactive -> hidden -> paused -> detached.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.detached);
+      await tester.pump(const Duration(minutes: 5));
+      expect(reads, 2);
+
+      sub.close();
+      container.dispose();
+      await tester.pump(const Duration(seconds: 1));
+    },
+  );
 }

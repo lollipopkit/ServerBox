@@ -1,0 +1,575 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:dartssh2/dartssh2.dart';
+import 'package:fl_lib/fl_lib.dart';
+import 'package:server_box/core/local/server.dart';
+import 'package:server_box/core/monitor/http.dart';
+import 'package:server_box/core/monitor/tunnel.dart';
+import 'package:server_box/core/route/route_dial_service.dart';
+import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/core/ssh/local_tunnel.dart';
+import 'package:server_box/core/ssh/noninteractive.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/loopback_bridge.dart';
+import 'package:server_box/core/transport/route_transport.dart';
+import 'package:server_box/core/transport/tcp_connect.dart';
+import 'package:server_box/core/utils/transport_failover.dart';
+import 'package:server_box/data/model/app/error.dart';
+import 'package:server_box/data/model/server/monitor/monitor_access.dart';
+import 'package:server_box/data/model/server/server_private_info.dart';
+
+/// An open SSH connection, as far as [ServerTcpDialer] needs one: a way to
+/// open a direct-tcpip channel, and the connection's end.
+class ServerTcpSsh {
+  const ServerTcpSsh({required this.forward, required this.done});
+
+  ServerTcpSsh.client(SSHClient client)
+    : this(
+        forward: (host, port) => SshLocalTunnel.forward(client, host, port),
+        done: client.done,
+      );
+
+  final Future<SshTunnelChannel> Function(String host, int port) forward;
+  final Future<void> done;
+}
+
+/// A connection opened by [ServerTcpDialer.open], and the transport it went
+/// over.
+class ServerTcpChannel implements SshTunnelChannel {
+  ServerTcpChannel._(this.transport, this._inner);
+
+  final ServerTransport transport;
+  final SshTunnelChannel _inner;
+
+  @override
+  Stream<List<int>> get stream => _inner.stream;
+
+  @override
+  StreamSink<List<int>> get sink => _inner.sink;
+
+  @override
+  Future<void> close() => _inner.close();
+}
+
+/// Opens TCP connections to `host:port` *as seen from a server*, over
+/// whichever way that server is reached.
+///
+/// - SSH: a direct-tcpip channel (`SSHClient.forwardLocal`).
+/// - monitor agent: `MonitorTunnelChannel`, dialled by the agent from its own
+///   machine — only when its `access` is not refused.
+/// - local: `Socket.connect` from this device, which is the server.
+///
+/// So a host name resolves on the far end, and `localhost` means the server
+/// in all three.
+///
+/// Same ordering as `ServerNotifier.ensureExec()`: the leading transport is
+/// tried, and a server carrying both falls through to the other when the
+/// first cannot open the connection. Every failure is a [ServerTcpErr] naming
+/// the transport, and, when there were two, what happened on the other.
+///
+/// Holds one [MonitorHttpClient] for [open] and [connect], created on first
+/// use and released by [close]: it carries the login the relay is authorised
+/// with, and one per connection would log in again for each. A [loopback]
+/// tunnel owns its own instead, for the tunnel's life, so it outlives neither
+/// the dialer nor the other way round.
+class ServerTcpDialer {
+  ServerTcpDialer({
+    required this.spi,
+    required this._ssh,
+    this._unattendedSsh,
+    MonitorAccess? Function()? relayGrant,
+    ServerTransport? Function()? activeTransport,
+    String? Function()? activeRouteNodeId,
+    this.transports = const {...ServerTransport.values},
+  }) : _relayGrant = relayGrant ?? _notRead,
+       _activeTransport = activeTransport ?? _noActiveTransport,
+       _activeRouteNodeId = activeRouteNodeId ?? _noActiveRoute;
+
+  static const openTimeout = Duration(seconds: 15);
+
+  final Spi spi;
+
+  /// Which transports the caller uses. One left out is skipped as though it
+  /// could not carry the connection — remote desktop leaves out `local`.
+  final Set<ServerTransport> transports;
+
+  final Future<ServerTcpSsh> Function() _ssh;
+  final Future<ServerTcpSsh> Function()? _unattendedSsh;
+  final MonitorAccess? Function() _relayGrant;
+  final ServerTransport? Function() _activeTransport;
+  final String? Function() _activeRouteNodeId;
+
+  /// The server's shared pooled [RouteMonitorLease] holder, held until [close].
+  late final _routeMonitor = RouteMonitorHolder(_acquireRouteMonitor);
+  bool _closed = false;
+
+  static MonitorAccess? _notRead() => null;
+  static ServerTransport? _noActiveTransport() => null;
+  static String? _noActiveRoute() => null;
+
+  /// A byte stream to [host]:[port].
+  Future<ServerTcpChannel> open(String host, int port) =>
+      _either((transport) async {
+        final channel = await _channelOver(transport, host, port);
+        return ServerTcpChannel._(transport, channel);
+      });
+
+  /// A `dart:io` [Socket] to [host]:[port], for what needs one — an
+  /// `HttpClient.connectionFactory`, or `SecureSocket.secure` on top.
+  ///
+  /// Local is a direct socket. Otherwise a loopback socket pair whose far end
+  /// is bridged to the channel: `SecureSocket` only wraps a socket `dart:io`
+  /// made itself, so a channel cannot be handed over as one.
+  Future<Socket> connect(String host, int port) => _either((transport) async {
+    if (transport == ServerTransport.local) {
+      return connectTcpSocket(host, port, timeout: openTimeout);
+    }
+    return _socketPair(await _channelOver(transport, host, port));
+  });
+
+  /// [connect] in the shape `HttpClient.connectionFactory` returns.
+  ///
+  /// A socket that arrives after the task was cancelled is destroyed.
+  ConnectionTask<Socket> startConnect(String host, int port) {
+    var cancelled = false;
+    final socket = connect(host, port).then((socket) {
+      if (!cancelled) return socket;
+      socket.destroy();
+      throw const SocketException('Connection attempt cancelled');
+    });
+    // `HttpClient` listens to the task's socket only after it has awaited the
+    // factory's own future. A refusal decided before dialling — a relay the
+    // agent does not grant — fails this first, and a future that fails with
+    // no listener is reported to the zone as uncaught even though the request
+    // then fails with it as it should. Marked handled; `HttpClient` still gets
+    // the error when it listens.
+    socket.ignore();
+    return ConnectionTask.fromSocket(socket, () => cancelled = true);
+  }
+
+  /// A listener on an ephemeral IPv4 loopback port whose every accepted
+  /// socket is carried to [host]:[port] — for a client that must be given a
+  /// port number, such as the remote desktop engine.
+  ///
+  /// Authenticated: a connection must present the tunnel's
+  /// `SshLocalTunnel.accessToken` first, which the engine is handed with the
+  /// port. Another process on this device gets nothing from the port.
+  ///
+  /// The transport is chosen when the listener is bound, not per connection,
+  /// and the choice is made by opening the first connection to [host]:[port]
+  /// then: a transport that can bind a listener but not reach the target
+  /// fails here, where the other can still be tried, rather than at the
+  /// client's first connect, where nothing would try it. That connection is
+  /// what the first accepted socket is carried over; later ones dial again.
+  /// The tunnel closes itself when an SSH connection under it ends.
+  Future<SshLocalTunnel> loopback(
+    String host,
+    int port, {
+    bool unattended = false,
+  }) => _either(
+    (transport) => _loopbackOver(transport, host, port, unattended: unattended),
+  );
+
+  /// Releases the monitor lease [open] and [connect] share. Channels and
+  /// tunnels already open are not affected.
+  void close() {
+    _closed = true;
+    _routeMonitor.release();
+  }
+
+  /// Tries the leading transport, then the other — preferring the fallback
+  /// first when the status poller has already failed over to it.
+  Future<T> _either<T>(
+    Future<T> Function(ServerTransport transport) over,
+  ) async {
+    if (_closed) throw StateError('ServerTcpDialer used after close');
+    final candidates = SpiRouteQuery.orderedTransportsOf(
+      spi,
+      prefer: _activeTransport(),
+    );
+    final firstTransport = candidates.isEmpty
+        ? SpiRouteQuery.primaryTransportOf(spi)
+        : candidates.first;
+    final secondTransport = candidates.length > 1 ? candidates[1] : null;
+
+    final ServerTcpErr first;
+    final StackTrace firstTrace;
+    try {
+      return await _attempt(firstTransport, over);
+    } on ServerTcpErr catch (e, s) {
+      first = e;
+      firstTrace = s;
+    }
+
+    // Reached for a transport that will not carry this as well as for one
+    // that failed: both mean "not this way".
+    // Closed while the first attempt was pending: [close] has run, and
+    // nothing would release what a second attempt opens.
+    // Blocked errors (e.g. certChanged/certUnconfirmed/SSHHostkeyError) must
+    // surface directly rather than silently failing over to another transport.
+    final cause = first.cause;
+    if (secondTransport == null ||
+        _closed ||
+        (cause != null && isTransportFailoverBlocked(cause))) {
+      Error.throwWithStackTrace(first, firstTrace);
+    }
+    if (first.type == ServerTcpErrType.dial) {
+      Loggers.app.info(
+        'TCP over ${first.transport.name} for ${spi.name} failed, '
+        'falling back to ${secondTransport.name}',
+        first.cause,
+        firstTrace,
+      );
+    }
+    try {
+      return await _attempt(secondTransport, over);
+    } on ServerTcpErr catch (second, s) {
+      // What was actually tried is the better answer; a transport skipped
+      // before anything was dialled is the context.
+      if (second.type != ServerTcpErrType.dial &&
+          first.type == ServerTcpErrType.dial) {
+        Error.throwWithStackTrace(_withOther(first, second), firstTrace);
+      }
+      Error.throwWithStackTrace(_withOther(second, first), s);
+    }
+  }
+
+  Future<T> _attempt<T>(
+    ServerTransport transport,
+    Future<T> Function(ServerTransport transport) over,
+  ) async {
+    final refusal = _refusal(transport);
+    if (refusal != null) throw refusal;
+    try {
+      return await over(transport);
+    } on ServerTcpErr {
+      rethrow;
+    } catch (e, s) {
+      // A refused relay found out from the agent — it will not mint a stream
+      // ticket — rather than from the grant [_refusal] reads first. Typed the
+      // same, so what the user is told does not depend on whether the status
+      // poll had answered yet.
+      final refused =
+          e is MonitorHttpErr &&
+          (e.type == MonitorHttpErrType.notGranted ||
+              e.type == MonitorHttpErrType.relayForbidden);
+      Error.throwWithStackTrace(
+        ServerTcpErr(
+          type: refused
+              ? ServerTcpErrType.relayNotGranted
+              : ServerTcpErrType.dial,
+          transport: transport,
+          message: refused ? e.message : e.toString(),
+          cause: e,
+        ),
+        s,
+      );
+    }
+  }
+
+  /// Why [transport] cannot carry a connection, decided without dialling;
+  /// null when it may.
+  ///
+  /// An agent's grant that has not been read yet is not a "no". Nothing has
+  /// asked this agent, and treating "not looked" as "cannot" would hide a
+  /// server that can, which is the same mistake the server list refuses to
+  /// make.
+  ServerTcpErr? _refusal(ServerTransport transport) {
+    if (!transports.contains(transport)) {
+      return ServerTcpErr(
+        type: ServerTcpErrType.notOffered,
+        transport: transport,
+        message: 'Not used for this connection',
+      );
+    }
+    switch (transport) {
+      case ServerTransport.ssh:
+        return null;
+      case ServerTransport.monitorHttp:
+        // Asked before dialling: an agent that refuses this connection
+        // answers 403. Finding that out at the dial would be after a loopback
+        // listener had been handed to a client.
+        final granted = _relayGrant();
+        if (granted != null && !granted.ok) {
+          return ServerTcpErr(
+            type: ServerTcpErrType.relayNotGranted,
+            transport: transport,
+            message: 'The Monitor refuses to relay over this connection',
+          );
+        }
+        return null;
+      case ServerTransport.local:
+        if (LocalServer.isSupported) return null;
+        return ServerTcpErr(
+          type: ServerTcpErrType.localUnsupported,
+          transport: transport,
+          message: 'This device cannot stand for a local server',
+        );
+    }
+  }
+
+  Future<SshTunnelChannel> _channelOver(
+    ServerTransport transport,
+    String host,
+    int port,
+  ) async {
+    switch (transport) {
+      case ServerTransport.ssh:
+        final ssh = await _ssh();
+        return _opened(ssh.forward(host, port));
+      case ServerTransport.monitorHttp:
+        if (_closed) throw StateError('ServerTcpDialer used after close');
+        return _routeMonitor.run((client) => _monitorDial(client, host, port));
+      case ServerTransport.local:
+        return _SocketChannel(
+          await connectTcpSocket(host, port, timeout: openTimeout),
+        );
+    }
+  }
+
+  Future<SshLocalTunnel> _loopbackOver(
+    ServerTransport transport,
+    String host,
+    int port, {
+    bool unattended = false,
+  }) async {
+    final SshTunnelDialer dial;
+    final Future<void> done;
+    void Function()? release;
+    switch (transport) {
+      case ServerTransport.ssh:
+        final ssh = await (unattended && _unattendedSsh != null
+            ? _unattendedSsh()
+            : _ssh());
+        dial = () => _opened(ssh.forward(host, port));
+        done = ssh.done;
+      case ServerTransport.monitorHttp:
+        // The server's shared pooled route lease for the tunnel's life rather
+        // than one per dial: acquired again once a transport error or network
+        // change retires it, so later connections take another route.
+        final holder = RouteMonitorHolder(
+          (cancel) => _acquireRouteMonitor(cancel, unattended: unattended),
+        );
+        dial = () => holder.run((client) => _monitorDial(client, host, port));
+        release = holder.release;
+        // No SSH connection to outlive: the relay socket is opened per
+        // accepted connection, and `MonitorTunnelChannel.close` ends it.
+        done = Completer<void>().future;
+      case ServerTransport.local:
+        dial = () async => _SocketChannel(
+          await connectTcpSocket(host, port, timeout: openTimeout),
+        );
+        done = Completer<void>().future;
+    }
+
+    SshTunnelChannel? held;
+    try {
+      held = await dial();
+      final tunnel = await SshLocalTunnel.bindWithDialer(
+        bindHost: InternetAddress.loopbackIPv4.address,
+        sshDone: done,
+        dialer: () async {
+          final first = held;
+          held = null;
+          return first ?? await dial();
+        },
+        authenticated: true,
+      );
+      unawaited(
+        tunnel.done.whenComplete(() {
+          // Never taken: no client connected before the tunnel ended.
+          final unused = held;
+          held = null;
+          if (unused != null) unawaited(unused.close().catchError((_) {}));
+          release?.call();
+        }),
+      );
+      return tunnel;
+    } catch (_) {
+      await held?.close().catchError((_) {});
+      release?.call();
+      rethrow;
+    }
+  }
+
+  Future<RouteMonitorLease> _acquireRouteMonitor(
+    DialCancel cancel, {
+    bool unattended = false,
+  }) => RouteDialService.acquireMonitor(
+    spi,
+    preferNodeId: _activeRouteNodeId(),
+    cancel: cancel,
+    options: RouteDialOptions(
+      timeout: openTimeout,
+      unattended: unattended ? NonInteractiveSsh() : null,
+      allowProxyCommandPrompt: !unattended,
+    ),
+  );
+
+  static Future<SshTunnelChannel> _monitorDial(
+    MonitorHttpClient client,
+    String host,
+    int port,
+  ) => MonitorTunnelChannel.dial(
+    client: client,
+    remoteHost: host,
+    remotePort: port,
+    halfClose: client.supportsStreamHalfClose,
+    timeout: openTimeout,
+  );
+
+  /// [opening] within [openTimeout]. A direct-tcpip open cannot be cancelled
+  /// through dartssh2, so one that completes late is closed on arrival.
+  static Future<SshTunnelChannel> _opened(
+    Future<SshTunnelChannel> opening,
+  ) async {
+    try {
+      return await opening.timeout(openTimeout);
+    } on TimeoutException {
+      unawaited(
+        opening.then<void>((late) => late.close()).catchError((_) {}),
+      );
+      rethrow;
+    }
+  }
+
+  /// A connected loopback socket whose peer is bridged to [channel] via the
+  /// unified [LoopbackSocketBridge] (#2107).
+  static Future<Socket> _socketPair(SshTunnelChannel channel) async {
+    final RouteTransport transport = switch (channel) {
+      final MonitorTunnelChannel mon => MonitorTunnelRouteTransport(mon),
+      _ => _TunnelChannelRouteTransport(channel),
+    };
+    final (:socket, abort: _) = await LoopbackSocketBridge.bridge(
+      transport,
+      timeout: openTimeout,
+      // Legacy Monitor relays without `streamHalfClose` still keep reading
+      // remote replies after the local writer sends EOF.
+      keepReadingOnLocalEof:
+          channel is MonitorTunnelChannel && !channel.halfClose,
+    );
+    return socket;
+  }
+
+  static ServerTcpErr _withOther(ServerTcpErr err, ServerTcpErr other) =>
+      ServerTcpErr(
+        type: err.type,
+        transport: err.transport,
+        message: err.message,
+        cause: err.cause,
+        other: other,
+      );
+}
+
+final class _TunnelChannelRouteTransport implements RouteTransport {
+  _TunnelChannelRouteTransport(this._channel) {
+    // Suppress unhandled async errors if the channel errors before the bridge
+    // attaches a listener to [done]; listeners still receive the error.
+    _done.future.ignore();
+    _stream = _channel.stream.transform(
+      StreamTransformer<List<int>, Uint8List>.fromHandlers(
+        handleData: (chunk, sink) =>
+            sink.add(chunk is Uint8List ? chunk : Uint8List.fromList(chunk)),
+        handleError: (error, stackTrace, sink) {
+          _readDone = true;
+          _failDone(error, stackTrace);
+          sink.addError(error, stackTrace);
+        },
+        handleDone: (sink) {
+          _readDone = true;
+          _maybeCompleteDone();
+          sink.close();
+        },
+      ),
+    );
+    unawaited(
+      _channel.sink.done.then<void>(
+        (_) {
+          _writeDone = true;
+          _maybeCompleteDone();
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          _writeDone = true;
+          _failDone(error, stackTrace);
+        },
+      ),
+    );
+  }
+
+  final SshTunnelChannel _channel;
+  late final Stream<Uint8List> _stream;
+  final _done = Completer<void>();
+  var _readDone = false;
+  var _writeDone = false;
+  var _closed = false;
+
+  void _maybeCompleteDone() {
+    if (_readDone && _writeDone && !_done.isCompleted) {
+      _done.complete();
+    }
+  }
+
+  void _failDone(Object error, StackTrace stackTrace) {
+    if (!_done.isCompleted) {
+      _done.completeError(error, stackTrace);
+    }
+  }
+
+  @override
+  String? get remoteIp => null;
+
+  @override
+  bool get halfClose => true;
+
+  @override
+  Stream<Uint8List> get stream => _stream;
+
+  @override
+  StreamSink<List<int>> get sink => _channel.sink;
+
+  @override
+  Future<void> get done => _done.future;
+
+  @override
+  Future<void> closeWrite() => _channel.sink.close();
+
+  @override
+  Future<void> flush() => Future<void>.value();
+
+  @override
+  void destroy() {
+    if (_closed) return;
+    _closed = true;
+    unawaited(
+      _channel.close().then<void>(
+        (_) {
+          if (!_done.isCompleted) _done.complete();
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          _failDone(error, stackTrace);
+        },
+      ),
+    );
+  }
+}
+
+/// A plain socket as a tunnel channel: the local case, where this device is
+/// the server and there is nothing to tunnel through.
+class _SocketChannel implements SshTunnelChannel {
+  _SocketChannel(this._socket);
+
+  final Socket _socket;
+
+  // Typed as `Stream<List<int>>` at runtime too, or piping it into another
+  // socket fails: a `Stream<Uint8List>` wants a `StreamConsumer<Uint8List>`.
+  @override
+  Stream<List<int>> get stream => _socket.cast<List<int>>();
+
+  @override
+  StreamSink<List<int>> get sink => _socket;
+
+  @override
+  Future<void> close() async => _socket.destroy();
+}

@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/misc.dart' show Override;
-import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
@@ -80,6 +80,9 @@ final class RecordingHooks implements PluginFfiAdapter {
   }
 
   @override
+  Future<void> init(String rootDir) async {}
+
+  @override
   Future<List<String>> dispatchHook(
     ffi.PluginHookEvent event,
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
@@ -108,5 +111,8 @@ class _Loaded extends PluginsNotifier {
   final ffi.PluginInfo plugin;
 
   @override
-  Future<PluginsState> build() async => PluginsState(plugins: [plugin]);
+  Future<PluginsState> build() async {
+    await ref.read(pluginServiceProvider).init();
+    return PluginsState(plugins: [plugin]);
+  }
 }

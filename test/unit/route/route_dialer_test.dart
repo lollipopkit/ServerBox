@@ -4,16 +4,18 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/monitor/http.dart';
 import 'package:server_box/core/route/connection.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/route/hop_pool.dart';
 import 'package:server_box/core/route/node_dialers.dart';
+import 'package:server_box/core/route/prompt_queue.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/route_dialer.dart';
 import 'package:server_box/core/route/route_planner.dart';
-import 'package:server_box/core/route/route_transport.dart';
+import 'package:server_box/core/route/server_capabilities.dart';
 import 'package:server_box/core/ssh/control_master.dart';
 import 'package:server_box/core/ssh/dial_hooks.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
@@ -21,14 +23,18 @@ import 'package:server_box/core/ssh/key_passphrase.dart';
 import 'package:server_box/core/ssh/key_unlock.dart';
 import 'package:server_box/core/ssh/keygen.dart';
 import 'package:server_box/core/ssh/mosh.dart';
+import 'package:server_box/core/ssh/noninteractive.dart';
+import 'package:server_box/core/ssh/proxy_command_trust.dart';
+import 'package:server_box/core/ssh/route_transport_socket.dart';
 import 'package:server_box/core/tailscale/errors.dart';
-import 'package:server_box/data/file/prompt_queue.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/route_transport.dart';
+import 'package:server_box/data/file/transfer_refs.dart';
 import 'package:server_box/data/model/app/error.dart';
-import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
-import 'package:server_box/data/model/route/route_graph.dart' show RouteCandidate;
-import 'package:server_box/data/model/server/capabilities.dart';
+import 'package:server_box/data/model/route/route_graph.dart'
+    show RouteCandidate, RouteGraph;
 import 'package:server_box/data/model/server/host_cert_authority.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
@@ -160,236 +166,282 @@ void main() {
   });
 
   group('RouteDialer race, ordering, and cancellation', () {
-    test('race winner cancels losers, destroys loser transports, and runs auth once on winner', () async {
-      const cred = route.SshCredential(id: 'c1', user: 'root', pwd: 'pw');
-      const n1 = SshNode(id: 'ssh-slow', host: '10.0.0.1', port: 22, credentialId: 'c1');
-      const n2 = SshNode(id: 'ssh-fast', host: '10.0.0.2', port: 22, credentialId: 'c1');
-      const spi = Spi(
-        id: 'srv1',
-        name: 'srv1',
-        routes: [ServerRoute(nodeId: 'ssh-slow'), ServerRoute(nodeId: 'ssh-fast')],
-        dialMode: DialMode.race,
-      );
+    test('race winner cancels losers, destroys loser transports, and runs auth once on winner', () {
+      fakeAsync((async) {
+        const cred = route.SshCredential(id: 'c1', user: 'root', pwd: 'pw');
+        const n1 = SshNode(id: 'ssh-slow', host: '10.0.0.1', port: 22, credentialId: 'c1');
+        const n2 = SshNode(id: 'ssh-fast', host: '10.0.0.2', port: 22, credentialId: 'c1');
+        const spi = Spi(
+          id: 'srv1',
+          name: 'srv1',
+          routes: [ServerRoute(nodeId: 'ssh-slow'), ServerRoute(nodeId: 'ssh-fast')],
+          dialMode: DialMode.race,
+        );
 
-      final nodes = {'ssh-slow': n1, 'ssh-fast': n2};
-      final creds = {'c1': cred};
-      final candidates = RoutePlanner(
-        nodesById: nodes,
-        credentialsById: creds,
-        tailscaleAccountsById: const {},
-      ).candidates(spi);
+        final nodes = {'ssh-slow': n1, 'ssh-fast': n2};
+        final creds = {'c1': cred};
+        final candidates = RoutePlanner(
+          nodesById: nodes,
+          credentialsById: creds,
+          tailscaleAccountsById: const {},
+        ).candidates(spi);
 
-      var slowCancelled = false;
-      final slowTransport = _DummyTransport();
-      final fastTransport = _DummyTransport();
-      final authCalls = <String>[];
+        var slowCancelled = false;
+        final slowStarted = Completer<void>();
+        final releaseSlow = Completer<void>();
+        final slowTransport = _DummyTransport();
+        final fastTransport = _DummyTransport();
+        final authCalls = <String>[];
 
-      final dialer = RouteDialer(
-        raceStagger: const Duration(milliseconds: 20),
-        verifySsh: (candidate, {required context, required siblingNodeIds, required cancel, beforeFirstContactPrompt}) async {
-          if (candidate.route.nodeId == 'ssh-slow') {
-            cancel.listen(() => slowCancelled = true);
-            await Future<void>.delayed(const Duration(milliseconds: 200));
-            if (cancel.isCancelled) {
-              slowTransport.destroy();
-              throw const DialCancelledException();
+        final dialer = RouteDialer(
+          raceStagger: const Duration(milliseconds: 20),
+          verifySsh: (candidate, {required context, required siblingNodeIds, required cancel, beforeFirstContactPrompt}) async {
+            if (candidate.route.nodeId == 'ssh-slow') {
+              cancel.listen(() => slowCancelled = true);
+              slowStarted.complete();
+              await releaseSlow.future;
+              if (cancel.isCancelled) {
+                slowTransport.destroy();
+                throw const DialCancelledException();
+              }
+              return VerifiedSshHandle(
+                client: _FakeSshClient('slow'),
+                transport: slowTransport,
+                deferredIdentity: false,
+              );
             }
             return VerifiedSshHandle(
-              client: _FakeSshClient('slow'),
-              transport: slowTransport,
+              client: _FakeSshClient('fast'),
+              transport: fastTransport,
               deferredIdentity: false,
             );
-          }
-          return VerifiedSshHandle(
-            client: _FakeSshClient('fast'),
-            transport: fastTransport,
-            deferredIdentity: false,
-          );
-        },
-        authenticateSsh: (candidate, handle, {required cancel}) async {
-          authCalls.add(candidate.route.nodeId);
-          return SshConnection(
+          },
+          authenticateSsh: (candidate, handle, {required cancel}) async {
+            authCalls.add(candidate.route.nodeId);
+            return SshConnection(
+              route: candidate.route,
+              destination: candidate.destination as SshNode,
+              client: handle.client,
+              onRelease: handle.transport.destroy,
+            );
+          },
+        );
+
+        RouteDialResult? result;
+        dialer
+            .dial(
+              candidates,
+              context: RouteDialContext(
+                spi: spi,
+                nodesById: nodes,
+                credentialsById: creds,
+                knownHostFingerprints: {
+                  'ssh-slow::ssh-ed25519': 'SHA256:k1',
+                  'ssh-fast::ssh-ed25519': 'SHA256:k2',
+                },
+              ),
+              mode: DialMode.race,
+            )
+            .then((r) => result = r);
+
+        async.flushMicrotasks();
+        expect(slowStarted.isCompleted, isTrue);
+
+        async.elapse(const Duration(milliseconds: 20));
+        expect(result, isNotNull);
+        expect(result!.connection.route.nodeId, 'ssh-fast');
+        expect(authCalls, ['ssh-fast'], reason: 'auth runs once, on the winner only');
+        expect(slowCancelled, isTrue);
+        expect(fastTransport.destroyed, isFalse);
+
+        releaseSlow.complete();
+        async.flushMicrotasks();
+        expect(slowTransport.destroyed, isTrue);
+      });
+    });
+
+    test('races only consecutive same-protocol runs and tries next protocol only after run fails', () {
+      fakeAsync((async) {
+        const mCred = route.MonitorCredential(id: 'mc1', pwd: 'mpw');
+        const sCred = route.SshCredential(id: 'sc1', user: 'root', pwd: 'spw');
+        final m1 = MonitorNode(id: 'm1', url: Uri.parse('http://10.0.0.1:3770'), credentialId: 'mc1');
+        final m2 = MonitorNode(id: 'm2', url: Uri.parse('http://10.0.0.2:3770'), credentialId: 'mc1');
+        const s1 = SshNode(id: 's1', host: '10.0.0.1', port: 22, credentialId: 'sc1');
+        const spi = Spi(
+          id: 'srv-proto',
+          name: 'srv-proto',
+          routes: [
+            ServerRoute(nodeId: 'm1'),
+            ServerRoute(nodeId: 'm2'),
+            ServerRoute(nodeId: 's1'),
+          ],
+          dialMode: DialMode.race,
+        );
+        final nodes = <String, Node>{'m1': m1, 'm2': m2, 's1': s1};
+        final creds = <String, route.Credential>{'mc1': mCred, 'sc1': sCred};
+        final candidates = RoutePlanner(
+          nodesById: nodes,
+          credentialsById: creds,
+          tailscaleAccountsById: const {},
+        ).candidates(spi);
+
+        final started = <String>[];
+        var sshStartedWhileMonitorPending = false;
+        var m1Done = false;
+        var m2Done = false;
+        final m1Gate = Completer<void>();
+        final m2Gate = Completer<void>();
+
+        final dialer = RouteDialer(
+          raceStagger: const Duration(milliseconds: 15),
+          verifyMonitor: (candidate, {required cancel}) async {
+            started.add(candidate.route.nodeId);
+            await (candidate.route.nodeId == 'm1' ? m1Gate.future : m2Gate.future);
+            if (candidate.route.nodeId == 'm1') m1Done = true;
+            if (candidate.route.nodeId == 'm2') m2Done = true;
+            throw const SocketException('monitor unreachable');
+          },
+          verifySsh: (candidate, {required context, required siblingNodeIds, required cancel, beforeFirstContactPrompt}) async {
+            started.add(candidate.route.nodeId);
+            if (!m1Done || !m2Done) sshStartedWhileMonitorPending = true;
+            return VerifiedSshHandle(
+              client: _FakeSshClient('s1'),
+              transport: _DummyTransport(),
+              deferredIdentity: false,
+            );
+          },
+          authenticateSsh: (candidate, handle, {required cancel}) async => SshConnection(
             route: candidate.route,
             destination: candidate.destination as SshNode,
             client: handle.client,
-            onRelease: handle.transport.destroy,
-          );
-        },
-      );
+          ),
+        );
 
-      final result = await dialer.dial(
-        candidates,
-        context: RouteDialContext(
-          spi: spi,
-          nodesById: nodes,
-          credentialsById: creds,
-          knownHostFingerprints: {
-            'ssh-slow::ssh-ed25519': 'SHA256:k1',
-            'ssh-fast::ssh-ed25519': 'SHA256:k2',
-          },
-        ),
-        mode: DialMode.race,
-      );
+        RouteDialResult? result;
+        dialer
+            .dial(
+              candidates,
+              context: RouteDialContext(
+                spi: spi,
+                nodesById: nodes,
+                credentialsById: creds,
+                knownHostFingerprints: {'s1::ssh-ed25519': 'SHA256:k'},
+              ),
+              mode: DialMode.race,
+            )
+            .then((r) => result = r);
 
-      expect(result.connection.route.nodeId, 'ssh-fast');
-      expect(authCalls, ['ssh-fast'], reason: 'auth runs once, on the winner only');
-      expect(slowCancelled, isTrue);
-      expect(fastTransport.destroyed, isFalse);
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      expect(slowTransport.destroyed, isTrue);
+        async.flushMicrotasks();
+        expect(started, ['m1']);
+        async.elapse(const Duration(milliseconds: 15));
+        expect(started, ['m1', 'm2']);
+
+        m1Gate.complete();
+        async.flushMicrotasks();
+        expect(started, ['m1', 'm2']);
+
+        m2Gate.complete();
+        async.flushMicrotasks();
+        expect(result, isNotNull);
+        expect(result!.connection.route.nodeId, 's1');
+        expect(sshStartedWhileMonitorPending, isFalse);
+        expect(started, ['m1', 'm2', 's1']);
+      });
     });
 
-    test('races only consecutive same-protocol runs and tries next protocol only after run fails', () async {
-      const mCred = route.MonitorCredential(id: 'mc1', pwd: 'mpw');
-      const sCred = route.SshCredential(id: 'sc1', user: 'root', pwd: 'spw');
-      final m1 = MonitorNode(id: 'm1', url: Uri.parse('http://10.0.0.1:3770'), credentialId: 'mc1');
-      final m2 = MonitorNode(id: 'm2', url: Uri.parse('http://10.0.0.2:3770'), credentialId: 'mc1');
-      const s1 = SshNode(id: 's1', host: '10.0.0.1', port: 22, credentialId: 'sc1');
-      const spi = Spi(
-        id: 'srv-proto',
-        name: 'srv-proto',
-        routes: [
-          ServerRoute(nodeId: 'm1'),
-          ServerRoute(nodeId: 'm2'),
-          ServerRoute(nodeId: 's1'),
-        ],
-        dialMode: DialMode.race,
-      );
-      final nodes = <String, Node>{'m1': m1, 'm2': m2, 's1': s1};
-      final creds = <String, route.Credential>{'mc1': mCred, 'sc1': sCred};
-      final candidates = RoutePlanner(
-        nodesById: nodes,
-        credentialsById: creds,
-        tailscaleAccountsById: const {},
-      ).candidates(spi);
-
-      final started = <String>[];
-      var sshStartedWhileMonitorPending = false;
-      var m1Done = false;
-      var m2Done = false;
-
-      final dialer = RouteDialer(
-        raceStagger: const Duration(milliseconds: 15),
-        verifyMonitor: (candidate, {required cancel}) async {
-          started.add(candidate.route.nodeId);
-          await Future<void>.delayed(const Duration(milliseconds: 40));
-          if (candidate.route.nodeId == 'm1') m1Done = true;
-          if (candidate.route.nodeId == 'm2') m2Done = true;
-          throw const SocketException('monitor unreachable');
-        },
-        verifySsh: (candidate, {required context, required siblingNodeIds, required cancel, beforeFirstContactPrompt}) async {
-          started.add(candidate.route.nodeId);
-          if (!m1Done || !m2Done) sshStartedWhileMonitorPending = true;
-          return VerifiedSshHandle(
-            client: _FakeSshClient('s1'),
-            transport: _DummyTransport(),
-            deferredIdentity: false,
-          );
-        },
-        authenticateSsh: (candidate, handle, {required cancel}) async => SshConnection(
-          route: candidate.route,
-          destination: candidate.destination as SshNode,
-          client: handle.client,
-        ),
-      );
-
-      final result = await dialer.dial(
-        candidates,
-        context: RouteDialContext(
-          spi: spi,
+    test('CommandNode and interactive SSH hop never race; they run only after earlier candidates fail', () {
+      fakeAsync((async) {
+        const credDirect = route.SshCredential(id: 'c-direct', user: 'root', pwd: 'pw');
+        const credInteractive = route.SshCredential(id: 'c-ki', user: 'jump'); // no pwd, no key, no agent
+        const cmdNode = CommandNode(id: 'cmd1', command: 'nc %h %p');
+        const jumpKi = SshNode(id: 'jump-ki', host: '10.1.0.1', port: 22, credentialId: 'c-ki');
+        const nDirect = SshNode(id: 'n-direct', host: '10.0.0.1', port: 22, credentialId: 'c-direct');
+        const nViaCmd = SshNode(id: 'n-cmd', host: '10.0.0.2', port: 22, credentialId: 'c-direct', via: 'cmd1');
+        const nViaKi = SshNode(id: 'n-ki', host: '10.0.0.3', port: 22, credentialId: 'c-direct', via: 'jump-ki');
+        const spi = Spi(
+          id: 'srv-defer',
+          name: 'srv-defer',
+          routes: [
+            ServerRoute(nodeId: 'n-cmd'),
+            ServerRoute(nodeId: 'n-ki'),
+            ServerRoute(nodeId: 'n-direct'),
+          ],
+          dialMode: DialMode.race,
+        );
+        final nodes = <String, Node>{
+          'cmd1': cmdNode,
+          'jump-ki': jumpKi,
+          'n-direct': nDirect,
+          'n-cmd': nViaCmd,
+          'n-ki': nViaKi,
+        };
+        final creds = <String, route.Credential>{
+          'c-direct': credDirect,
+          'c-ki': credInteractive,
+        };
+        final candidates = RoutePlanner(
           nodesById: nodes,
           credentialsById: creds,
-          knownHostFingerprints: {'s1::ssh-ed25519': 'SHA256:k'},
-        ),
-        mode: DialMode.race,
-      );
+          tailscaleAccountsById: const {},
+        ).candidates(spi);
 
-      expect(result.connection.route.nodeId, 's1');
-      expect(sshStartedWhileMonitorPending, isFalse);
-      expect(started, ['m1', 'm2', 's1']);
-    });
-
-    test('CommandNode and interactive SSH hop never race; they run only after earlier candidates fail', () async {
-      const credDirect = route.SshCredential(id: 'c-direct', user: 'root', pwd: 'pw');
-      const credInteractive = route.SshCredential(id: 'c-ki', user: 'jump'); // no pwd, no key, no agent
-      const cmdNode = CommandNode(id: 'cmd1', command: 'nc %h %p');
-      const jumpKi = SshNode(id: 'jump-ki', host: '10.1.0.1', port: 22, credentialId: 'c-ki');
-      const nDirect = SshNode(id: 'n-direct', host: '10.0.0.1', port: 22, credentialId: 'c-direct');
-      const nViaCmd = SshNode(id: 'n-cmd', host: '10.0.0.2', port: 22, credentialId: 'c-direct', via: 'cmd1');
-      const nViaKi = SshNode(id: 'n-ki', host: '10.0.0.3', port: 22, credentialId: 'c-direct', via: 'jump-ki');
-      const spi = Spi(
-        id: 'srv-defer',
-        name: 'srv-defer',
-        routes: [
-          ServerRoute(nodeId: 'n-cmd'),
-          ServerRoute(nodeId: 'n-ki'),
-          ServerRoute(nodeId: 'n-direct'),
-        ],
-        dialMode: DialMode.race,
-      );
-      final nodes = <String, Node>{
-        'cmd1': cmdNode,
-        'jump-ki': jumpKi,
-        'n-direct': nDirect,
-        'n-cmd': nViaCmd,
-        'n-ki': nViaKi,
-      };
-      final creds = <String, route.Credential>{
-        'c-direct': credDirect,
-        'c-ki': credInteractive,
-      };
-      final candidates = RoutePlanner(
-        nodesById: nodes,
-        credentialsById: creds,
-        tailscaleAccountsById: const {},
-      ).candidates(spi);
-
-      final order = <String>[];
-      final dialer = RouteDialer(
-        raceStagger: const Duration(milliseconds: 10),
-        verifySsh: (candidate, {required context, required siblingNodeIds, required cancel, beforeFirstContactPrompt}) async {
-          order.add(candidate.route.nodeId);
-          if (candidate.route.nodeId == 'n-direct') {
-            await Future<void>.delayed(const Duration(milliseconds: 30));
-            throw const SocketException('direct down');
-          }
-          if (candidate.route.nodeId == 'n-cmd') {
-            throw const SocketException('cmd failed');
-          }
-          return VerifiedSshHandle(
-            client: _FakeSshClient('ki'),
-            transport: _DummyTransport(),
-            deferredIdentity: false,
-          );
-        },
-        authenticateSsh: (candidate, handle, {required cancel}) async => SshConnection(
-          route: candidate.route,
-          destination: candidate.destination as SshNode,
-          client: handle.client,
-        ),
-      );
-
-      final res = await dialer.dial(
-        candidates,
-        context: RouteDialContext(
-          spi: spi,
-          nodesById: nodes,
-          credentialsById: creds,
-          knownHostFingerprints: {
-            'n-direct::ssh-ed25519': 'SHA256:k1',
-            'n-cmd::ssh-ed25519': 'SHA256:k2',
-            'n-ki::ssh-ed25519': 'SHA256:k3',
+        final order = <String>[];
+        final directGate = Completer<void>();
+        final dialer = RouteDialer(
+          raceStagger: const Duration(milliseconds: 10),
+          verifySsh: (candidate, {required context, required siblingNodeIds, required cancel, beforeFirstContactPrompt}) async {
+            order.add(candidate.route.nodeId);
+            if (candidate.route.nodeId == 'n-direct') {
+              await directGate.future;
+              throw const SocketException('direct down');
+            }
+            if (candidate.route.nodeId == 'n-cmd') {
+              throw const SocketException('cmd failed');
+            }
+            return VerifiedSshHandle(
+              client: _FakeSshClient('ki'),
+              transport: _DummyTransport(),
+              deferredIdentity: false,
+            );
           },
-        ),
-        mode: DialMode.race,
-      );
+          authenticateSsh: (candidate, handle, {required cancel}) async => SshConnection(
+            route: candidate.route,
+            destination: candidate.destination as SshNode,
+            client: handle.client,
+          ),
+        );
 
-      expect(res.connection.route.nodeId, 'n-ki');
-      expect(
-        order,
-        ['n-direct', 'n-cmd', 'n-ki'],
-        reason: 'direct runs first; deferred CommandNode and interactive hop run sequentially after',
-      );
+        RouteDialResult? res;
+        dialer
+            .dial(
+              candidates,
+              context: RouteDialContext(
+                spi: spi,
+                nodesById: nodes,
+                credentialsById: creds,
+                knownHostFingerprints: {
+                  'n-direct::ssh-ed25519': 'SHA256:k1',
+                  'n-cmd::ssh-ed25519': 'SHA256:k2',
+                  'n-ki::ssh-ed25519': 'SHA256:k3',
+                },
+              ),
+              mode: DialMode.race,
+            )
+            .then((r) => res = r);
+
+        async.elapse(const Duration(milliseconds: 50));
+        expect(order, ['n-direct'], reason: 'deferred candidates must not launch while raceable candidate is in flight');
+
+        directGate.complete();
+        async.flushMicrotasks();
+        expect(res, isNotNull);
+        expect(res!.connection.route.nodeId, 'n-ki');
+        expect(
+          order,
+          ['n-direct', 'n-cmd', 'n-ki'],
+          reason: 'direct runs first; deferred CommandNode and interactive hop run sequentially after',
+        );
+      });
     });
 
     test('TailcatNode and cold TailscaleNode yield first race slot to direct route', () async {
@@ -454,7 +506,9 @@ void main() {
             'n-tc::ssh-ed25519': 'SHA256:k2',
             'n-direct::ssh-ed25519': 'SHA256:k3',
           },
-          dialers: NodeDialerRegistry(isTailscaleRunning: (_) => false),
+          options: RouteDialOptions(
+            dialers: NodeDialerRegistry(isTailscaleRunning: (_) => false),
+          ),
         ),
         mode: DialMode.race,
       );
@@ -463,166 +517,190 @@ void main() {
       expect(launchOrder.first, 'n-direct', reason: 'direct swaps ahead of cold Tailscale/Tailcat');
     });
 
-    test('first-contact waits for recorded-key candidates, then confirms in route order', () async {
-      const cred = route.SshCredential(id: 'c1', user: 'root', pwd: 'pw');
-      const nRecorded = SshNode(id: 'n-rec', host: '10.0.0.1', port: 22, credentialId: 'c1');
-      const nUnknown1 = SshNode(id: 'n-u1', host: '10.0.0.2', port: 22, credentialId: 'c1');
-      const nUnknown2 = SshNode(id: 'n-u2', host: '10.0.0.3', port: 22, credentialId: 'c1');
-      const spi = Spi(
-        id: 'srv-fc',
-        name: 'srv-fc',
-        routes: [
-          ServerRoute(nodeId: 'n-u1'),
-          ServerRoute(nodeId: 'n-rec'),
-          ServerRoute(nodeId: 'n-u2'),
-        ],
-        dialMode: DialMode.race,
-      );
-      final nodes = {'n-rec': nRecorded, 'n-u1': nUnknown1, 'n-u2': nUnknown2};
-      final creds = {'c1': cred};
-      final candidates = RoutePlanner(
-        nodesById: nodes,
-        credentialsById: creds,
-        tailscaleAccountsById: const {},
-      ).candidates(spi);
-
-      var recordedFinished = false;
-      final promptOrder = <String>[];
-
-      final dialer = RouteDialer(
-        raceStagger: const Duration(milliseconds: 5),
-        verifySsh: (candidate, {required context, required siblingNodeIds, required cancel, beforeFirstContactPrompt}) async {
-          final id = candidate.route.nodeId;
-          if (id == 'n-rec') {
-            await Future<void>.delayed(const Duration(milliseconds: 50));
-            recordedFinished = true;
-            throw const SocketException('recorded down');
-          }
-          // Unrecorded candidates call beforeFirstContactPrompt before prompting.
-          if (beforeFirstContactPrompt != null) {
-            await beforeFirstContactPrompt();
-          }
-          expect(recordedFinished, isTrue, reason: 'must not prompt while recorded candidate is in flight');
-          promptOrder.add(id);
-          if (id == 'n-u1') {
-            throw const SocketException('u1 closed');
-          }
-          return VerifiedSshHandle(
-            client: _FakeSshClient(id),
-            transport: _DummyTransport(),
-            deferredIdentity: false,
-          );
-        },
-        authenticateSsh: (candidate, handle, {required cancel}) async => SshConnection(
-          route: candidate.route,
-          destination: candidate.destination as SshNode,
-          client: handle.client,
-        ),
-      );
-
-      final res = await dialer.dial(
-        candidates,
-        context: RouteDialContext(
-          spi: spi,
+    test('first-contact waits for recorded-key candidates, then confirms in route order', () {
+      fakeAsync((async) {
+        const cred = route.SshCredential(id: 'c1', user: 'root', pwd: 'pw');
+        const nRecorded = SshNode(id: 'n-rec', host: '10.0.0.1', port: 22, credentialId: 'c1');
+        const nUnknown1 = SshNode(id: 'n-u1', host: '10.0.0.2', port: 22, credentialId: 'c1');
+        const nUnknown2 = SshNode(id: 'n-u2', host: '10.0.0.3', port: 22, credentialId: 'c1');
+        const spi = Spi(
+          id: 'srv-fc',
+          name: 'srv-fc',
+          routes: [
+            ServerRoute(nodeId: 'n-u1'),
+            ServerRoute(nodeId: 'n-rec'),
+            ServerRoute(nodeId: 'n-u2'),
+          ],
+          dialMode: DialMode.race,
+        );
+        final nodes = {'n-rec': nRecorded, 'n-u1': nUnknown1, 'n-u2': nUnknown2};
+        final creds = {'c1': cred};
+        final candidates = RoutePlanner(
           nodesById: nodes,
           credentialsById: creds,
-          knownHostFingerprints: {'n-rec::ssh-ed25519': 'SHA256:known'},
-        ),
-        mode: DialMode.race,
-      );
+          tailscaleAccountsById: const {},
+        ).candidates(spi);
 
-      expect(res.connection.route.nodeId, 'n-u2');
-      expect(promptOrder, ['n-u1', 'n-u2']);
+        var recordedFinished = false;
+        final recGate = Completer<void>();
+        final promptOrder = <String>[];
+
+        final dialer = RouteDialer(
+          raceStagger: const Duration(milliseconds: 5),
+          verifySsh: (candidate, {required context, required siblingNodeIds, required cancel, beforeFirstContactPrompt}) async {
+            final id = candidate.route.nodeId;
+            if (id == 'n-rec') {
+              await recGate.future;
+              recordedFinished = true;
+              throw const SocketException('recorded down');
+            }
+            // Unrecorded candidates call beforeFirstContactPrompt before prompting.
+            if (beforeFirstContactPrompt != null) {
+              await beforeFirstContactPrompt();
+            }
+            expect(recordedFinished, isTrue, reason: 'must not prompt while recorded candidate is in flight');
+            promptOrder.add(id);
+            if (id == 'n-u1') {
+              throw const SocketException('u1 closed');
+            }
+            return VerifiedSshHandle(
+              client: _FakeSshClient(id),
+              transport: _DummyTransport(),
+              deferredIdentity: false,
+            );
+          },
+          authenticateSsh: (candidate, handle, {required cancel}) async => SshConnection(
+            route: candidate.route,
+            destination: candidate.destination as SshNode,
+            client: handle.client,
+          ),
+        );
+
+        RouteDialResult? res;
+        dialer
+            .dial(
+              candidates,
+              context: RouteDialContext(
+                spi: spi,
+                nodesById: nodes,
+                credentialsById: creds,
+                knownHostFingerprints: {'n-rec::ssh-ed25519': 'SHA256:known'},
+              ),
+              mode: DialMode.race,
+            )
+            .then((r) => res = r);
+
+        async.elapse(const Duration(milliseconds: 20));
+        expect(promptOrder, isEmpty);
+
+        recGate.complete();
+        async.flushMicrotasks();
+        expect(res, isNotNull);
+        expect(res!.connection.route.nodeId, 'n-u2');
+        expect(promptOrder, ['n-u1', 'n-u2']);
+      });
     });
 
-    test('race first-contact gate treats CA-trusted candidates as recorded', () async {
-      const cred = route.SshCredential(id: 'c1', user: 'root');
-      const nCa = SshNode(
-        id: 'n-ca',
-        host: 'ca.example.com',
-        port: 22,
-        credentialId: 'c1',
-      );
-      const nUnknown = SshNode(
-        id: 'n-u1',
-        host: '10.0.0.2',
-        port: 22,
-        credentialId: 'c1',
-      );
-      const spi = Spi(
-        id: 'srv-ca-fc',
-        name: 'srv-ca-fc',
-        routes: [
-          ServerRoute(nodeId: 'n-u1'),
-          ServerRoute(nodeId: 'n-ca'),
-        ],
-        dialMode: DialMode.race,
-      );
-      final nodes = {'n-ca': nCa, 'n-u1': nUnknown};
-      final creds = {'c1': cred};
-      final candidates = RoutePlanner(
-        nodesById: nodes,
-        credentialsById: creds,
-        tailscaleAccountsById: const {},
-      ).candidates(spi);
-
-      var caFinished = false;
-      var promptedAfterCa = false;
-      final dialer = RouteDialer(
-        raceStagger: const Duration(milliseconds: 5),
-        verifySsh: (candidate, {required context, required siblingNodeIds, required cancel, beforeFirstContactPrompt}) async {
-          final id = candidate.route.nodeId;
-          if (id == 'n-ca') {
-            await Future<void>.delayed(const Duration(milliseconds: 50));
-            caFinished = true;
-            throw const SocketException('ca route down');
-          }
-          if (beforeFirstContactPrompt != null) {
-            await beforeFirstContactPrompt();
-          }
-          promptedAfterCa = caFinished;
-          return VerifiedSshHandle(
-            client: _FakeSshClient(id),
-            transport: _DummyTransport(),
-            deferredIdentity: false,
-          );
-        },
-        authenticateSsh: (candidate, handle, {required cancel}) async => SshConnection(
-          route: candidate.route,
-          destination: candidate.destination as SshNode,
-          client: handle.client,
-        ),
-      );
-
-      final caKeyBlob = BytesBuilder()
-        ..add(const [0, 0, 0, 11])
-        ..add(utf8.encode('ssh-ed25519'))
-        ..add(const [0, 0, 0, 32])
-        ..add(List<int>.filled(32, 7));
-      final caPublicKey = 'ssh-ed25519 ${base64.encode(caKeyBlob.toBytes())}';
-
-      final res = await dialer.dial(
-        candidates,
-        context: RouteDialContext(
-          spi: spi,
+    test('race first-contact gate treats CA-trusted candidates as recorded', () {
+      fakeAsync((async) {
+        const cred = route.SshCredential(id: 'c1', user: 'root');
+        const nCa = SshNode(
+          id: 'n-ca',
+          host: 'ca.example.com',
+          port: 22,
+          credentialId: 'c1',
+        );
+        const nUnknown = SshNode(
+          id: 'n-u1',
+          host: '10.0.0.2',
+          port: 22,
+          credentialId: 'c1',
+        );
+        const spi = Spi(
+          id: 'srv-ca-fc',
+          name: 'srv-ca-fc',
+          routes: [
+            ServerRoute(nodeId: 'n-u1'),
+            ServerRoute(nodeId: 'n-ca'),
+          ],
+          dialMode: DialMode.race,
+        );
+        final nodes = {'n-ca': nCa, 'n-u1': nUnknown};
+        final creds = {'c1': cred};
+        final candidates = RoutePlanner(
           nodesById: nodes,
           credentialsById: creds,
-          hostCertAuthorities: [
-            HostCertAuthority(
-              publicKey: caPublicKey,
-              hosts: '*.example.com',
-            ),
-          ],
-        ),
-        mode: DialMode.race,
-      );
+          tailscaleAccountsById: const {},
+        ).candidates(spi);
 
-      expect(res.connection.route.nodeId, 'n-u1');
-      expect(
-        promptedAfterCa,
-        isTrue,
-        reason: 'unrecorded candidate must wait for CA-trusted sibling before prompting',
-      );
+        var caFinished = false;
+        var promptedAfterCa = false;
+        final caGate = Completer<void>();
+        final dialer = RouteDialer(
+          raceStagger: const Duration(milliseconds: 5),
+          verifySsh: (candidate, {required context, required siblingNodeIds, required cancel, beforeFirstContactPrompt}) async {
+            final id = candidate.route.nodeId;
+            if (id == 'n-ca') {
+              await caGate.future;
+              caFinished = true;
+              throw const SocketException('ca route down');
+            }
+            if (beforeFirstContactPrompt != null) {
+              await beforeFirstContactPrompt();
+            }
+            promptedAfterCa = caFinished;
+            return VerifiedSshHandle(
+              client: _FakeSshClient(id),
+              transport: _DummyTransport(),
+              deferredIdentity: false,
+            );
+          },
+          authenticateSsh: (candidate, handle, {required cancel}) async => SshConnection(
+            route: candidate.route,
+            destination: candidate.destination as SshNode,
+            client: handle.client,
+          ),
+        );
+
+        final caKeyBlob = BytesBuilder()
+          ..add(const [0, 0, 0, 11])
+          ..add(utf8.encode('ssh-ed25519'))
+          ..add(const [0, 0, 0, 32])
+          ..add(List<int>.filled(32, 7));
+        final caPublicKey = 'ssh-ed25519 ${base64.encode(caKeyBlob.toBytes())}';
+
+        RouteDialResult? res;
+        dialer
+            .dial(
+              candidates,
+              context: RouteDialContext(
+                spi: spi,
+                nodesById: nodes,
+                credentialsById: creds,
+                hostCertAuthorities: [
+                  HostCertAuthority(
+                    publicKey: caPublicKey,
+                    hosts: '*.example.com',
+                  ),
+                ],
+              ),
+              mode: DialMode.race,
+            )
+            .then((r) => res = r);
+
+        async.elapse(const Duration(milliseconds: 20));
+        expect(res, isNull);
+
+        caGate.complete();
+        async.flushMicrotasks();
+        expect(res, isNotNull);
+        expect(res!.connection.route.nodeId, 'n-u1');
+        expect(
+          promptedAfterCa,
+          isTrue,
+          reason: 'unrecorded candidate must wait for CA-trusted sibling before prompting',
+        );
+      });
     });
 
     test('external cancel during race throws DialCancelledException rather than empty RouteDialException', () async {
@@ -644,9 +722,11 @@ void main() {
       ).candidates(spi);
 
       final cancel = DialCancel();
+      final started = Completer<void>();
       final dialer = RouteDialer(
         raceStagger: const Duration(milliseconds: 50),
         verifySsh: (c, {required context, required siblingNodeIds, required cancel, beforeFirstContactPrompt}) async {
+          if (!started.isCompleted) started.complete();
           await cancel.onCancel;
           throw const DialCancelledException();
         },
@@ -667,77 +747,90 @@ void main() {
         cancel: cancel,
       );
       final expected = expectLater(future, throwsA(isA<DialCancelledException>()));
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await started.future;
       cancel.cancel();
       await expected;
     });
 
-    test('out-of-order failure of u2 never lets u3 prompt before u1', () async {
-      const cred = route.SshCredential(id: 'c1', user: 'root', pwd: 'pw');
-      const u1 = SshNode(id: 'u1', host: '10.0.0.1', port: 22, credentialId: 'c1');
-      const u2 = SshNode(id: 'u2', host: '10.0.0.2', port: 22, credentialId: 'c1');
-      const u3 = SshNode(id: 'u3', host: '10.0.0.3', port: 22, credentialId: 'c1');
-      const spi = Spi(
-        id: 'srv-ooo',
-        name: 'srv-ooo',
-        routes: [
-          ServerRoute(nodeId: 'u1'),
-          ServerRoute(nodeId: 'u2'),
-          ServerRoute(nodeId: 'u3'),
-        ],
-        dialMode: DialMode.race,
-      );
-      final nodes = {'u1': u1, 'u2': u2, 'u3': u3};
-      final creds = {'c1': cred};
-      final candidates = RoutePlanner(
-        nodesById: nodes,
-        credentialsById: creds,
-        tailscaleAccountsById: const {},
-      ).candidates(spi);
-
-      final promptOrder = <String>[];
-      final dialer = RouteDialer(
-        raceStagger: const Duration(milliseconds: 5),
-        verifySsh: (c, {required context, required siblingNodeIds, required cancel, beforeFirstContactPrompt}) async {
-          final id = c.route.nodeId;
-          if (id == 'u2') {
-            // Fails immediately BEFORE u1 finishes connecting.
-            throw const SocketException('u2 fast fail');
-          }
-          if (id == 'u1') {
-            await Future<void>.delayed(const Duration(milliseconds: 40));
-          }
-          if (beforeFirstContactPrompt != null) {
-            await beforeFirstContactPrompt();
-          }
-          promptOrder.add(id);
-          if (id == 'u1') {
-            throw const SocketException('u1 closed');
-          }
-          return VerifiedSshHandle(
-            client: _FakeSshClient(id),
-            transport: _DummyTransport(),
-            deferredIdentity: false,
-          );
-        },
-        authenticateSsh: (c, h, {required cancel}) async => SshConnection(
-          route: c.route,
-          destination: c.destination as SshNode,
-          client: h.client,
-        ),
-      );
-
-      final res = await dialer.dial(
-        candidates,
-        context: RouteDialContext(
-          spi: spi,
+    test('out-of-order failure of u2 never lets u3 prompt before u1', () {
+      fakeAsync((async) {
+        const cred = route.SshCredential(id: 'c1', user: 'root', pwd: 'pw');
+        const u1 = SshNode(id: 'u1', host: '10.0.0.1', port: 22, credentialId: 'c1');
+        const u2 = SshNode(id: 'u2', host: '10.0.0.2', port: 22, credentialId: 'c1');
+        const u3 = SshNode(id: 'u3', host: '10.0.0.3', port: 22, credentialId: 'c1');
+        const spi = Spi(
+          id: 'srv-ooo',
+          name: 'srv-ooo',
+          routes: [
+            ServerRoute(nodeId: 'u1'),
+            ServerRoute(nodeId: 'u2'),
+            ServerRoute(nodeId: 'u3'),
+          ],
+          dialMode: DialMode.race,
+        );
+        final nodes = {'u1': u1, 'u2': u2, 'u3': u3};
+        final creds = {'c1': cred};
+        final candidates = RoutePlanner(
           nodesById: nodes,
           credentialsById: creds,
-        ),
-        mode: DialMode.race,
-      );
-      expect(res.connection.route.nodeId, 'u3');
-      expect(promptOrder, ['u1', 'u3'], reason: 'u3 must never overtake u1 when u2 fails early');
+          tailscaleAccountsById: const {},
+        ).candidates(spi);
+
+        final promptOrder = <String>[];
+        final u1Gate = Completer<void>();
+        final dialer = RouteDialer(
+          raceStagger: const Duration(milliseconds: 5),
+          verifySsh: (c, {required context, required siblingNodeIds, required cancel, beforeFirstContactPrompt}) async {
+            final id = c.route.nodeId;
+            if (id == 'u2') {
+              // Fails immediately BEFORE u1 finishes connecting.
+              throw const SocketException('u2 fast fail');
+            }
+            if (id == 'u1') {
+              await u1Gate.future;
+            }
+            if (beforeFirstContactPrompt != null) {
+              await beforeFirstContactPrompt();
+            }
+            promptOrder.add(id);
+            if (id == 'u1') {
+              throw const SocketException('u1 closed');
+            }
+            return VerifiedSshHandle(
+              client: _FakeSshClient(id),
+              transport: _DummyTransport(),
+              deferredIdentity: false,
+            );
+          },
+          authenticateSsh: (c, h, {required cancel}) async => SshConnection(
+            route: c.route,
+            destination: c.destination as SshNode,
+            client: h.client,
+          ),
+        );
+
+        RouteDialResult? res;
+        dialer
+            .dial(
+              candidates,
+              context: RouteDialContext(
+                spi: spi,
+                nodesById: nodes,
+                credentialsById: creds,
+              ),
+              mode: DialMode.race,
+            )
+            .then((r) => res = r);
+
+        async.elapse(const Duration(milliseconds: 20));
+        expect(promptOrder, isEmpty);
+
+        u1Gate.complete();
+        async.flushMicrotasks();
+        expect(res, isNotNull);
+        expect(res!.connection.route.nodeId, 'u3');
+        expect(promptOrder, ['u1', 'u3'], reason: 'u3 must never overtake u1 when u2 fails early');
+      });
     });
 
     test('hop auth failure prunes other bastions sharing the same credentialId', () async {
@@ -1207,7 +1300,9 @@ void main() {
         spi: const Spi(id: 'srv', name: 'srv'),
         nodesById: {'p1': proxy, 'j-direct': jumpDirect, 'j-proxy': jumpViaProxy},
         credentialsById: {'c1': cred},
-        sshHopPool: HopPool<SSHClient>(idleTimeout: Duration.zero),
+        options: RouteDialOptions(
+          sshHopPool: HopPool<SSHClient>(idleTimeout: Duration.zero),
+        ),
       );
 
       if (controlMasterSupported) {
@@ -1270,7 +1365,7 @@ void main() {
       expect(extractMoshRemoteHost(client, 'fallback.example.com'), '198.51.100.7');
     });
 
-    test('ServerCapabilities.ofSpi computes union over enabled routes only', () {
+    test('SpiCapabilities.ofSpi computes union over enabled routes only', () {
       final monNode = MonitorNode(
         id: 'm1',
         url: Uri.parse('https://10.0.0.1:3770'),
@@ -1293,7 +1388,7 @@ void main() {
           ServerRoute(nodeId: 's1', enabled: true),
         ],
       );
-      final bothCaps = ServerCapabilities.ofSpi(
+      final bothCaps = SpiCapabilities.ofSpi(
         both,
         granted: MonitorAccess.none,
         nodesById: nodes,
@@ -1311,7 +1406,7 @@ void main() {
           ServerRoute(nodeId: 's1', enabled: false),
         ],
       );
-      final monOnlyCaps = ServerCapabilities.ofSpi(
+      final monOnlyCaps = SpiCapabilities.ofSpi(
         monOnly,
         granted: MonitorAccess.none,
         nodesById: nodes,
@@ -1439,7 +1534,9 @@ void main() {
             spi: spi,
             nodesById: nodes,
             credentialsById: creds,
-            returnHostKeyMismatchDirectly: true,
+            options: const RouteDialOptions(
+              returnHostKeyMismatchDirectly: true,
+            ),
           ),
           mode: DialMode.sequential,
         );
@@ -1489,7 +1586,9 @@ void main() {
             spi: spi,
             nodesById: nodes,
             credentialsById: creds,
-            returnHostKeyMismatchDirectly: true,
+            options: const RouteDialOptions(
+              returnHostKeyMismatchDirectly: true,
+            ),
           ),
           mode: DialMode.sequential,
         );
@@ -1552,9 +1651,18 @@ void main() {
 
       // Concurrent acquisitions share one single-flight dial and one login.
       final leases = await Future.wait([
-        RouteDialService.acquireMonitor(spi, timeout: const Duration(seconds: 5)),
-        RouteDialService.acquireMonitor(spi, timeout: const Duration(seconds: 5)),
-        RouteDialService.acquireMonitor(spi, timeout: const Duration(seconds: 5)),
+        RouteDialService.acquireMonitor(
+          spi,
+          options: const RouteDialOptions(timeout: Duration(seconds: 5)),
+        ),
+        RouteDialService.acquireMonitor(
+          spi,
+          options: const RouteDialOptions(timeout: Duration(seconds: 5)),
+        ),
+        RouteDialService.acquireMonitor(
+          spi,
+          options: const RouteDialOptions(timeout: Duration(seconds: 5)),
+        ),
       ]);
       expect(loginCount, 1);
       expect(capsCount, 1);
@@ -1603,7 +1711,7 @@ void main() {
       );
       final routedLease = await RouteDialService.acquireMonitor(
         spiCopyA,
-        timeout: const Duration(seconds: 5),
+        options: const RouteDialOptions(timeout: Duration(seconds: 5)),
       );
       final src = MonitorHttpDataSource.fromRouteLease(
         routedLease,
@@ -1621,7 +1729,7 @@ void main() {
 
       final freshLease = await RouteDialService.acquireMonitor(
         spi,
-        timeout: const Duration(seconds: 5),
+        options: const RouteDialOptions(timeout: Duration(seconds: 5)),
       );
       expect(loginCount, 3);
       expect(identical(freshLease.client, leases[0].client), isFalse);
@@ -1704,7 +1812,7 @@ void main() {
       Stores.server.put(spi);
       final stored = Stores.server.fetchOne('srv-xfer-pwd-primary')!;
 
-      final creds = SshTransferCreds.forServer(stored);
+      final creds = TransferRefs.sshCredsForServer(stored);
       final fallbackRef = route.SshCredential.keyRefForId('k-fallback');
       expect(creds.privateKeysByKeyId?.containsKey(fallbackRef), isTrue);
 
@@ -1762,6 +1870,7 @@ void main() {
         tailscaleAccountsById: const {},
       ).candidates(spi);
 
+      final n2Started = Completer<void>();
       final n2Gate = Completer<void>();
       final n3Gate = Completer<void>();
       final n2Transport = _DummyTransport();
@@ -1769,8 +1878,8 @@ void main() {
         raceStagger: Duration.zero,
         verifySsh: (c, {required context, required siblingNodeIds, required cancel, beforeFirstContactPrompt}) async {
           if (c.route.nodeId == 'n1') {
-            // Wait a tick so n2 is already in flight through p1, then fail with proxyDenial.
-            await Future<void>.delayed(const Duration(milliseconds: 5));
+            // Wait until n2 is already in flight through p1, then fail with proxyDenial.
+            await n2Started.future;
             throw NodeDialFailure(
               nodeId: 'p1',
               failureClass: DialFailureClass.proxyDenial,
@@ -1779,6 +1888,7 @@ void main() {
             );
           }
           if (c.route.nodeId == 'n2') {
+            if (!n2Started.isCompleted) n2Started.complete();
             await n2Gate.future;
             return VerifiedSshHandle(
               client: _FakeSshClient('n2'),
@@ -1815,9 +1925,10 @@ void main() {
         mode: DialMode.race,
       );
 
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await n2Started.future;
+      await pumpEventQueue();
       n2Gate.complete();
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await pumpEventQueue();
       n3Gate.complete();
 
       final res = await dialFuture;
@@ -2129,7 +2240,7 @@ void main() {
       // Initial dial lands on fallback because primary refuses auth.
       final fallbackLease = await RouteDialService.acquireMonitor(
         spi,
-        timeout: const Duration(seconds: 5),
+        options: const RouteDialOptions(timeout: Duration(seconds: 5)),
       );
       expect(fallbackLease.route.nodeId, 'mn-f');
       expect(primaryLoginCalls, 1);
@@ -2169,7 +2280,7 @@ void main() {
 
       final promotedLease = await RouteDialService.acquireMonitor(
         spi,
-        timeout: const Duration(seconds: 5),
+        options: const RouteDialOptions(timeout: Duration(seconds: 5)),
       );
       expect(promotedLease.route.nodeId, 'mn-p');
       fallbackLease.release();
@@ -2235,4 +2346,337 @@ void main() {
       expect(hooks.events, ['open:tailscale:fd7a:115c:a1e0::1:22']);
     });
   });
+
+  group('RouteDialService contracts & RouteDialOptions', () {
+    test('dialGraph rejects asynchronously when graph has no enabled routes', () async {
+      const emptyGraph = RouteGraph(
+        serverId: 's-empty',
+        serverName: 'Empty',
+        routes: [],
+        nodes: {},
+        credentials: {},
+        tailscaleAccounts: {},
+      );
+
+      // Must return a rejected Future instead of throwing synchronously.
+      final future = RouteDialService.dialGraph(emptyGraph);
+      await expectLater(
+        future,
+        throwsA(
+          isA<RouteDialException>().having(
+            (e) => e.primaryError,
+            'primaryError',
+            isA<RouteConfigurationException>(),
+          ),
+        ),
+      );
+    });
+
+    test('monitorConfigDigest invalidates _digestMemo across DB reopen and resetPoolsForTesting', () async {
+      await openTestDb();
+      var dbOpen = true;
+      addTearDown(() async {
+        await RouteDialService.resetPoolsForTesting();
+        if (dbOpen) await closeTestDb();
+      });
+
+      final spi1 = seedMonitorServer(
+        id: 'srv-digest',
+        name: 'Digest',
+        url: 'https://10.0.0.1:3770',
+        pwd: 'pw1',
+      );
+      final changes1 = Stores.totalChanges;
+      final digest1 = RouteDialService.monitorConfigDigest(spi1);
+
+      // Close and reopen a fresh DB WITHOUT calling resetPoolsForTesting();
+      // seed the exact same server/route IDs with a different URL so
+      // `Stores.totalChanges` matches the previous connection.
+      await closeTestDb();
+      dbOpen = false;
+      await openTestDb();
+      dbOpen = true;
+
+      final spi2 = seedMonitorServer(
+        id: 'srv-digest',
+        name: 'Digest',
+        url: 'https://10.0.0.2:3770',
+        pwd: 'pw1',
+      );
+      expect(Stores.totalChanges, changes1);
+      expect(spi2.routes, spi1.routes);
+
+      final digest2 = RouteDialService.monitorConfigDigest(spi2);
+      expect(digest2, isNot(digest1));
+
+      await RouteDialService.resetPoolsForTesting();
+      expect(RouteDialService.monitorConfigDigest(spi2), digest2);
+    });
+
+    test('openTcpViaHop dials target over viaNodeId without synthetic nodes or Spi', () async {
+      const hop = ProxyNode(
+        id: 'hop-p',
+        name: 'Proxy',
+        type: ProxyType.socks5,
+        host: '127.0.0.1',
+        port: 1080,
+      );
+      final nodes = <String, Node>{hop.id: hop};
+      DialTarget? capturedNext;
+      Map<String, Node>? capturedNodes;
+      Spi? capturedSpi;
+      _EchoRouteTransport? createdTransport;
+
+      final dialer = _CallbackNodeDialer((
+        node, {
+        required next,
+        required context,
+        via,
+        required cancel,
+      }) async {
+        capturedNext = next;
+        capturedNodes = Map.of(context.nodesById);
+        capturedSpi = context.spi;
+        return createdTransport = _EchoRouteTransport();
+      });
+
+      final bridged = await RouteDialService.openTcpViaHop(
+        host: 'target.example.com',
+        port: 3770,
+        viaNodeId: hop.id,
+        nodesById: nodes,
+        credentialsById: const {},
+        options: RouteDialOptions(
+          timeout: const Duration(seconds: 5),
+          dialers: NodeDialerRegistry(proxy: dialer),
+        ),
+      );
+      addTearDown(bridged.abort);
+
+      expect(capturedNext, isNotNull);
+      expect(capturedNext!.host, 'target.example.com');
+      expect(capturedNext!.port, 3770);
+      expect(capturedNext!.nodeId, isNull);
+      expect(capturedNodes!.keys, ['hop-p']);
+      expect(capturedNodes!.containsKey('__cert_probe__'), isFalse);
+      expect(capturedNodes!.values.whereType<MonitorNode>(), isEmpty);
+      expect(capturedSpi!.id, isNot('__cert_probe__'));
+      expect(capturedSpi!.routes, isEmpty);
+
+      final echoed = Completer<String>();
+      bridged.socket.listen((chunk) {
+        if (!echoed.isCompleted) echoed.complete(utf8.decode(chunk));
+      });
+      bridged.socket.add(utf8.encode('ping'));
+      await bridged.socket.flush();
+      expect(await echoed.future.timeout(const Duration(seconds: 2)), 'ping');
+
+      bridged.abort();
+      await createdTransport!.done.timeout(const Duration(seconds: 2));
+      expect(createdTransport!.destroyed, isTrue);
+    });
+
+    test('RouteDialOptions forwards options and overrides through dialSpi and dialGraph', () async {
+      await openTestDb();
+      addTearDown(() async {
+        await RouteDialService.resetPoolsForTesting();
+        await closeTestDb();
+      });
+
+      final spi = seedSshServer(
+        id: 'srv-opts',
+        name: 'Opts',
+        host: '10.0.0.9',
+        port: 2222,
+        user: 'alice',
+        pwd: 'pw',
+      );
+      final graph = RouteDialService.snapshotGraph(spi);
+
+      final gate = NonInteractiveSsh();
+      final queue = PromptQueue();
+      final sshPool = HopPool<SSHClient>(idleTimeout: Duration.zero);
+      final monPool = HopPool<MonitorHttpClient>(idleTimeout: Duration.zero);
+      addTearDown(() async {
+        await sshPool.closeAll();
+        await monPool.closeAll();
+      });
+      final dialers = NodeDialerRegistry();
+      Future<List<String>?> onKb(
+        Spi _,
+        SSHUserInfoRequest _,
+        DialCancel _,
+      ) async => null;
+      void onAccepted(String _, String _) {}
+      Future<bool> onHostPrompt(HostKeyPromptInfo _) async => false;
+      Future<bool> onCmdPrompt(ProxyCommandPromptInfo _) async => false;
+      Future<void> onCmdApproved(CommandNode _) async {}
+
+      final opts = RouteDialOptions(
+        timeout: const Duration(seconds: 17),
+        unattended: gate,
+        allowBrowserAuth: true,
+        allowProxyCommandPrompt: true,
+        returnHostKeyMismatchDirectly: false,
+        onKeyboardInteractive: onKb,
+        onHostKeyAccepted: onAccepted,
+        onHostKeyPrompt: onHostPrompt,
+        onProxyCommandPrompt: onCmdPrompt,
+        onProxyCommandApproved: onCmdApproved,
+        tailscaleStateRoot: '/tmp/ts-opts-root',
+        promptQueue: queue,
+        sshHopPool: sshPool,
+        monitorHopPool: monPool,
+        dialers: dialers,
+      );
+
+      final seenContexts = <RouteDialContext>[];
+      final capturingDialer = RouteDialer(
+        verifySsh: (
+          candidate, {
+          required context,
+          required siblingNodeIds,
+          required cancel,
+          beforeFirstContactPrompt,
+        }) async {
+          seenContexts.add(context);
+          throw const DialCancelledException();
+        },
+      );
+
+      await expectLater(
+        RouteDialService.dialSpi(spi, options: opts, dialer: capturingDialer),
+        throwsA(isA<RouteDialException>()),
+      );
+      await expectLater(
+        RouteDialService.dialGraph(
+          graph,
+          options: opts,
+          dialer: capturingDialer,
+        ),
+        throwsA(isA<RouteDialException>()),
+      );
+
+      expect(seenContexts, hasLength(2));
+      for (final ctx in seenContexts) {
+        expect(ctx.timeout, const Duration(seconds: 17));
+        expect(ctx.unattended, same(gate));
+        expect(ctx.allowBrowserAuth, isTrue);
+        expect(ctx.allowProxyCommandPrompt, isTrue);
+        expect(ctx.returnHostKeyMismatchDirectly, isFalse);
+        expect(ctx.onKeyboardInteractive, same(onKb));
+        expect(ctx.onHostKeyAccepted, same(onAccepted));
+        expect(ctx.onHostKeyPrompt, same(onHostPrompt));
+        expect(ctx.onProxyCommandPrompt, same(onCmdPrompt));
+        expect(ctx.onProxyCommandApproved, same(onCmdApproved));
+        expect(ctx.tailscaleStateRoot, '/tmp/ts-opts-root');
+        expect(ctx.promptQueue, same(queue));
+        expect(ctx.sshHopPool, same(sshPool));
+        expect(ctx.monitorHopPool, same(monPool));
+        expect(ctx.dialers, same(dialers));
+      }
+
+      // dialGraph defaults allowBrowserAuth to false and hostCertAuthorities to
+      // empty when unset, while honoring allowProxyCommandPrompt.
+      seenContexts.clear();
+      await expectLater(
+        RouteDialService.dialGraph(
+          graph,
+          options: const RouteDialOptions(allowProxyCommandPrompt: false),
+          dialer: capturingDialer,
+        ),
+        throwsA(isA<RouteDialException>()),
+      );
+      final graphCtx = seenContexts.single;
+      expect(graphCtx.allowBrowserAuth, isFalse);
+      expect(graphCtx.allowsInteractiveBrowserAuth, isFalse);
+      expect(graphCtx.allowsInteractiveProxyCommandPrompt, isFalse);
+      expect(graphCtx.hostCertAuthorities, isEmpty);
+    });
+  });
+}
+
+final class _CallbackNodeDialer implements NodeDialer {
+  const _CallbackNodeDialer(this._onOpen);
+
+  final Future<RouteTransport> Function(
+    Node node, {
+    required DialTarget next,
+    required RouteDialContext context,
+    RouteTransport? via,
+    required DialCancel cancel,
+  })
+  _onOpen;
+
+  @override
+  Future<RouteTransport> open(
+    Node node, {
+    required DialTarget next,
+    required RouteDialContext context,
+    RouteTransport? via,
+    required DialCancel cancel,
+  }) => _onOpen(node, next: next, context: context, via: via, cancel: cancel);
+}
+
+final class _EchoRouteTransport implements RouteTransport {
+  final _incoming = StreamController<Uint8List>.broadcast();
+  final _done = Completer<void>();
+  var destroyed = false;
+
+  late final _sink = _EchoSink(this);
+
+  @override
+  Stream<Uint8List> get stream => _incoming.stream;
+
+  @override
+  StreamSink<List<int>> get sink => _sink;
+
+  @override
+  Future<void> get done => _done.future;
+
+  @override
+  bool get halfClose => true;
+
+  @override
+  String? get remoteIp => null;
+
+  @override
+  Future<void> closeWrite() async {}
+
+  @override
+  Future<void> flush() async {}
+
+  @override
+  void destroy() {
+    if (destroyed) return;
+    destroyed = true;
+    if (!_incoming.isClosed) unawaited(_incoming.close());
+    if (!_done.isCompleted) _done.complete();
+  }
+}
+
+final class _EchoSink implements StreamSink<List<int>> {
+  _EchoSink(this._owner);
+
+  final _EchoRouteTransport _owner;
+
+  @override
+  void add(List<int> event) {
+    if (!_owner.destroyed && !_owner._incoming.isClosed) {
+      _owner._incoming.add(Uint8List.fromList(event));
+    }
+  }
+
+  @override
+  void addError(Object error, [StackTrace? stackTrace]) {}
+
+  @override
+  Future<dynamic> addStream(Stream<List<int>> stream) =>
+      stream.forEach(add);
+
+  @override
+  Future<void> close() async {}
+
+  @override
+  Future<void> get done => _owner.done;
 }

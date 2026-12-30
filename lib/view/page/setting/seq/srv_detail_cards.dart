@@ -35,22 +35,6 @@ final class _DetailCardsDisabledNotifier extends Notifier<Set<String>> {
 class ServerDetailCardsPage extends ConsumerWidget {
   const ServerDetailCardsPage({super.key});
 
-  /// The cards this page can switch. The metrics are not among them: they are
-  /// the page itself. About is, because it was one before this and an install
-  /// that switched it off is still switching this one off.
-  ///
-  /// Temperature is gone from here for the opposite reason: it is a metric row
-  /// now, and a switch for it would be a switch over part of the page the
-  /// others cannot be switched off either.
-  static const _cards = [
-    ServerDetailCards.about,
-    ServerDetailCards.sensor,
-    ServerDetailCards.pve,
-    ServerDetailCards.bmc,
-    ServerDetailCards.webApps,
-    ServerDetailCards.custom,
-  ];
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final disabled = ref.watch(_detailCardsDisabledProvider);
@@ -68,7 +52,8 @@ class ServerDetailCardsPage extends ConsumerWidget {
         key: const PageStorageKey('srv_detail_cards'),
         padding: context.padBottom(const EdgeInsets.all(7)),
         children: [
-          for (final card in _cards) _buildListItem(ref, card, disabled),
+          for (final card in ServerDetailCards.values)
+            _buildListItem(ref, card, disabled),
           if (cardPlugins.isNotEmpty) ...[
             CenterGreyTitle(l10n.plugins),
             for (final plugin in cardPlugins)

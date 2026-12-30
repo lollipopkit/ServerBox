@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/core/tailscale/manager.dart';
-import 'package:server_box/data/model/route/credential.dart' as route;
-import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/bmc/bmc_credential.dart';
@@ -16,10 +14,8 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/reconnect.dart';
 import 'package:server_box/data/provider/server/tailscale_account.dart';
 import 'package:server_box/data/provider/server/try_limiter.dart';
-import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/store_reload.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/data/store/tailscale_account.dart';
 
 /// The providers reading stores a restore or a sync just rewrote, told to
 /// read them again. One place for both, through the app's own container
@@ -31,13 +27,14 @@ var _tailscaleReloadGen = 0;
 
 void _reload(
   Set<ReloadedStore> rewritten, {
-  List<TailscaleAccount>? tailscaleAccountsBefore,
-  List<route.Credential>? credentialsBefore,
-  List<Node>? nodesBefore,
-  Map<String, String>? pendingNodeViasBefore,
-  Map<String, String>? pendingNodeCredsBefore,
+  StoreBeforeSnapshot? before,
   bool serverRecordsRewritten = true,
 }) {
+  final tailscaleAccountsBefore = before?.tailscaleAccounts;
+  final credentialsBefore = before?.credentials;
+  final nodesBefore = before?.nodes;
+  final pendingNodeViasBefore = before?.pendingNodeVias;
+  final pendingNodeCredsBefore = before?.pendingNodeCreds;
   final providers = AppContainer.maybeContainer;
 
   // Reconcile userspace Tailscale nodes and on-disk state directories in one
@@ -46,7 +43,7 @@ void _reload(
   Future<Set<String>>? tailscaleReconcile;
   if (rewritten.contains(ReloadedStore.tailscaleAccounts)) {
     final reloadGen = ++_tailscaleReloadGen;
-    if (getIt.isRegistered<TailscaleAccountStore>()) {
+    if (Stores.isRegistered) {
       // Combine the pre-write snapshot (passed by StoreInvalidation before
       // invalidating caches) with any still-cached store entries and active
       // transfer account IDs so removals are detected even when the account
@@ -180,7 +177,7 @@ void _reload(
               affectedTopologyServers.addAll(Stores.node.dependantsOf(id));
             }
           }
-          final nextPendingVias = PendingRefs.allNodeVias(Stores.node.db);
+          final nextPendingVias = Stores.node.allPendingVias();
           for (final id in {
             ...pendingNodeViasBefore.keys,
             ...nextPendingVias.keys,
@@ -189,7 +186,7 @@ void _reload(
               affectedTopologyServers.addAll(Stores.node.dependantsOf(id));
             }
           }
-          final nextPendingCreds = PendingRefs.allNodeCreds(Stores.node.db);
+          final nextPendingCreds = Stores.node.allPendingCreds();
           for (final id in {
             ...pendingNodeCredsBefore.keys,
             ...nextPendingCreds.keys,

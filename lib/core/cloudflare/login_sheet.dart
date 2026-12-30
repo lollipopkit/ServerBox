@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/app_navigator.dart';
 import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/src/rust/api/cloudflare.dart';
 import 'package:url_launcher/url_launcher.dart';
 

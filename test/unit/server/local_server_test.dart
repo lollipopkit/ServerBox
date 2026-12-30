@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/local/server.dart';
 import 'package:server_box/core/route/route_planner.dart';
+import 'package:server_box/core/route/server_capabilities.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
@@ -199,7 +200,7 @@ void main() {
 
     test('follow this platform', () {
       final spi = localFixture(parked: true).save();
-      final caps = ServerCapabilities.ofSpi(spi);
+      final caps = SpiCapabilities.ofSpi(spi);
       expect(caps, LocalCapabilities(supported: LocalServer.isSupported));
     });
   });

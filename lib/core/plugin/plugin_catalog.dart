@@ -2,10 +2,46 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
-import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/core/plugin/plugin_http_fetch.dart';
 import 'package:server_box/core/utils/blake3.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
+
+/// Typed failures produced while fetching, parsing, or verifying a plugin
+/// catalog or archive download.
+sealed class PluginCatalogException implements Exception {
+  const PluginCatalogException();
+}
+
+/// The catalog index payload was missing, malformed, or contained no valid entries.
+final class PluginCatalogInvalidException extends PluginCatalogException {
+  final String detail;
+
+  const PluginCatalogInvalidException(this.detail);
+
+  @override
+  String toString() => detail;
+}
+
+/// Downloaded archive bytes did not match the catalog entry's integrity digest.
+final class PluginCatalogDigestMismatchException
+    extends PluginCatalogException {
+  final String pluginId;
+  final String algorithm;
+  final String expected;
+  final String actual;
+
+  const PluginCatalogDigestMismatchException({
+    required this.pluginId,
+    required this.algorithm,
+    required this.expected,
+    required this.actual,
+  });
+
+  @override
+  String toString() =>
+      '$algorithm mismatch for $pluginId: expected $expected, got $actual';
+}
 
 /// A host's release as `minHostVersion` and `maxHostVersion` name it:
 /// `major.minor.patch` in plain numbers and nothing else, as Rust reads it
@@ -568,18 +604,25 @@ final class PluginCatalog {
     return initialUri;
   }
 
-  /// Downloads and parses a remote catalog index using [PluginService]'s
+  /// Downloads and parses a remote catalog index using [PluginDownloadClient]'s
   /// bounded streaming HTTP client.
+  ///
+  /// When [isOfficial] is true, [onRevocations] is required so official
+  /// revocation lists can never be silently ignored.
   static Future<List<PluginCatalogEntry>> fetch(
-    PluginService service,
+    PluginDownloadClient fetcher,
     String catalogUrl, {
     String locale = 'en',
     bool requireOfficialSignature = false,
     bool isOfficial = false,
     Duration timeout = const Duration(seconds: 30),
+    Future<void> Function(String revocationsJson)? onRevocations,
   }) async {
+    if (isOfficial && onRevocations == null) {
+      throw ArgumentError.notNull('onRevocations');
+    }
     final initialUri = Uri.parse(catalogUrl.trim());
-    final res = await service.downloadBoundedWithUri(
+    final res = await fetcher.downloadBoundedWithUri(
       catalogUrl,
       maxBytes: maxCatalogBytes,
       timeout: timeout,
@@ -587,7 +630,7 @@ final class PluginCatalog {
     final baseUri = resolveBaseUri(initialUri, res.finalUri);
     if (isOfficial) {
       if (revocationsIn(res.bytes) case final raw?) {
-        await service.applyRevocations(raw);
+        await onRevocations!(raw);
       }
     }
     return parseBytes(
@@ -604,14 +647,18 @@ final class PluginCatalog {
   /// fallback) and returns the first set of entries that parses cleanly.
   static Future<({String sourceUrl, List<PluginCatalogEntry> entries})>
   fetchWithFallback(
-    PluginService service,
+    PluginDownloadClient fetcher,
     List<String> catalogUrls, {
     String locale = 'en',
     bool requireOfficialSignature = false,
     bool isOfficial = false,
+    Future<void> Function(String revocationsJson)? onRevocations,
   }) async {
+    if (isOfficial && onRevocations == null) {
+      throw ArgumentError.notNull('onRevocations');
+    }
     if (catalogUrls.isEmpty) {
-      throw const FormatException('No catalog URLs provided');
+      throw const PluginCatalogInvalidException('No catalog URLs provided');
     }
     final perMirrorTimeout = catalogUrls.length > 1
         ? const Duration(seconds: 12)
@@ -621,12 +668,13 @@ final class PluginCatalog {
     for (final url in catalogUrls) {
       try {
         final entries = await fetch(
-          service,
+          fetcher,
           url,
           locale: locale,
           requireOfficialSignature: requireOfficialSignature,
           isOfficial: isOfficial,
           timeout: perMirrorTimeout,
+          onRevocations: onRevocations,
         );
         return (sourceUrl: url, entries: entries);
       } catch (e, st) {
@@ -642,11 +690,15 @@ final class PluginCatalog {
   /// sources can never shadow official IDs, and one failing source never blocks
   /// the others.
   static Future<PluginCatalogFetchResult> fetchAll(
-    PluginService service, {
+    PluginDownloadClient fetcher, {
     required List<String> officialUrls,
     List<String> customUrls = const [],
     String locale = 'en',
+    Future<void> Function(String revocationsJson)? onRevocations,
   }) async {
+    if (officialUrls.isNotEmpty && onRevocations == null) {
+      throw ArgumentError.notNull('onRevocations');
+    }
     final errors = <String, String>{};
     final officialKey = officialUrls.isNotEmpty ? officialUrls.first : '';
     var activeOfficialUrl = officialKey;
@@ -655,11 +707,12 @@ final class PluginCatalog {
     final officialFuture = officialUrls.isEmpty
         ? Future<void>.value()
         : fetchWithFallback(
-            service,
+            fetcher,
             officialUrls,
             locale: locale,
             requireOfficialSignature: true,
             isOfficial: true,
+            onRevocations: onRevocations,
           ).then<void>(
             (res) {
               activeOfficialUrl = res.sourceUrl;
@@ -677,7 +730,7 @@ final class PluginCatalog {
     final customFutures = [
       for (var i = 0; i < customUrls.length; i++)
         fetch(
-          service,
+          fetcher,
           customUrls[i],
           locale: locale,
           requireOfficialSignature: false,
@@ -712,16 +765,19 @@ final class PluginCatalog {
   /// Downloads [entry.downloadUrl] and verifies its BLAKE3 (and legacy SHA-256)
   /// digest when declared in the catalog entry.
   static Future<Uint8List> downloadAndVerify(
-    PluginService service,
+    PluginDownloadClient fetcher,
     PluginCatalogEntry entry,
   ) async {
-    final bytes = await service.downloadFsba(entry.downloadUrl);
+    final bytes = await fetcher.downloadFsba(entry.downloadUrl);
     final expectedBlake3 = entry.blake3?.trim().toLowerCase();
     if (expectedBlake3 != null && expectedBlake3.isNotEmpty) {
       final actual = blake3HexDart(bytes).toLowerCase();
       if (actual != expectedBlake3) {
-        throw FormatException(
-          'BLAKE3 mismatch for ${entry.id}: expected $expectedBlake3, got $actual',
+        throw PluginCatalogDigestMismatchException(
+          pluginId: entry.id,
+          algorithm: 'BLAKE3',
+          expected: expectedBlake3,
+          actual: actual,
         );
       }
     }
@@ -730,8 +786,11 @@ final class PluginCatalog {
     if (expectedSha != null && expectedSha.isNotEmpty) {
       final actual = crypto.sha256.convert(bytes).toString().toLowerCase();
       if (actual != expectedSha) {
-        throw FormatException(
-          'SHA-256 mismatch for ${entry.id}: expected $expectedSha, got $actual',
+        throw PluginCatalogDigestMismatchException(
+          pluginId: entry.id,
+          algorithm: 'SHA-256',
+          expected: expectedSha,
+          actual: actual,
         );
       }
     }
@@ -760,12 +819,19 @@ final class PluginCatalog {
     String? sourceUrl,
     bool isOfficial = false,
   }) {
-    final decoded = jsonDecode(utf8.decode(bytes));
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(utf8.decode(bytes));
+    } on FormatException catch (e) {
+      throw PluginCatalogInvalidException(e.message);
+    }
     final rawList = switch (decoded) {
       {'apps': final List<Object?> items} => items,
       {'plugins': final List<Object?> items} => items,
       final List<Object?> items => items,
-      _ => throw const FormatException('Invalid catalog JSON shape'),
+      _ => throw const PluginCatalogInvalidException(
+        'Invalid catalog JSON shape',
+      ),
     };
     final out = <PluginCatalogEntry>[];
     final seen = <String>{};
@@ -793,7 +859,9 @@ final class PluginCatalog {
       }
     }
     if (rawList.isNotEmpty && validSeen == 0) {
-      throw const FormatException('Catalog contains no valid plugin entries');
+      throw const PluginCatalogInvalidException(
+        'Catalog contains no valid plugin entries',
+      );
     }
     return out;
   }

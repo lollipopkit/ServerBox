@@ -54,12 +54,19 @@ final class ServerFilePageArgs {
   /// path belongs to even if background polling switches transports meanwhile.
   final void Function(ServerTransport transport)? onTransportChanged;
 
+  /// Told the directory path, Monitor route node ID, and route-chain signature
+  /// of the displayed Monitor directory listing atomically, so a directory
+  /// picker (`isSelect: true`) can pin the chosen path to the answering agent.
+  final void Function(String? path, String? nodeId, String? routeSignature)?
+  onMonitorNodeChanged;
+
   const ServerFilePageArgs({
     required this.spi,
     this.isSelect = false,
     this.initPath,
     this.onPathChanged,
     this.onTransportChanged,
+    this.onMonitorNodeChanged,
     this.actionsSink,
   });
 }

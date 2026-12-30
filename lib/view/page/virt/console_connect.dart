@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:server_box/core/pve/console.dart';
 import 'package:server_box/core/pve/termproxy.dart';
-import 'package:server_box/core/utils/server_tcp.dart';
+import 'package:server_box/core/route/server_tcp.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/remote_desktop.dart';
 import 'package:server_box/data/model/virt/virt.dart';
@@ -55,11 +55,9 @@ abstract final class VirtConsoleConnect {
     required String serverId,
     required String guestId,
   }) {
-    unawaited(
-      container
-          .read(remoteDesktopSessionsProvider.notifier)
-          .close(vncSessionId(serverId, guestId)),
-    );
+    container
+        .read(remoteDesktopSessionsProvider.notifier)
+        .close(vncSessionId(serverId, guestId));
     container
         .read(virtTextConsolesProvider.notifier)
         .close(textSessionId(serverId, guestId));

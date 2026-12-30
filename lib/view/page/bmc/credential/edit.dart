@@ -9,6 +9,7 @@ import 'package:server_box/data/provider/bmc/bmc_credential.dart';
 import 'package:server_box/data/provider/bmc/targets.dart';
 import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
+import 'package:server_box/view/widget/embedded_edit_scaffold.dart';
 import 'package:server_box/view/widget/group_title.dart';
 
 final class BmcCredentialEditPageArgs {
@@ -242,89 +243,21 @@ class _BmcCredentialEditPageState extends ConsumerState<BmcCredentialEditPage> {
       ),
     );
 
-    if (_embedded) {
-      return Scaffold(
-        body: Column(
-          children: [
-            _buildEmbeddedHeader(context, existing, shared),
-            Expanded(child: body),
-          ],
-        ),
-      );
-    }
-
-    return Scaffold(
-      appBar: CustomAppBar(
-        title: Text(existing == null ? libL10n.add : existing.name),
-        actions: _buildHeaderActions(existing, shared),
+    return EmbeddedEditScaffold(
+      embedded: _embedded,
+      title: Text(existing == null ? libL10n.add : existing.name),
+      embeddedTitle: Text(
+        existing == null
+            ? '${libL10n.add} ${l10n.bmcAccount}'
+            : existing.name,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
       ),
+      onSave: _onSave,
+      onDelete: existing == null ? null : () => _onDelete(existing, shared),
       body: body,
     );
-  }
-
-  Widget _buildEmbeddedHeader(
-    BuildContext context,
-    BmcCredential? existing,
-    int shared,
-  ) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ConstrainedBox(
-          constraints: const BoxConstraints(
-            minHeight: CustomAppBar.appBarHeight,
-          ),
-          child: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(18, 4, 8, 4),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    existing == null
-                        ? '${libL10n.add} ${l10n.bmcAccount}'
-                        : existing.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                ..._buildHeaderActions(existing, shared),
-              ],
-            ),
-          ),
-        ),
-        Divider(
-          height: Hairline.thickness,
-          thickness: Hairline.thickness,
-          color: Hairline.color(context),
-        ),
-      ],
-    );
-  }
-
-  List<Widget> _buildHeaderActions(BmcCredential? existing, int shared) {
-    return [
-      if (existing != null)
-        Btn.icon(
-          text: libL10n.delete,
-          onTap: () => _onDelete(existing, shared),
-          icon: const Icon(Icons.delete_outline, size: 18),
-        ),
-      Padding(
-        padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 8, 0),
-        child: FilledButton(
-          onPressed: _onSave,
-          style: FilledButton.styleFrom(
-            padding: const EdgeInsets.symmetric(horizontal: 17),
-            visualDensity: VisualDensity.compact,
-          ),
-          child: Text(libL10n.save),
-        ),
-      ),
-    ];
   }
 
   Widget _buildLinkedTargets(BuildContext context, List<BmcTarget> targets) {
@@ -433,7 +366,7 @@ extension on _BmcCredentialEditPageState {
     if (sure != true || !mounted) return;
 
     try {
-      _notifier.delete(existing);
+      _notifier.delete(existing.id);
     } catch (e, s) {
       Loggers.app.warning('BmcCredential delete failed', e, s);
       if (mounted) Toast.error(libL10n.fail);

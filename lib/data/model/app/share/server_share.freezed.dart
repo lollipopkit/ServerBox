@@ -25,9 +25,9 @@ mixin _$ServerShare {
 /// part of [Spi].
  PveConfig? get pve;/// [spi]'s linked BMC endpoint, stripped of its device-local credential id.
  BmcCfg? get bmc;/// [spi]'s SSH proxy, carried by value in legacy v3/v4 payloads.
- SshProxy? get proxy;/// Self-contained route credentials (v5+ payloads), serialized as JSON maps.
- List<Map<String, dynamic>> get credentials;/// Self-contained route nodes (v5+ payloads), serialized as JSON maps.
- List<Map<String, dynamic>> get nodes;/// Decoded legacy v1–v4 server payload carried for backward-compatible
+ SshProxy? get proxy;/// Self-contained route credentials (v5+ payloads).
+@JsonKey(fromJson: _credentialsFromJson, toJson: _credentialsToJson) List<Credential> get credentials;/// Self-contained route nodes (v5+ payloads).
+@JsonKey(fromJson: _nodesFromJson, toJson: _nodesToJson) List<Node> get nodes;/// Decoded legacy v1–v4 server payload carried for backward-compatible
 /// import after [Spi] dropped its legacy connection fields (#2107).
 @JsonKey(includeFromJson: false, includeToJson: false) LegacySpiData? get legacySpi;/// Unix milliseconds, or null for a payload with no deadline.
 ///
@@ -74,7 +74,7 @@ abstract mixin class $ServerShareCopyWith<$Res>  {
   factory $ServerShareCopyWith(ServerShare value, $Res Function(ServerShare) _then) = _$ServerShareCopyWithImpl;
 @useResult
 $Res call({
- int version, Spi spi, List<PrivateKeyInfo> keys, PveConfig? pve, BmcCfg? bmc, SshProxy? proxy, List<Map<String, dynamic>> credentials, List<Map<String, dynamic>> nodes,@JsonKey(includeFromJson: false, includeToJson: false) LegacySpiData? legacySpi, int? expiresAt
+ int version, Spi spi, List<PrivateKeyInfo> keys, PveConfig? pve, BmcCfg? bmc, SshProxy? proxy,@JsonKey(fromJson: _credentialsFromJson, toJson: _credentialsToJson) List<Credential> credentials,@JsonKey(fromJson: _nodesFromJson, toJson: _nodesToJson) List<Node> nodes,@JsonKey(includeFromJson: false, includeToJson: false) LegacySpiData? legacySpi, int? expiresAt
 });
 
 
@@ -100,8 +100,8 @@ as List<PrivateKeyInfo>,pve: freezed == pve ? _self.pve : pve // ignore: cast_nu
 as PveConfig?,bmc: freezed == bmc ? _self.bmc : bmc // ignore: cast_nullable_to_non_nullable
 as BmcCfg?,proxy: freezed == proxy ? _self.proxy : proxy // ignore: cast_nullable_to_non_nullable
 as SshProxy?,credentials: null == credentials ? _self.credentials : credentials // ignore: cast_nullable_to_non_nullable
-as List<Map<String, dynamic>>,nodes: null == nodes ? _self.nodes : nodes // ignore: cast_nullable_to_non_nullable
-as List<Map<String, dynamic>>,legacySpi: freezed == legacySpi ? _self.legacySpi : legacySpi // ignore: cast_nullable_to_non_nullable
+as List<Credential>,nodes: null == nodes ? _self.nodes : nodes // ignore: cast_nullable_to_non_nullable
+as List<Node>,legacySpi: freezed == legacySpi ? _self.legacySpi : legacySpi // ignore: cast_nullable_to_non_nullable
 as LegacySpiData?,expiresAt: freezed == expiresAt ? _self.expiresAt : expiresAt // ignore: cast_nullable_to_non_nullable
 as int?,
   ));
@@ -209,7 +209,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int version,  Spi spi,  List<PrivateKeyInfo> keys,  PveConfig? pve,  BmcCfg? bmc,  SshProxy? proxy,  List<Map<String, dynamic>> credentials,  List<Map<String, dynamic>> nodes, @JsonKey(includeFromJson: false, includeToJson: false)  LegacySpiData? legacySpi,  int? expiresAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int version,  Spi spi,  List<PrivateKeyInfo> keys,  PveConfig? pve,  BmcCfg? bmc,  SshProxy? proxy, @JsonKey(fromJson: _credentialsFromJson, toJson: _credentialsToJson)  List<Credential> credentials, @JsonKey(fromJson: _nodesFromJson, toJson: _nodesToJson)  List<Node> nodes, @JsonKey(includeFromJson: false, includeToJson: false)  LegacySpiData? legacySpi,  int? expiresAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _ServerShare() when $default != null:
 return $default(_that.version,_that.spi,_that.keys,_that.pve,_that.bmc,_that.proxy,_that.credentials,_that.nodes,_that.legacySpi,_that.expiresAt);case _:
@@ -230,7 +230,7 @@ return $default(_that.version,_that.spi,_that.keys,_that.pve,_that.bmc,_that.pro
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int version,  Spi spi,  List<PrivateKeyInfo> keys,  PveConfig? pve,  BmcCfg? bmc,  SshProxy? proxy,  List<Map<String, dynamic>> credentials,  List<Map<String, dynamic>> nodes, @JsonKey(includeFromJson: false, includeToJson: false)  LegacySpiData? legacySpi,  int? expiresAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int version,  Spi spi,  List<PrivateKeyInfo> keys,  PveConfig? pve,  BmcCfg? bmc,  SshProxy? proxy, @JsonKey(fromJson: _credentialsFromJson, toJson: _credentialsToJson)  List<Credential> credentials, @JsonKey(fromJson: _nodesFromJson, toJson: _nodesToJson)  List<Node> nodes, @JsonKey(includeFromJson: false, includeToJson: false)  LegacySpiData? legacySpi,  int? expiresAt)  $default,) {final _that = this;
 switch (_that) {
 case _ServerShare():
 return $default(_that.version,_that.spi,_that.keys,_that.pve,_that.bmc,_that.proxy,_that.credentials,_that.nodes,_that.legacySpi,_that.expiresAt);case _:
@@ -250,7 +250,7 @@ return $default(_that.version,_that.spi,_that.keys,_that.pve,_that.bmc,_that.pro
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int version,  Spi spi,  List<PrivateKeyInfo> keys,  PveConfig? pve,  BmcCfg? bmc,  SshProxy? proxy,  List<Map<String, dynamic>> credentials,  List<Map<String, dynamic>> nodes, @JsonKey(includeFromJson: false, includeToJson: false)  LegacySpiData? legacySpi,  int? expiresAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int version,  Spi spi,  List<PrivateKeyInfo> keys,  PveConfig? pve,  BmcCfg? bmc,  SshProxy? proxy, @JsonKey(fromJson: _credentialsFromJson, toJson: _credentialsToJson)  List<Credential> credentials, @JsonKey(fromJson: _nodesFromJson, toJson: _nodesToJson)  List<Node> nodes, @JsonKey(includeFromJson: false, includeToJson: false)  LegacySpiData? legacySpi,  int? expiresAt)?  $default,) {final _that = this;
 switch (_that) {
 case _ServerShare() when $default != null:
 return $default(_that.version,_that.spi,_that.keys,_that.pve,_that.bmc,_that.proxy,_that.credentials,_that.nodes,_that.legacySpi,_that.expiresAt);case _:
@@ -265,7 +265,7 @@ return $default(_that.version,_that.spi,_that.keys,_that.pve,_that.bmc,_that.pro
 @JsonSerializable()
 
 class _ServerShare extends ServerShare {
-  const _ServerShare({required this.version, required this.spi,  List<PrivateKeyInfo> keys = const <PrivateKeyInfo>[], this.pve, this.bmc, this.proxy,  List<Map<String, dynamic>> credentials = const <Map<String, dynamic>>[],  List<Map<String, dynamic>> nodes = const <Map<String, dynamic>>[], @JsonKey(includeFromJson: false, includeToJson: false) this.legacySpi, this.expiresAt}): _keys = keys,_credentials = credentials,_nodes = nodes,super._();
+  const _ServerShare({required this.version, required this.spi,  List<PrivateKeyInfo> keys = const <PrivateKeyInfo>[], this.pve, this.bmc, this.proxy, @JsonKey(fromJson: _credentialsFromJson, toJson: _credentialsToJson)  List<Credential> credentials = const <Credential>[], @JsonKey(fromJson: _nodesFromJson, toJson: _nodesToJson)  List<Node> nodes = const <Node>[], @JsonKey(includeFromJson: false, includeToJson: false) this.legacySpi, this.expiresAt}): _keys = keys,_credentials = credentials,_nodes = nodes,super._();
   factory _ServerShare.fromJson(Map<String, dynamic> json) => _$ServerShareFromJson(json);
 
 @override final  int version;
@@ -292,19 +292,19 @@ class _ServerShare extends ServerShare {
 @override final  BmcCfg? bmc;
 /// [spi]'s SSH proxy, carried by value in legacy v3/v4 payloads.
 @override final  SshProxy? proxy;
-/// Self-contained route credentials (v5+ payloads), serialized as JSON maps.
- final  List<Map<String, dynamic>> _credentials;
-/// Self-contained route credentials (v5+ payloads), serialized as JSON maps.
-@override@JsonKey() List<Map<String, dynamic>> get credentials {
+/// Self-contained route credentials (v5+ payloads).
+ final  List<Credential> _credentials;
+/// Self-contained route credentials (v5+ payloads).
+@override@JsonKey(fromJson: _credentialsFromJson, toJson: _credentialsToJson) List<Credential> get credentials {
   if (_credentials is EqualUnmodifiableListView) return _credentials;
   // ignore: implicit_dynamic_type
   return EqualUnmodifiableListView(_credentials);
 }
 
-/// Self-contained route nodes (v5+ payloads), serialized as JSON maps.
- final  List<Map<String, dynamic>> _nodes;
-/// Self-contained route nodes (v5+ payloads), serialized as JSON maps.
-@override@JsonKey() List<Map<String, dynamic>> get nodes {
+/// Self-contained route nodes (v5+ payloads).
+ final  List<Node> _nodes;
+/// Self-contained route nodes (v5+ payloads).
+@override@JsonKey(fromJson: _nodesFromJson, toJson: _nodesToJson) List<Node> get nodes {
   if (_nodes is EqualUnmodifiableListView) return _nodes;
   // ignore: implicit_dynamic_type
   return EqualUnmodifiableListView(_nodes);
@@ -357,7 +357,7 @@ abstract mixin class _$ServerShareCopyWith<$Res> implements $ServerShareCopyWith
   factory _$ServerShareCopyWith(_ServerShare value, $Res Function(_ServerShare) _then) = __$ServerShareCopyWithImpl;
 @override @useResult
 $Res call({
- int version, Spi spi, List<PrivateKeyInfo> keys, PveConfig? pve, BmcCfg? bmc, SshProxy? proxy, List<Map<String, dynamic>> credentials, List<Map<String, dynamic>> nodes,@JsonKey(includeFromJson: false, includeToJson: false) LegacySpiData? legacySpi, int? expiresAt
+ int version, Spi spi, List<PrivateKeyInfo> keys, PveConfig? pve, BmcCfg? bmc, SshProxy? proxy,@JsonKey(fromJson: _credentialsFromJson, toJson: _credentialsToJson) List<Credential> credentials,@JsonKey(fromJson: _nodesFromJson, toJson: _nodesToJson) List<Node> nodes,@JsonKey(includeFromJson: false, includeToJson: false) LegacySpiData? legacySpi, int? expiresAt
 });
 
 
@@ -383,8 +383,8 @@ as List<PrivateKeyInfo>,pve: freezed == pve ? _self.pve : pve // ignore: cast_nu
 as PveConfig?,bmc: freezed == bmc ? _self.bmc : bmc // ignore: cast_nullable_to_non_nullable
 as BmcCfg?,proxy: freezed == proxy ? _self.proxy : proxy // ignore: cast_nullable_to_non_nullable
 as SshProxy?,credentials: null == credentials ? _self._credentials : credentials // ignore: cast_nullable_to_non_nullable
-as List<Map<String, dynamic>>,nodes: null == nodes ? _self._nodes : nodes // ignore: cast_nullable_to_non_nullable
-as List<Map<String, dynamic>>,legacySpi: freezed == legacySpi ? _self.legacySpi : legacySpi // ignore: cast_nullable_to_non_nullable
+as List<Credential>,nodes: null == nodes ? _self._nodes : nodes // ignore: cast_nullable_to_non_nullable
+as List<Node>,legacySpi: freezed == legacySpi ? _self.legacySpi : legacySpi // ignore: cast_nullable_to_non_nullable
 as LegacySpiData?,expiresAt: freezed == expiresAt ? _self.expiresAt : expiresAt // ignore: cast_nullable_to_non_nullable
 as int?,
   ));

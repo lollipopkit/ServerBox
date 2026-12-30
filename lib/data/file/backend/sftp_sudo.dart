@@ -4,18 +4,38 @@ import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/core/utils/privileged_exec.dart';
 import 'package:server_box/data/file/backend/shell_file_ops.dart';
-import 'package:server_box/data/model/admin/sudo_error.dart';
+import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/src/rust/api/files.dart' as files;
-import 'package:server_box/src/rust/api/script.dart' as script_ffi;
+
+/// Verified sudo authentication state carried across a multi-step flow (such as
+/// file edit open/save or staged upload) so subsequent privileged commands
+/// skip redundant `sudo -n` probes and password prompts.
+///
+/// A null [password] means root or verified passwordless `sudo -n`.
+final class SudoAuthToken {
+  const SudoAuthToken({this.password});
+
+  final String? password;
+}
+
+/// Retry hook matching `SudoPassword.retry` (`null` -> known -> ask), injectable
+/// from the UI layer with a `BuildContext` or defaulted to [SftpSudoHelper]'s
+/// callback-based implementation for headless callers and unit tests.
+typedef SftpSudoRetry =
+    Future<T?> Function<T>({
+      required Future<T?> Function(String? password) attempt,
+      required bool Function(T result) rejected,
+    });
 
 final class SftpSudoHelper {
   final Spi spi;
 
-  /// Command transport used to pipe scripts on stdin via `cat | sh`.
+  /// Command transport used to run privileged scripts via [PrivilegedExec].
   final CommandExec exec;
 
   /// Asks for the sudo password; null when the user declines.
@@ -27,8 +47,12 @@ final class SftpSudoHelper {
   /// Remembers a user-entered sudo password for the session.
   final void Function(String password)? rememberPassword;
 
-  /// Forgets a rejected session sudo password.
-  final void Function()? forgetPassword;
+  /// Forgets a rejected session sudo password. When [onlyIf] is supplied, drops
+  /// the stored password only if it still matches [onlyIf].
+  final void Function({String? onlyIf})? forgetPassword;
+
+  /// Optional UI-backed retry coordinator (`SudoPassword.retry`).
+  final SftpSudoRetry? retrySudo;
 
   /// Authenticated username of the active SSH connection, when known.
   /// Prefer this over [SpiRouteQuery.isRootUserOf] so fallback routes with
@@ -42,6 +66,7 @@ final class SftpSudoHelper {
     this.knownPassword,
     this.rememberPassword,
     this.forgetPassword,
+    this.retrySudo,
     this.connectedUser,
   });
 
@@ -51,19 +76,29 @@ final class SftpSudoHelper {
     return !SpiRouteQuery.isRootUserOf(spi);
   }
 
-  Future<String?> ensurePassword({bool force = false}) async {
-    if (!enabled) return '';
-
-    if (force) {
-      forgetPassword?.call();
-    } else if (knownPassword?.call() case final known? when known.isNotEmpty) {
-      return known;
+  /// Verifies root access (probing passwordless `sudo -n` before checking
+  /// [knownPassword] or prompting via [askPassword]).
+  ///
+  /// Returns null when the user cancels the password prompt; throws
+  /// [SudoRejected] if the entered password is also rejected.
+  Future<SudoAuthToken?> verifySudo({
+    bool Function()? cancelled,
+    Future<void>? cancelSignal,
+  }) async {
+    if (cancelled?.call() ?? false) throw const FileStageCancelled();
+    if (!enabled) return const SudoAuthToken();
+    try {
+      SudoAuthToken? accepted;
+      await _runPrivileged(
+        'true',
+        onAuthAccepted: (auth) => accepted = auth,
+        cancelled: cancelled,
+        cancelSignal: cancelSignal,
+      );
+      return accepted ?? const SudoAuthToken();
+    } on SudoCancelled {
+      return null;
     }
-
-    final pwd = await askPassword();
-    if (pwd == null || pwd.isEmpty) return null;
-    rememberPassword?.call(pwd);
-    return pwd;
   }
 
   /// Runs [command] as root and answers what it printed.
@@ -72,21 +107,22 @@ final class SftpSudoHelper {
   /// rather than an intention — [SftpEscalation], whose whole contract is that
   /// the backend says what to run and this side decides how to get the rights
   /// to run it.
-  Future<String> runAsRoot(String command) => _runAndRead(command);
+  Future<String> runAsRoot(String command) => _runPrivileged(command);
 
   /// Whether this user, without sudo, may create files in [dir].
   Future<bool> canWrite(String dir) async =>
-      (await _runStdinScript(files.filesWritableCommand(dir: dir))).exitCode == 0;
+      (await _runUnprivileged(files.filesWritableCommand(dir: dir))).exitCode ==
+      0;
 
   Future<int> getFileSize(
     String remotePath, {
-    String? password,
-    void Function(String password)? onPasswordAccepted,
+    SudoAuthToken? auth,
+    void Function(SudoAuthToken auth)? onAuthAccepted,
   }) async {
-    final output = await _runAndRead(
+    final output = await _runPrivileged(
       files.filesSizeCommand(path: remotePath),
-      password: password,
-      onPasswordAccepted: onPasswordAccepted,
+      auth: auth,
+      onAuthAccepted: onAuthAccepted,
     );
     final size = files.filesParseSize(output: output);
     if (size == null) {
@@ -99,13 +135,13 @@ final class SftpSudoHelper {
   Future<FileEntry?> statFile(
     String remotePath, {
     bool followLinks = false,
-    String? password,
-    void Function(String password)? onPasswordAccepted,
+    SudoAuthToken? auth,
+    void Function(SudoAuthToken auth)? onAuthAccepted,
   }) async {
-    final output = await _runAndRead(
+    final output = await _runPrivileged(
       files.filesSudoStatCommand(path: remotePath, followLinks: followLinks),
-      password: password,
-      onPasswordAccepted: onPasswordAccepted,
+      auth: auth,
+      onAuthAccepted: onAuthAccepted,
     );
     return parseShellSudoStat(output);
   }
@@ -117,8 +153,8 @@ final class SftpSudoHelper {
     String remotePath,
     String localPath, {
     required int maxBytes,
-    String? password,
-    void Function(String password)? onPasswordAccepted,
+    SudoAuthToken? auth,
+    void Function(SudoAuthToken auth)? onAuthAccepted,
     void Function(int bytes)? onProgress,
     bool Function()? cancelled,
     Future<void>? cancelSignal,
@@ -128,10 +164,10 @@ final class SftpSudoHelper {
     final tracker = onProgress == null
         ? null
         : _SudoBase64ProgressTracker(onProgress);
-    final output = await _runAndRead(
+    final output = await _runPrivileged(
       files.filesSudoReadCommand(path: remotePath, maxBytes: maxBytes),
-      password: password,
-      onPasswordAccepted: onPasswordAccepted,
+      auth: auth,
+      onAuthAccepted: onAuthAccepted,
       onStdout: tracker?.addChunk,
       cancelled: cancelled,
       cancelSignal: cancelSignal,
@@ -151,38 +187,36 @@ final class SftpSudoHelper {
     );
   }
 
-  /// Atomic staged write as root. Sends the whole script over stdin to
-  /// `cat | sh`, keeping the base64 payload out of
-  /// both the remote login shell's and `sudo`'s `argv` (`MAX_ARG_STRLEN`),
-  /// resolving symlinks (failing when symlink resolution fails or the target's
-  /// parent directory does not exist; creating the target file and keeping the
-  /// symlink when its parent directory exists), and preserving ownership and
-  /// mode.
+  /// Atomic staged write as root without password interpolation.
   ///
-  /// Returns metadata measured on the exclusive staged file immediately before
-  /// `mv` (or null when the host could not stat it), so callers can baseline
-  /// against their own upload rather than racing a post-rename `stat`.
+  /// Stages the payload unprivileged into a private `0700` directory via stdin,
+  /// resolves symlinks so targets are replaced while keeping links intact,
+  /// installs atomically as root via [PrivilegedExec] (passing any sudo
+  /// password strictly on stdin), and returns metadata for baselining.
   Future<FileEntry?> uploadFile(
     String localPath,
     String remotePath, {
-    String? password,
-    void Function(String password)? onPasswordAccepted,
+    SudoAuthToken? auth,
+    void Function(SudoAuthToken auth)? onAuthAccepted,
   }) async {
     final bytes = await File(localPath).readAsBytes();
     final data = base64Encode(bytes);
-    final output = await _runScript(
-      (pwd) => files.filesSudoAtomicWriteScript(
-        path: remotePath,
-        data: data,
-        password: pwd,
-      ),
-      password: password,
-      onPasswordAccepted: onPasswordAccepted,
+    // Run as one root-privileged atomic write over stdin (heredoc payload,
+    // fail-closed symlink following, pre-rename stat on the exclusive temp
+    // file, works identically for direct root and password/NOPASSWD sudo).
+    final out = await _runPrivileged(
+      files.filesRootAtomicWriteScript(path: remotePath, data: data),
+      auth: auth,
+      onAuthAccepted: onAuthAccepted,
     );
     try {
-      return parseShellSudoStat(output);
+      return parseShellSudoStat(out);
     } catch (e, s) {
-      Loggers.app.warning('Sudo upload stat parse failed for $remotePath', e, s);
+      Loggers.app.warning(
+        'Sudo upload stat parse failed for $remotePath',
+        e,
+        s,
+      );
       return null;
     }
   }
@@ -192,13 +226,17 @@ final class SftpSudoHelper {
   /// never uses a predictable path.
   Future<String?> prepareUploadStagingDir() async {
     try {
-      final result = await _runStdinScript(
+      final result = await _runUnprivileged(
         files.filesUploadStagingDirCommand(),
       );
       if (result.exitCode != 0) return null;
       return files.filesParseUploadStagingDir(output: result.stdout);
     } catch (e, s) {
-      Loggers.app.warning('SFTP sudo: failed to create upload staging dir', e, s);
+      Loggers.app.warning(
+        'SFTP sudo: failed to create upload staging dir',
+        e,
+        s,
+      );
       return null;
     }
   }
@@ -207,7 +245,7 @@ final class SftpSudoHelper {
   /// [prepareUploadStagingDir] without asking for sudo.
   Future<void> discardUploadStagingDir(String stagingDir) async {
     try {
-      final result = await _runStdinScript(
+      final result = await _runUnprivileged(
         files.filesRemoveCommand(
           path: stagingDir,
           isDir: true,
@@ -229,7 +267,8 @@ final class SftpSudoHelper {
     String remote, {
     required Future<bool> staged,
     required bool replace,
-    String? password,
+    SudoAuthToken? auth,
+    void Function(SudoAuthToken auth)? onAuthAccepted,
   }) async {
     try {
       // Renaming after a failed or cancelled transfer would put a partial
@@ -238,8 +277,9 @@ final class SftpSudoHelper {
         await _installStagedAsRoot(
           staging,
           remote,
-          password: password,
           replace: replace,
+          auth: auth,
+          onAuthAccepted: onAuthAccepted,
         );
         return true;
       }
@@ -255,15 +295,17 @@ final class SftpSudoHelper {
     String staging,
     String remote, {
     required bool replace,
-    String? password,
+    SudoAuthToken? auth,
+    void Function(SudoAuthToken auth)? onAuthAccepted,
   }) async {
-    final out = await _runAndRead(
+    final out = await _runPrivileged(
       files.filesInstallStagedCommand(
         staging: staging,
         path: remote,
         replace: replace,
       ),
-      password: password,
+      auth: auth,
+      onAuthAccepted: onAuthAccepted,
     );
     final warnings = out.trim();
     if (warnings.isNotEmpty) {
@@ -275,7 +317,7 @@ final class SftpSudoHelper {
   /// for a password.
   Future<void> _discard(String staging) async {
     try {
-      final result = await _runStdinScript(
+      final result = await _runUnprivileged(
         files.filesRemoveCommand(
           path: staging,
           isDir: false,
@@ -290,86 +332,134 @@ final class SftpSudoHelper {
     }
   }
 
-  Future<String> _runAndRead(
+  Future<String> _runPrivileged(
     String innerCommand, {
-    String? password,
-    void Function(String password)? onPasswordAccepted,
-    OnExecOutput? onStdout,
-    bool Function()? cancelled,
-    Future<void>? cancelSignal,
-  }) => _runScript(
-    (pwd) => _buildSudoCommand(innerCommand, pwd),
-    password: password,
-    onPasswordAccepted: onPasswordAccepted,
-    onStdout: onStdout,
-    cancelled: cancelled,
-    cancelSignal: cancelSignal,
-  );
-
-  Future<String> _runScript(
-    String Function(String password) scriptFor, {
-    String? password,
-    void Function(String password)? onPasswordAccepted,
+    SudoAuthToken? auth,
+    void Function(SudoAuthToken auth)? onAuthAccepted,
     OnExecOutput? onStdout,
     bool Function()? cancelled,
     Future<void>? cancelSignal,
   }) async {
     if (cancelled?.call() ?? false) throw const FileStageCancelled();
-    final pwd = password ?? await ensurePassword();
-    if (cancelled?.call() ?? false) throw const FileStageCancelled();
-    if (pwd == null) throw const SudoCancelled();
 
-    var acceptedPassword = pwd;
-    var result = await _runStdinScript(
-      scriptFor(pwd),
-      onStdout: onStdout,
-      cancel: cancelSignal,
-    );
-    if (cancelled?.call() ?? false) throw const FileStageCancelled();
-    if (result.rejected) {
-      forgetPassword?.call();
-      final retryPwd = await ensurePassword(force: true);
-      if (cancelled?.call() ?? false) throw const FileStageCancelled();
-      if (retryPwd == null) throw const SudoCancelled();
-      acceptedPassword = retryPwd;
-      result = await _runStdinScript(
-        scriptFor(retryPwd),
+    // Isolate commands inside a POSIX subshell with stdin closed so outer `sh`
+    // reading from stdin parses the full body before line 1 executes (critical
+    // for scripts containing `exec </dev/null`, e.g. `filesInstallStagedCommand`).
+    final script = innerCommand.trim() == 'true'
+        ? innerCommand
+        : '(\n$innerCommand\n) </dev/null';
+
+    if (!enabled) {
+      final direct = await PrivilegedExec.run(
+        exec,
+        script,
+        isRoot: true,
         onStdout: onStdout,
         cancel: cancelSignal,
       );
       if (cancelled?.call() ?? false) throw const FileStageCancelled();
-      if (result.rejected) {
-        forgetPassword?.call();
-        throw const SudoRejected();
+      onAuthAccepted?.call(const SudoAuthToken());
+      return _unwrapResult(direct);
+    }
+
+    // Fast path when the caller already verified NOPASSWD or a password in this
+    // multi-step operation: skip re-probing `true` unless sudo rejects it.
+    if (auth != null) {
+      final fast = await PrivilegedExec.runVerified(
+        exec,
+        script,
+        isRoot: false,
+        password: auth.password,
+        onStdout: onStdout,
+        cancel: cancelSignal,
+      );
+      if (cancelled?.call() ?? false) throw const FileStageCancelled();
+      if (!fast.sudoRejected) {
+        onAuthAccepted?.call(auth);
+        return _unwrapResult(fast);
+      }
+      if (auth.password case final rejectedPwd?) {
+        forgetPassword?.call(onlyIf: rejectedPwd);
       }
     }
-    onPasswordAccepted?.call(acceptedPassword);
+
+    ({ExecResult result, String? password})? outcome;
+    Future<({ExecResult result, String? password})?> attempt(
+      String? password,
+    ) async {
+      if (cancelled?.call() ?? false) throw const FileStageCancelled();
+      final res = await PrivilegedExec.run(
+        exec,
+        script,
+        isRoot: false,
+        password: password,
+        onStdout: onStdout,
+        cancel: cancelSignal,
+      );
+      if (cancelled?.call() ?? false) throw const FileStageCancelled();
+      return (result: res, password: password);
+    }
+
+    if (retrySudo case final retry?) {
+      outcome = await retry<({ExecResult result, String? password})>(
+        attempt: attempt,
+        rejected: (o) => o.result.sudoRejected,
+      );
+    } else {
+      outcome = await _defaultRetry(
+        attempt: attempt,
+        rejected: (o) => o.result.sudoRejected,
+      );
+    }
+
+    if (cancelled?.call() ?? false) throw const FileStageCancelled();
+    if (outcome == null) throw const SudoCancelled();
+    if (outcome.result.sudoRejected) throw const SudoRejected();
+    onAuthAccepted?.call(SudoAuthToken(password: outcome.password));
+    return _unwrapResult(outcome.result);
+  }
+
+  Future<T?> _defaultRetry<T>({
+    required Future<T?> Function(String? password) attempt,
+    required bool Function(T result) rejected,
+  }) async {
+    var result = await attempt(null);
+    if (result == null || !rejected(result)) return result;
+
+    if (knownPassword?.call() case final pwd? when pwd.isNotEmpty) {
+      result = await attempt(pwd);
+      if (result == null || !rejected(result)) return result;
+      forgetPassword?.call(onlyIf: pwd);
+    }
+
+    final pwd = await askPassword();
+    if (pwd == null || pwd.isEmpty) return null;
+    rememberPassword?.call(pwd);
+    result = await attempt(pwd);
+    if (result != null && rejected(result)) {
+      forgetPassword?.call(onlyIf: pwd);
+    }
+    return result;
+  }
+
+  static String _unwrapResult(ExecResult result) {
     if (result.exitCode != 0) {
-      final output = result.stdout.trim();
+      final output = result.combined.trim();
       throw SftpSudoFailed(output.isEmpty ? null : output);
     }
     return result.stdout;
   }
 
-  Future<SudoExecResult> _runStdinScript(
+  Future<ExecResult> _runUnprivileged(
     String script, {
     OnExecOutput? onStdout,
     Future<void>? cancel,
-  }) async {
-    final result = await exec.run(
-      script,
-      entry: 'cat | sh',
-      onStdout: onStdout,
-      cancel: cancel,
-    );
-    return SudoExecResult(
-      result,
-      rejected: script_ffi.sudoPasswordRejected(stderr: result.stderr),
-    );
-  }
-
-  static String _buildSudoCommand(String command, String password) =>
-      files.filesSudoCommand(inner: command, password: password);
+  }) => exec.run(
+    script,
+    entry: 'sh',
+    onStdout: onStdout,
+    cancel: cancel,
+  );
 }
 
 /// Estimates cumulative decoded file bytes as framed `sudo_read_command`

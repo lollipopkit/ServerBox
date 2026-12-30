@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/file/transfer.dart';
+import 'package:server_box/data/file/transfer_status.dart';
 import 'package:server_box/data/file/transfer_worker.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
@@ -114,7 +115,7 @@ void main() {
     expect(done.isCompleted, isFalse);
 
     final failure = Exception('commit failed');
-    status.onNotify(failure);
+    status.onNotify(TransferFailedEvent(failure));
 
     expect(notifier.get(id), same(status));
     expect(status.error, same(failure));
@@ -268,9 +269,91 @@ void main() {
       expect(notifier.activeTailscaleAccountIds(), isEmpty);
     },
   );
+
+  test(
+    'ref.onDispose tears down finished, active, and queued transfers without mutating state',
+    () async {
+      final src = File('${tempDir.path}/done-src.txt');
+      final dst = File('${tempDir.path}/done-dst.txt');
+      await src.writeAsString('done');
+
+      final localContainer = ProviderContainer();
+      final notifier = localContainer.read(fileTransferProvider.notifier);
+
+      // 1 finished transfer remaining in state.transfers.
+      final finishedDone = Completer<bool>();
+      final finishedId = notifier.add(
+        FileTransfer(from: LocalFileRef(src.path), to: LocalFileRef(dst.path)),
+        completer: finishedDone,
+      );
+      expect(await finishedDone.future.timeout(const Duration(seconds: 5)), isTrue);
+      final finishedStatus = notifier.get(finishedId)!;
+
+      // Fill all active slots (maxConcurrent) + 1 queued transfer.
+      final totalBlocked = FileTransferNotifier.maxConcurrent + 1;
+      final entered = <Completer<void>>[];
+      final completers = <Completer<bool>>[];
+      final statuses = <FileTransferStatus>[];
+      var closeCount = 0;
+
+      for (var i = 0; i < totalBlocked; i++) {
+        final writeEntered = Completer<void>();
+        final done = Completer<bool>();
+        entered.add(writeEntered);
+        completers.add(done);
+        final id = notifier.add(
+          FileTransfer(
+            from: LocalFileRef('${tempDir.path}/in-$i.bin'),
+            to: LocalFileRef('${tempDir.path}/out-$i.bin'),
+          ),
+          completer: done,
+          backendFactory: (ref) => _HeldCloseBackend(
+            isSource: ref.path.contains('/in-'),
+            onWriteStart: () {
+              if (!writeEntered.isCompleted) writeEntered.complete();
+            },
+            onClose: () async {
+              closeCount++;
+            },
+          ),
+        );
+        statuses.add(notifier.get(id)!);
+      }
+
+      await Future.wait([
+        for (var i = 0; i < FileTransferNotifier.maxConcurrent; i++)
+          entered[i].future,
+      ]).timeout(const Duration(seconds: 5));
+
+      // Dispose container directly without calling notifier.dispose() first.
+      localContainer.dispose();
+
+      // Active and queued transfers must all be cancelled/disposed cleanly.
+      final results = await Future.wait(
+        completers.map((c) => c.future),
+      ).timeout(const Duration(seconds: 5));
+      expect(results, everyElement(isFalse));
+      expect(closeCount, greaterThan(0));
+
+      // Post-dispose notifications and explicit dispose() must be safe no-ops.
+      expect(
+        () => finishedStatus.onNotify(
+          const TransferStageEvent(FileTransferStage.finished),
+        ),
+        returnsNormally,
+      );
+      expect(
+        () => statuses.first.onNotify(
+          const TransferStageEvent(FileTransferStage.finished),
+        ),
+        returnsNormally,
+      );
+      expect(() => notifier.dispose(), returnsNormally);
+    },
+  );
 }
 
-final class _HeldCloseBackend implements FileBackend {
+final class _HeldCloseBackend extends FileBackend {
   _HeldCloseBackend({
     required this.isSource,
     required this.onWriteStart,

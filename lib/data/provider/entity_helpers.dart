@@ -51,12 +51,19 @@ List<T> entityUpdate<T extends Object>(
   return next;
 }
 
+List<T> entityDeleteById<T extends Object>(
+  EntityStore<T> store,
+  List<T> current,
+  String id,
+  String Function(T) idOf,
+) {
+  store.deleteById(id);
+  return current.withoutId(id, idOf);
+}
+
 List<T> entityDelete<T extends Object>(
   EntityStore<T> store,
   List<T> current,
   T item,
   String Function(T) idOf,
-) {
-  store.delete(item);
-  return current.withoutId(idOf(item), idOf);
-}
+) => entityDeleteById(store, current, idOf(item), idOf);

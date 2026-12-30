@@ -62,10 +62,7 @@ final _virtPaneUiProvider = NotifierProvider.autoDispose
     );
 
 final class _VirtPaneUiNotifier extends Notifier<_VirtPaneUiState> {
-  _VirtPaneUiNotifier(this._key);
-
-  // ignore: unused_field
-  final Object _key;
+  _VirtPaneUiNotifier(Object _);
 
   @override
   _VirtPaneUiState build() => const _VirtPaneUiState();

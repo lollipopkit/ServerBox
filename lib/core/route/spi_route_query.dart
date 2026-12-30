@@ -6,13 +6,11 @@ import 'package:server_box/core/utils/blake3.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
+import 'package:server_box/data/model/route/route_query.dart';
 import 'package:server_box/data/model/server/monitor/agent_endpoint.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/store/credential.dart';
-import 'package:server_box/data/store/node.dart';
-import 'package:server_box/data/store/pending_ref.dart';
+import 'package:server_box/data/model/status/card_item.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/data/store/tailscale_account.dart';
 
 /// A direct (no `via` hop, no pending `via`) enabled `MonitorNode` endpoint
 /// resolved from a server's `routes` for surfaces that speak straight to the
@@ -148,34 +146,29 @@ abstract final class SpiRouteQuery {
     return Stores.credential.fetchOne(credentialId);
   }
 
+  static RouteNodeLookup _nodeLookup(Map<String, Node>? nodesById) {
+    if (nodesById != null) return (id) => nodesById[id];
+    return Stores.isRegistered ? Stores.node.fetchOne : (_) => null;
+  }
+
+  static RouteCredentialLookup _credLookup(
+    Map<String, route.Credential>? credentialsById,
+  ) {
+    if (credentialsById != null) return (id) => credentialsById[id];
+    return Stores.isRegistered ? Stores.credential.fetchOne : (_) => null;
+  }
+
   /// Enabled destination [Node]s of [spi] in route priority order.
   static List<Node> enabledDestinationsOf(
     Spi spi, {
     Map<String, Node>? nodesById,
-  }) {
-    if (spi.routes.isEmpty) return const [];
-    final hasNodeStore = nodesById == null && getIt.isRegistered<NodeStore>();
-    if (nodesById == null && !hasNodeStore) return const [];
-    final out = <Node>[];
-    for (final r in spi.routes) {
-      if (!r.enabled) continue;
-      final node = _lookupNode(
-        r.nodeId,
-        nodesById: nodesById,
-        hasNodeStore: hasNodeStore,
-      );
-      if (node != null) out.add(node);
-    }
-    return out;
-  }
+  }) => RouteQuery.enabledDestinationsWith(spi, _nodeLookup(nodesById));
 
   /// Distinct destination [NodeKind]s reachable via enabled routes of [spi].
   static Set<NodeKind> enabledKindsOf(
     Spi spi, {
     Map<String, Node>? nodesById,
-  }) => {
-    for (final n in enabledDestinationsOf(spi, nodesById: nodesById)) n.kind,
-  };
+  }) => RouteQuery.enabledKindsWith(spi, _nodeLookup(nodesById));
 
   static bool hasEnabledKind(
     Spi spi,
@@ -190,7 +183,7 @@ abstract final class SpiRouteQuery {
     Iterable<Node> snapshot,
   ) {
     final byId = {for (final n in snapshot) n.id: n};
-    if (!getIt.isRegistered<NodeStore>()) return byId;
+    if (!Stores.isRegistered) return byId;
     for (final s in servers) {
       for (final r in s.routes) {
         if (!r.enabled || byId.containsKey(r.nodeId)) continue;
@@ -214,32 +207,12 @@ abstract final class SpiRouteQuery {
     ServerTransport? prefer,
     Set<ServerTransport>? allowed,
     Map<String, Node>? nodesById,
-  }) {
-    final ordered = <ServerTransport>[];
-    for (final node in enabledDestinationsOf(spi, nodesById: nodesById)) {
-      final t = switch (node.kind) {
-        NodeKind.ssh => ServerTransport.ssh,
-        NodeKind.monitor => ServerTransport.monitorHttp,
-        NodeKind.local => ServerTransport.local,
-        NodeKind.proxy ||
-        NodeKind.tailscale ||
-        NodeKind.tailcat ||
-        NodeKind.command ||
-        NodeKind.cloudflare => null,
-      };
-      if (t == null) continue;
-      if (allowed != null && !allowed.contains(t)) continue;
-      if (!ordered.contains(t)) ordered.add(t);
-    }
-    if (prefer != null) {
-      final idx = ordered.indexOf(prefer);
-      if (idx > 0) {
-        ordered.removeAt(idx);
-        ordered.insert(0, prefer);
-      }
-    }
-    return ordered;
-  }
+  }) => RouteQuery.orderedTransportsWith(
+    spi,
+    _nodeLookup(nodesById),
+    prefer: prefer,
+    allowed: allowed,
+  );
 
   /// Leading enabled [ServerTransport] of [spi] in route priority order,
   /// defaulting to [ServerTransport.ssh] when no routes are enabled.
@@ -268,24 +241,11 @@ abstract final class SpiRouteQuery {
     Spi spi, {
     Map<String, Node>? nodesById,
     bool includeDisabled = false,
-  }) {
-    if (spi.routes.isEmpty) return null;
-    final hasNodeStore = nodesById == null && getIt.isRegistered<NodeStore>();
-    if (nodesById == null && !hasNodeStore) return null;
-    SshNode? firstDisabled;
-    for (final r in spi.routes) {
-      if (!r.enabled && (!includeDisabled || firstDisabled != null)) continue;
-      final node = _lookupNode(
-        r.nodeId,
-        nodesById: nodesById,
-        hasNodeStore: hasNodeStore,
-      );
-      if (node is! SshNode) continue;
-      if (r.enabled) return node;
-      firstDisabled ??= node;
-    }
-    return firstDisabled;
-  }
+  }) => RouteQuery.primarySshNodeWith(
+    spi,
+    _nodeLookup(nodesById),
+    includeDisabled: includeDisabled,
+  );
 
   /// Credential of the first enabled [SshNode] in [spi.routes] whose
   /// credential resolves to a [route.SshCredential], if any.
@@ -298,33 +258,12 @@ abstract final class SpiRouteQuery {
     Map<String, Node>? nodesById,
     Map<String, route.Credential>? credentialsById,
     bool includeDisabled = false,
-  }) {
-    if (spi.routes.isEmpty) return null;
-    final hasNodeStore = nodesById == null && getIt.isRegistered<NodeStore>();
-    if (nodesById == null && !hasNodeStore) return null;
-    final hasCredStore =
-        credentialsById == null && getIt.isRegistered<CredentialStore>();
-    if (credentialsById == null && !hasCredStore) return null;
-    route.SshCredential? firstDisabled;
-    for (final r in spi.routes) {
-      if (!r.enabled && (!includeDisabled || firstDisabled != null)) continue;
-      final node = _lookupNode(
-        r.nodeId,
-        nodesById: nodesById,
-        hasNodeStore: hasNodeStore,
-      );
-      if (node is! SshNode) continue;
-      final cred = _lookupCredential(
-        node.credentialId,
-        credentialsById: credentialsById,
-        hasCredStore: hasCredStore,
-      );
-      if (cred is! route.SshCredential) continue;
-      if (r.enabled) return cred;
-      firstDisabled ??= cred;
-    }
-    return firstDisabled;
-  }
+  }) => RouteQuery.primarySshCredentialWith(
+    spi,
+    nodeOf: _nodeLookup(nodesById),
+    credentialOf: _credLookup(credentialsById),
+    includeDisabled: includeDisabled,
+  );
 
   /// Effective SSH username of [spi]'s leading enabled SSH route.
   static String? primarySshUserOf(
@@ -342,21 +281,7 @@ abstract final class SpiRouteQuery {
   static String? primarySshHostOf(
     Spi spi, {
     Map<String, Node>? nodesById,
-  }) {
-    final node = primarySshNodeOf(spi, nodesById: nodesById);
-    if (node == null) return null;
-    final hasNodeStore = nodesById == null && getIt.isRegistered<NodeStore>();
-    final viaNode = node.via == null
-        ? null
-        : _lookupNode(
-            node.via!,
-            nodesById: nodesById,
-            hasNodeStore: hasNodeStore,
-          );
-    if (viaNode is TailcatNode) return null;
-    final host = node.host.trim();
-    return host.isEmpty ? null : host;
-  }
+  }) => RouteQuery.primarySshHostWith(spi, _nodeLookup(nodesById));
 
   /// Whether [spi]'s leading SSH user is `root`.
   static bool isRootUserOf(
@@ -374,26 +299,14 @@ abstract final class SpiRouteQuery {
   static List<MonitorNode> enabledMonitorNodesOf(
     Spi spi, {
     Map<String, Node>? nodesById,
-  }) => [
-    for (final node in enabledDestinationsOf(spi, nodesById: nodesById))
-      if (node is MonitorNode) node,
-  ];
+  }) => RouteQuery.enabledMonitorNodesWith(spi, _nodeLookup(nodesById));
 
   /// First enabled [MonitorNode] of [spi] whose URL is plaintext HTTP without
   /// `allowInsecure`, along with whether it is the leading Monitor route.
   static ({String addr, bool isPrimary})? insecureMonitorEndpointOf(
     Spi spi, {
     Map<String, Node>? nodesById,
-  }) {
-    final nodes = enabledMonitorNodesOf(spi, nodesById: nodesById);
-    for (var i = 0; i < nodes.length; i++) {
-      final node = nodes[i];
-      if (node.needsInsecureOptIn) {
-        return (addr: node.url.toString(), isPrimary: i == 0);
-      }
-    }
-    return null;
-  }
+  }) => RouteQuery.insecureMonitorEndpointWith(spi, _nodeLookup(nodesById));
 
   /// Enabled direct (`via == null` and not pending a `via`) `MonitorNode`
   /// endpoints of [spi], in route order, deduplicated by `nodeId`.
@@ -407,14 +320,13 @@ abstract final class SpiRouteQuery {
     Map<String, String>? pendingNodeVias,
   }) {
     if (spi.routes.isEmpty) return const [];
-    final hasNodeStore =
-        nodesById == null && getIt.isRegistered<NodeStore>();
+    final hasStores = Stores.isRegistered;
+    final hasNodeStore = nodesById == null && hasStores;
     if (nodesById == null && !hasNodeStore) return const [];
-    final hasCredStore =
-        credentialsById == null && getIt.isRegistered<CredentialStore>();
+    final hasCredStore = credentialsById == null && hasStores;
     final pending =
         pendingNodeVias ??
-        (hasNodeStore ? PendingRefs.allNodeVias(Stores.node.db) : const {});
+        (hasNodeStore ? Stores.node.allPendingVias() : const {});
     final out = <DirectMonitorEndpoint>[];
     final seenNodeIds = <String>{};
     for (final r in spi.routes) {
@@ -527,51 +439,11 @@ abstract final class SpiRouteQuery {
     Spi spi, {
     Map<String, Node>? nodesById,
     Map<String, route.Credential>? credentialsById,
-  }) {
-    final destinations = enabledDestinationsOf(spi, nodesById: nodesById);
-    if (destinations.isNotEmpty) {
-      final first = destinations.first;
-      switch (first) {
-        case LocalNode():
-          return 'localhost';
-        case MonitorNode():
-          return first.url.toString();
-        case SshNode():
-          final hasNodeStore =
-              nodesById == null && getIt.isRegistered<NodeStore>();
-          final viaNode = first.via == null
-              ? null
-              : _lookupNode(
-                  first.via!,
-                  nodesById: nodesById,
-                  hasNodeStore: hasNodeStore,
-                );
-          final hasCredStore =
-              credentialsById == null && getIt.isRegistered<CredentialStore>();
-          final cred = _lookupCredential(
-            first.credentialId,
-            credentialsById: credentialsById,
-            hasCredStore: hasCredStore,
-          );
-          final user = cred is route.SshCredential ? cred.user : null;
-          final trimmedHost = first.host.trim();
-          final host = (viaNode is TailcatNode || trimmedHost.isEmpty)
-              ? 'tailcat'
-              : (trimmedHost.contains(':') && !trimmedHost.startsWith('[')
-                    ? '[$trimmedHost]'
-                    : trimmedHost);
-          final hostPort = '$host:${first.port}';
-          return user == null || user.isEmpty ? hostPort : '$user@$hostPort';
-        case ProxyNode() ||
-            TailscaleNode() ||
-            TailcatNode() ||
-            CommandNode() ||
-            CloudflareNode():
-          break;
-      }
-    }
-    return spi.name;
-  }
+  }) => RouteQuery.displayAddrWith(
+    spi,
+    nodeOf: _nodeLookup(nodesById),
+    credentialOf: _credLookup(credentialsById),
+  );
 
   /// Canonical connection-topology signature for [spi] (covering `routes`,
   /// `dialMode`, and all reachable `Node`, `Credential`, `TailscaleAccount`,
@@ -586,14 +458,13 @@ abstract final class SpiRouteQuery {
     Map<String, Node>? nodesById,
     Map<String, route.Credential>? credentialsById,
   }) {
-    final hasNodeStore = nodesById == null && getIt.isRegistered<NodeStore>();
-    final hasCredStore =
-        credentialsById == null && getIt.isRegistered<CredentialStore>();
-    final hasTsStore = getIt.isRegistered<TailscaleAccountStore>();
+    final hasStores = Stores.isRegistered;
+    final hasNodeStore = nodesById == null && hasStores;
+    final hasCredStore = credentialsById == null && hasStores;
     final pendingVias =
-        hasNodeStore ? PendingRefs.allNodeVias(Stores.node.db) : const <String, String>{};
+        hasNodeStore ? Stores.node.allPendingVias() : const <String, String>{};
     final pendingCreds =
-        hasNodeStore ? PendingRefs.allNodeCreds(Stores.node.db) : const <String, String>{};
+        hasNodeStore ? Stores.node.allPendingCreds() : const <String, String>{};
 
     final visitedNodes = <String>{};
     final serializedNodes = <String, Object?>{};
@@ -633,7 +504,7 @@ abstract final class SpiRouteQuery {
                 ..remove('ownerServerId'));
       }
       if (node is TailscaleNode &&
-          hasTsStore &&
+          hasStores &&
           !serializedTs.containsKey(node.accountId)) {
         final account = Stores.tailscaleAccount.fetchOne(node.accountId);
         serializedTs[node.accountId] =
@@ -660,4 +531,14 @@ abstract final class SpiRouteQuery {
     };
     return blake3HexDart(utf8.encode(jsonEncode(payload)));
   }
+}
+
+/// Route-backed display address resolution for [StatusCardItem] entries.
+extension StatusCardItemRouteX on StatusCardItem {
+  /// Address or host string included in text search and switcher subtitles.
+  String get displayAddr => switch (this) {
+    ServerCardItem(:final spi) => SpiRouteQuery.displayAddrOf(spi),
+    BmcCardItem(:final target) => target.displayAddr,
+    UptimerCardItem(:final monitor) => monitor.displayAddr,
+  };
 }

@@ -1,11 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_lib/theme.dart';
+import 'package:path/path.dart' as p;
 import 'package:server_box/data/model/file/file_backend.dart';
-import 'package:server_box/data/res/terminal.dart';
+import 'package:server_box/data/store/store_hooks.dart';
 import 'package:server_box/data/store/stores.dart';
 
 /// A file the person picked, and the setting that points at it.
@@ -21,7 +23,7 @@ final class _Role {
   final String? prefix;
 
   /// After a copy came in, or the file went.
-  final Future<void> Function(String path)? applied;
+  final FutureOr<void> Function(String path)? applied;
 }
 
 /// The files the settings point at, synced as records of their own (`file`,
@@ -36,7 +38,7 @@ abstract final class PickedFiles {
       () => Stores.setting.fontPath,
       () => Paths.font,
       null,
-      applied: TerminalFont.load,
+      applied: (path) => StoreHooks.loadTerminalFont?.call(path),
     ),
     'terminalBackground': _Role(() => Stores.setting.sshBgImage, () => Paths.img, 'ssh_bg_'),
     'appBackground': _Role(
@@ -84,6 +86,68 @@ abstract final class PickedFiles {
     if (next == null) return;
     SyncRecorder.see(c, role, next);
   }
+
+  /// Whether [a] and [b] refer to the same file on disk (handling
+  /// case-insensitive filesystems such as APFS and symlinks).
+  static Future<bool> isSameFile(String a, String b) async {
+    if (a.isEmpty || b.isEmpty) return false;
+    try {
+      return await FileSystemEntity.identical(a, b);
+    } on FileSystemException {
+      return false;
+    } on ArgumentError {
+      return false;
+    }
+  }
+
+  /// Whether [path] sits directly inside the managed font directory ([dir], or
+  /// [Paths.font] by default).
+  ///
+  /// Rejects relative paths, `..` traversal segments, and symlink escapes when
+  /// the paths exist on disk.
+  static bool isManaged(String path, {String? dir}) {
+    if (path.isEmpty || !p.isAbsolute(path)) return false;
+    if (p.split(path).contains('..')) return false;
+    final targetDir = dir ?? Paths.font;
+    final parentPath = p.dirname(path);
+    final normalizedDir = p.normalize(p.absolute(targetDir));
+    if (!p.equals(p.normalize(p.absolute(parentPath)), normalizedDir)) {
+      // Allow alias differences such as /var vs /private/var when both exist,
+      // then fall through to the file-level symlink escape check below.
+      try {
+        final resolvedParent = Directory(parentPath).resolveSymbolicLinksSync();
+        final resolvedTarget = Directory(targetDir).resolveSymbolicLinksSync();
+        if (!p.equals(resolvedParent, resolvedTarget)) return false;
+      } on FileSystemException {
+        return false;
+      }
+    }
+    try {
+      if (Directory(parentPath).existsSync() &&
+          Directory(targetDir).existsSync()) {
+        final resolvedParent = Directory(parentPath).resolveSymbolicLinksSync();
+        final resolvedTarget = Directory(targetDir).resolveSymbolicLinksSync();
+        if (!p.equals(resolvedParent, resolvedTarget)) return false;
+      }
+      final file = File(path);
+      if (FileSystemEntity.typeSync(path, followLinks: false) ==
+          FileSystemEntityType.link) {
+        final resolvedParent = p.dirname(file.resolveSymbolicLinksSync());
+        final resolvedTarget = Directory(targetDir).resolveSymbolicLinksSync();
+        if (!p.equals(resolvedParent, resolvedTarget)) return false;
+      }
+    } on FileSystemException {
+      return false;
+    }
+    return true;
+  }
+
+  /// Whether [path] is a managed terminal font that may be deleted on replace
+  /// or clear.
+  ///
+  /// Excludes `app_ui_*` files owned by [AppFont], which share [Paths.font].
+  static bool canDeleteManaged(String path, {String? dir}) =>
+      isManaged(path, dir: dir) && !p.basename(path).startsWith('app_ui_');
 
   /// Sanitizes a picked or synced filename so it stays inside its target
   /// directory, avoids Windows normalization/reserved-name traps, stays
@@ -197,10 +261,10 @@ abstract final class PickedFiles {
         SyncRecorder.see(c, op.id, _fingerprint(path));
         SyncRecorder.receiving(op.h, () => SyncRecorder.record(c, op.id));
         final canDeleteOld = switch (op.id) {
-          'terminalFont' => TerminalFont.canDeleteManaged(old, dir: r.dir()),
+          'terminalFont' => canDeleteManaged(old, dir: r.dir()),
           _ => old.isNotEmpty && File(old).parent.path == r.dir(),
         };
-        if (canDeleteOld && !(await TerminalFont.isSameFile(old, path))) {
+        if (canDeleteOld && !(await isSameFile(old, path))) {
           await File(old).delete().catchError((Object _) => File(old));
         }
         await r.applied?.call(path);
@@ -218,7 +282,7 @@ abstract final class PickedFiles {
 
   /// The custom theme draws the custom background: pointed at the new copy
   /// while it is the one selected.
-  static Future<void> _reselectBackground(String path) async {
+  static void _reselectBackground(String path) {
     final settings = ThemeHost.settings;
     if (settings.appThemePreset.fetch() != ThemePackages.customPreset) return;
     settings.set(settings.appBackgroundPath.key, path, updateLastUpdateTsOnSet: false);

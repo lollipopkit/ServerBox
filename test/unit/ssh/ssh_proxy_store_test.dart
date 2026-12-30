@@ -7,10 +7,10 @@ import 'package:server_box/core/route/route_planner.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/sync/backup_restore.dart';
 import 'package:server_box/core/utils/server_share_codec.dart';
+import 'package:server_box/data/file/transfer_refs.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/app/share/server_share.dart';
-import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
@@ -96,7 +96,7 @@ void main() {
     );
     const backupServer = LegacySpiData(
       base: Spi(id: 'srv-1', name: 'db'),
-      ssh: SshCredential(ip: '10.0.0.9', proxyId: 'remote-p'),
+      ssh: LegacySshCredential(ip: '10.0.0.9', proxyId: 'remote-p'),
     );
 
     final encoded = BackupV2(
@@ -144,15 +144,15 @@ void main() {
       via: 'p-share',
     );
 
-    final share = ServerShare.of(server);
+    final share = ServerShareCodec.of(server);
     expect(share.version, ServerShare.formatVer);
     expect(share.carriesSecret, isTrue);
-    expect(ServerShare.omissionsOf(server), isEmpty);
-    final bundledProxy = share.decodedNodes.whereType<ProxyNode>().single;
+    expect(ServerShareCodec.omissionsOf(server), isEmpty);
+    final bundledProxy = share.nodes.whereType<ProxyNode>().single;
     expect(bundledProxy.host, '10.10.0.1');
     expect(bundledProxy.port, 1080);
     expect(bundledProxy.type, ProxyType.socks5);
-    final bundledCred = share.decodedCredentials
+    final bundledCred = share.credentials
         .whereType<route.ProxyCredential>()
         .single;
     expect(bundledCred.user, 'alice');
@@ -165,7 +165,7 @@ void main() {
       spi: Spi(id: 's-legacy-same', name: 'legacy-prod'),
       legacySpi: LegacySpiData(
         base: Spi(id: 's-legacy-same', name: 'legacy-prod'),
-        ssh: SshCredential(ip: '192.168.1.6', proxyId: 'p-share'),
+        ssh: LegacySshCredential(ip: '192.168.1.6', proxyId: 'p-share'),
       ),
     );
     final sameResult = ServerShareInstaller.install(legacyShare);
@@ -181,7 +181,7 @@ void main() {
       spi: const Spi(id: 's-other', name: 'other-prod'),
       legacySpi: const LegacySpiData(
         base: Spi(id: 's-other', name: 'other-prod'),
-        ssh: SshCredential(ip: '192.168.1.7', proxyId: 'p-other'),
+        ssh: LegacySshCredential(ip: '192.168.1.7', proxyId: 'p-other'),
       ),
     );
     final renamedResult = ServerShareInstaller.install(otherShare);
@@ -196,16 +196,16 @@ void main() {
     Stores.server.saveLegacy(
       const LegacySpiData(
         base: Spi(id: 's-dangling', name: 'broken'),
-        ssh: SshCredential(ip: '10.0.0.1', proxyId: 'nonexistent'),
+        ssh: LegacySshCredential(ip: '10.0.0.1', proxyId: 'nonexistent'),
       ),
       strict: false,
     );
     final dangling = Stores.server.fetchOneRaw('s-dangling')!;
     expect(
-      ServerShare.omissionsOf(dangling),
+      ServerShareCodec.omissionsOf(dangling),
       contains(ServerShareOmission.missingProxy),
     );
-    final packed = ServerShare.of(dangling);
+    final packed = ServerShareCodec.of(dangling);
     expect(packed.spi.routes, isEmpty);
 
     // Invalid share (dangling route node reference) must roll back DB and cache.
@@ -241,7 +241,7 @@ void main() {
     );
     const server = LegacySpiData(
       base: Spi(id: 's-sync', name: 'web'),
-      ssh: SshCredential(ip: '10.0.0.8', proxyId: 'p-sync'),
+      ssh: LegacySshCredential(ip: '10.0.0.8', proxyId: 'p-sync'),
     );
     final srvJson = jsonDecode(jsonEncode(server.toJson()));
 
@@ -310,7 +310,7 @@ void main() {
       via: jump.routes.single.nodeId,
     );
 
-    final creds = SshTransferCreds.forServer(target);
+    final creds = TransferRefs.sshCredsForServer(target);
     expect(
       creds.routeGraph.nodes['p-jump'],
       isA<ProxyNode>()
@@ -322,7 +322,7 @@ void main() {
     Stores.server.saveLegacy(
       const LegacySpiData(
         base: Spi(id: 'srv-missing', name: 'missing-proxy'),
-        ssh: SshCredential(ip: '127.0.0.1', port: 1, proxyId: 'gone'),
+        ssh: LegacySshCredential(ip: '127.0.0.1', port: 1, proxyId: 'gone'),
       ),
       strict: false,
     );
@@ -393,7 +393,7 @@ void main() {
             jsonEncode(
               const LegacySpiData(
                 base: Spi(id: 's-swap', name: 'app'),
-                ssh: SshCredential(ip: '10.0.0.9', proxyId: 'bak-new'),
+                ssh: LegacySshCredential(ip: '10.0.0.9', proxyId: 'bak-new'),
               ).toJson(),
             ),
           ),
@@ -485,7 +485,7 @@ void main() {
             jsonEncode(
               const LegacySpiData(
                 base: Spi(id: 's-dep', name: 'dep-srv'),
-                ssh: SshCredential(ip: '10.0.1.9', proxyId: 'remote-office'),
+                ssh: LegacySshCredential(ip: '10.0.1.9', proxyId: 'remote-office'),
               ).toJson(),
             ),
           ),
@@ -613,7 +613,7 @@ void main() {
       );
       const server1 = LegacySpiData(
         base: Spi(id: 's-order-1', name: 'web-1'),
-        ssh: SshCredential(ip: '10.0.1.1', proxyId: 'remote-p1'),
+        ssh: LegacySshCredential(ip: '10.0.1.1', proxyId: 'remote-p1'),
       );
       EntityRecords.instance.write([
         (c: 'ssh_proxy', id: remoteProxy1.id, h: h(1), d: remoteProxy1.toJson()),
@@ -643,7 +643,7 @@ void main() {
       );
       const server2 = LegacySpiData(
         base: Spi(id: 's-order-2', name: 'web-2'),
-        ssh: SshCredential(ip: '10.0.1.2', proxyId: 'remote-p2'),
+        ssh: LegacySshCredential(ip: '10.0.1.2', proxyId: 'remote-p2'),
       );
       EntityRecords.instance.write([
         (
@@ -681,7 +681,7 @@ void main() {
       // A server explicitly configured without a proxy keeps direct SSH behavior.
       const directServer = LegacySpiData(
         base: Spi(id: 's-direct-sync', name: 'direct-web'),
-        ssh: SshCredential(ip: '10.0.1.99'),
+        ssh: LegacySshCredential(ip: '10.0.1.99'),
       );
       EntityRecords.instance.write([
         (
@@ -708,7 +708,7 @@ void main() {
       );
       const server3 = LegacySpiData(
         base: Spi(id: 's-order-3', name: 'web-3'),
-        ssh: SshCredential(ip: '10.0.1.3', proxyId: 'remote-p3'),
+        ssh: LegacySshCredential(ip: '10.0.1.3', proxyId: 'remote-p3'),
       );
       EntityRecords.instance.write([
         (
@@ -736,7 +736,7 @@ void main() {
       );
       const server4 = LegacySpiData(
         base: Spi(id: 's-order-4', name: 'web-4'),
-        ssh: SshCredential(ip: '10.0.1.4', proxyId: 'remote-p4'),
+        ssh: LegacySshCredential(ip: '10.0.1.4', proxyId: 'remote-p4'),
       );
       EntityRecords.instance.write([
         (
@@ -778,7 +778,7 @@ void main() {
       );
       const server5 = LegacySpiData(
         base: Spi(id: 's-order-5', name: 'web-5'),
-        ssh: SshCredential(ip: '10.0.1.5', proxyId: 'remote-p5'),
+        ssh: LegacySshCredential(ip: '10.0.1.5', proxyId: 'remote-p5'),
       );
       EntityRecords.instance.write([
         (
@@ -867,7 +867,7 @@ void main() {
       // Server referencing a proxy that does not exist locally yet.
       const sDirect = LegacySpiData(
         base: Spi(id: 's-tomb-direct', name: 'tomb-direct'),
-        ssh: SshCredential(ip: '10.0.2.1', proxyId: 'p-missing-tomb'),
+        ssh: LegacySshCredential(ip: '10.0.2.1', proxyId: 'p-missing-tomb'),
       );
       // Server referencing an aliased proxy ID whose alias target has no row.
       SqliteDb.instance.execute(
@@ -876,12 +876,12 @@ void main() {
       );
       const sAliased = LegacySpiData(
         base: Spi(id: 's-tomb-alias', name: 'tomb-alias'),
-        ssh: SshCredential(ip: '10.0.2.2', proxyId: 'p-alias-remote'),
+        ssh: LegacySshCredential(ip: '10.0.2.2', proxyId: 'p-alias-remote'),
       );
       // Server referencing a merely absent proxy with no tombstone.
       const sAbsent = LegacySpiData(
         base: Spi(id: 's-absent-only', name: 'absent-only'),
-        ssh: SshCredential(ip: '10.0.2.3', proxyId: 'p-still-absent'),
+        ssh: LegacySshCredential(ip: '10.0.2.3', proxyId: 'p-still-absent'),
       );
 
       EntityRecords.instance.write([
@@ -913,7 +913,7 @@ void main() {
       ]);
       const sAfterTomb = LegacySpiData(
         base: Spi(id: 's-after-tomb', name: 'after-tomb'),
-        ssh: SshCredential(ip: '10.0.2.4', proxyId: 'p-pre-deleted'),
+        ssh: LegacySshCredential(ip: '10.0.2.4', proxyId: 'p-pre-deleted'),
       );
       EntityRecords.instance.write([
         (c: 'server', id: sAfterTomb.base.id, h: h(7), d: serverDoc(sAfterTomb)),
@@ -928,7 +928,7 @@ void main() {
       );
       const sLiveAlias = LegacySpiData(
         base: Spi(id: 's-live-alias', name: 'live-alias'),
-        ssh: SshCredential(ip: '10.0.2.5', proxyId: 'p-live-alias'),
+        ssh: LegacySshCredential(ip: '10.0.2.5', proxyId: 'p-live-alias'),
       );
       EntityRecords.instance.write([
         (c: 'server', id: sLiveAlias.base.id, h: h(8), d: serverDoc(sLiveAlias)),
@@ -964,7 +964,7 @@ void main() {
       // Case 1: ID change keeping the same pending proxy route transfers pending link.
       const s1 = LegacySpiData(
         base: Spi(id: 'srv-old-1', name: 'old-1'),
-        ssh: SshCredential(ip: '10.0.3.1', proxyId: 'p-pending-1'),
+        ssh: LegacySshCredential(ip: '10.0.3.1', proxyId: 'p-pending-1'),
       );
       EntityRecords.instance.write([
         (c: 'server', id: s1.base.id, h: h(1), d: serverDoc(s1)),
@@ -995,7 +995,7 @@ void main() {
       // Case 2: ID change that explicitly clears pending via to direct does NOT transfer pending.
       const s2 = LegacySpiData(
         base: Spi(id: 'srv-old-2', name: 'old-2'),
-        ssh: SshCredential(ip: '10.0.3.2', proxyId: 'p-pending-2'),
+        ssh: LegacySshCredential(ip: '10.0.3.2', proxyId: 'p-pending-2'),
       );
       EntityRecords.instance.write([
         (c: 'server', id: s2.base.id, h: h(3), d: serverDoc(s2)),
@@ -1035,7 +1035,7 @@ void main() {
       // Case 3: ID change that switches to a CommandNode does NOT transfer pending.
       const s3 = LegacySpiData(
         base: Spi(id: 'srv-old-3', name: 'old-3'),
-        ssh: SshCredential(ip: '10.0.3.3', proxyId: 'p-pending-3'),
+        ssh: LegacySshCredential(ip: '10.0.3.3', proxyId: 'p-pending-3'),
       );
       EntityRecords.instance.write([
         (c: 'server', id: s3.base.id, h: h(5), d: serverDoc(s3)),
@@ -1164,7 +1164,7 @@ void main() {
             jsonEncode(
               const LegacySpiData(
                 base: Spi(id: 's-unresolved', name: 'unresolved-srv'),
-                ssh: SshCredential(ip: '10.0.4.1', proxyId: 'p-missing-bak'),
+                ssh: LegacySshCredential(ip: '10.0.4.1', proxyId: 'p-missing-bak'),
               ).toJson(),
             ),
           ),
@@ -1172,7 +1172,7 @@ void main() {
             jsonEncode(
               const LegacySpiData(
                 base: Spi(id: 's-direct-bak', name: 'direct-bak-srv'),
-                ssh: SshCredential(ip: '10.0.4.2'),
+                ssh: LegacySshCredential(ip: '10.0.4.2'),
               ).toJson(),
             ),
           ),
@@ -1239,7 +1239,7 @@ void main() {
       );
       const pendingRemapSrv = LegacySpiData(
         base: Spi(id: 's-pend-remap', name: 'pend-remap'),
-        ssh: SshCredential(ip: '10.0.6.1', proxyId: 'remote-corp'),
+        ssh: LegacySshCredential(ip: '10.0.6.1', proxyId: 'remote-corp'),
       );
       Stores.server.saveLegacy(pendingRemapSrv, strict: false);
       Stores.server.dropCache();
@@ -1274,11 +1274,11 @@ void main() {
       await Stores.server.clear();
       const sPendDel = LegacySpiData(
         base: Spi(id: 's-pend-del', name: 'pend-del'),
-        ssh: SshCredential(ip: '10.0.6.2', proxyId: 'p-bak-deleted'),
+        ssh: LegacySshCredential(ip: '10.0.6.2', proxyId: 'p-bak-deleted'),
       );
       const sPendKeep = LegacySpiData(
         base: Spi(id: 's-pend-keep', name: 'pend-keep'),
-        ssh: SshCredential(ip: '10.0.6.3', proxyId: 'p-bak-absent'),
+        ssh: LegacySshCredential(ip: '10.0.6.3', proxyId: 'p-bak-absent'),
       );
       Stores.server.saveLegacy(sPendDel, strict: false);
       Stores.server.saveLegacy(sPendKeep, strict: false);
@@ -1328,7 +1328,7 @@ void main() {
             jsonEncode(
               const LegacySpiData(
                 base: Spi(id: 's-older-tomb', name: 'older-tomb-srv'),
-                ssh: SshCredential(ip: '10.0.6.4', proxyId: 'p-local-tomb'),
+                ssh: LegacySshCredential(ip: '10.0.6.4', proxyId: 'p-local-tomb'),
               ).toJson(),
             ),
           ),
@@ -1445,11 +1445,11 @@ void main() {
       );
       const sKeep = LegacySpiData(
         base: Spi(id: 's-linked-keep', name: 'linked-keep'),
-        ssh: SshCredential(ip: '10.0.8.1', proxyId: 'p-canon-keep'),
+        ssh: LegacySshCredential(ip: '10.0.8.1', proxyId: 'p-canon-keep'),
       );
       const sChanged = LegacySpiData(
         base: Spi(id: 's-linked-changed', name: 'linked-changed'),
-        ssh: SshCredential(ip: '10.0.8.2', proxyId: 'p-canon-keep'),
+        ssh: LegacySshCredential(ip: '10.0.8.2', proxyId: 'p-canon-keep'),
       );
       Stores.server.saveLegacy(sKeep);
       Stores.server.saveLegacy(sChanged);

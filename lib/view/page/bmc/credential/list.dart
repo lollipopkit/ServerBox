@@ -11,44 +11,9 @@ import 'package:server_box/data/provider/bmc/targets.dart';
 import 'package:server_box/view/page/bmc/common.dart';
 import 'package:server_box/view/page/bmc/credential/edit.dart';
 import 'package:server_box/view/page/bmc/edit.dart';
-import 'package:server_box/view/widget/edit_guard.dart';
+import 'package:server_box/view/widget/master_detail_editor_slot.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/status/server_side_tile.dart';
-
-const _newCred = #newBmcCred;
-const _unset = Object();
-
-final class _BmcCredListState {
-  final String query;
-
-  /// Selected account id in wide master-detail mode, [_newCred] when creating
-  /// inline, or null to default to the first visible account.
-  final Object? selected;
-
-  const _BmcCredListState({this.query = '', this.selected});
-
-  _BmcCredListState copyWith({String? query, Object? selected = _unset}) =>
-      _BmcCredListState(
-        query: query ?? this.query,
-        selected: identical(selected, _unset) ? this.selected : selected,
-      );
-}
-
-final _bmcCredListProvider = NotifierProvider.autoDispose
-    .family<_BmcCredListNotifier, _BmcCredListState, Object>(
-      _BmcCredListNotifier.new,
-    );
-
-final class _BmcCredListNotifier extends Notifier<_BmcCredListState> {
-  _BmcCredListNotifier(Object _);
-
-  @override
-  _BmcCredListState build() => const _BmcCredListState();
-
-  void setQuery(String query) => state = state.copyWith(query: query);
-
-  void select(Object? target) => state = state.copyWith(selected: target);
-}
 
 /// The BMC accounts, and how many targets each one opens.
 ///
@@ -65,50 +30,26 @@ class BmcCredentialsListPage extends ConsumerStatefulWidget {
 
 class _BmcCredentialsListPageState
     extends ConsumerState<BmcCredentialsListPage> {
-  final _stateKey = Object();
   final _searchCtrl = TextEditingController();
-
-  bool _editorDirty = false;
-  Object? _editorTarget;
-  GlobalKey _editorKey = GlobalKey();
-
-  _BmcCredListNotifier get _notifier =>
-      ref.read(_bmcCredListProvider(_stateKey).notifier);
-
-  GlobalKey _keyForEditor(Object target) {
-    if (_editorTarget != target) {
-      _editorTarget = target;
-      _editorKey = GlobalKey();
-    }
-    return _editorKey;
-  }
+  final _slot = MasterDetailEditorController();
+  String _query = '';
 
   /// Opens [target] in the editor's place, asked first when that has unsaved
   /// edits.
   Future<void> _openEditor(Object target) async {
-    // Shown already, as the first of the list or of what was searched for:
-    // chosen now, so that it stays when the list changes.
-    if (target == _editorTarget) return _notifier.select(target);
-    if (!await EditGuard.mayReplace(_editorKey.currentContext)) return;
-    if (mounted) _selectTarget(target);
-  }
-
-  /// Drops an offstage editor for [target] before pushing a full-screen editor
-  /// on a narrow screen so widening the window cannot overwrite what is saved.
-  Future<bool> _clearOffstageFor(Object target) async {
-    if (target != _editorTarget) return true;
-    if (!await EditGuard.mayReplace(_editorKey.currentContext) || !mounted) {
-      return false;
+    if (await _slot.open(target, isMounted: () => mounted)) {
+      setState(() {});
     }
-    _editorTarget = null;
-    _editorKey = GlobalKey();
-    _selectTarget(null);
-    return true;
   }
 
   Future<void> _openNarrow(BmcCredential? cred) async {
-    final target = cred?.id ?? _newCred;
-    if (!await _clearOffstageFor(target) || !mounted) return;
+    final target = cred?.id ?? MasterDetailEditorController.creating;
+    final ok = await _slot.prepareNarrow(
+      target,
+      isMounted: () => mounted,
+      onCleared: () => setState(() {}),
+    );
+    if (!ok || !mounted) return;
     await BmcCredentialEditPage.route.go(
       context,
       args: cred == null
@@ -118,8 +59,7 @@ class _BmcCredentialsListPageState
   }
 
   void _selectTarget(Object? target) {
-    _editorDirty = false;
-    _notifier.select(target);
+    setState(() => _slot.select(target));
   }
 
   @override
@@ -133,16 +73,13 @@ class _BmcCredentialsListPageState
     final creds = ref.watch(bmcCredentialProvider).creds;
     final targets = ref.watch(bmcTargetsProvider).targets.values;
     ref.listen(bmcCredentialProvider, (_, next) {
-      final selected = ref.read(_bmcCredListProvider(_stateKey)).selected;
-      if (selected is String && !next.creds.any((c) => c.id == selected)) {
-        _notifier.select(null);
+      final selectedId = _slot.selectedId;
+      if (selectedId != null && !next.creds.any((c) => c.id == selectedId)) {
+        setState(() => _slot.select(null));
       }
     });
-    final listState = ref.watch(_bmcCredListProvider(_stateKey));
-    final query = listState.query;
-    final selected = listState.selected;
 
-    final needle = query.trim().toLowerCase();
+    final needle = _query.trim().toLowerCase();
     final filtered = [
       for (final cred in creds)
         if (_matches(cred, needle)) cred,
@@ -155,54 +92,37 @@ class _BmcCredentialsListPageState
       }
     }
 
-    final BmcCredential? activeCred = selected is String
-        ? creds.firstWhereOrNull((c) => c.id == selected)
-        : null;
+    final BmcCredential? activeCred = switch (_slot.selectedId) {
+      final String id => creds.firstWhereOrNull((c) => c.id == id),
+      null => null,
+    };
+    final isCreating = _slot.isCreating;
+    final detailCred = isCreating
+        ? null
+        : (activeCred ??
+              (needle.isEmpty ? creds.firstOrNull : filtered.firstOrNull));
+    final editor = _buildEditor(
+      isCreating: isCreating,
+      selectedCred: detailCred,
+    );
 
     return Scaffold(
       body: SafeArea(
         bottom: false,
-        child: LayoutBuilder(
-          builder: (context, cons) {
-            final wide = cons.maxWidth >= 720;
-            final isCreating = selected == _newCred;
-            final detailCred = isCreating
-                ? null
-                : (activeCred ??
-                      (needle.isEmpty
-                          ? creds.firstOrNull
-                          : filtered.firstOrNull));
-            final editor = _buildEditor(
-              isCreating: isCreating,
-              selectedCred: detailCred,
-            );
-            if (!wide) {
-              final narrow = _buildNarrow(context, query, filtered, usageCount);
-              if (editor == null || (!_editorDirty && !isCreating)) {
-                return narrow;
-              }
-              return Stack(
-                children: [
-                  narrow,
-                  Offstage(
-                    offstage: true,
-                    child: ExcludeFocus(
-                      child: SizedBox(width: 600, height: 600, child: editor),
-                    ),
-                  ),
-                ],
-              );
-            }
-            return _buildWide(
-              context,
-              query: query,
-              filtered: filtered,
-              usageCount: usageCount,
-              selectedCred: detailCred,
-              isCreating: isCreating,
-              editor: editor,
-            );
-          },
+        child: MasterDetailEditorSlot(
+          preserveOffstage: _slot.hasDraft,
+          editor: editor,
+          emptyDetail: _buildEmptyDetail(context, wide: true),
+          listBuilder: (context, wide) => wide
+              ? _buildWideList(
+                  context,
+                  query: _query,
+                  filtered: filtered,
+                  usageCount: usageCount,
+                  selectedCred: detailCred,
+                  isCreating: isCreating,
+                )
+              : _buildNarrow(context, _query, filtered, usageCount),
         ),
       ),
     );
@@ -223,10 +143,10 @@ class _BmcCredentialsListPageState
   }) {
     if (isCreating) {
       return BmcCredentialEditPage(
-        key: _keyForEditor(_newCred),
+        key: _slot.keyFor(MasterDetailEditorController.creating),
         args: BmcCredentialEditPageArgs(
           embedded: true,
-          onDirtyChanged: (dirty) => _editorDirty = dirty,
+          onDirtyChanged: (dirty) => _slot.markDirty(dirty),
           onSaved: (saved) => _selectTarget(saved.id),
           onOpenTarget: _openTarget,
         ),
@@ -234,15 +154,13 @@ class _BmcCredentialsListPageState
     }
     if (selectedCred != null) {
       return BmcCredentialEditPage(
-        key: _keyForEditor(selectedCred.id),
+        key: _slot.keyFor(selectedCred.id),
         args: BmcCredentialEditPageArgs(
           cred: selectedCred,
           embedded: true,
           onDirtyChanged: (dirty) {
-            _editorDirty = dirty;
-            if (dirty &&
-                ref.read(_bmcCredListProvider(_stateKey)).selected == null) {
-              _notifier.select(selectedCred.id);
+            if (_slot.markDirty(dirty, pinTarget: selectedCred.id)) {
+              setState(() {});
             }
           },
           onSaved: (saved) => _selectTarget(saved.id),
@@ -251,6 +169,7 @@ class _BmcCredentialsListPageState
         ),
       );
     }
+    _slot.detachEditor();
     return null;
   }
 
@@ -260,73 +179,50 @@ class _BmcCredentialsListPageState
         cred.user.toLowerCase().contains(needle);
   }
 
-  Widget _buildWide(
+  Widget _buildWideList(
     BuildContext context, {
     required String query,
     required List<BmcCredential> filtered,
     required Map<String, int> usageCount,
     required BmcCredential? selectedCred,
     required bool isCreating,
-    required Widget? editor,
   }) {
-    final hairline = Hairline.color(context);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Column(
       children: [
-        SizedBox(
-          width: 276,
-          child: Column(
-            children: [
-              _buildSearchHeader(context, wide: true),
-              Expanded(
-                child: filtered.isEmpty
-                    ? Center(
-                        child: EmptyMark(
-                          icon: query.trim().isEmpty
-                              ? Icons.developer_board
-                              : Icons.search_off,
-                          label: query.trim().isEmpty
-                              ? libL10n.empty
-                              : query.trim(),
-                        ),
-                      )
-                    : ListView.builder(
-                        padding: context.padBottom(
-                          const EdgeInsets.fromLTRB(8, 8, 8, 16),
-                        ),
-                        itemCount: filtered.length,
-                        itemBuilder: (_, index) {
-                          final cred = filtered[index];
-                          final selected =
-                              !isCreating && selectedCred?.id == cred.id;
-                          final count = usageCount[cred.id] ?? 0;
-                          return StatusSideTile(
-                            selected: selected,
-                            useSidebarTheme: true,
-                            outerPadding: const EdgeInsets.symmetric(
-                              vertical: 1.5,
-                            ),
-                            onTap: () => _openEditor(cred.id),
-                            title: cred.name,
-                            subtitle: cred.user,
-                            monoSubtitle: true,
-                            trailingBadge: count > 0
-                                ? SidePillBadge(label: '$count', primary: true)
-                                : null,
-                          );
-                        },
-                      ),
-              ),
-            ],
-          ),
-        ),
-        VerticalDivider(
-          width: Hairline.thickness,
-          thickness: Hairline.thickness,
-          color: hairline,
-        ),
+        _buildSearchHeader(context, wide: true),
         Expanded(
-          child: editor ?? _buildEmptyDetail(context, wide: true),
+          child: filtered.isEmpty
+              ? Center(
+                  child: EmptyMark(
+                    icon: query.trim().isEmpty
+                        ? Icons.developer_board
+                        : Icons.search_off,
+                    label: query.trim().isEmpty ? libL10n.empty : query.trim(),
+                  ),
+                )
+              : ListView.builder(
+                  padding: context.padBottom(
+                    const EdgeInsets.fromLTRB(8, 8, 8, 16),
+                  ),
+                  itemCount: filtered.length,
+                  itemBuilder: (_, index) {
+                    final cred = filtered[index];
+                    final selected = !isCreating && selectedCred?.id == cred.id;
+                    final count = usageCount[cred.id] ?? 0;
+                    return StatusSideTile(
+                      selected: selected,
+                      useSidebarTheme: true,
+                      outerPadding: const EdgeInsets.symmetric(vertical: 1.5),
+                      onTap: () => _openEditor(cred.id),
+                      title: cred.name,
+                      subtitle: cred.user,
+                      monoSubtitle: true,
+                      trailingBadge: count > 0
+                          ? SidePillBadge(label: '$count', primary: true)
+                          : null,
+                    );
+                  },
+                ),
         ),
       ],
     );
@@ -405,7 +301,7 @@ class _BmcCredentialsListPageState
                     controller: _searchCtrl,
                     hint: libL10n.search,
                     compact: true,
-                    onChanged: _notifier.setQuery,
+                    onChanged: (v) => setState(() => _query = v),
                   ),
                 ),
                 const SizedBox(width: 4),
@@ -479,7 +375,7 @@ class _BmcCredentialsListPageState
 
   void _onAdd({required bool wide}) {
     if (wide) {
-      unawaited(_openEditor(_newCred));
+      unawaited(_openEditor(MasterDetailEditorController.creating));
     } else {
       unawaited(_openNarrow(null));
     }

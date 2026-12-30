@@ -3,9 +3,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
-import 'package:server_box/core/route/loopback_bridge.dart';
-import 'package:server_box/core/route/route_transport.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/loopback_bridge.dart';
+import 'package:server_box/core/transport/route_transport.dart';
 
 final class _FakeRouteTransport implements RouteTransport {
   _FakeRouteTransport({this.halfClose = true});
@@ -16,12 +16,14 @@ final class _FakeRouteTransport implements RouteTransport {
 
   final List<int> writtenBytes = [];
   var writeClosed = false;
+  var closeWriteCalled = false;
+  var sinkClosed = false;
   var destroyed = false;
 
   late final _sinkSub = _outbound.stream.listen(
     writtenBytes.addAll,
     onDone: () {
-      writeClosed = true;
+      sinkClosed = true;
     },
   );
 
@@ -38,6 +40,15 @@ final class _FakeRouteTransport implements RouteTransport {
   Future<void> finishInbound() async {
     if (!_inbound.isClosed) {
       await _inbound.close();
+    }
+  }
+
+  void completeDone([Object? error]) {
+    if (_done.isCompleted) return;
+    if (error != null) {
+      _done.completeError(error);
+    } else {
+      _done.complete();
     }
   }
 
@@ -58,6 +69,7 @@ final class _FakeRouteTransport implements RouteTransport {
 
   @override
   Future<void> closeWrite() async {
+    closeWriteCalled = true;
     writeClosed = true;
     if (!_outbound.isClosed) {
       await _outbound.close();
@@ -124,6 +136,89 @@ void main() {
       expect(transport.destroyed, isTrue);
     });
 
+    test('keepReadingOnLocalEof preserves inbound stream on non-half-close transport without calling closeWrite', () async {
+      final transport = _FakeRouteTransport(halfClose: false)..ensureListening();
+      final bridged = await LoopbackSocketBridge.bridge(
+        transport,
+        keepReadingOnLocalEof: true,
+      );
+      final sock = bridged.socket;
+
+      final received = <int>[];
+      final sockDone = Completer<void>();
+      sock.listen(
+        received.addAll,
+        onDone: () {
+          if (!sockDone.isCompleted) sockDone.complete();
+        },
+      );
+
+      sock.add(utf8.encode('legacy-request'));
+      await sock.flush();
+      await sock.close();
+
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(utf8.decode(transport.writtenBytes), 'legacy-request');
+      expect(transport.closeWriteCalled, isFalse);
+      expect(transport.sinkClosed, isTrue);
+      expect(transport.destroyed, isFalse);
+
+      transport.pushInbound('legacy-reply');
+      await transport.finishInbound();
+
+      await sockDone.future.timeout(const Duration(seconds: 2));
+      expect(utf8.decode(received), 'legacy-reply');
+      expect(transport.destroyed, isTrue);
+    });
+
+    test('remote transport.done error tears down bridge and closes local socket', () async {
+      final transport = _FakeRouteTransport(halfClose: true)..ensureListening();
+      final bridged = await LoopbackSocketBridge.bridge(transport);
+      final sock = bridged.socket;
+
+      final sockDone = Completer<void>();
+      sock.listen(
+        (_) {},
+        onError: (_) {},
+        onDone: () {
+          if (!sockDone.isCompleted) sockDone.complete();
+        },
+      );
+
+      transport.completeDone(StateError('remote transport aborted'));
+
+      await sockDone.future.timeout(const Duration(seconds: 2));
+      expect(transport.destroyed, isTrue);
+    });
+
+    test('remote transport.done normal completion tears down once inbound finishes even when local write stays open', () async {
+      final transport = _FakeRouteTransport(halfClose: true)..ensureListening();
+      final bridged = await LoopbackSocketBridge.bridge(transport);
+      final sock = bridged.socket;
+
+      final received = <int>[];
+      final sockDone = Completer<void>();
+      sock.listen(
+        received.addAll,
+        onDone: () {
+          if (!sockDone.isCompleted) sockDone.complete();
+        },
+      );
+
+      // Completing transport.done while remote is still streaming must not cut
+      // off pending inbound bytes.
+      transport.pushInbound('final-payload');
+      transport.completeDone();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(transport.destroyed, isFalse);
+
+      await transport.finishInbound();
+      await sockDone.future.timeout(const Duration(seconds: 2));
+      expect(utf8.decode(received), 'final-payload');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(transport.destroyed, isTrue);
+    });
+
     test('abort destroys underlying transport immediately and is idempotent', () async {
       final transport = _FakeRouteTransport()..ensureListening();
       final bridged = await LoopbackSocketBridge.bridge(transport);
@@ -143,6 +238,24 @@ void main() {
         throwsA(isA<DialCancelledException>()),
       );
       expect(transport.destroyed, isTrue);
+    });
+
+    test('startConnect cancellation settles immediately and destroys late transport', () async {
+      final openerCompleter = Completer<RouteTransport>();
+      final task = LoopbackSocketBridge.startConnect(
+        (_) => openerCompleter.future,
+      );
+
+      task.cancel();
+      await expectLater(
+        task.socket.timeout(const Duration(seconds: 2)),
+        throwsA(isA<DialCancelledException>()),
+      );
+
+      final lateTransport = _FakeRouteTransport()..ensureListening();
+      openerCompleter.complete(lateTransport);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(lateTransport.destroyed, isTrue);
     });
   });
 }

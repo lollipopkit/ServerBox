@@ -9,20 +9,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/core/local/device.dart';
-import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/model/plugin/deps.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
-import 'package:server_box/view/widget/plugin_deps_sheet.dart';
-import 'package:server_box/view/widget/plugin_reactive_view.dart';
+import 'package:server_box/view/page/plugin/plugin_deps_sheet.dart';
+import 'package:server_box/view/page/plugin/plugin_log_view.dart';
+import 'package:server_box/view/page/plugin/plugin_reactive_view.dart';
+import 'package:server_box/view/widget/surface_widgets.dart';
 
 import '../helpers/route_fixture.dart';
 import '../helpers/test_db.dart';
@@ -685,6 +687,93 @@ void main() {
           ['mdadm'],
           ['bash'],
         ]);
+      },
+    );
+  });
+
+  group('PluginLogBufferController and PluginStreamingLogView', () {
+    test('coalesces bursts, enforces bounded ring maxLines, flushes immediately, and clears', () async {
+      final ctrl = PluginLogBufferController(
+        maxLines: 3,
+        flushInterval: const Duration(milliseconds: 40),
+      );
+      addTearDown(ctrl.dispose);
+
+      var notifications = 0;
+      ctrl.addListener(() => notifications++);
+
+      ctrl.appendLine('line-1');
+      ctrl.appendLine('line-2');
+      ctrl.appendLine('line-3');
+      ctrl.appendLine('line-4');
+      // Not flushed yet while inside flushInterval.
+      expect(ctrl.lines, isEmpty);
+      expect(notifications, 0);
+
+      ctrl.flushNow();
+      expect(ctrl.lines, ['line-2', 'line-3', 'line-4']);
+      expect(ctrl.lineCount, 3);
+      expect(notifications, 1);
+
+      // Subsequent burst flushes automatically after flushInterval.
+      ctrl.appendLine('line-5');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(ctrl.lines, ['line-3', 'line-4', 'line-5']);
+      expect(notifications, 2);
+
+      ctrl.clear();
+      expect(ctrl.isEmpty, isTrue);
+      expect(ctrl.lines, isEmpty);
+      expect(notifications, 3);
+    });
+
+    testWidgets(
+      'PluginStreamingLogView shows spinner while running, emptyText when idle, and streams & auto-scrolls lines',
+      (tester) async {
+        final ctrl = PluginLogBufferController(
+          maxLines: 100,
+          flushInterval: const Duration(milliseconds: 20),
+        );
+        addTearDown(ctrl.dispose);
+
+        await tester.pumpWidget(
+          _wrapApp(
+            SizedBox(
+              height: 180,
+              child: PluginStreamingLogView(
+                controller: ctrl,
+                running: true,
+                emptyText: 'No output',
+              ),
+            ),
+          ),
+        );
+        expect(find.byType(LoadingRing), findsOneWidget);
+
+        // Idle with empty buffer shows emptyText.
+        await tester.pumpWidget(
+          _wrapApp(
+            SizedBox(
+              height: 180,
+              child: PluginStreamingLogView(
+                controller: ctrl,
+                running: false,
+                emptyText: 'No output',
+              ),
+            ),
+          ),
+        );
+        expect(find.text('No output'), findsOneWidget);
+
+        // Streaming lines flush and auto-scroll the viewport to the latest line.
+        for (var i = 0; i < 40; i++) {
+          ctrl.appendLine('step-$i');
+        }
+        await tester.pump(const Duration(milliseconds: 30));
+        await tester.pump();
+        expect(find.text('step-39'), findsOneWidget);
+        final scrollView = tester.widget<ListView>(find.byType(ListView));
+        expect(scrollView.controller!.offset, greaterThan(0));
       },
     );
   });

@@ -12,8 +12,6 @@ import 'package:server_box/core/tailscale/tailcat_addr.dart';
 import 'package:server_box/core/utils/app_auth.dart';
 import 'package:server_box/core/utils/server_share_codec.dart';
 import 'package:server_box/data/model/app/share/server_share.dart';
-import 'package:server_box/data/model/route/credential.dart' as route;
-import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/bmc/targets.dart';
 import 'package:server_box/data/provider/private_key.dart';
@@ -39,10 +37,10 @@ abstract final class ServerShareUi {
   // ---------------------------------------------------------------- sending
 
   static Future<void> send(BuildContext context, Spi spi) async {
-    final omissions = ServerShare.omissionsOf(spi);
+    final omissions = ServerShareCodec.omissionsOf(spi);
     // Built once to measure, and again per carrier — `expiresAt` differs, and
     // a payload is cheap next to the key derivation.
-    final probe = ServerShare.of(spi, ttl: ShareCarrier.qr.ttl);
+    final probe = ServerShareCodec.of(spi, ttl: ShareCarrier.qr.ttl);
     final fits = ServerShareCodec.fitsInQr(probe);
     if (probe.carriesSecret && !await AppAuth.confirm()) return;
     if (!context.mounted) return;
@@ -92,7 +90,7 @@ abstract final class ServerShareUi {
 
   static Future<void> _sendQr(BuildContext context, Spi spi) async {
     final code = ServerShareCodec.generateCode();
-    final share = ServerShare.of(spi, ttl: ShareCarrier.qr.ttl);
+    final share = ServerShareCodec.of(spi, ttl: ShareCarrier.qr.ttl);
 
     final (text, err) = await context.showLoadingSheet(
       fn: () => ServerShareCodec.encodeAsync(share, code, ShareCarrier.qr),
@@ -152,7 +150,7 @@ abstract final class ServerShareUi {
     final pwd = await _askSecret(context, digitsOnly: false);
     if (pwd == null || !context.mounted) return;
 
-    final share = ServerShare.of(spi);
+    final share = ServerShareCodec.of(spi);
     final (text, err) = await context.showLoadingSheet(
       fn: () => ServerShareCodec.encodeAsync(share, pwd, ShareCarrier.file),
     );
@@ -366,20 +364,10 @@ abstract final class ServerShareUi {
       if (ssh != null) return formatSsh();
       if (mon != null) return mon.addr;
     }
-    final nodesById = <String, Node>{};
-    for (final raw in share.nodes) {
-      try {
-        final node = Node.fromJson(raw);
-        nodesById[node.id] = node;
-      } catch (_) {}
-    }
-    final credentialsById = <String, route.Credential>{};
-    for (final raw in share.credentials) {
-      try {
-        final cred = route.Credential.fromJson(raw);
-        credentialsById[cred.id] = cred;
-      } catch (_) {}
-    }
+    final nodesById = {for (final node in share.nodes) node.id: node};
+    final credentialsById = {
+      for (final cred in share.credentials) cred.id: cred,
+    };
     return SpiRouteQuery.displayAddrOf(
       share.spi,
       nodesById: nodesById,

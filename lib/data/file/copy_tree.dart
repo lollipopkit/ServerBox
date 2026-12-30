@@ -3,7 +3,6 @@ import 'dart:io' show FileSystemException;
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:path/path.dart' as p;
-import 'package:server_box/data/file/backend/monitor.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 
 /// One file, resolved during a walk: where it is and where it goes.
@@ -538,22 +537,13 @@ Future<void> runCopy(
     approved: approved,
   );
 
-  if (dest is MonitorFileBackend) {
-    final sameBackend = identical(source, dest);
-    return dest.runPinned((pinnedDest) {
-      if (sameBackend) return runWith(pinnedDest, pinnedDest);
-      if (source is MonitorFileBackend) {
-        return source.runPinned(
-          (pinnedSource) => runWith(pinnedSource, pinnedDest),
-        );
-      }
-      return runWith(source, pinnedDest);
-    });
-  }
-  if (source is MonitorFileBackend) {
-    return source.runPinned((pinnedSource) => runWith(pinnedSource, dest));
-  }
-  return runWith(source, dest);
+  final sameBackend = identical(source, dest);
+  return dest.runPinned((pinnedDest) {
+    if (sameBackend) return runWith(pinnedDest, pinnedDest);
+    return source.runPinned(
+      (pinnedSource) => runWith(pinnedSource, pinnedDest),
+    );
+  });
 }
 
 Future<void> _runCopy(
@@ -642,28 +632,18 @@ Future<void> commitStagedTree(
   FileEntry? approved,
   bool Function()? cancelled,
   AsideHook? onAside,
-}) async {
+}) {
   // Keep aside move, approval recheck, replacement rename, and rollback bound
-  // to one Monitor agent so a route change mid-commit never splits them.
-  if (dest is MonitorFileBackend) {
-    return dest.runPinned(
-      (pinned) => _commitStagedTree(
-        pinned,
-        staged,
-        replace: replace,
-        approved: approved,
-        cancelled: cancelled,
-        onAside: onAside,
-      ),
-    );
-  }
-  return _commitStagedTree(
-    dest,
-    staged,
-    replace: replace,
-    approved: approved,
-    cancelled: cancelled,
-    onAside: onAside,
+  // to one pinned lease when the destination multiplexes routes.
+  return dest.runPinned(
+    (pinned) => _commitStagedTree(
+      pinned,
+      staged,
+      replace: replace,
+      approved: approved,
+      cancelled: cancelled,
+      onAside: onAside,
+    ),
   );
 }
 

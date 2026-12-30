@@ -4,9 +4,12 @@ import 'dart:isolate';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/file/transfer.dart';
+import 'package:server_box/data/file/transfer_refs.dart';
 import 'package:server_box/data/file/transfer_worker.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
-import 'package:server_box/data/model/route/server_route.dart';
+import 'package:server_box/data/model/route/credential.dart' as route;
+import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/frb_generated.dart';
 
@@ -46,9 +49,9 @@ void _finishingEntryPoint(SendPort mainSendPort) {
   final port = ReceivePort();
   mainSendPort.send(port.sendPort);
   port.listen((dynamic _) {
-    mainSendPort.send(FileTransferStage.preparing);
-    mainSendPort.send(const Duration(milliseconds: 5));
-    mainSendPort.send(FileTransferStage.finished);
+    mainSendPort.send(const TransferStageEvent(FileTransferStage.preparing));
+    mainSendPort.send(const TransferSpentTimeEvent(Duration(milliseconds: 5)));
+    mainSendPort.send(const TransferStageEvent(FileTransferStage.finished));
     port.close();
   });
 }
@@ -177,7 +180,7 @@ void main() {
   });
 
   test('uncaught isolate error is forwarded to onNotify', () async {
-    final notified = Completer<Object>();
+    final notified = Completer<TransferEvent>();
     final worker = FileTransferWorker(
       onAside: (_) => true,
       onNotify: (event) {
@@ -191,12 +194,22 @@ void main() {
     await worker.init();
     final event = await notified.future.timeout(const Duration(seconds: 5));
 
-    expect(event, isA<TransferWorkerException>());
-    expect(event.toString(), contains('boom in transfer worker'));
+    expect(
+      event,
+      isA<TransferFailedEvent>().having(
+        (e) => e.error,
+        'error',
+        isA<TransferWorkerException>().having(
+          (e) => e.toString(),
+          'message',
+          contains('boom in transfer worker'),
+        ),
+      ),
+    );
   });
 
   test('premature isolate exit is forwarded as an error to onNotify', () async {
-    final notified = Completer<Object>();
+    final notified = Completer<TransferEvent>();
     final worker = FileTransferWorker(
       onAside: (_) => true,
       onNotify: (event) {
@@ -210,19 +223,27 @@ void main() {
     await worker.init();
     final event = await notified.future.timeout(const Duration(seconds: 5));
 
-    expect(event, isA<TransferWorkerExitedException>());
+    expect(
+      event,
+      isA<TransferFailedEvent>().having(
+        (e) => e.error,
+        'error',
+        isA<TransferWorkerExitedException>(),
+      ),
+    );
   });
 
   test(
     'normal completion followed by isolate exit does not emit an exit error',
     () async {
       final finished = Completer<void>();
-      final events = <Object>[];
+      final events = <TransferEvent>[];
       final worker = FileTransferWorker(
         onAside: (_) => true,
         onNotify: (event) {
           events.add(event);
-          if (event == FileTransferStage.finished && !finished.isCompleted) {
+          if (event == const TransferStageEvent(FileTransferStage.finished) &&
+              !finished.isCompleted) {
             finished.complete();
           }
         },
@@ -236,16 +257,15 @@ void main() {
       // Allow onExit to arrive after the isolate closes its ReceivePort.
       await Future<void>.delayed(const Duration(milliseconds: 50));
 
-      expect(events, contains(FileTransferStage.finished));
-      expect(events.whereType<TransferWorkerExitedException>(), isEmpty);
-      expect(events.whereType<TransferWorkerException>(), isEmpty);
+      expect(events, contains(const TransferStageEvent(FileTransferStage.finished)));
+      expect(events.whereType<TransferFailedEvent>(), isEmpty);
     },
   );
 
   test(
     'unknown isolate event surfaces as TransferWorkerException via onError',
     () async {
-      final notified = Completer<Object>();
+      final notified = Completer<TransferEvent>();
       final worker = FileTransferWorker(
         onAside: (_) => true,
         onNotify: (event) {
@@ -259,13 +279,86 @@ void main() {
       await worker.init();
       final event = await notified.future.timeout(const Duration(seconds: 5));
 
-      expect(event, isA<TransferWorkerException>());
-      expect(event.toString(), contains('unknown event'));
+      expect(
+        event,
+        isA<TransferFailedEvent>().having(
+          (e) => e.error,
+          'error',
+          isA<TransferWorkerException>().having(
+            (e) => e.toString(),
+            'message',
+            contains('unknown event'),
+          ),
+        ),
+      );
     },
   );
 
+  test('TransferEvent variants are handled exhaustively through mainMessageHandler', () async {
+    final received = <TransferEvent>[];
+    final worker = FileTransferWorker(
+      onNotify: received.add,
+      onAside: (_) => true,
+      job: sampleJob(),
+      entryPoint: _neverReadyEntryPoint,
+    );
+    addTearDown(worker.dispose);
+
+    final dummyPort = ReceivePort();
+    addTearDown(dummyPort.close);
+
+    final allEvents = <TransferEvent>[
+      const TransferStageEvent(FileTransferStage.preparing),
+      const TransferStageEvent(FileTransferStage.connected),
+      const TransferStageEvent(FileTransferStage.loading),
+      const TransferSizeEvent(1024),
+      const TransferProgressEvent(
+        FileTransferProgress(percent: 50, transferredBytes: 512),
+      ),
+      const TransferStaging('/tmp/part'),
+      const TransferLeftOut(['/tmp/sock']),
+      const TransferSpentTimeEvent(Duration(seconds: 1)),
+      const TransferStageEvent(FileTransferStage.finished),
+      const TransferDestinationFailure('dest-err'),
+      const TransferFailedEvent('fail-err'),
+    ];
+
+    for (final ev in allEvents) {
+      await worker.mainMessageHandler(ev, dummyPort.sendPort);
+    }
+    expect(received, hasLength(allEvents.length));
+
+    // Exhaustive switch check across every sealed subtype.
+    final kinds = [
+      for (final ev in received)
+        switch (ev) {
+          TransferStageEvent(:final stage) => 'stage:${stage.name}',
+          TransferProgressEvent() => 'progress',
+          TransferSizeEvent() => 'size',
+          TransferSpentTimeEvent() => 'spent',
+          TransferStaging() => 'staging',
+          TransferLeftOut() => 'leftOut',
+          TransferDestinationFailure() => 'destFailure',
+          TransferFailedEvent() => 'failed',
+        },
+    ];
+    expect(kinds, [
+      'stage:preparing',
+      'stage:connected',
+      'stage:loading',
+      'size',
+      'progress',
+      'staging',
+      'leftOut',
+      'spent',
+      'stage:finished',
+      'destFailure',
+      'failed',
+    ]);
+  });
+
   test(
-    'transferNeedsNativeLibrary allows local-to-SFTP uploads without RustLib and guards native-dependent jobs',
+    'transferNeedsNativeLibrary covers SCP, local no-replace/dir, MonitorFileRef, and Monitor/Cloudflare SSH hops',
     () async {
       final sftpSpi = seedSshServer(name: 'srv', id: 'srv', host: '10.0.0.1');
       final scpSpi = seedSshServer(
@@ -274,10 +367,20 @@ void main() {
         host: '10.0.0.1',
         sshUsage: const SshUsage(fileTransport: SshFileTransport.scp),
       );
-      final sftpRef = SshFileRef.forServer(sftpSpi, '/remote/file.txt');
-      final scpRef = SshFileRef.forServer(scpSpi, '/remote/file.txt');
+      final dualSpi = seedDualServer(
+        name: 'dual',
+        id: 'srv-dual',
+        host: '10.0.0.2',
+        monitorUrl: 'https://10.0.0.2:3770',
+      );
+      final sftpRef = TransferRefs.sshForServer(sftpSpi, '/remote/file.txt');
+      final scpRef = TransferRefs.sshForServer(scpSpi, '/remote/file.txt');
+      final dualSftpRef = TransferRefs.sshForServer(dualSpi, '/remote/file.txt');
+      final monitorRef = TransferRefs.monitorForServer(dualSpi, '/remote/file.txt');
       const localRef = LocalFileRef('/tmp/file.txt');
 
+      // Direct SFTP (including on a dual-transport server where Monitor is a
+      // separate destination rather than a hop) does not need RustLib.
       expect(
         transferNeedsNativeLibrary(
           FileTransfer(from: localRef, to: sftpRef, replace: false),
@@ -298,6 +401,14 @@ void main() {
       );
       expect(
         transferNeedsNativeLibrary(
+          FileTransfer(from: dualSftpRef, to: localRef, replace: true),
+        ),
+        isFalse,
+      );
+
+      // Local non-replace / dir commits and SCP require RustLib.
+      expect(
+        transferNeedsNativeLibrary(
           FileTransfer(from: sftpRef, to: localRef, replace: false),
         ),
         isTrue,
@@ -311,6 +422,126 @@ void main() {
       expect(
         transferNeedsNativeLibrary(
           FileTransfer(from: localRef, to: scpRef, replace: true),
+        ),
+        isTrue,
+      );
+
+      // MonitorFileRef on either end requires RustLib.
+      expect(
+        transferNeedsNativeLibrary(
+          FileTransfer(from: monitorRef, to: localRef, replace: true),
+        ),
+        isTrue,
+      );
+      expect(
+        transferNeedsNativeLibrary(
+          FileTransfer(from: localRef, to: monitorRef, replace: true),
+        ),
+        isTrue,
+      );
+
+      // SshFileRef traversing an enabled MonitorNode hop requires RustLib.
+      final monHopNode = MonitorNode(
+        id: 'hop-mon',
+        name: 'hop-mon',
+        url: Uri.parse('https://relay.example.com:3770'),
+        credentialId: 'cred-hop-mon',
+      );
+      const monHopCred = route.MonitorCredential(
+        id: 'cred-hop-mon',
+        name: 'hop-mon',
+        pwd: 'pw',
+      );
+      const sshViaMonNode = SshNode(
+        id: 'ssh-via-mon',
+        ownerServerId: 'srv-via-mon',
+        host: '10.0.0.5',
+        port: 22,
+        via: 'hop-mon',
+        credentialId: 'cred-ssh-mon',
+      );
+      const sshViaMonCred = route.SshCredential(
+        id: 'cred-ssh-mon',
+        ownerServerId: 'srv-via-mon',
+        user: 'root',
+        pwd: 'pw',
+      );
+      Stores.credential.put(monHopCred);
+      Stores.node.put(monHopNode);
+      final viaMonSpi = Spi(
+        id: 'srv-via-mon',
+        name: 'via-mon',
+        routes: const [ServerRoute(nodeId: 'ssh-via-mon')],
+      );
+      Stores.server.saveWithOwned(
+        viaMonSpi,
+        credentials: const [sshViaMonCred],
+        nodes: const [sshViaMonNode],
+      );
+      final viaMonRef = TransferRefs.sshForServer(viaMonSpi, '/remote/a');
+      expect(
+        transferNeedsNativeLibrary(
+          FileTransfer(from: viaMonRef, to: localRef, replace: true),
+        ),
+        isTrue,
+      );
+
+      // Disabled route traversing a MonitorNode hop does NOT require RustLib.
+      final disabledHopSpi = Spi(
+        id: 'srv-disabled-hop',
+        name: 'disabled-hop',
+        routes: [
+          const ServerRoute(nodeId: 'ssh-via-mon', enabled: false),
+          ServerRoute(nodeId: sftpSpi.routes.single.nodeId),
+        ],
+      );
+      Stores.server.put(disabledHopSpi);
+      final disabledHopRef = TransferRefs.sshForServer(
+        disabledHopSpi,
+        '/remote/a',
+      );
+      expect(
+        transferNeedsNativeLibrary(
+          FileTransfer(from: disabledHopRef, to: localRef, replace: true),
+        ),
+        isFalse,
+      );
+
+      // SshFileRef traversing an enabled CloudflareNode hop requires RustLib.
+      const cfHopNode = CloudflareNode(
+        id: 'hop-cf',
+        name: 'hop-cf',
+        hostname: 'ssh.example.com',
+      );
+      const sshViaCfNode = SshNode(
+        id: 'ssh-via-cf',
+        ownerServerId: 'srv-via-cf',
+        host: '127.0.0.1',
+        port: 22,
+        via: 'hop-cf',
+        credentialId: 'cred-ssh-cf',
+      );
+      const sshViaCfCred = route.SshCredential(
+        id: 'cred-ssh-cf',
+        ownerServerId: 'srv-via-cf',
+        user: 'root',
+        pwd: 'pw',
+      );
+      Stores.node.put(cfHopNode);
+      final viaCfSpi = Spi(
+        id: 'srv-via-cf',
+        name: 'via-cf',
+        routes: const [ServerRoute(nodeId: 'ssh-via-cf')],
+      );
+      Stores.server.saveWithOwned(
+        viaCfSpi,
+        credentials: const [sshViaCfCred],
+        nodes: const [sshViaCfNode],
+      );
+      final viaCfRef = TransferRefs.sshForServer(viaCfSpi, '/remote/b');
+      expect(
+        transferNeedsNativeLibrary(
+          FileTransfer(from: localRef, to: viaCfRef, replace: true),
         ),
         isTrue,
       );
@@ -330,7 +561,14 @@ void main() {
         replies.sendPort,
       );
       final first = await replies.first.timeout(const Duration(seconds: 5));
-      expect(first, isA<TransferNativeLibraryMissing>());
+      expect(
+        first,
+        isA<TransferFailedEvent>().having(
+          (e) => e.error,
+          'error',
+          isA<TransferNativeLibraryMissing>(),
+        ),
+      );
     },
   );
 }

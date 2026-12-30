@@ -184,7 +184,7 @@ abstract final class PrivilegedExec {
       cancel: cancel,
     );
     if (!probe.succeeded) return probe;
-    return exec.run(
+    return exec.runWithSudo(
       script,
       entry: _passwordless,
       onStdout: onStdout,
@@ -224,7 +224,7 @@ abstract final class PrivilegedExec {
         cancel: cancel,
       );
     }
-    return exec.run(
+    return exec.runWithSudo(
       script,
       entry: _passwordless,
       onStdout: onStdout,
@@ -238,8 +238,9 @@ abstract final class PrivilegedExec {
   ///
   /// The caller must have already verified either passwordless sudo
   /// (`password == null`) or [password]. For password-authenticated sudo, the
-  /// password line is consumed by `sudo -S -k -p ''` and the remaining bytes
-  /// stay on the command's stdin.
+  /// password line is read from stdin and delivered through a private `0600`
+  /// FIFO and `SUDO_ASKPASS` (`sudo -A -k -p ''`), leaving the remaining bytes
+  /// on the command's stdin.
   static Future<ExecResult> runVerifiedWithStdin(
     CommandExec exec,
     String script, {

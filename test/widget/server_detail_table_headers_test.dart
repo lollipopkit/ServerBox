@@ -8,7 +8,9 @@ import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/virt/virt.dart';
 import 'package:server_box/data/provider/server/metric.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
-import 'package:server_box/view/page/server/detail/detail_parts.dart';
+import 'package:server_box/view/page/server/detail/detail_network.dart';
+import 'package:server_box/view/page/server/detail/detail_storage.dart';
+import 'package:server_box/view/page/server/detail/detail_tables.dart';
 import 'package:server_box/view/page/server/detail/metric_model.dart';
 
 /// Localized table headers are longer than the all-caps English labels they

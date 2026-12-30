@@ -13,7 +13,128 @@ import 'package:server_box/data/model/server/server_private_info.dart';
 
 const _unset = Object();
 
-typedef _ApiTokensKey = ({Object token, Spi spi});
+/// Narrow Monitor API-token admin client surface consumed by
+/// [MonitorApiTokensPage], enabling widget tests to inject a fake client
+/// without opening live sockets.
+abstract interface class MonitorApiTokensClient {
+  String get mcpEndpointUrl;
+
+  Future<List<MonitorApiToken>> apiTokens();
+
+  Future<MonitorMcpPolicy> mcpPolicy();
+
+  Future<MonitorMcpPolicy> saveMcpPolicy({
+    required List<String> scopes,
+    required MonitorMcpCommandPolicy commands,
+    required String password,
+  });
+
+  Future<({MonitorApiToken token, String value})> createApiToken({
+    required String name,
+    required String password,
+    List<String>? scopes,
+    MonitorMcpCommandPolicy? commands,
+    int? days,
+  });
+
+  Future<MonitorApiToken> updateApiToken(
+    int id, {
+    required String name,
+    required List<String> scopes,
+    required MonitorMcpCommandPolicy commands,
+    required String password,
+  });
+
+  Future<void> revokeApiToken(int id);
+}
+
+/// Holder seam wrapping [RouteMonitorHolder] for `_MonitorApiTokensNotifier`.
+abstract interface class MonitorApiTokensHolder {
+  Future<T> run<T>(Future<T> Function(MonitorApiTokensClient client) action);
+
+  void release();
+}
+
+final class _HttpMonitorApiTokensClient implements MonitorApiTokensClient {
+  const _HttpMonitorApiTokensClient(this._client);
+
+  final MonitorHttpClient _client;
+
+  @override
+  String get mcpEndpointUrl => _client.mcpEndpointUrl;
+
+  @override
+  Future<List<MonitorApiToken>> apiTokens() => _client.apiTokens();
+
+  @override
+  Future<MonitorMcpPolicy> mcpPolicy() => _client.mcpPolicy();
+
+  @override
+  Future<MonitorMcpPolicy> saveMcpPolicy({
+    required List<String> scopes,
+    required MonitorMcpCommandPolicy commands,
+    required String password,
+  }) => _client.saveMcpPolicy(
+    scopes: scopes,
+    commands: commands,
+    password: password,
+  );
+
+  @override
+  Future<({MonitorApiToken token, String value})> createApiToken({
+    required String name,
+    required String password,
+    List<String>? scopes,
+    MonitorMcpCommandPolicy? commands,
+    int? days,
+  }) => _client.createApiToken(
+    name: name,
+    password: password,
+    scopes: scopes,
+    commands: commands,
+    days: days,
+  );
+
+  @override
+  Future<MonitorApiToken> updateApiToken(
+    int id, {
+    required String name,
+    required List<String> scopes,
+    required MonitorMcpCommandPolicy commands,
+    required String password,
+  }) => _client.updateApiToken(
+    id,
+    name: name,
+    scopes: scopes,
+    commands: commands,
+    password: password,
+  );
+
+  @override
+  Future<void> revokeApiToken(int id) => _client.revokeApiToken(id);
+}
+
+final class _RouteMonitorApiTokensHolder implements MonitorApiTokensHolder {
+  _RouteMonitorApiTokensHolder(Spi spi)
+    : _holder = RouteMonitorHolder(
+        (cancel) => RouteDialService.acquireMonitor(spi, cancel: cancel),
+      );
+
+  final RouteMonitorHolder _holder;
+
+  @override
+  Future<T> run<T>(Future<T> Function(MonitorApiTokensClient client) action) =>
+      _holder.run((client) => action(_HttpMonitorApiTokensClient(client)));
+
+  @override
+  void release() => _holder.release();
+}
+
+typedef _ApiTokensKey = ({
+  Object token,
+  Spi spi,
+  MonitorApiTokensHolder Function(Spi spi)? createHolder,
+});
 
 final class _MonitorApiTokensState {
   final List<MonitorApiToken>? tokens;
@@ -56,17 +177,17 @@ final class _MonitorApiTokensNotifier extends Notifier<_MonitorApiTokensState> {
   _MonitorApiTokensNotifier(this._key);
   final _ApiTokensKey _key;
 
-  late RouteMonitorHolder _holder;
+  late MonitorApiTokensHolder _holder;
   var _loadSeq = 0;
 
-  Future<T> run<T>(Future<T> Function(MonitorHttpClient client) action) =>
+  Future<T> run<T>(Future<T> Function(MonitorApiTokensClient client) action) =>
       _holder.run(action);
 
   @override
   _MonitorApiTokensState build() {
-    final holder = _holder = RouteMonitorHolder(
-      (cancel) => RouteDialService.acquireMonitor(_key.spi, cancel: cancel),
-    );
+    final holder = _holder =
+        _key.createHolder?.call(_key.spi) ??
+        _RouteMonitorApiTokensHolder(_key.spi);
     ref.onDispose(holder.release);
     Future.microtask(load);
     return const _MonitorApiTokensState();
@@ -159,7 +280,12 @@ final class _PermFieldsNotifier extends Notifier<_PermFieldsState> {
 final class MonitorApiTokensArgs {
   final Spi spi;
 
-  const MonitorApiTokensArgs(this.spi);
+  /// Optional holder factory for tests, overriding the default pooled
+  /// [RouteMonitorHolder].
+  @visibleForTesting
+  final MonitorApiTokensHolder Function(Spi spi)? createHolder;
+
+  const MonitorApiTokensArgs(this.spi, {@visibleForTesting this.createHolder});
 }
 
 final class MonitorApiTokensPage extends ConsumerStatefulWidget {
@@ -181,7 +307,11 @@ final class _MonitorApiTokensPageState
     extends ConsumerState<MonitorApiTokensPage> {
   final _stateKey = Object();
 
-  _ApiTokensKey get _key => (token: _stateKey, spi: widget.args.spi);
+  _ApiTokensKey get _key => (
+    token: _stateKey,
+    spi: widget.args.spi,
+    createHolder: widget.args.createHolder,
+  );
 
   @override
   Widget build(BuildContext context) => _buildPage(context);
@@ -292,7 +422,9 @@ extension on _MonitorApiTokensPageState {
 
 extension on _MonitorApiTokensPageState {
   bool _isSameKey(_ApiTokensKey key) =>
-      mounted && widget.args.spi == key.spi;
+      mounted &&
+      widget.args.spi == key.spi &&
+      widget.args.createHolder == key.createHolder;
 
   Future<void> _editGlobalPolicy(MonitorMcpPolicy current) async {
     final key = _key;
@@ -684,7 +816,7 @@ Future<MonitorMcpPolicy?> _askPolicy(
 
 Future<String?> _askAndMintToken(
   BuildContext context,
-  Future<T> Function<T>(Future<T> Function(MonitorHttpClient client)) run, {
+  Future<T> Function<T>(Future<T> Function(MonitorApiTokensClient client)) run, {
   required bool Function() isActive,
   required ValueChanged<String> onLateCreated,
 }) async {

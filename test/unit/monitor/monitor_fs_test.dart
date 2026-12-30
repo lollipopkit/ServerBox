@@ -84,5 +84,34 @@ void main() {
       });
       expect(badModified.entry.modified, isNull);
     });
+
+    test('fromJson tolerates wrong-typed values without throwing', () {
+      final malformed = MonitorFsEntry.fromJson({
+        'name': 123,
+        'kind': 99,
+        'size': '2048',
+        'modified': true,
+        'mode': '0644',
+        'link_target': ['not', 'a', 'string'],
+        'version': 42,
+      });
+      expect(malformed.entry.name, '');
+      expect(malformed.entry.kind, FileKind.other);
+      expect(malformed.entry.size, isNull);
+      expect(malformed.entry.modified, isNull);
+      expect(malformed.entry.mode, isNull);
+      expect(malformed.entry.linkTarget, isNull);
+      expect(malformed.version, isNull);
+
+      final nonFinite = MonitorFsEntry.fromJson({
+        'name': 'nan',
+        'size': double.nan,
+        'modified': double.infinity,
+        'mode': double.negativeInfinity,
+      });
+      expect(nonFinite.entry.size, isNull);
+      expect(nonFinite.entry.modified, isNull);
+      expect(nonFinite.entry.mode, isNull);
+    });
   });
 }

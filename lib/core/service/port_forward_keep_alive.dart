@@ -6,49 +6,8 @@ import 'package:server_box/core/chan.dart';
 import 'package:server_box/core/service/in_flight_work.dart';
 import 'package:server_box/data/terminal/session_manager.dart';
 
-/// Metadata for a single active port forward shared with mobile platform
-/// background keep-alive surfaces (Android `ForegroundService` notification and
-/// iOS 26 `BGContinuedProcessingTask` progress UI).
-final class PortForwardSessionInfo {
-  const PortForwardSessionInfo({
-    required this.key,
-    required this.serverId,
-    required this.serverName,
-    required this.name,
-    required this.displayAddr,
-    required this.startTimeMs,
-    required this.stop,
-  });
-
-  final String key;
-  final String serverId;
-  final String serverName;
-  final String name;
-  final String displayAddr;
-  final int startTimeMs;
-  final VoidCallback stop;
-
-  String get notificationTitle {
-    final trimmedServer = serverName.trim();
-    final trimmedName = name.trim();
-    if (trimmedServer.isEmpty) {
-      return trimmedName.isEmpty ? libL10n.portForward : trimmedName;
-    }
-    if (trimmedName.isEmpty || trimmedName == trimmedServer) {
-      return trimmedServer;
-    }
-    return '$trimmedServer · $trimmedName';
-  }
-
-  Map<String, Object> toAndroidSessionJson() => {
-    'id': 'pf:$key',
-    'title': notificationTitle,
-    'subtitle': '',
-    'startTimeMs': startTimeMs,
-    'status': TermSessionStatus.connected.toString(),
-    'program': displayAddr,
-  };
-}
+export 'package:server_box/data/terminal/session_manager.dart'
+    show PortForwardSessionInfo;
 
 typedef PortForwardBgTaskSync =
     Future<void> Function({
@@ -112,6 +71,7 @@ abstract final class PortForwardKeepAlive {
   /// keep-alive yet, so [stopAll] / Android "Stop All" cancels pending
   /// connection attempts before they can bind or register afterward.
   static VoidCallback registerPending(VoidCallback cancel) {
+    TermSessionManager.setPortForwardStopDetacher(detachAllStops);
     final token = Object();
     _pendingCancels[token] = cancel;
     var released = false;
@@ -135,6 +95,7 @@ abstract final class PortForwardKeepAlive {
     required String displayAddr,
     required VoidCallback stop,
   }) {
+    TermSessionManager.setPortForwardStopDetacher(detachAllStops);
     final token = Object();
     final info = PortForwardSessionInfo(
       key: key,
@@ -304,6 +265,7 @@ abstract final class PortForwardKeepAlive {
 
   @visibleForTesting
   static void reset() {
+    TermSessionManager.setPortForwardStopDetacher(null);
     _entries.clear();
     _pendingCancels.clear();
     _releaseWhenEmpty();

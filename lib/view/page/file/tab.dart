@@ -19,7 +19,7 @@ import 'package:server_box/view/agent/screen.dart';
 import 'package:server_box/view/page/file/file_pane.dart';
 import 'package:server_box/view/page/file/file_workspace_scope.dart';
 import 'package:server_box/view/page/file/local.dart';
-import 'package:server_box/view/page/file/send_to.dart';
+import 'package:server_box/view/page/file/send_to_rules.dart';
 import 'package:server_box/view/page/file/server_file.dart';
 import 'package:server_box/view/page/file/show_transfers.dart';
 import 'package:server_box/view/widget/dist_icon.dart';
@@ -177,10 +177,7 @@ final class _FileTabNotifier extends Notifier<_FileTabState> {
   }) {
     final ids = [...state.paneIds];
     final flex = {...state.paneFlex};
-    if (newPane && ids.length < maxSplitPanes) {
-      ids.add(tabId);
-      flex[tabId] = 1.0;
-    } else if (ids.isEmpty) {
+    if ((newPane && ids.length < maxSplitPanes) || ids.isEmpty) {
       ids.add(tabId);
       flex[tabId] = 1.0;
     } else if (split && activeId != null) {

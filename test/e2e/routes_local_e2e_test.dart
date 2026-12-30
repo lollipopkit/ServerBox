@@ -45,21 +45,22 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/monitor/http.dart';
 import 'package:server_box/core/route/connection.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/route/hop_pool.dart';
+import 'package:server_box/core/route/host_key_probe.dart';
 import 'package:server_box/core/route/node_dialers.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/route_dialer.dart';
 import 'package:server_box/core/route/route_planner.dart';
-import 'package:server_box/core/route/route_transport.dart';
+import 'package:server_box/core/route/server_tcp.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
-import 'package:server_box/core/ssh/host_key_probe.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
 import 'package:server_box/core/ssh/mosh.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
-import 'package:server_box/core/utils/server_tcp.dart';
+import 'package:server_box/core/ssh/shell_backend.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/route_transport.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/file/backend/ssh.dart';
 import 'package:server_box/data/model/app/error.dart';
@@ -71,7 +72,6 @@ import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/store/pending_ref.dart';
@@ -400,14 +400,16 @@ void main() {
       final conn = await RouteDialService.dialSsh(
         spi,
         mode: mode,
-        timeout: timeout,
         knownHostFingerprints: knownHostFingerprints,
         hostCertAuthorities: hostCertAuthorities,
-        onHostKeyPrompt: onHostKeyPrompt ?? (_) async => true,
-        onHostKeyAccepted: (_, _) {},
-        sshHopPool: sshHopPool,
-        monitorHopPool: monitorHopPool,
-        dialers: dialers,
+        options: RouteDialOptions(
+          timeout: timeout,
+          onHostKeyPrompt: onHostKeyPrompt ?? (_) async => true,
+          onHostKeyAccepted: (_, _) {},
+          sshHopPool: sshHopPool,
+          monitorHopPool: monitorHopPool,
+          dialers: dialers,
+        ),
       );
       try {
         final out = await conn.client.run('echo $marker');
@@ -725,9 +727,11 @@ void main() {
           // Session 1 acquires bastion lease (port = sshdA).
           final conn1 = await RouteDialService.dialSsh(
             target,
-            sshHopPool: hopPool,
-            onHostKeyPrompt: (_) async => true,
-            onHostKeyAccepted: (_, _) {},
+            options: RouteDialOptions(
+              sshHopPool: hopPool,
+              onHostKeyPrompt: (_) async => true,
+              onHostKeyAccepted: (_, _) {},
+            ),
           );
           try {
             expect(
@@ -751,9 +755,11 @@ void main() {
             sshdB.resetCounters();
             final conn2 = await RouteDialService.dialSsh(
               target,
-              sshHopPool: hopPool,
-              onHostKeyPrompt: (_) async => true,
-              onHostKeyAccepted: (_, _) {},
+              options: RouteDialOptions(
+                sshHopPool: hopPool,
+                onHostKeyPrompt: (_) async => true,
+                onHostKeyAccepted: (_, _) {},
+              ),
             );
             try {
               expect(
@@ -1158,10 +1164,12 @@ void main() {
           spiA,
           mode: DialMode.race,
           dialer: const RouteDialer(raceStagger: Duration(milliseconds: 40)),
-          onHostKeyPrompt: (_) async {
-            promptCount++;
-            return true;
-          },
+          options: RouteDialOptions(
+            onHostKeyPrompt: (_) async {
+              promptCount++;
+              return true;
+            },
+          ),
         );
         try {
           expect(connA.destination.id, recordedNode.id);
@@ -1215,16 +1223,18 @@ void main() {
           spiB,
           mode: DialMode.race,
           dialer: const RouteDialer(raceStagger: Duration(milliseconds: 30)),
-          onHostKeyPrompt: (info) async {
-            concurrentPrompts++;
-            if (concurrentPrompts > maxConcurrentPrompts) {
-              maxConcurrentPrompts = concurrentPrompts;
-            }
-            promptedEndpoints.add(info.endpoint);
-            await Future<void>.delayed(const Duration(milliseconds: 60));
-            concurrentPrompts--;
-            return true;
-          },
+          options: RouteDialOptions(
+            onHostKeyPrompt: (info) async {
+              concurrentPrompts++;
+              if (concurrentPrompts > maxConcurrentPrompts) {
+                maxConcurrentPrompts = concurrentPrompts;
+              }
+              promptedEndpoints.add(info.endpoint);
+              await Future<void>.delayed(const Duration(milliseconds: 60));
+              concurrentPrompts--;
+              return true;
+            },
+          ),
         );
         try {
           expect(connB.destination.id, n0.id);
@@ -1273,10 +1283,12 @@ void main() {
         final connC = await RouteDialService.dialSsh(
           spiC,
           mode: DialMode.race,
-          onHostKeyPrompt: (_) async {
-            sibPrompts++;
-            return true;
-          },
+          options: RouteDialOptions(
+            onHostKeyPrompt: (_) async {
+              sibPrompts++;
+              return true;
+            },
+          ),
         );
         try {
           expect(connC.destination.id, sibB.id);
@@ -1434,18 +1446,20 @@ void main() {
           spiI,
           mode: DialMode.race,
           dialer: const RouteDialer(raceStagger: Duration(milliseconds: 20)),
-          onHostKeyPrompt: (info) async {
-            activePrompts++;
-            if (activePrompts > maxActive) maxActive = activePrompts;
-            prompted.add(info.endpoint);
-            // Hold prompt 6x longer than raceStagger to prove b2 is not dialled concurrently.
-            await Future<void>.delayed(const Duration(milliseconds: 120));
-            if (info.endpoint == '127.0.0.1:${sshdA.port}') {
-              b2AcceptedDuringB1Prompt = b2Proxy.accepted;
-            }
-            activePrompts--;
-            return true;
-          },
+          options: RouteDialOptions(
+            onHostKeyPrompt: (info) async {
+              activePrompts++;
+              if (activePrompts > maxActive) maxActive = activePrompts;
+              prompted.add(info.endpoint);
+              // Hold prompt 6x longer than raceStagger to prove b2 is not dialled concurrently.
+              await Future<void>.delayed(const Duration(milliseconds: 120));
+              if (info.endpoint == '127.0.0.1:${sshdA.port}') {
+                b2AcceptedDuringB1Prompt = b2Proxy.accepted;
+              }
+              activePrompts--;
+              return true;
+            },
+          ),
         );
         try {
           expect(connI.destination.id, r2.id);
@@ -1536,7 +1550,7 @@ void main() {
         final conn = await RouteDialService.dialSsh(
           spi,
           mode: DialMode.race,
-          dialers: customRegistry,
+          options: RouteDialOptions(dialers: customRegistry),
           dialer: const RouteDialer(raceStagger: Duration(milliseconds: 50)),
           cancel: dialCancel,
         );
@@ -1670,7 +1684,7 @@ void main() {
         final conn = await RouteDialService.dialSsh(
           spi,
           mode: DialMode.sequential,
-          timeout: const Duration(milliseconds: 900),
+          options: const RouteDialOptions(timeout: Duration(milliseconds: 900)),
         );
         try {
           expect(conn.destination.id, rHealthy.id);
@@ -1802,12 +1816,14 @@ void main() {
         final conn = await RouteDialService.dialSsh(
           spi,
           mode: DialMode.sequential,
-          onHostKeyPrompt: (info) async {
-            prompts++;
-            expect(info.isMismatch, isTrue);
-            return true;
-          },
-          onHostKeyAccepted: persistHostKeyFingerprint,
+          options: RouteDialOptions(
+            onHostKeyPrompt: (info) async {
+              prompts++;
+              expect(info.isMismatch, isTrue);
+              return true;
+            },
+            onHostKeyAccepted: persistHostKeyFingerprint,
+          ),
         );
         try {
           expect(prompts, 1);
@@ -1943,10 +1959,12 @@ void main() {
           RouteDialService.dialSsh(
             spi,
             mode: DialMode.sequential,
-            onHostKeyPrompt: (_) async {
-              prompts++;
-              return false;
-            },
+            options: RouteDialOptions(
+              onHostKeyPrompt: (_) async {
+                prompts++;
+                return false;
+              },
+            ),
           ),
           throwsA(isA<SSHHostkeyRejected>()),
         );
@@ -2399,8 +2417,10 @@ void main() {
           await RouteDialService.dialSpi(
             spiFail,
             mode: DialMode.sequential,
-            unattended: NonInteractiveSsh(),
-            returnHostKeyMismatchDirectly: true,
+            options: RouteDialOptions(
+              unattended: NonInteractiveSsh(),
+              returnHostKeyMismatchDirectly: true,
+            ),
           );
         } on RouteDialException catch (e) {
           dialEx = e;
@@ -2489,7 +2509,7 @@ void main() {
         await expectLater(
           RouteDialService.acquireMonitor(
             remotePlainBlocked,
-            timeout: const Duration(seconds: 2),
+            options: const RouteDialOptions(timeout: Duration(seconds: 2)),
           ),
           throwsA(
             isA<MonitorHttpErr>().having(
@@ -2511,7 +2531,7 @@ void main() {
         );
         final plainLease = await RouteDialService.acquireMonitor(
           remotePlainAllowed,
-          timeout: const Duration(seconds: 5),
+          options: const RouteDialOptions(timeout: Duration(seconds: 5)),
         );
         try {
           expect((await plainLease.client.metrics()).serverName, 'mon-a');
@@ -2577,7 +2597,7 @@ void main() {
           RouteDialService.dialSsh(
             spiLock,
             mode: DialMode.sequential,
-            unattended: gate,
+            options: RouteDialOptions(unattended: gate),
           ),
           throwsA(isA<SshInteractionRequired>()),
         );
@@ -2973,7 +2993,7 @@ void main() {
           credentialsById: {
             for (final c in Stores.credential.fetch()) c.id: c,
           },
-          timeout: const Duration(seconds: 8),
+          options: const RouteDialOptions(timeout: Duration(seconds: 8)),
         );
         final cancel = DialCancel();
         final transport = await const MonitorHopDialer().open(
@@ -3079,7 +3099,7 @@ void main() {
           credentialsById: {
             for (final c in Stores.credential.fetch()) c.id: c,
           },
-          timeout: const Duration(seconds: 8),
+          options: const RouteDialOptions(timeout: Duration(seconds: 8)),
         );
         final transport = await const MonitorHopDialer().open(
           monNode,
@@ -3205,8 +3225,10 @@ void main() {
         );
         final directConn = await RouteDialService.dialSsh(
           directSsh,
-          onHostKeyPrompt: (_) async => true,
-          onHostKeyAccepted: (_, _) {},
+          options: RouteDialOptions(
+            onHostKeyPrompt: (_) async => true,
+            onHostKeyAccepted: (_, _) {},
+          ),
         );
         try {
           expect(directConn.canUseMosh, isTrue);
@@ -3233,8 +3255,10 @@ void main() {
         );
         final proxiedConn = await RouteDialService.dialSsh(
           proxiedSsh,
-          onHostKeyPrompt: (_) async => true,
-          onHostKeyAccepted: (_, _) {},
+          options: RouteDialOptions(
+            onHostKeyPrompt: (_) async => true,
+            onHostKeyAccepted: (_, _) {},
+          ),
         );
         try {
           expect(proxiedConn.canUseMosh, isFalse);
@@ -3698,7 +3722,7 @@ Future<String> _runIsolateGraphDial(
   final res = await RouteDialService.dialGraph(
     snapshot,
     allowed: const {NodeKind.ssh},
-    timeout: const Duration(seconds: 8),
+    options: const RouteDialOptions(timeout: Duration(seconds: 8)),
   );
   final sshConn = res.connection as SshConnection;
   try {

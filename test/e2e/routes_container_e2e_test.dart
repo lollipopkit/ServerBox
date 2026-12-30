@@ -202,11 +202,13 @@ void main() {
       final conn = await RouteDialService.dialSsh(
         spi,
         mode: mode,
-        timeout: timeout,
-        tailscaleStateRoot: tsStateRoot!.path,
         hostCertAuthorities: hostCertAuthorities,
-        onHostKeyPrompt: onHostKeyPrompt ?? (_) async => true,
-        onHostKeyAccepted: (_, _) {},
+        options: RouteDialOptions(
+          timeout: timeout,
+          tailscaleStateRoot: tsStateRoot!.path,
+          onHostKeyPrompt: onHostKeyPrompt ?? (_) async => true,
+          onHostKeyAccepted: (_, _) {},
+        ),
         dialer: dialer,
       );
       try {
@@ -275,7 +277,7 @@ void main() {
         );
         final monLease = await RouteDialService.acquireMonitor(
           privateMonViaBastion,
-          timeout: const Duration(seconds: 15),
+          options: const RouteDialOptions(timeout: Duration(seconds: 15)),
         );
         try {
           expect((await monLease.client.metrics()).serverName, 'private-target');
@@ -333,7 +335,7 @@ void main() {
         );
         final httpMonLease = await RouteDialService.acquireMonitor(
           privMonViaHttp,
-          timeout: const Duration(seconds: 15),
+          options: const RouteDialOptions(timeout: Duration(seconds: 15)),
         );
         try {
           expect(
@@ -398,8 +400,10 @@ void main() {
         );
         final tsMonLease = await RouteDialService.acquireMonitor(
           peerAMon,
-          timeout: const Duration(seconds: 25),
-          tailscaleStateRoot: tsStateRoot!.path,
+          options: RouteDialOptions(
+            timeout: const Duration(seconds: 25),
+            tailscaleStateRoot: tsStateRoot!.path,
+          ),
         );
         try {
           expect((await tsMonLease.client.metrics()).serverName, 'ts-peer-a');
@@ -445,8 +449,10 @@ void main() {
         );
         final monMonLease = await RouteDialService.acquireMonitor(
           privMonViaTsMon,
-          timeout: const Duration(seconds: 25),
-          tailscaleStateRoot: tsStateRoot!.path,
+          options: RouteDialOptions(
+            timeout: const Duration(seconds: 25),
+            tailscaleStateRoot: tsStateRoot!.path,
+          ),
         );
         try {
           expect((await monMonLease.client.metrics()).serverName, 'private-target');
@@ -504,8 +510,10 @@ void main() {
         final s6Conn = await RouteDialService.dialSsh(
           spiS6,
           mode: DialMode.sequential,
-          tailscaleStateRoot: tsStateRoot!.path,
-          timeout: const Duration(seconds: 25),
+          options: RouteDialOptions(
+            tailscaleStateRoot: tsStateRoot!.path,
+            timeout: const Duration(seconds: 25),
+          ),
         );
         try {
           expect(s6Conn.destination.id, rTs.id);
@@ -688,7 +696,7 @@ void main() {
         final winConn = await RouteDialService.dialSsh(
           raceSpi,
           mode: DialMode.race,
-          tailscaleStateRoot: tsStateRoot!.path,
+          options: RouteDialOptions(tailscaleStateRoot: tsStateRoot!.path),
           dialer: const RouteDialer(raceStagger: Duration(seconds: 2)),
         );
         try {
@@ -876,8 +884,10 @@ void main() {
         final offConn = await RouteDialService.dialSsh(
           offSpi,
           mode: DialMode.sequential,
-          tailscaleStateRoot: tsStateRoot!.path,
-          timeout: const Duration(seconds: 5),
+          options: RouteDialOptions(
+            tailscaleStateRoot: tsStateRoot!.path,
+            timeout: const Duration(seconds: 5),
+          ),
         );
         try {
           expect(offConn.destination.id, offlineFallback.id);
@@ -1017,10 +1027,12 @@ void main() {
           dualSpi,
           mode: DialMode.race,
           hostCertAuthorities: [ca],
-          onHostKeyPrompt: (_) async {
-            directCertPrompts++;
-            return false;
-          },
+          options: RouteDialOptions(
+            onHostKeyPrompt: (_) async {
+              directCertPrompts++;
+              return false;
+            },
+          ),
           dialer: const RouteDialer(raceStagger: Duration(milliseconds: 250)),
         );
         try {
@@ -1082,11 +1094,13 @@ void main() {
           fbSpi,
           mode: DialMode.sequential,
           hostCertAuthorities: [ca],
-          onHostKeyPrompt: (_) async {
-            fallbackPrompts++;
-            return false;
-          },
-          timeout: const Duration(seconds: 6),
+          options: RouteDialOptions(
+            onHostKeyPrompt: (_) async {
+              fallbackPrompts++;
+              return false;
+            },
+            timeout: const Duration(seconds: 6),
+          ),
         );
         try {
           expect(fbConn.destination.id, okDirectSsh.id);

@@ -14,8 +14,6 @@ import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/virt/virt.dart';
-import 'package:server_box/data/model/virt/virt_backup.dart';
-import 'package:server_box/data/model/virt/virt_backup_schedule.dart';
 import 'package:server_box/data/model/virt/virt_console.dart';
 import 'package:server_box/data/model/virt/virt_create.dart';
 import 'package:server_box/data/model/virt/virt_detail.dart';
@@ -121,6 +119,7 @@ class LibvirtBackend extends _LibvirtCore with _Snapshots, _Storage, _Hardware, 
 
   /// Loads host state without raising interactive prompts (for periodic
   /// automatic refreshes).
+  @override
   Future<VirtSnapshot> loadUnattended() => _load(unattended: true);
 
   Future<VirtSnapshot> _load({required bool unattended}) async {
@@ -228,7 +227,7 @@ class LibvirtBackend extends _LibvirtCore with _Snapshots, _Storage, _Hardware, 
 
 /// What every part of [LibvirtBackend] stands on: how it reaches the host,
 /// sudo, and running a script.
-abstract class _LibvirtCore implements VirtBackend {
+abstract class _LibvirtCore extends VirtBackend {
   _LibvirtCore({
     required this.serverId,
     required this._exec,
@@ -374,6 +373,7 @@ abstract class _LibvirtCore implements VirtBackend {
   /// [VirtErrType.sudoPasswordRequired]. Kept in memory for this backend's
   /// life, and by `SudoPassword` for the session (the provider's
   /// `provideSudoPassword`); a rejected one is forgotten by both.
+  @override
   void provideSudoPassword(String password) {
     final value = password.isEmpty ? null : password;
     if (_rememberSudoPassword?.call() ?? true) {
@@ -389,6 +389,7 @@ abstract class _LibvirtCore implements VirtBackend {
   }
 
   /// Drops a one-time sudo password supplied while in-memory retention is off.
+  @override
   void clearTransientSudoPassword() {
     _transientSudoPassword = null;
   }

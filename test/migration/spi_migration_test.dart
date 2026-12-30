@@ -67,7 +67,7 @@ void main() {
     test('round-trips through JSON in the nested layout only', () {
       const original = LegacySpiData(
         base: Spi(name: 'web', id: 'abc'),
-        ssh: SshCredential(ip: '10.0.0.1', port: 22, user: 'root'),
+        ssh: LegacySshCredential(ip: '10.0.0.1', port: 22, user: 'root'),
       );
       final encoded =
           jsonDecode(jsonEncode(original.toJson())) as Map<String, dynamic>;

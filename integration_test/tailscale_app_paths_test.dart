@@ -9,6 +9,7 @@ import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
 import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/data/file/transfer.dart';
+import 'package:server_box/data/file/transfer_refs.dart';
 import 'package:server_box/data/file/transfer_worker.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/route/legacy_spi.dart';
@@ -92,7 +93,7 @@ Future<void> _verifyAppPaths() async {
         id: 'tailscale-e2e-peer',
         name: 'Tailnet test server',
       ),
-      ssh: SshCredential(
+      ssh: LegacySshCredential(
         ip: _peer,
         port: 2222,
         user: 'e2e',
@@ -115,7 +116,7 @@ Future<void> _verifyAppPaths() async {
     privateKeysByKeyId: const {},
     knownHostFingerprints: keyring,
     hostCertAuthorities: const [],
-    timeout: _timeout,
+    options: const RouteDialOptions(timeout: _timeout),
   )).client;
   try {
     final output = await ssh.run('echo $_marker').timeout(_timeout);
@@ -127,7 +128,7 @@ Future<void> _verifyAppPaths() async {
   final source = File('${temp.path}/upload.txt');
   final destination = File('${temp.path}/download.txt');
   await source.writeAsString(_marker);
-  final creds = SshTransferCreds.forServer(spi);
+  final creds = TransferRefs.sshCredsForServer(spi);
   await creds.unlockKeys();
   final runId = DateTime.now().microsecondsSinceEpoch;
   final remote = SshFileRef(
@@ -158,7 +159,10 @@ Future<void> _verifyAppPaths() async {
     via: tailnet.id,
   );
   addTearDown(RouteDialService.resetPoolsForTesting);
-  final lease = await RouteDialService.acquireMonitor(agent, timeout: _timeout);
+  final lease = await RouteDialService.acquireMonitor(
+    agent,
+    options: const RouteDialOptions(timeout: _timeout),
+  );
   try {
     expect(await lease.client.fsRoots().timeout(_timeout), ['/$_marker']);
   } finally {
@@ -199,10 +203,20 @@ Future<void> _transfer(FileRef source, FileRef destination) async {
     onAside: (_) => true,
     onNotify: (event) {
       if (completed.isCompleted) return;
-      if (event == FileTransferStage.finished) {
-        completed.complete();
-      } else if (event is Exception || event is Error) {
-        completed.completeError(event);
+      switch (event) {
+        case TransferStageEvent(stage: FileTransferStage.finished):
+          completed.complete();
+        case TransferFailedEvent(:final error):
+          completed.completeError(error);
+        case TransferDestinationFailure(:final error):
+          completed.completeError(error);
+        case TransferStageEvent() ||
+            TransferProgressEvent() ||
+            TransferSizeEvent() ||
+            TransferSpentTimeEvent() ||
+            TransferStaging() ||
+            TransferLeftOut():
+          break;
       }
     },
   );

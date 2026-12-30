@@ -202,6 +202,14 @@ CappedRead filesParseSudoRead({
   maxBytes: maxBytes,
 );
 
+String filesRootAtomicWriteScript({
+  required String path,
+  required String data,
+}) => RustLib.instance.api.crateApiFilesFilesRootAtomicWriteScript(
+  path: path,
+  data: data,
+);
+
 String filesSudoAtomicWriteScript({
   required String path,
   required String data,

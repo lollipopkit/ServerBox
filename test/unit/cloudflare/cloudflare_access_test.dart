@@ -7,21 +7,21 @@ import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/cloudflare/manager.dart';
 import 'package:server_box/core/cloudflare/socket.dart';
 import 'package:server_box/core/route/connection.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/route/hop_pool.dart';
 import 'package:server_box/core/route/node_dialers.dart';
+import 'package:server_box/core/route/prompt_queue.dart';
 import 'package:server_box/core/route/route_dialer.dart';
 import 'package:server_box/core/route/route_planner.dart';
-import 'package:server_box/core/route/route_transport.dart';
 import 'package:server_box/core/ssh/dial_hooks.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/ssh_discovery/ssh_discovery.dart';
 import 'package:server_box/core/ssh_discovery/ssh_host_draft.dart';
 import 'package:server_box/core/sync/backup_restore.dart';
 import 'package:server_box/core/sync/category.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/route_transport.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
-import 'package:server_box/data/file/prompt_queue.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
@@ -713,7 +713,9 @@ void main() {
             spi: spi,
             nodesById: planner.nodesById,
             credentialsById: planner.credentialsById,
-            dialers: NodeDialerRegistry(hasCloudflareToken: (_) => true),
+            options: RouteDialOptions(
+              dialers: NodeDialerRegistry(hasCloudflareToken: (_) => true),
+            ),
           ),
           mode: DialMode.race,
         );
@@ -786,7 +788,9 @@ void main() {
         spi: spi,
         nodesById: planner.nodesById,
         credentialsById: planner.credentialsById,
-        dialers: NodeDialerRegistry(hasCloudflareToken: (_) => false),
+        options: RouteDialOptions(
+          dialers: NodeDialerRegistry(hasCloudflareToken: (_) => false),
+        ),
       );
       final res = await dialer.dial(
         candidates,
@@ -873,8 +877,10 @@ void main() {
         spi: spi,
         nodesById: planner.nodesById,
         credentialsById: planner.credentialsById,
-        unattended: NonInteractiveSsh(),
-        dialers: NodeDialerRegistry(hasCloudflareToken: (_) => false),
+        options: RouteDialOptions(
+          unattended: NonInteractiveSsh(),
+          dialers: NodeDialerRegistry(hasCloudflareToken: (_) => false),
+        ),
       );
       final res = await dialer.dial(
         candidates,
@@ -1444,7 +1450,9 @@ void main() {
         spi: spi,
         nodesById: planner.nodesById,
         credentialsById: planner.credentialsById,
-        dialers: NodeDialerRegistry(hasCloudflareToken: (_) => true),
+        options: RouteDialOptions(
+          dialers: NodeDialerRegistry(hasCloudflareToken: (_) => true),
+        ),
       );
       final res = await dialer.dial(candidates, context: context, mode: DialMode.race);
       expect(res.connection.route.nodeId, 'ssh_2');
@@ -1535,7 +1543,9 @@ void main() {
         spi: spi,
         nodesById: planner.nodesById,
         credentialsById: planner.credentialsById,
-        dialers: NodeDialerRegistry(hasCloudflareToken: (_) => true),
+        options: RouteDialOptions(
+          dialers: NodeDialerRegistry(hasCloudflareToken: (_) => true),
+        ),
       );
       final res = await dialer.dial(candidates, context: context, mode: DialMode.race);
       expect(res.connection.route.nodeId, 'ssh_a');
@@ -1980,8 +1990,10 @@ void main() {
             spi: const Spi(id: 's1', name: 'box'),
             nodesById: nodes,
             credentialsById: const {'c1': cred},
-            allowBrowserAuth: allowBrowserAuth,
-            unattended: unattended ? NonInteractiveSsh() : null,
+            options: RouteDialOptions(
+              allowBrowserAuth: allowBrowserAuth,
+              unattended: unattended ? NonInteractiveSsh() : null,
+            ),
           );
 
       expect(ctx().declinesBrowserSignInFor(jumpBehindCf), isFalse);

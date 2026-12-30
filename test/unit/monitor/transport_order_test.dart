@@ -3,15 +3,14 @@ import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/route/server_capabilities.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
-import 'package:server_box/data/model/server/capabilities.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/terminal/virtual_key.dart';
-import 'package:server_box/data/store/server.dart' show ServerChangedConcurrently;
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/data/terminal/virtual_key_support.dart';
@@ -180,7 +179,7 @@ void main() {
       // configured — asking it here put the agent's page in front of a server
       // whose agent serves no files.
       expect(
-        ServerCapabilities.ofSpi(spi, granted: MonitorAccess.none)
+        SpiCapabilities.ofSpi(spi, granted: MonitorAccess.none)
             .files,
         isTrue,
       );
@@ -227,7 +226,7 @@ void main() {
       final spi = server(withMonitor: false);
       expect(serverFilesUseAgent(spi, full), isFalse);
       expect(
-        ServerCapabilities.ofSpi(spi).byteStream,
+        SpiCapabilities.ofSpi(spi).byteStream,
         isTrue,
         reason: 'SFTP is the remaining answer',
       );

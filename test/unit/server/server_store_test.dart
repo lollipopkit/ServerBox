@@ -17,8 +17,11 @@ import 'package:server_box/data/model/server/wol_cfg.dart';
 import 'package:server_box/data/store/bmc_credential.dart';
 import 'package:server_box/data/store/bmc_target.dart';
 import 'package:server_box/data/store/entity_store.dart';
+import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/server.dart';
+import 'package:server_box/data/store/server_dependents.dart';
 import 'package:server_box/data/store/snippet.dart';
+import 'package:server_box/data/store/store_hooks.dart';
 import 'package:server_box/data/store/stores.dart';
 
 import '../../helpers/route_fixture.dart';
@@ -328,7 +331,7 @@ void main() {
     store.saveLegacy(
       const LegacySpiData(
         base: Spi(id: 'srv-1', name: 'prod'),
-        ssh: SshCredential(ip: '10.0.0.1', jumpIds: ['nope']),
+        ssh: LegacySshCredential(ip: '10.0.0.1', jumpIds: ['nope']),
       ),
       strict: false,
     );
@@ -344,7 +347,7 @@ void main() {
 
     const jumper = LegacySpiData(
       base: Spi(id: 'srv-a', name: 'jumper'),
-      ssh: SshCredential(
+      ssh: LegacySshCredential(
         ip: '10.0.0.10',
         user: 'root',
         port: 22,
@@ -353,7 +356,7 @@ void main() {
     );
     const target = LegacySpiData(
       base: Spi(id: 'srv-b', name: 'target'),
-      ssh: SshCredential(ip: '10.0.0.11', user: 'root', port: 22),
+      ssh: LegacySshCredential(ip: '10.0.0.11', user: 'root', port: 22),
     );
 
     test('a jump host named before it arrives is still linked', () {
@@ -456,5 +459,126 @@ void main() {
         1,
       );
     });
+
+    test(
+      'polymorphic ServerStore.merge deletion runs ServerDependents cleanup and post-commit hooks',
+      () async {
+        final forgottenSsh = <(String nodeId, bool stamp)>[];
+        final droppedMonitor = <(String nodeId, String? oldEndpoint)>[];
+        final prevForget = StoreHooks.forgetHostKeyFingerprints;
+        final prevDrop = StoreHooks.dropMonitorDevicesForNode;
+        StoreHooks.forgetHostKeyFingerprints =
+            (nodeId, {bool stamp = true, bool Function()? onlyIf}) async {
+              if (onlyIf == null || onlyIf()) {
+                forgottenSsh.add((nodeId, stamp));
+              }
+            };
+        StoreHooks.dropMonitorDevicesForNode =
+            (nodeId, {String? keepEndpoint, String? oldEndpoint}) async {
+              droppedMonitor.add((nodeId, oldEndpoint));
+            };
+        addTearDown(() {
+          StoreHooks.forgetHostKeyFingerprints = prevForget;
+          StoreHooks.dropMonitorDevicesForNode = prevDrop;
+        });
+
+        final sshFx = sshServerFixture(
+          id: 'srv-poly',
+          name: 'poly',
+          host: '10.0.0.50',
+        );
+        final monCred = const route.MonitorCredential(
+          id: 'c-poly-mon',
+          ownerServerId: 'srv-poly',
+          pwd: 'secret',
+        );
+        final monNode = MonitorNode(
+          id: 'n-poly-mon',
+          ownerServerId: 'srv-poly',
+          url: Uri.parse('https://10.0.0.50:3770'),
+          credentialId: monCred.id,
+        );
+        final sshNodeId = sshFx.spi.routes.single.nodeId;
+        store.saveWithOwned(
+          sshFx.spi.copyWith(
+            routes: [...sshFx.spi.routes, ServerRoute(nodeId: monNode.id)],
+          ),
+          credentials: [...sshFx.credentials, monCred],
+          nodes: [...sshFx.nodes, monNode],
+        );
+
+        final dependents = ServerDependents.of(SqliteDb.instance, 'srv-poly');
+        expect(
+          dependents.ownedNodes.map((n) => (n.id, n.kind)).toSet(),
+          {(sshNodeId, NodeKind.ssh), (monNode.id, NodeKind.monitor)},
+        );
+
+        final deletedAt = store.timestamps['srv-poly']! + 10;
+        store.merge({
+          EntityStore.lastModKey: {'srv-poly': deletedAt},
+        }, force: true);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(store.fetchOneRaw('srv-poly'), isNull);
+        expect(forgottenSsh, [(sshNodeId, true)]);
+        expect(droppedMonitor, [(monNode.id, 'https://10.0.0.50:3770')]);
+        expect(
+          SqliteDb.instance
+              .select(
+                "SELECT row_id FROM tombstone WHERE tbl = 'node' AND row_id IN (?, ?);",
+                [sshNodeId, monNode.id],
+              )
+              .map((r) => r['row_id'])
+              .toSet(),
+          {sshNodeId, monNode.id},
+        );
+      },
+    );
+
+    test(
+      'pending Tailscale account lookups distinguish SSH and Monitor routes by NodeKind',
+      () {
+        final sshFx = sshServerFixture(
+          id: 'srv-ts',
+          name: 'ts-srv',
+          host: '10.0.0.60',
+        );
+        final monCred = const route.MonitorCredential(
+          id: 'c-ts-mon',
+          ownerServerId: 'srv-ts',
+          pwd: 'secret',
+        );
+        final monNode = MonitorNode(
+          id: 'n-ts-mon',
+          ownerServerId: 'srv-ts',
+          url: Uri.parse('https://10.0.0.60:3770'),
+          credentialId: monCred.id,
+        );
+        final sshNodeId = sshFx.spi.routes.single.nodeId;
+        store.saveWithOwned(
+          sshFx.spi.copyWith(
+            routes: [...sshFx.spi.routes, ServerRoute(nodeId: monNode.id)],
+          ),
+          credentials: [...sshFx.credentials, monCred],
+          nodes: [...sshFx.nodes, monNode],
+        );
+
+        PendingRefs.setPendingNode(SqliteDb.instance, 'ts-ssh-node', {
+          'id': 'ts-ssh-node',
+          'kind': NodeKind.tailscale.name,
+          'accountId': 'acc-ssh',
+        });
+        PendingRefs.setPendingNode(SqliteDb.instance, 'ts-mon-node', {
+          'id': 'ts-mon-node',
+          'kind': NodeKind.tailscale.name,
+          'accountId': 'acc-mon',
+        });
+        PendingRefs.setNodeVia(SqliteDb.instance, sshNodeId, 'ts-ssh-node');
+        PendingRefs.setNodeVia(SqliteDb.instance, monNode.id, 'ts-mon-node');
+
+        expect(store.pendingSshTailscaleIdOf('srv-ts'), 'acc-ssh');
+        expect(store.pendingMonitorTailscaleIdOf('srv-ts'), 'acc-mon');
+      },
+    );
   });
 }

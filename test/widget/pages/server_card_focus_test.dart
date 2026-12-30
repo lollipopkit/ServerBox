@@ -6,7 +6,7 @@ import 'package:server_box/data/provider/server/metric.dart';
 import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/server/card/focus.dart';
-import 'package:server_box/view/page/server/chart.dart';
+import 'package:server_box/view/widget/chart/metric_chart.dart';
 import 'package:server_box/view/widget/status/metric_row.dart';
 
 void main() {

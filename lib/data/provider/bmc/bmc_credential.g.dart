@@ -57,7 +57,7 @@ final class BmcCredentialNotifierProvider
 }
 
 String _$bmcCredentialNotifierHash() =>
-    r'170e264e4a90363eb909607fdf2dd0ccada3dbb4';
+    r'4285c98e1e9a70890cac1c42b60076ec062e57be';
 
 /// The BMC accounts, as a provider so the picker and the list page see the
 /// same set without either of them reloading the other.

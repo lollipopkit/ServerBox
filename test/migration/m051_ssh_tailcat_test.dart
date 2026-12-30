@@ -103,7 +103,7 @@ void main() {
     store.saveLegacy(
       const LegacySpiData(
         base: Spi(name: 'tailcat-host', id: 's-tc'),
-        ssh: SshCredential(
+        ssh: LegacySshCredential(
           ip: '',
           port: 2222,
           user: 'ops',
@@ -200,7 +200,7 @@ void main() {
       Stores.server.saveLegacy(
         const LegacySpiData(
           base: Spi(id: 'srv-tc-new', name: 'tailcat-new'),
-          ssh: SshCredential(
+          ssh: LegacySshCredential(
             ip: '',
             port: 2222,
             user: 'ops',

@@ -1,16 +1,16 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
-import 'package:flutter/foundation.dart' show ValueNotifier;
+import 'package:flutter/foundation.dart' show ValueNotifier, visibleForTesting;
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
-import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/core/plugin/plugin_store.dart';
-import 'package:server_box/data/provider/app_container.dart';
-import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/res/url.dart';
+import 'package:server_box/data/store/local_sync_state.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
@@ -28,6 +28,24 @@ final class PluginRestoreReport {
   });
 }
 
+/// Callback record bridging an active [PluginService] into [PluginBackup]
+/// without creating a circular import.
+typedef PluginBackupBinding = ({
+  Object owner,
+  Directory? Function() rootDir,
+  PluginStore? Function() store,
+  Future<List<ffi.PluginInfo>> Function() list,
+  Future<void> Function(
+    String id, {
+    required bool enabled,
+    required bool touchBackup,
+  })
+  setEnabled,
+});
+
+/// Optional last-call hook invoked before a restored backup disables a plugin.
+typedef PluginDisablingHandler = Future<void> Function(String pluginId);
+
 /// Encrypted backup and cross-device sync codec for plugin metadata, card
 /// placement, custom catalog URL, and non-sensitive [PluginStore] KV data.
 ///
@@ -35,21 +53,46 @@ final class PluginRestoreReport {
 /// dev mount paths, and `.wasm` binaries are never exported or auto-granted.
 abstract final class PluginBackup {
   static const schemaVersion = 1;
+
+  /// Log-sync collection name mapped to `SyncCategory.plugins`.
+  static const syncCollection = 'plugin';
+
+  /// Canonical log-sync record id carrying the synced plugin state snapshot.
+  static const syncRecordId = 'state';
+
   static const _validPlacements = {'inline', 'card', 'hidden'};
-  static PluginService? _attachedService;
+  static PluginBackupBinding? _attachedBinding;
+  static PluginDisablingHandler? _onPluginDisabling;
+
+  /// Optional plugin root directory override for log-sync tests so each
+  /// simulated device uses its own isolated directory.
+  @visibleForTesting
+  static Directory? syncRootDirForTest;
 
   /// Incremented synchronously whenever [restoreSnapshot] updates
   /// `pluginCustomCatalogUrls` or `pluginAutoUpdate`.
   static final catalogSettingsVersion = ValueNotifier<int>(0);
 
-  static void attachService(PluginService service) {
-    _attachedService = service;
+  /// [SyncKind] definition backing log-sync replication of plugin metadata and
+  /// non-sensitive [PluginStore] KV data.
+  static const syncKind = SyncKind(
+    read: readSyncRecord,
+    stamp: stamp,
+    install: installSyncOps,
+  );
+
+  static void attachBinding(PluginBackupBinding binding) {
+    _attachedBinding = binding;
   }
 
-  static void detachService(PluginService service) {
-    if (identical(_attachedService, service)) {
-      _attachedService = null;
+  static void detachBinding(Object owner) {
+    if (identical(_attachedBinding?.owner, owner)) {
+      _attachedBinding = null;
     }
+  }
+
+  static void setOnPluginDisabling(PluginDisablingHandler? handler) {
+    _onPluginDisabling = handler;
   }
 
   static void touchUpdatedAt() {
@@ -57,6 +100,297 @@ abstract final class PluginBackup {
     final now = DateTime.now().millisecondsSinceEpoch;
     final prev = Stores.setting.pluginStateUpdatedAtMs.fetch();
     Stores.setting.pluginStateUpdatedAtMs.put(now > prev ? now : prev + 1);
+    if (SyncRecords.kinds.containsKey(syncCollection)) {
+      stamp(notify: true);
+    }
+  }
+
+  /// Stamps the log-sync plugin record when [Stores.setting.pluginStateUpdatedAtMs]
+  /// has advanced since the last seen value.
+  static void stamp({bool notify = false}) {
+    if (!FlRust.ready ||
+        !SqliteDb.isOpen ||
+        !getIt.isRegistered<SettingStore>()) {
+      return;
+    }
+    final updatedAtMs = Stores.setting.pluginStateUpdatedAtMs.fetch();
+    if (updatedAtMs <= 0) return;
+    SyncRecorder.stampChanged(
+      syncCollection,
+      {syncRecordId: '$updatedAtMs'},
+      notify: notify,
+    );
+  }
+
+  /// Reads the plugin state record for log sync.
+  static Future<Object?> readSyncRecord(String id) async {
+    if (id != syncRecordId) return SyncRecords.silent;
+    try {
+      return await exportSnapshot(rootDir: syncRootDirForTest);
+    } catch (e, s) {
+      _log.warning('Sync read plugin state failed', e, s);
+      return SyncRecords.unread;
+    }
+  }
+
+  /// Aligns log-sync [SyncRecorder] state after [BackupV2] restores a plugin
+  /// snapshot.
+  ///
+  /// - `force: true` (explicit user restore) advances `pluginStateUpdatedAtMs`
+  ///   and stamps a fresh outgoing op so even restoring an older archive syncs
+  ///   to peer devices.
+  /// - `force: false` (snapshot sync merge) records the merged timestamp under
+  ///   `SyncRecorder.applying` so remote state does not echo back as a local
+  ///   edit.
+  static void syncAfterBackupRestore({required bool force}) {
+    if (force) {
+      touchUpdatedAt();
+      return;
+    }
+    if (!FlRust.ready ||
+        !SqliteDb.isOpen ||
+        !getIt.isRegistered<SettingStore>() ||
+        !SyncRecords.kinds.containsKey(syncCollection)) {
+      return;
+    }
+    final ts = Stores.setting.pluginStateUpdatedAtMs.fetch();
+    SyncRecorder.see(syncCollection, syncRecordId, ts > 0 ? '$ts' : null);
+    if (ts > 0) {
+      SyncRecorder.applying(
+        () => SyncRecorder.record(syncCollection, syncRecordId),
+      );
+    }
+  }
+
+  static const _retryPrefix = 'retry:$syncCollection:';
+  static const _retryMax = 10;
+  static Future<void>? _retrying;
+
+  static Duration _retryAfter(int tries) {
+    final wait = const Duration(minutes: 10) * (1 << (tries - 1).clamp(0, 8));
+    return wait < const Duration(days: 1) ? wait : const Duration(days: 1);
+  }
+
+  /// Retries plugin state log-sync ops whose previous [installSyncOps] attempt
+  /// threw before completing, matching `SyncThemes.retry`.
+  static Future<void> retry() =>
+      _retrying ??= _retry()
+          .catchError((Object e, StackTrace s) {
+            _log.warning('Sync retried plugin state', e, s);
+          })
+          .whenComplete(() => _retrying = null);
+
+  static Future<void> _retry() async {
+    if (!SqliteDb.isOpen) return;
+    final key = '$_retryPrefix$syncRecordId';
+    final raw = LocalSyncState.readString(key);
+    if (raw == null) return;
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } catch (_) {
+      LocalSyncState.delete(key);
+      return;
+    }
+    if (decoded case {
+      'h': final String h,
+      't': final int t,
+      'n': final int n,
+      'd': final Object? d,
+    }) {
+      final current = SyncRecorder.stampsOf([(syncCollection, syncRecordId)]);
+      final had = current[(syncCollection, syncRecordId)];
+      if (had != null && had.compareTo(h) >= 0) {
+        LocalSyncState.delete(key);
+        return;
+      }
+      if (n >= _retryMax) {
+        _log.warning('Sync gave up on plugin state $syncRecordId');
+        LocalSyncState.delete(key);
+        return;
+      }
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (now - t < _retryAfter(n).inMilliseconds) return;
+      await installSyncOps([(c: syncCollection, id: syncRecordId, h: h, d: d)]);
+    } else {
+      LocalSyncState.delete(key);
+    }
+  }
+
+  static void _keepFailedOp(SyncOp op) {
+    if (!SqliteDb.isOpen) return;
+    final key = '$_retryPrefix${op.id}';
+    final prev = LocalSyncState.readString(key);
+    var tries = 1;
+    if (prev != null) {
+      try {
+        if (jsonDecode(prev) case {'h': final String h, 'n': final int n}
+            when h == op.h) {
+          tries = n + 1;
+        }
+      } catch (_) {}
+    }
+    LocalSyncState.writeString(
+      key,
+      jsonEncode({
+        'h': op.h,
+        'd': op.d,
+        't': DateTime.now().millisecondsSinceEpoch,
+        'n': tries,
+      }),
+    );
+  }
+
+  static void _dropFailedOp(String id) {
+    if (!SqliteDb.isOpen) return;
+    LocalSyncState.delete('$_retryPrefix$id');
+  }
+
+  /// Returns whether the local exported [PluginStore] snapshot contains any
+  /// non-expired, non-sensitive entry absent from [remoteStore] or strictly
+  /// newer (`updatedAtMs > remoteUpdatedAtMs`), so merging a winning peer op
+  /// converges local-only KV data in one round-trip without looping.
+  static bool _storeHasLocalOnlyOrNewer(
+    Map<String, Object?> localStore,
+    Map<String, Object?> remoteStore,
+  ) {
+    int? entryTimestamp(Object? entry) {
+      if (entry is! Map) return null;
+      final u = entry['u'];
+      if (u is int) return u;
+      final t = entry['t'];
+      return t is int ? t : null;
+    }
+
+    int? remoteUpdatedAt(
+      Object? remoteScopeMap,
+      String bucket,
+      String key,
+    ) {
+      if (remoteScopeMap is! Map) return null;
+      final remoteBucket = remoteScopeMap[bucket];
+      if (remoteBucket is! Map) return null;
+      return entryTimestamp(remoteBucket[key]);
+    }
+
+    bool bucketsHaveExtra(Object? localBuckets, Object? remoteBuckets) {
+      if (localBuckets is! Map) return false;
+      for (final bEntry in localBuckets.entries) {
+        final bucket = bEntry.key;
+        final keys = bEntry.value;
+        if (bucket is! String || keys is! Map) continue;
+        for (final kEntry in keys.entries) {
+          final key = kEntry.key;
+          if (key is! String) continue;
+          final localTs = entryTimestamp(kEntry.value);
+          if (localTs == null) continue;
+          final remoteTs = remoteUpdatedAt(remoteBuckets, bucket, key);
+          if (remoteTs == null || localTs > remoteTs) return true;
+        }
+      }
+      return false;
+    }
+
+    for (final pEntry in localStore.entries) {
+      final pluginId = pEntry.key;
+      final localPlugin = pEntry.value;
+      if (localPlugin is! Map) continue;
+      final remotePlugin = remoteStore[pluginId];
+      final remoteGlobal = remotePlugin is Map ? remotePlugin['global'] : null;
+      if (bucketsHaveExtra(localPlugin['global'], remoteGlobal)) return true;
+      final localScoped = localPlugin['scoped'];
+      if (localScoped is Map) {
+        final remoteScoped =
+            remotePlugin is Map && remotePlugin['scoped'] is Map
+            ? remotePlugin['scoped'] as Map
+            : null;
+        for (final sEntry in localScoped.entries) {
+          final scopeHash = sEntry.key;
+          if (scopeHash is! String) continue;
+          final remoteScopeBuckets = remoteScoped?[scopeHash];
+          if (bucketsHaveExtra(sEntry.value, remoteScopeBuckets)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /// Installs winning log-sync ops for plugin state and records their stamps
+  /// without echoing received state back to peers.
+  ///
+  /// Preserves concurrent local edits made during async restore I/O, keeps
+  /// failed installs pending for [retry], and publishes a single merged stamp
+  /// when local-only or newer KV entries survive the merge so peers converge.
+  static Future<void> installSyncOps(List<SyncOp> ops) async {
+    for (final op in ops) {
+      if (op.id != syncRecordId) continue;
+      final d = op.d;
+      if (d is! Map) continue;
+      try {
+        final raw = <String, Object?>{
+          for (final entry in d.entries)
+            if (entry.key is String) entry.key as String: entry.value,
+        };
+        final hasSettingStore = getIt.isRegistered<SettingStore>();
+        final beforeTs = hasSettingStore
+            ? Stores.setting.pluginStateUpdatedAtMs.fetch()
+            : 0;
+        final remoteAt = raw['updatedAtMs'] is int
+            ? raw['updatedAtMs'] as int
+            : 0;
+        final expectedTs = remoteAt > beforeTs ? remoteAt : beforeTs;
+
+        await restoreSnapshot(
+          raw,
+          force: false,
+          applyMetadata: true,
+          rootDir: syncRootDirForTest,
+        );
+        _dropFailedOp(op.id);
+
+        final afterTs = hasSettingStore
+            ? Stores.setting.pluginStateUpdatedAtMs.fetch()
+            : 0;
+        final editedConcurrently = afterTs > expectedTs;
+
+        final remoteStoreRaw = raw['store'];
+        final remoteStore = remoteStoreRaw is Map
+            ? <String, Object?>{
+                for (final e in remoteStoreRaw.entries)
+                  if (e.key is String) e.key as String: e.value,
+              }
+            : const <String, Object?>{};
+        final target = _resolveTarget(
+          rootDir: syncRootDirForTest,
+          activeBinding: _attachedBinding,
+        );
+        final localStoreAfter = await target.store.exportSnapshot();
+        final hasLocalOnlyOrNewer = _storeHasLocalOnlyOrNewer(
+          localStoreAfter,
+          remoteStore,
+        );
+
+        final ackTs = editedConcurrently ? expectedTs : afterTs;
+        SyncRecorder.see(
+          syncCollection,
+          op.id,
+          ackTs > 0 ? '$ackTs' : null,
+        );
+        SyncRecorder.receiving(
+          op.h,
+          () => SyncRecorder.record(syncCollection, op.id),
+        );
+
+        if (editedConcurrently) {
+          stamp(notify: true);
+        } else if (hasLocalOnlyOrNewer) {
+          touchUpdatedAt();
+        }
+      } catch (e, s) {
+        _log.warning('Sync skipped plugin state ${op.id}', e, s);
+        _keepFailedOp(op);
+      }
+    }
   }
 
   static bool lacksLocal(Map<String, Object?> remote) {
@@ -78,17 +412,11 @@ abstract final class PluginBackup {
 
   static ({Directory dir, PluginStore store}) _resolveTarget({
     Directory? rootDir,
-    PluginService? activeService,
+    PluginBackupBinding? activeBinding,
   }) {
-    if (activeService != null) {
-      Directory? svcDir;
-      PluginStore? svcStore;
-      try {
-        svcDir = activeService.rootDir;
-        svcStore = activeService.store;
-      } on StateError {
-        // Service is not initialized yet; fall back to a standalone store.
-      }
+    if (activeBinding != null) {
+      final svcDir = activeBinding.rootDir();
+      final svcStore = activeBinding.store();
       if (svcDir != null && svcStore != null) {
         if (rootDir == null || _sameDir(rootDir, svcDir)) {
           return (dir: svcDir, store: svcStore);
@@ -152,12 +480,12 @@ abstract final class PluginBackup {
   /// `Stores.setting`.
   static Future<Map<String, Object?>> exportSnapshot({
     Directory? rootDir,
-    PluginService? service,
+    PluginBackupBinding? binding,
   }) async {
-    final activeService = service ?? _attachedService;
+    final activeBinding = binding ?? _attachedBinding;
     final target = _resolveTarget(
       rootDir: rootDir,
-      activeService: activeService,
+      activeBinding: activeBinding,
     );
     final dir = target.dir;
     final store = target.store;
@@ -180,9 +508,9 @@ abstract final class PluginBackup {
 
     final dismissed = (await tracker.loadDismissed()).toList()..sort();
     final installed = <Map<String, Object?>>[];
-    if (activeService != null) {
+    if (activeBinding != null) {
       try {
-        final list = await activeService.list();
+        final list = await activeBinding.list();
         for (final p in list) {
           if (p.isDev) continue;
           installed.add({
@@ -218,15 +546,16 @@ abstract final class PluginBackup {
   static Future<PluginRestoreReport> restoreSnapshot(
     Map<String, Object?> raw, {
     bool force = false,
+    bool applyMetadata = false,
     Directory? rootDir,
-    PluginService? service,
+    PluginBackupBinding? binding,
     Map<String, String> serverIds = const {},
   }) async {
     if (raw.isEmpty) return const PluginRestoreReport();
-    final activeService = service ?? _attachedService;
+    final activeBinding = binding ?? _attachedBinding;
     final target = _resolveTarget(
       rootDir: rootDir,
-      activeService: activeService,
+      activeBinding: activeBinding,
     );
     final dir = target.dir;
     final store = target.store;
@@ -238,7 +567,7 @@ abstract final class PluginBackup {
         : 0;
     final remoteAt = raw['updatedAtMs'];
     final isRemoteNewer = remoteAt is int && remoteAt > localAt;
-    final applyMeta = force || isRemoteNewer;
+    final applyMeta = force || applyMetadata || isRemoteNewer;
 
     if (hasSettingStore && applyMeta) {
       var catalogSettingsChanged = false;
@@ -328,9 +657,9 @@ abstract final class PluginBackup {
     final missing = <String>[];
     final appliedEnabled = <String>[];
     final rawInstalled = raw['installed'];
-    if (rawInstalled is List && activeService != null) {
+    if (rawInstalled is List && activeBinding != null) {
       try {
-        final localById = {for (final p in await activeService.list()) p.id: p};
+        final localById = {for (final p in await activeBinding.list()) p.id: p};
         for (final item in rawInstalled) {
           if (item is! Map) continue;
           final id = item['id'];
@@ -347,18 +676,9 @@ abstract final class PluginBackup {
               !local.isDev) {
             try {
               if (!enabled) {
-                final container = AppContainer.maybeContainer;
-                if (container != null) {
-                  try {
-                    await container
-                        .read(pluginHookDispatcherProvider)
-                        .onPluginDisabling(container: container, pluginId: id);
-                  } on StateError {
-                    // Container was disposed before the last-call hook ran.
-                  }
-                }
+                await _onPluginDisabling?.call(id);
               }
-              await activeService.setEnabled(
+              await activeBinding.setEnabled(
                 id,
                 enabled: enabled,
                 touchBackup: false,

@@ -30,11 +30,14 @@ class RescueApp extends StatelessWidget {
         colorSchemeSeed: Colors.blue,
         brightness: Brightness.dark,
       ).fixWindowsFont,
-      // The other half of it: `libL10n` is a global that only this call
-      // replaces, and `MyApp` makes it from its own home builder.
+      // The other half of it: `libL10n` and `l10n` are globals that only this
+      // call replaces, and `MyApp` makes them from its own home builder.
       home: Builder(
         builder: (context) {
           context.setLibL10n();
+          if (AppLocalizations.of(context) case final appL10n?) {
+            l10n = appL10n;
+          }
           return page;
         },
       ),

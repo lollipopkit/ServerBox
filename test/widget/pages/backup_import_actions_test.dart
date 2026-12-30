@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/data/model/app/bak/backup_reader.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
@@ -197,11 +198,11 @@ void main() {
     expect(ref.read(routeNodesProvider), isEmpty);
     const base = LegacySpiData(
       base: Spi(id: 'dup-id', name: 'srv-a'),
-      ssh: SshCredential(ip: '10.0.0.1'),
+      ssh: LegacySshCredential(ip: '10.0.0.1'),
     );
     const dup = LegacySpiData(
       base: Spi(id: 'dup-id', name: 'srv-b'),
-      ssh: SshCredential(ip: '10.0.0.2'),
+      ssh: LegacySshCredential(ip: '10.0.0.2'),
     );
     clipboardText = jsonEncode([
       {...base.toJson(), 'pve': PveConfig.example.toJson()},
@@ -251,7 +252,7 @@ void main() {
         (
           data: LegacySpiData(
             base: const Spi(id: 'srv-px', name: 'via-proxy'),
-            ssh: const SshCredential(
+            ssh: const LegacySshCredential(
               ip: '10.0.0.10',
               port: 22,
               user: 'root',
@@ -263,7 +264,7 @@ void main() {
         (
           data: LegacySpiData(
             base: const Spi(id: 'srv-ts-miss', name: 'via-missing-ts'),
-            ssh: const SshCredential(
+            ssh: const LegacySshCredential(
               ip: '100.64.0.10',
               port: 22,
               user: 'root',
@@ -275,7 +276,7 @@ void main() {
         (
           data: LegacySpiData(
             base: const Spi(id: 'srv-ts-ok', name: 'via-existing-ts'),
-            ssh: const SshCredential(
+            ssh: const LegacySshCredential(
               ip: '100.64.0.20',
               port: 22,
               user: 'root',
@@ -459,7 +460,7 @@ void main() {
         (
           data: LegacySpiData(
             base: const Spi(id: serverId, name: 'imported-srv'),
-            ssh: const SshCredential(
+            ssh: const LegacySshCredential(
               ip: '10.0.0.5',
               port: 22,
               user: 'import-user',
@@ -471,7 +472,7 @@ void main() {
         (
           data: LegacySpiData(
             base: const Spi(id: heldServerId, name: 'imported-via-missing-px'),
-            ssh: const SshCredential(
+            ssh: const LegacySshCredential(
               ip: '10.0.0.6',
               port: 22,
               user: 'px-user',
@@ -484,7 +485,7 @@ void main() {
         (
           data: LegacySpiData(
             base: const Spi(id: heldBastionId, name: 'new-bastion'),
-            ssh: const SshCredential(
+            ssh: const LegacySshCredential(
               ip: '10.0.0.7',
               port: 22,
               user: 'bastion-user',
@@ -495,7 +496,7 @@ void main() {
         (
           data: LegacySpiData(
             base: const Spi(id: 'srv-behind-bastion', name: 'behind-bastion'),
-            ssh: const SshCredential(
+            ssh: const LegacySshCredential(
               ip: '10.0.0.8',
               port: 22,
               user: 'target-user',
@@ -507,7 +508,7 @@ void main() {
         (
           data: LegacySpiData(
             base: const Spi(id: pendingServerId, name: 'via-cmd'),
-            ssh: const SshCredential(
+            ssh: const LegacySshCredential(
               ip: '10.0.0.9',
               port: 22,
               user: 'cmd-user',
@@ -519,7 +520,7 @@ void main() {
         (
           data: LegacySpiData(
             base: const Spi(id: liveServerId, name: 'live-srv'),
-            ssh: const SshCredential(
+            ssh: const LegacySshCredential(
               ip: '10.1.0.2',
               port: 22,
               user: 'updated-user',
@@ -619,4 +620,492 @@ void main() {
       expect(liveCred.user, 'updated-user');
     },
   );
+
+  group('v53 route-native bulk import', () {
+    test('serverImportModelDef is distinct from BackupReader.isBackup and parses cleanly', () {
+      final modelDef = BackupImportActions.serverImportModelDef;
+      final objectJson = jsonEncode(modelDef);
+      final arrayJson = jsonEncode([modelDef]);
+
+      expect(BackupReader.isBackup(objectJson), isFalse);
+      expect(BackupReader.isBackup(arrayJson), isFalse);
+
+      final parsedObj = BackupImportActions.parseServerImportJson(objectJson);
+      expect(parsedObj, isA<ParsedRouteNativeImport>());
+      final objBundle = (parsedObj as ParsedRouteNativeImport).bundles.single;
+      expect(objBundle.servers, hasLength(1));
+      expect(objBundle.servers.single.pve, PveConfig.example);
+      expect(objBundle.nodes, hasLength(1));
+      expect(objBundle.credentials, hasLength(1));
+
+      final parsedArr = BackupImportActions.parseServerImportJson(arrayJson);
+      expect(parsedArr, isA<ParsedRouteNativeImport>());
+      expect(
+        (parsedArr as ParsedRouteNativeImport).bundles.single.servers,
+        hasLength(1),
+      );
+    });
+
+    test(
+      'multi-bundle v53 array keeps per-bundle ID namespaces isolated without cross-wiring',
+      () {
+        final first = Map<String, dynamic>.from(
+          jsonDecode(jsonEncode(BackupImportActions.serverImportModelDef))
+              as Map,
+        );
+        final second = Map<String, dynamic>.from(
+          jsonDecode(jsonEncode(BackupImportActions.serverImportModelDef))
+              as Map,
+        );
+        ((first['servers'] as List).single as Map)['name'] = 'Srv-A';
+        ((first['nodes'] as List).single as Map)['host'] = '10.0.0.1';
+        ((first['credentials'] as List).single as Map)['user'] = 'alice';
+        ((second['servers'] as List).single as Map)['name'] = 'Srv-B';
+        ((second['nodes'] as List).single as Map)['host'] = '10.0.0.2';
+        ((second['credentials'] as List).single as Map)['user'] = 'bob';
+
+        final parsed =
+            BackupImportActions.parseServerImportJson(
+                  jsonEncode([first, second]),
+                )
+                as ParsedRouteNativeImport;
+        expect(parsed.bundles, hasLength(2));
+        expect(parsed.serverCount, 2);
+
+        BackupImportActions.persistImportedRouteBundles(parsed.bundles);
+
+        final servers = Stores.server.fetch();
+        expect(servers, hasLength(2));
+        final srvA = servers.singleWhere((s) => s.name == 'Srv-A');
+        final srvB = servers.singleWhere((s) => s.name == 'Srv-B');
+        expect(srvA.id, isNot(srvB.id));
+
+        final nodeA =
+            Stores.node.fetchOne(srvA.routes.single.nodeId)! as SshNode;
+        final nodeB =
+            Stores.node.fetchOne(srvB.routes.single.nodeId)! as SshNode;
+        expect(nodeA.id, isNot(nodeB.id));
+        expect(nodeA.host, '10.0.0.1');
+        expect(nodeB.host, '10.0.0.2');
+        expect(nodeA.ownerServerId, srvA.id);
+        expect(nodeB.ownerServerId, srvB.id);
+
+        final credA =
+            Stores.credential.fetchOne(nodeA.credentialId)!
+                as route.SshCredential;
+        final credB =
+            Stores.credential.fetchOne(nodeB.credentialId)!
+                as route.SshCredential;
+        expect(credA.id, isNot(credB.id));
+        expect(credA.user, 'alice');
+        expect(credB.user, 'bob');
+        expect(credA.ownerServerId, srvA.id);
+        expect(credB.ownerServerId, srvB.id);
+      },
+    );
+
+    test(
+      'persistImportedRouteBundles rejects duplicate intra-bundle IDs and foreign ownerServerId',
+      () {
+        const existingSrv = Spi(id: 'existing-srv', name: 'Existing');
+        Stores.server.write(existingSrv);
+
+        // Foreign ownerServerId matching an existing unrelated server must fail closed.
+        expect(
+          () => BackupImportActions.persistImportedRouteBundle(
+            const RouteNativeImportBundle(
+              servers: [
+                (
+                  spi: Spi(id: 'new-srv', name: 'New'),
+                  pve: null,
+                ),
+              ],
+              credentials: [
+                route.SshCredential(
+                  id: 'evil-cred',
+                  ownerServerId: 'existing-srv',
+                  user: 'mallory',
+                ),
+              ],
+            ),
+          ),
+          throwsA(isA<FormatException>()),
+        );
+        expect(Stores.credential.fetch(), isEmpty);
+        expect(Stores.server.fetchOne('new-srv'), isNull);
+
+        // Duplicate server ID inside a single bundle must also fail closed.
+        expect(
+          () => BackupImportActions.persistImportedRouteBundle(
+            const RouteNativeImportBundle(
+              servers: [
+                (spi: Spi(id: 'dup', name: 'One'), pve: null),
+                (spi: Spi(id: 'dup', name: 'Two'), pve: null),
+              ],
+            ),
+          ),
+          throwsA(isA<FormatException>()),
+        );
+        expect(Stores.server.fetch(), hasLength(1));
+      },
+    );
+
+    testWidgets(
+      'bulkImportServers imports v53 route-native object with PVE, shared proxy, and reloads providers',
+      (tester) async {
+        final (ctx, ref) = await pumpHost(tester);
+        expect(ref.read(routeNodesProvider), isEmpty);
+
+        clipboardText = jsonEncode({
+          'servers': [
+            {
+              ...const Spi(
+                id: 'v53-srv',
+                name: 'v53-web',
+                routes: [ServerRoute(nodeId: 'v53-ssh')],
+              ).toJson(),
+              'pve': PveConfig.example.toJson(),
+            },
+          ],
+          'nodes': [
+            const ProxyNode(
+              id: 'v53-px',
+              name: 'Import Proxy',
+              type: ProxyType.socks5,
+              host: '127.0.0.1',
+              port: 1080,
+            ).toJson(),
+            const SshNode(
+              id: 'v53-ssh',
+              ownerServerId: 'v53-srv',
+              host: '10.10.0.5',
+              port: 2222,
+              credentialId: 'v53-cred',
+              via: 'v53-px',
+            ).toJson(),
+          ],
+          'credentials': [
+            const route.SshCredential(
+              id: 'v53-cred',
+              ownerServerId: 'v53-srv',
+              user: 'deploy',
+              pwd: 'secret',
+            ).toJson(),
+          ],
+        });
+
+        final future = BackupImportActions.bulkImportServers(ctx);
+        await pumpSheet(tester);
+        await tester.tap(find.text(libL10n.clipboard));
+        await drainComputeSheets(tester);
+
+        expect(
+          find.text(libL10n.askContinue('1 ${libL10n.server}')),
+          findsOneWidget,
+        );
+        await tester.tap(find.text(libL10n.ok));
+        await drainComputeSheets(tester);
+        await future;
+
+        final srv = Stores.server.fetchOneRaw('v53-srv')!;
+        expect(srv.name, 'v53-web');
+        expect(Stores.pve.fetch('v53-srv'), PveConfig.example);
+        final sshNode = Stores.node.fetchOne('v53-ssh')! as SshNode;
+        expect(sshNode.host, '10.10.0.5');
+        expect(sshNode.port, 2222);
+        expect(sshNode.via, 'v53-px');
+        final pxNode = Stores.node.fetchOne('v53-px')! as ProxyNode;
+        expect(pxNode.isShared, isTrue);
+        expect(pxNode.name, 'Import Proxy');
+        expect(ref.read(routeNodesProvider), hasLength(2));
+        expect(ref.read(routeCredentialsProvider), hasLength(1));
+      },
+    );
+
+    testWidgets(
+      'bulkImportServers routes v53 CommandNode through review sheet and strips by default',
+      (tester) async {
+        final (ctx, _) = await pumpHost(tester);
+        final payloadWithCmd = jsonEncode({
+          'servers': [
+            const Spi(
+              id: 'srv-cmd',
+              name: 'cmd-server',
+              routes: [ServerRoute(nodeId: 'n-ssh-cmd')],
+            ).toJson(),
+          ],
+          'nodes': [
+            const CommandNode(
+              id: 'n-cmd',
+              ownerServerId: 'srv-cmd',
+              command: 'ssh -W %h:%p bastion',
+            ).toJson(),
+            const SshNode(
+              id: 'n-ssh-cmd',
+              ownerServerId: 'srv-cmd',
+              host: '10.0.0.10',
+              port: 22,
+              credentialId: 'c-cmd',
+              via: 'n-cmd',
+            ).toJson(),
+          ],
+          'credentials': [
+            const route.SshCredential(
+              id: 'c-cmd',
+              ownerServerId: 'srv-cmd',
+              user: 'ops',
+            ).toJson(),
+          ],
+        });
+
+        // 1. Default (checkbox unchecked): strips CommandNode and clears `via`.
+        clipboardText = payloadWithCmd;
+        final futureStrip = BackupImportActions.bulkImportServers(ctx);
+        await pumpSheet(tester);
+        await tester.tap(find.text(libL10n.clipboard));
+        await drainComputeSheets(tester);
+
+        expect(find.text(app_locale.l10n.proxyCommandImportTitle), findsOneWidget);
+        expect(find.textContaining('ssh -W %h:%p bastion'), findsOneWidget);
+        await tester.tap(find.text(libL10n.ok));
+        await drainComputeSheets(tester);
+        await futureStrip;
+
+        final strippedSrv = Stores.server.fetchOneRaw('srv-cmd')!;
+        final strippedSsh =
+            Stores.node.fetchOne(strippedSrv.routes.single.nodeId)! as SshNode;
+        expect(strippedSsh.via, isNull);
+        expect(Stores.node.fetch().whereType<CommandNode>(), isEmpty);
+
+        // 2. Explicit opt-in: keeps CommandNode (with remapped IDs since srv-cmd exists).
+        clipboardText = payloadWithCmd;
+        final futureKeep = BackupImportActions.bulkImportServers(ctx);
+        await pumpSheet(tester);
+        await tester.tap(find.text(libL10n.clipboard));
+        await drainComputeSheets(tester);
+
+        await tester.tap(find.text(app_locale.l10n.proxyCommandImportInclude));
+        await tester.pump();
+        await tester.tap(find.text(libL10n.ok));
+        await drainComputeSheets(tester);
+        await futureKeep;
+
+        final cmdNodes = Stores.node.fetch().whereType<CommandNode>().toList();
+        expect(cmdNodes, hasLength(1));
+        expect(cmdNodes.single.command, 'ssh -W %h:%p bastion');
+        final optedInSrv = Stores.server
+            .fetch()
+            .singleWhere((s) => s.id != 'srv-cmd');
+        final optedInSsh =
+            Stores.node.fetchOne(optedInSrv.routes.single.nodeId)! as SshNode;
+        expect(optedInSsh.via, cmdNodes.single.id);
+        expect(cmdNodes.single.ownerServerId, optedInSrv.id);
+      },
+    );
+
+    test(
+      'persistImportedRouteBundle remaps colliding server, node, credential IDs and shared names without overwriting existing rows',
+      () {
+        // Seed existing live server, shared proxy, shared cred, held server, and pending record.
+        Stores.credential.put(
+          const route.SshCredential(
+            id: 'shared-cred-1',
+            name: 'Team Key',
+            user: 'existing-team',
+          ),
+        );
+        Stores.node.put(
+          const ProxyNode(
+            id: 'shared-px-1',
+            name: 'Office Proxy',
+            type: ProxyType.socks5,
+            host: '192.0.2.1',
+            port: 1080,
+          ),
+        );
+        Stores.server.saveWithOwned(
+          const Spi(
+            id: 'srv-existing',
+            name: 'existing',
+            routes: [ServerRoute(nodeId: 'n-existing')],
+          ),
+          credentials: const [
+            route.SshCredential(
+              id: 'c-existing',
+              ownerServerId: 'srv-existing',
+              user: 'old-user',
+            ),
+          ],
+          nodes: const [
+            SshNode(
+              id: 'n-existing',
+              ownerServerId: 'srv-existing',
+              host: '10.0.0.1',
+              port: 22,
+              credentialId: 'c-existing',
+            ),
+          ],
+        );
+        Stores.pve.put('srv-existing', const PveConfig(addr: 'https://old-pve:8006'));
+        PendingRefs.setPendingNode(
+          Stores.node.db,
+          'pending-node-id',
+          {'id': 'pending-node-id', 'kind': 'proxy', 'name': 'Pend'},
+        );
+
+        const importedPve = PveConfig(addr: 'https://new-pve:8006');
+        BackupImportActions.persistImportedRouteBundle(
+          const RouteNativeImportBundle(
+            servers: [
+              (
+                spi: Spi(
+                  id: 'srv-existing',
+                  name: 'imported-copy',
+                  routes: [ServerRoute(nodeId: 'pending-node-id')],
+                ),
+                pve: importedPve,
+              ),
+            ],
+            credentials: [
+              route.SshCredential(
+                id: 'shared-cred-1',
+                name: 'Team Key',
+                user: 'imported-team',
+              ),
+            ],
+            nodes: [
+              ProxyNode(
+                id: 'shared-px-1',
+                name: 'Office Proxy',
+                type: ProxyType.http,
+                host: '198.51.100.2',
+                port: 8080,
+              ),
+              SshNode(
+                id: 'pending-node-id',
+                ownerServerId: 'srv-existing',
+                host: '10.9.9.9',
+                port: 22,
+                credentialId: 'shared-cred-1',
+                via: 'shared-px-1',
+              ),
+            ],
+          ),
+        );
+
+        // Existing rows are completely untouched.
+        expect(Stores.server.fetchOneRaw('srv-existing')!.name, 'existing');
+        expect(Stores.pve.fetch('srv-existing')!.addr, 'https://old-pve:8006');
+        expect(
+          (Stores.credential.fetchOne('shared-cred-1')! as route.SshCredential)
+              .user,
+          'existing-team',
+        );
+        expect(
+          (Stores.node.fetchOne('shared-px-1')! as ProxyNode).host,
+          '192.0.2.1',
+        );
+
+        // Imported server, PVE, shared proxy, shared cred, and owned SSH node
+        // all received collision-free IDs & shared names with consistent wiring.
+        final importedSrv = Stores.server
+            .fetch()
+            .singleWhere((s) => s.name == 'imported-copy');
+        expect(importedSrv.id, isNot('srv-existing'));
+        expect(Stores.pve.fetch(importedSrv.id), importedPve);
+
+        final importedSshId = importedSrv.routes.single.nodeId;
+        expect(importedSshId, isNot('pending-node-id'));
+        final importedSsh = Stores.node.fetchOne(importedSshId)! as SshNode;
+        expect(importedSsh.ownerServerId, importedSrv.id);
+        expect(importedSsh.via, isNot('shared-px-1'));
+        expect(importedSsh.credentialId, isNot('shared-cred-1'));
+
+        final importedPx = Stores.node.fetchOne(importedSsh.via!)! as ProxyNode;
+        expect(importedPx.name, 'Office Proxy (1)');
+        expect(importedPx.host, '198.51.100.2');
+
+        final importedCred =
+            Stores.credential.fetchOne(importedSsh.credentialId)!
+                as route.SshCredential;
+        expect(importedCred.name, 'Team Key (1)');
+        expect(importedCred.user, 'imported-team');
+      },
+    );
+
+    test(
+      'persistImportedRouteBundle rolls back atomically on FK failure leaving stores unchanged',
+      () {
+        expect(Stores.server.fetch(), isEmpty);
+        expect(Stores.node.fetch(), isEmpty);
+        expect(Stores.credential.fetch(), isEmpty);
+
+        expect(
+          () => BackupImportActions.persistImportedRouteBundle(
+            const RouteNativeImportBundle(
+              servers: [
+                (
+                  spi: Spi(
+                    id: 'srv-rollback',
+                    name: 'rollback-srv',
+                    routes: [ServerRoute(nodeId: 'n-bad-fk')],
+                  ),
+                  pve: PveConfig.example,
+                ),
+              ],
+              nodes: [
+                SshNode(
+                  id: 'n-bad-fk',
+                  ownerServerId: 'srv-rollback',
+                  host: '10.0.0.99',
+                  port: 22,
+                  credentialId: 'missing-cred-id',
+                ),
+              ],
+            ),
+          ),
+          throwsA(anything),
+        );
+
+        expect(Stores.server.fetch(), isEmpty);
+        expect(Stores.node.fetch(), isEmpty);
+        expect(Stores.credential.fetch(), isEmpty);
+        expect(Stores.pve.fetch('srv-rollback'), isNull);
+      },
+    );
+
+    testWidgets(
+      'bulkImportServers keeps legacy JSON array fallback with ProxyCommand stripping',
+      (tester) async {
+        final (ctx, _) = await pumpHost(tester);
+        clipboardText = jsonEncode([
+          const LegacySpiData(
+            base: Spi(id: 'leg-cmd', name: 'legacy-with-cmd'),
+            ssh: LegacySshCredential(
+              ip: '10.0.0.42',
+              port: 22,
+              user: 'root',
+              proxyCommand: 'nc %h %p',
+            ),
+          ).toJson(),
+        ]);
+
+        final future = BackupImportActions.bulkImportServers(ctx);
+        await pumpSheet(tester);
+        await tester.tap(find.text(libL10n.clipboard));
+        await drainComputeSheets(tester);
+
+        expect(find.text(app_locale.l10n.proxyCommandImportTitle), findsOneWidget);
+        await tester.tap(find.text(libL10n.ok));
+        await drainComputeSheets(tester);
+        await future;
+
+        final srv = Stores.server.fetchOneRaw('leg-cmd')!;
+        final sshNode = Stores.node.fetchOne(srv.routes.single.nodeId)! as SshNode;
+        expect(sshNode.host, '10.0.0.42');
+        expect(sshNode.via, isNull);
+        expect(Stores.node.fetch().whereType<CommandNode>(), isEmpty);
+      },
+    );
+  });
 }

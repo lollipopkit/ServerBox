@@ -8,17 +8,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
-import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/file/backend/local.dart';
 import 'package:server_box/data/file/backend/monitor.dart';
 import 'package:server_box/data/file/file_preview.dart';
+import 'package:server_box/data/file/file_transport_coordinator.dart';
+import 'package:server_box/data/file/transfer_refs.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/route/node.dart' show NodeKind;
 import 'package:server_box/data/model/route/route_graph.dart';
-import 'package:server_box/data/model/server/capabilities.dart';
-import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/system.dart';
@@ -29,93 +28,18 @@ import 'package:server_box/data/terminal/shell_pin.dart';
 import 'package:server_box/view/page/file/download.dart';
 import 'package:server_box/view/page/file/file_browser.dart';
 import 'package:server_box/view/page/file/file_edit.dart';
-import 'package:server_box/view/page/file/send_to.dart';
 import 'package:server_box/view/page/file/server_file_actions.dart';
 import 'package:server_box/view/page/file/sftp.dart';
 import 'package:server_box/view/page/file/show_transfers.dart';
 import 'package:server_box/view/page/file/upload.dart';
 
 export 'package:server_box/view/page/file/args.dart' show ServerFilePageArgs;
-
-/// Whether a server's files come from its agent rather than over SFTP.
-///
-/// [ServerFilePage] builds the browser and `send_to` chooses the transfer ref
-/// with the same rule, so browsing and queueing a transfer agree on which
-/// filesystem is addressed.
-///
-/// The transport the user put first decides, unless [activeTransport] reports
-/// that the status poller has already failed over to the agent. When only one
-/// of the two can serve files at all there is nothing to order: the agent alone
-/// answers with its file API, and SSH alone with SFTP.
-///
-/// [granted] rather than `ServerCapabilities.files`: the capabilities of a
-/// both-transports server are the union, and SFTP is files, so that question
-/// answers true for every such server whatever the agent allows. What is being
-/// asked here is whether the *agent* can serve them.
-bool serverFilesUseAgent(
-  Spi spi,
-  MonitorAccess? granted, {
-  ServerTransport? activeTransport,
-}) {
-  if (!SpiRouteQuery.hasEnabledKind(spi, NodeKind.monitor) ||
-      granted?.ok != true) {
-    return false;
-  }
-  if (activeTransport == ServerTransport.monitorHttp) return true;
-  if (activeTransport == ServerTransport.ssh &&
-      SpiRouteQuery.hasEnabledKind(spi, NodeKind.ssh)) {
-    return false;
-  }
-  return ServerCapabilities.filesViaAgent(spi);
-}
-
-enum _FileRoute { local, monitor, sftp, probing, unavailable }
-
-typedef _FileResolution = ({
-  _FileRoute route,
-  int gen,
-  bool allowSftpFallback,
-  bool allowMonitorFallback,
-});
-
-/// Whether [error] indicates the Monitor transport itself cannot serve files
-/// (unreachable, auth failure, access refused) rather than a path-level error
-/// such as `forbidden` (which offers reachable root chips) or `notFound`.
-bool _isMonitorTransportFailure(Object error) {
-  if (isTransportFailoverBlocked(error)) return false;
-  return switch (error) {
-    MonitorHttpErr(:final type) => switch (type) {
-      MonitorHttpErrType.net ||
-      MonitorHttpErrType.loginFailed ||
-      MonitorHttpErrType.auth ||
-      MonitorHttpErrType.invalidResponse ||
-      MonitorHttpErrType.notGranted ||
-      MonitorHttpErrType.agentTooOld ||
-      MonitorHttpErrType.clientTooOld ||
-      MonitorHttpErrType.unknown => true,
-      MonitorHttpErrType.certUnconfirmed ||
-      MonitorHttpErrType.certChanged ||
-      MonitorHttpErrType.cancelled ||
-      MonitorHttpErrType.forbidden ||
-      MonitorHttpErrType.reauth ||
-      MonitorHttpErrType.conflict ||
-      MonitorHttpErrType.modified ||
-      MonitorHttpErrType.notFound ||
-      MonitorHttpErrType.badRequest ||
-      MonitorHttpErrType.sudoRefused ||
-      MonitorHttpErrType.targetUnreachable ||
-      MonitorHttpErrType.relayForbidden => false,
-    },
-    _ => false,
-  };
-}
+export 'package:server_box/view/page/file/send_to_rules.dart'
+    show serverFilesUseAgent;
 
 /// Probes a monitor agent's capabilities for file browsing fallback.
 typedef MonitorFileCapabilitiesProbe =
     Future<MonitorCapabilities> Function(Spi spi);
-
-Future<MonitorCapabilities> _defaultProbeMonitorFileCapabilities(Spi spi) =>
-    RouteDialService.probeMonitorCapabilities(spi);
 
 /// A server's files, whichever way they are reached.
 ///
@@ -141,69 +65,43 @@ class ServerFilePage extends ConsumerStatefulWidget {
     path: '/files/server',
   );
 
-  static final _pickedNodeObservers = Expando<
-      void Function(String? path, String? nodeId, String? routeSignature)
-  >();
-
-  /// Attaches [onNodeChanged] to [args] so directory-picker callers receive
-  /// the exact directory path, Monitor route node ID, and chain signature of
-  /// the displayed directory listing atomically.
-  static ServerFilePageArgs observeMonitorNode(
-    ServerFilePageArgs args,
-    void Function(String? path, String? nodeId, String? routeSignature)
-    onNodeChanged,
-  ) {
-    _pickedNodeObservers[args] = onNodeChanged;
-    return args;
-  }
-
-  static void _notifyMonitorNode(
-    ServerFilePageArgs args,
-    String? path,
-    String? nodeId, [
-    String? routeSignature,
-  ]) {
-    _pickedNodeObservers[args]?.call(path, nodeId, routeSignature);
-  }
-
   @override
   ConsumerState<ServerFilePage> createState() => _ServerFilePageState();
 }
 
 class _ServerFilePageState extends ConsumerState<ServerFilePage> {
-  final _resolution = ValueNotifier<_FileResolution>((
-    route: _FileRoute.probing,
+  final _resolution = ValueNotifier<FileBrowserResolution>((
+    route: FileBrowserRoute.probing,
     gen: 0,
     allowSftpFallback: false,
     allowMonitorFallback: false,
   ));
+  late final FileTransportCoordinator _coordinator =
+      FileTransportCoordinator.fromRef(
+        ref,
+        isMounted: () => mounted,
+        probeMonitorCapabilities: widget.probeMonitorCapabilities == null
+            ? null
+            : (spi, {preferNodeId, onlyNodeId}) async => (
+                caps: await widget.probeMonitorCapabilities!(spi),
+                nodeId: null,
+                graph: null,
+              ),
+      );
   int _resolveGen = 0;
   String? _lastRouteDigest;
 
   void _checkRouteChange(Spi? prev, Spi next) {
-    final digest = fileEndpointRouteDigest(next);
+    final digest = computeFileEndpointRouteDigest(next);
     if (digest != _lastRouteDigest ||
-        (prev != null && !sameFileEndpoint(prev, next))) {
+        (prev != null && !isSameFileEndpoint(prev, next))) {
       _lastRouteDigest = digest;
       _resolve();
     }
   }
 
-  Spi get _currentSpi {
-    try {
-      return ref.read(serverProvider(widget.args.spi.id)).spi;
-    } catch (_) {
-      return widget.args.spi;
-    }
-  }
-
-  ServerState? get _currentServer {
-    try {
-      return ref.read(serverProvider(widget.args.spi.id));
-    } catch (_) {
-      return null;
-    }
-  }
+  Spi get _currentSpi =>
+      _coordinator.readLiveSpi(widget.args.spi.id) ?? widget.args.spi;
 
   @override
   void initState() {
@@ -218,229 +116,54 @@ class _ServerFilePageState extends ConsumerState<ServerFilePage> {
     super.dispose();
   }
 
-  void _recordActiveTransport(
-    Spi spi,
-    ServerTransport transport, {
-    bool primaryFailed = false,
-  }) {
-    if (!mounted) return;
-    try {
-      ref
-          .read(serverProvider(spi.id).notifier)
-          .recordActiveTransport(
-            spi,
-            transport,
-            primaryFailed: primaryFailed,
-          );
-    } catch (_) {}
-  }
-
-  Future<({MonitorCapabilities? caps, Object? error})> _probeMonitor(
-    Spi spi, {
-    required int expectedGen,
-    required String expectedDigest,
-  }) async {
-    final probe =
-        widget.probeMonitorCapabilities ?? _defaultProbeMonitorFileCapabilities;
-    try {
-      final caps = await probe(spi);
-      // Reject stale capability results before publishing to `serverProvider`
-      // so an in-place route edit that started a newer probe is never
-      // overwritten by the superseded agent's capabilities.
-      if (mounted &&
-          expectedGen == _resolveGen &&
-          fileEndpointRouteDigest(_currentSpi) == expectedDigest) {
-        try {
-          ref
-              .read(serverProvider(spi.id).notifier)
-              .recordAgentCapabilities(spi, caps);
-        } catch (_) {}
-      }
-      return (caps: caps, error: null);
-    } catch (e, s) {
-      Loggers.app.warning('Probe monitor files for ${spi.name} failed', e, s);
-      return (caps: null, error: e);
-    }
-  }
-
-  void _setResolution(
-    _FileRoute route, {
-    required int gen,
-    bool allowSftpFallback = false,
-    bool allowMonitorFallback = false,
-  }) {
+  void _setResolution(FileBrowserResolution next) {
     // Clear any previously observed Monitor node on every new resolution so
     // directory-picker callers never pin to a stale node across transport
     // switches or in-place route edits.
-    ServerFilePage._notifyMonitorNode(widget.args, null, null);
-    _resolution.value = (
-      route: route,
-      gen: gen,
-      allowSftpFallback: allowSftpFallback,
-      allowMonitorFallback: allowMonitorFallback,
-    );
-    switch (route) {
-      case _FileRoute.local:
+    widget.args.onMonitorNodeChanged?.call(null, null, null);
+    _resolution.value = next;
+    switch (next.route) {
+      case FileBrowserRoute.local:
         widget.args.onTransportChanged?.call(ServerTransport.local);
-      case _FileRoute.monitor:
+      case FileBrowserRoute.monitor:
         widget.args.onTransportChanged?.call(ServerTransport.monitorHttp);
-      case _FileRoute.sftp:
+      case FileBrowserRoute.sftp:
         widget.args.onTransportChanged?.call(ServerTransport.ssh);
-      case _FileRoute.probing || _FileRoute.unavailable:
+      case FileBrowserRoute.probing || FileBrowserRoute.unavailable:
         break;
     }
   }
 
   void _resolve({bool forceLead = false}) {
     final gen = ++_resolveGen;
-    final server = _currentServer;
-    final spi = server?.spi ?? widget.args.spi;
-    final expectedDigest = fileEndpointRouteDigest(spi);
-    _lastRouteDigest = expectedDigest;
-    final granted = server?.agentAccess;
-    final activeTransport = server?.activeTransport;
-    final caps =
-        server?.capabilities ?? ServerCapabilities.ofSpi(spi, granted: granted);
-
-    if (SpiRouteQuery.isLocalServer(spi)) {
-      _setResolution(
-        caps.files ? _FileRoute.local : _FileRoute.unavailable,
+    _lastRouteDigest = computeFileEndpointRouteDigest(_currentSpi);
+    unawaited(
+      _coordinator.resolveBrowserRoute(
+        widget.args.spi,
         gen: gen,
-      );
-      return;
-    }
-
-    final hasSsh = SpiRouteQuery.hasEnabledKind(spi, NodeKind.ssh);
-    final hasMonitor = SpiRouteQuery.hasEnabledKind(spi, NodeKind.monitor);
-
-    if (!hasMonitor) {
-      _setResolution(
-        hasSsh ? _FileRoute.sftp : _FileRoute.unavailable,
-        gen: gen,
-      );
-      return;
-    }
-
-    if (!hasSsh) {
-      if (!forceLead && granted?.ok == true) {
-        _setResolution(_FileRoute.monitor, gen: gen);
-        return;
-      }
-      _setResolution(_FileRoute.probing, gen: gen);
-      unawaited(() async {
-        final probed = await _probeMonitor(
-          spi,
-          expectedGen: gen,
-          expectedDigest: expectedDigest,
-        );
-        if (!mounted ||
-            gen != _resolveGen ||
-            fileEndpointRouteDigest(_currentSpi) != expectedDigest) {
-          return;
-        }
-        if (probed.error != null && isTransportFailoverBlocked(probed.error!)) {
-          _setResolution(_FileRoute.monitor, gen: gen);
-          return;
-        }
-        _setResolution(
-          probed.caps?.access.ok == true
-              ? _FileRoute.monitor
-              : _FileRoute.unavailable,
-          gen: gen,
-        );
-      }());
-      return;
-    }
-
-    // Dual-transport server: follow active failover unless retrying from the
-    // configured lead transport.
-    final primaryIsMonitor =
-        SpiRouteQuery.primaryTransportOf(spi) == ServerTransport.monitorHttp;
-    final preferMonitor = forceLead
-        ? primaryIsMonitor
-        : activeTransport == ServerTransport.monitorHttp ||
-              (activeTransport == null && primaryIsMonitor);
-
-    if (preferMonitor) {
-      if (!forceLead &&
-          activeTransport == ServerTransport.monitorHttp &&
-          granted?.ok == true) {
-        _setResolution(
-          _FileRoute.monitor,
-          gen: gen,
-          allowMonitorFallback: true,
-        );
-        return;
-      }
-      _setResolution(_FileRoute.probing, gen: gen);
-      unawaited(() async {
-        final probed = await _probeMonitor(
-          spi,
-          expectedGen: gen,
-          expectedDigest: expectedDigest,
-        );
-        if (!mounted ||
-            gen != _resolveGen ||
-            fileEndpointRouteDigest(_currentSpi) != expectedDigest) {
-          return;
-        }
-        if (probed.caps?.access.ok == true) {
-          _recordActiveTransport(spi, ServerTransport.monitorHttp);
-          _setResolution(
-            _FileRoute.monitor,
-            gen: gen,
-            allowMonitorFallback: true,
-          );
-          return;
-        }
-        // Certificate errors and other failover-blocked errors must surface
-        // inside the Monitor browser rather than silently moving to SSH.
-        if (probed.error != null && isTransportFailoverBlocked(probed.error!)) {
-          _setResolution(_FileRoute.monitor, gen: gen);
-          return;
-        }
-        Loggers.app.info(
-          'Files over monitorHttp for ${spi.name} unavailable, '
-          'falling back to ssh',
-        );
-        _setResolution(_FileRoute.sftp, gen: gen);
-      }());
-      return;
-    }
-
-    _setResolution(_FileRoute.sftp, gen: gen, allowSftpFallback: true);
+        forceLead: forceLead,
+        isCurrent: () => mounted && gen == _resolveGen,
+        onResolution: (res) {
+          if (mounted && gen == _resolveGen) _setResolution(res);
+        },
+      ),
+    );
   }
 
   Future<bool> _fallbackSshToMonitor(int expectedGen, Object error) async {
-    if (_resolveGen != expectedGen) return false;
-    if (isTransportFailoverBlocked(error)) return false;
-    final spi = _currentSpi;
-    if (!SpiRouteQuery.hasEnabledKind(spi, NodeKind.monitor)) return false;
-    Loggers.app.info(
-      'Files over ssh for ${spi.name} failed, falling back to monitorHttp',
-      error,
+    final switched = await _coordinator.fallbackBrowserSshToMonitor(
+      widget.args.spi,
+      error: error,
+      isCurrent: () => mounted && _resolveGen == expectedGen,
     );
-    final expectedDigest = fileEndpointRouteDigest(spi);
-    final probed = await _probeMonitor(
-      spi,
-      expectedGen: expectedGen,
-      expectedDigest: expectedDigest,
-    );
-    if (!mounted ||
-        _resolveGen != expectedGen ||
-        fileEndpointRouteDigest(_currentSpi) != expectedDigest) {
-      return false;
-    }
-    if (probed.caps?.access.ok == true) {
-      _recordActiveTransport(
-        spi,
-        ServerTransport.monitorHttp,
-        primaryFailed: true,
-      );
-      _setResolution(_FileRoute.monitor, gen: ++_resolveGen);
-      return true;
-    }
-    return false;
+    if (!switched || !mounted || _resolveGen != expectedGen) return false;
+    _setResolution((
+      route: FileBrowserRoute.monitor,
+      gen: ++_resolveGen,
+      allowSftpFallback: false,
+      allowMonitorFallback: false,
+    ));
+    return true;
   }
 
   void _fallbackMonitorToSsh(int expectedGen) {
@@ -451,7 +174,12 @@ class _ServerFilePageState extends ConsumerState<ServerFilePage> {
       'Initial monitor file listing for ${spi.name} failed, '
       'falling back to ssh',
     );
-    _setResolution(_FileRoute.sftp, gen: ++_resolveGen);
+    _setResolution((
+      route: FileBrowserRoute.sftp,
+      gen: ++_resolveGen,
+      allowSftpFallback: false,
+      allowMonitorFallback: false,
+    ));
   }
 
   Widget _buildScaffold(Widget body) {
@@ -493,25 +221,28 @@ class _ServerFilePageState extends ConsumerState<ServerFilePage> {
             SpiRouteQuery.hasEnabledKind(spi, NodeKind.ssh) &&
             SpiRouteQuery.hasEnabledKind(spi, NodeKind.monitor);
         return switch (res.route) {
-          _FileRoute.local => _LocalServerFilePage(args: widget.args),
-          _FileRoute.monitor => _MonitorFilePage(
+          FileBrowserRoute.local => _LocalServerFilePage(args: widget.args),
+          FileBrowserRoute.monitor => _MonitorFilePage(
             key: ValueKey('monitor-${res.gen}'),
             args: widget.args,
             onInitialTransportFailure: res.allowMonitorFallback
                 ? () => _fallbackMonitorToSsh(res.gen)
                 : null,
           ),
-          _FileRoute.sftp => SftpPage(
+          FileBrowserRoute.sftp => SftpPage(
             key: ValueKey('sftp-${res.gen}'),
             args: widget.args,
             onOpenFailed: res.allowSftpFallback
                 ? (err) => _fallbackSshToMonitor(res.gen, err)
                 : null,
-            onOpened: () => _recordActiveTransport(spi, ServerTransport.ssh),
+            onOpened: () => _coordinator.recordActiveTransport?.call(
+              spi,
+              ServerTransport.ssh,
+            ),
             onRetry: dualTransport ? () => _resolve(forceLead: true) : null,
           ),
-          _FileRoute.probing => _buildScaffold(UIs.centerLoading),
-          _FileRoute.unavailable => _buildScaffold(
+          FileBrowserRoute.probing => _buildScaffold(UIs.centerLoading),
+          FileBrowserRoute.unavailable => _buildScaffold(
             PageIssueView(
               title: l10n.serverUnreachable,
               // Named rather than left as "no": the two ways in are a reachable
@@ -711,7 +442,7 @@ class _BrowserMonitorBackend extends MonitorFileBackend {
       if (completer.isCompleted) return;
       if (!_settled &&
           onInitialTransportFailure != null &&
-          _isMonitorTransportFailure(e)) {
+          isMonitorFileTransportFailure(e)) {
         _settled = true;
         onInitialTransportFailure!();
         completer.complete(const []);
@@ -820,8 +551,7 @@ class _MonitorFilePageState extends ConsumerState<_MonitorFilePage>
               _displayedNodeId!,
             )
           : null;
-      ServerFilePage._notifyMonitorNode(
-        widget.args,
+      widget.args.onMonitorNodeChanged?.call(
         path,
         _displayedNodeId,
         sig,
@@ -829,7 +559,7 @@ class _MonitorFilePageState extends ConsumerState<_MonitorFilePage>
     } else {
       _displayedNodeId = null;
       _displayedGraph = null;
-      ServerFilePage._notifyMonitorNode(widget.args, path, null, null);
+      widget.args.onMonitorNodeChanged?.call(path, null, null);
     }
     widget.args.onPathChanged?.call(path);
     if (Stores.setting.sftpOpenLastPath.fetch()) {
@@ -879,13 +609,13 @@ class _MonitorFilePageState extends ConsumerState<_MonitorFilePage>
   @override
   FileRef serverRefOf(String path) =>
       (_displayedNodeId != null && _displayedGraph != null)
-      ? MonitorFileRef.fromGraph(
+      ? TransferRefs.monitorFromGraph(
           _spi,
           path,
           routeGraph: _displayedGraph!,
           pinnedNodeId: _displayedNodeId,
         )
-      : MonitorFileRef.forServer(_spi, path, pinnedNodeId: _displayedNodeId);
+      : TransferRefs.monitorForServer(_spi, path, pinnedNodeId: _displayedNodeId);
 
   @override
   Future<void> uploadInto(FileBrowserHandle handle) async {
@@ -986,14 +716,14 @@ class _MonitorFilePageState extends ConsumerState<_MonitorFilePage>
         if (!mounted) return;
         final MonitorFileRef sourceRef;
         if (nodeId != null && graph != null) {
-          sourceRef = MonitorFileRef.fromGraph(
+          sourceRef = TransferRefs.monitorFromGraph(
             _spi,
             path,
             routeGraph: graph,
             pinnedNodeId: nodeId,
           );
         } else {
-          final baseRef = MonitorFileRef.forServer(_spi, path);
+          final baseRef = TransferRefs.monitorForServer(_spi, path);
           sourceRef = nodeId == null
               ? baseRef
               : baseRef.withPinnedNode(nodeId, routeGraph: graph);

@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:server_box/core/route/connection.dart';
+import 'package:server_box/core/route/host_key_probe.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
-import 'package:server_box/core/ssh/host_key_probe.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
 import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
@@ -95,9 +95,11 @@ void main() {
         final result = await RouteDialService.dialGraph(
           graph,
           allowed: const {NodeKind.ssh},
-          timeout: timeout,
           hostCertAuthorities: const [],
-          onHostKeyPrompt: (_) async => false,
+          options: RouteDialOptions(
+            timeout: timeout,
+            onHostKeyPrompt: (_) async => false,
+          ),
         );
         final conn = result.connection as SshConnection;
         final client = conn.client;

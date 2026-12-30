@@ -5,8 +5,8 @@ import 'package:server_box/data/model/route/credential.dart' as rc;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
-import 'package:server_box/view/page/route/nodes_page.dart' show nodeKindIcon;
-import 'package:server_box/view/page/server/edit/route_draft.dart';
+import 'package:server_box/view/page/route/node_kind_ui.dart' show nodeKindIcon;
+import 'package:server_box/view/page/route/route_draft.dart';
 
 /// Returns a [CardThemeData] derived from [context] with a colored outline.
 CardThemeData cardThemeWithBorder(

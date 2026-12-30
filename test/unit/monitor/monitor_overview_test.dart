@@ -131,4 +131,64 @@ void main() {
     expect((failed.latest, failed.outdated, failed.error), (null, false, 'HTTP 403'));
     expect(failed.install, MonitorInstall.other);
   });
+
+  test('overview models tolerate wrong-typed JSON fields without throwing', () {
+    final update = MonitorUpdate.fromJson({
+      'version': 1,
+      'run': 'not-a-map',
+    });
+    expect(update.version, '');
+    expect(update.run, isNull);
+
+    final run = MonitorUpdateRun.fromJson({
+      'state': 42,
+      'exit': 'zero',
+      'lines': 'not-a-list',
+    });
+    expect(run.state, MonitorUpdateRunState.interrupted);
+    expect(run.exit, isNull);
+    expect(run.lines, isEmpty);
+
+    final notices = MonitorNotices.fromJson({
+      'unread': 'five',
+      'notifications': [
+        {
+          'id': 'three',
+          'level': 1,
+          'source': 2,
+          'subject': 3,
+          'body': 4,
+          'params': {'items': 'not-a-list', 'mixed': ['ok', 123, null]},
+        },
+        {
+          'id': double.nan,
+          'params': 'not-a-map',
+        },
+      ],
+    });
+    expect(notices.unread, 0);
+    expect(notices.notices.first.id, 0);
+    expect(notices.notices.first.paramList('items'), isEmpty);
+    expect(notices.notices.first.paramList('mixed'), ['ok']);
+    expect(notices.notices.last.id, 0);
+    expect(notices.notices.last.params, isEmpty);
+
+    final audit = MonitorAuditPage.fromJson({
+      'next': 'cursor',
+      'entries': [
+        {'id': 'bad', 'kind': 1, 'action': 2, 'result': 3},
+      ],
+    });
+    expect(audit.next, isNull);
+    expect(audit.entries.single.id, 0);
+
+    final live = MonitorLive.fromJson({
+      'devices': [
+        {'id': 'five', 'label': 99, 'created_at': double.infinity},
+      ],
+    });
+    expect(live.devices.single.id, 0);
+    expect(live.devices.single.label, '');
+    expect(live.devices.single.createdAt, isNull);
+  });
 }

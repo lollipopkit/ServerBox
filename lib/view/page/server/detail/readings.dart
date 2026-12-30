@@ -385,7 +385,7 @@ extension on _ServerDetailPageState {
     procs: srv.status.topProcs,
     standalone: standalone,
     meta: meta,
-    onOpen: ServerCapabilities.ofSpi(srv.spi, granted: srv.agentAccess).shell
+    onOpen: SpiCapabilities.ofSpi(srv.spi, granted: srv.agentAccess).shell
         ? () => unawaited(
             PluginRunPage.route.go(
               context,
@@ -400,7 +400,7 @@ extension on _ServerDetailPageState {
     List<ffi.PluginInfo> inlinePlugins = const [],
   }) {
     if (srv.status.topProcs.isEmpty) return null;
-    final hasShell = ServerCapabilities.ofSpi(
+    final hasShell = SpiCapabilities.ofSpi(
       srv.spi,
       granted: srv.agentAccess,
     ).shell;

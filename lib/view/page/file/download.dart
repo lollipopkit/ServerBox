@@ -7,7 +7,7 @@ import 'package:server_box/data/file/transfer.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/provider/file_transfer.dart';
 import 'package:server_box/view/page/file/file_edit.dart';
-import 'package:server_box/view/page/file/send_to.dart';
+import 'package:server_box/view/page/file/send_to_conflicts.dart';
 
 /// Queues [source], the file [name] at [remotePath] on the server [serverId],
 /// into this device's files, asking first when something is there already: the

@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:server_box/view/page/server/detail/window_gaps.dart';
+import 'package:server_box/view/widget/chart/window_gaps.dart';
 
 /// The arithmetic behind the blank bands on the detail page's chart.
 ///

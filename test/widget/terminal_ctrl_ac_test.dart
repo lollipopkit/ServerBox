@@ -10,12 +10,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_l10n;
-import 'package:server_box/core/monitor/terminal.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_issue.dart';
 import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/monitor_terminal.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
@@ -57,7 +57,7 @@ final class _FakeShellSession implements ShellSession {
   }
 }
 
-final class _FakeRemoteFileBackend implements FileBackend {
+final class _FakeRemoteFileBackend extends FileBackend {
   _FakeRemoteFileBackend({
     this.roots = const [],
     Set<String>? existingDirs,

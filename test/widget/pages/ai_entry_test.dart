@@ -140,8 +140,62 @@ void main() {
       matching: find.byType(ListTile),
     );
     await tester.tap(find.descendant(of: row, matching: find.byType(Switch)));
-    await tester.pump();
+    await tester.pumpAndSettle();
 
     expect(Stores.setting.agentLocalExec.fetch(), !init);
   });
+
+  testWidgets(
+    'enabling agentLocalExec requires AppAuth confirmation when bio auth is on',
+    (tester) async {
+      final local = LocalExec.forThisDevice();
+      final hasLocalRow =
+          local != null && (!local.inRootfs || Rootfs.isAvailable);
+      if (!hasLocalRow) return;
+
+      Stores.setting.useBioAuth.put(true);
+      Stores.setting.agentLocalExec.put(false);
+
+      var authCalls = 0;
+      var nextResult = AuthResult.cancel;
+      LocalAuth.isAvailForTest = () async => true;
+      LocalAuth.goWithResultForTest = ({bool onlyBio = false}) async {
+        authCalls++;
+        return nextResult;
+      };
+      addTearDown(() {
+        LocalAuth.isAvailForTest = null;
+        LocalAuth.goWithResultForTest = null;
+      });
+
+      await pumpEntry(tester);
+
+      Finder switchFinder() {
+        final row = find.ancestor(
+          of: find.text(app_locale.l10n.agentLocalExec),
+          matching: find.byType(ListTile),
+        );
+        return find.descendant(of: row, matching: find.byType(Switch));
+      }
+
+      // Cancelled auth keeps local execution disabled.
+      await tester.tap(switchFinder());
+      await tester.pumpAndSettle();
+      expect(authCalls, 1);
+      expect(Stores.setting.agentLocalExec.fetch(), isFalse);
+
+      // Successful auth enables local execution.
+      nextResult = AuthResult.success;
+      await tester.tap(switchFinder());
+      await tester.pumpAndSettle();
+      expect(authCalls, 2);
+      expect(Stores.setting.agentLocalExec.fetch(), isTrue);
+
+      // Disabling local execution does not re-prompt AppAuth.
+      await tester.tap(switchFinder());
+      await tester.pumpAndSettle();
+      expect(authCalls, 2);
+      expect(Stores.setting.agentLocalExec.fetch(), isFalse);
+    },
+  );
 }

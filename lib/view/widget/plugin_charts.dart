@@ -5,20 +5,20 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/plugin/plugin_metrics.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/provider/plugin/metrics.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/reading_fmt.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
-import 'package:server_box/view/page/server/card/style.dart';
-import 'package:server_box/view/page/server/chart.dart';
-import 'package:server_box/view/widget/plugin_ui.dart' show resolvePluginUiTone;
+import 'package:server_box/view/widget/chart/metric_chart.dart';
+import 'package:server_box/view/widget/chart/mini_charts.dart';
+import 'package:server_box/view/widget/plugin_glyph.dart' show resolvePluginUiTone;
 import 'package:server_box/view/widget/surface_widgets.dart'
     show LoadingRing, kSurfaceCardRadius;
 
@@ -422,7 +422,7 @@ class _PluginTimeSeriesChartWidgetState
         spi,
         preferNodeId: preferNodeId,
         cancel: cancel,
-        allowProxyCommandPrompt: false,
+        options: const RouteDialOptions(allowProxyCommandPrompt: false),
       );
       if (!mounted || bindingSeq != _bindingSeq || reqSeq != _reqSeq) return;
       final client = lease.client;

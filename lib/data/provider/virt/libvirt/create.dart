@@ -2,9 +2,6 @@ part of '../libvirt_backend.dart';
 
 /// Creating and deleting guests.
 mixin _Create on _LibvirtCore, _Storage, _Snapshots {
-  @override
-  Future<int?> nextVmid() async => null;
-
   /// What a new domain can be given (`sbm_virt::libvirt::create::options_of`):
   /// `domcapabilities` for the machine it gets and QEMU's firmware
   /// descriptors, read per call — two round trips, and a host's firmware

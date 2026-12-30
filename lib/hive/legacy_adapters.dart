@@ -244,7 +244,7 @@ class LegacySshCredentialV1 {
 
   /// Today's model, with everything those builds could not express left at its
   /// default — `fileTransport` is SFTP because SFTP is all they had.
-  SshCredential toCredential() => SshCredential(
+  LegacySshCredential toCredential() => LegacySshCredential(
     ip: ip,
     port: port,
     user: user,

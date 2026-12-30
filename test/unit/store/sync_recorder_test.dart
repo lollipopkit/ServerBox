@@ -12,6 +12,7 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/store/sync_recorder.dart';
 
 import '../../helpers/route_fixture.dart';
+import '../../helpers/test_db.dart';
 
 String? _stampOf(String c, String id) => SqliteDb.instance
     .select('SELECT hlc FROM sync_record WHERE c = ? AND id = ?;', [c, id])
@@ -25,17 +26,14 @@ void main() {
   });
 
   setUp(() async {
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await openTestDb(initStores: true);
     SyncRecorder.resetForTest();
     SyncedStores.install();
   });
 
   tearDown(() async {
     KvStore.onEdit = null;
-    await Future<void>.delayed(Duration.zero);
-    await getIt.reset();
-    await SqliteDb.close();
+    await closeTestDb();
   });
 
   test('a record changed here is pending, newest stamp last', () {

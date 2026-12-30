@@ -1,5 +1,5 @@
 import 'package:json_annotation/json_annotation.dart';
-import 'package:server_box/data/model/route/node.dart' show ProxyNode;
+import 'package:server_box/data/model/route/node.dart' show ProxyType;
 
 part 'ssh_proxy.g.dart';
 
@@ -17,6 +17,20 @@ enum SshProxyType {
     (e) => e.name == raw,
     orElse: () => socks5,
   );
+}
+
+extension ProxyTypeLegacyX on ProxyType {
+  SshProxyType toLegacy() => switch (this) {
+    ProxyType.socks5 => SshProxyType.socks5,
+    ProxyType.http => SshProxyType.http,
+  };
+}
+
+extension SshProxyTypeRouteX on SshProxyType {
+  ProxyType toProxyType() => switch (this) {
+    SshProxyType.socks5 => ProxyType.socks5,
+    SshProxyType.http => ProxyType.http,
+  };
 }
 
 /// A reusable SOCKS5 or HTTP CONNECT proxy referenced by servers via `proxyId`.
@@ -70,10 +84,6 @@ class SshProxy {
   bool get hasAuth =>
       (user != null && user!.isNotEmpty) || (pwd != null && pwd!.isNotEmpty);
 
-  /// Whether [user] and [pwd] are valid for SOCKS5 RFC 1929 authentication.
-  static bool isValidSocks5Auth(String? user, String? pwd) =>
-      ProxyNode.isValidSocks5Auth(user, pwd);
-
   /// `host:port`, bracketing raw IPv6 literals.
   String get endpoint {
     final trimmed = host.trim();
@@ -92,12 +102,6 @@ class SshProxy {
       port == other.port &&
       (user ?? '') == (other.user ?? '') &&
       (pwd ?? '') == (other.pwd ?? '');
-
-  /// Strips one pair of surrounding IPv6 brackets when present.
-  static String stripBrackets(String host) => ProxyNode.stripBrackets(host);
-
-  /// Whether [raw] is a valid IPv4, IPv6 (with optional `%zone`), or hostname.
-  static bool isValidHost(String raw) => ProxyNode.isValidHost(raw);
 
   SshProxy copyWith({
     String? id,

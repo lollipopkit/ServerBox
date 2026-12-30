@@ -9,10 +9,37 @@ import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/view/page/server/card/arrival.dart';
 import 'package:server_box/view/page/server/card/chart_hero.dart';
 import 'package:server_box/view/page/server/card/style.dart';
-import 'package:server_box/view/page/server/chart.dart';
+import 'package:server_box/view/widget/chart/metric_chart.dart';
 import 'package:server_box/view/widget/status/element_flight.dart';
 import 'package:server_box/view/widget/status/metric_row.dart';
 import 'package:server_box/view/widget/status/sizes.dart';
+
+/// Keeps [child] as it was for as long as [hold].
+///
+/// For a subtree that is expensive to build and has nothing to say while
+/// something else is moving (such as a card expanding into a detail page).
+class Held extends StatefulWidget {
+  const Held({super.key, required this.hold, required this.child});
+
+  final bool hold;
+  final Widget child;
+
+  @override
+  State<Held> createState() => _HeldState();
+}
+
+class _HeldState extends State<Held> {
+  late Widget _held = widget.child;
+
+  @override
+  void didUpdateWidget(Held old) {
+    super.didUpdateWidget(old);
+    if (!widget.hold || !old.hold) _held = widget.child;
+  }
+
+  @override
+  Widget build(BuildContext context) => _held;
+}
 
 /// When the chart's scale arrives, over the movement that takes the card to
 /// the page.

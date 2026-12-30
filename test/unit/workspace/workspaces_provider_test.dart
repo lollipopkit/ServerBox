@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/model/workspace/tree.dart';
 import 'package:server_box/data/model/workspace/workspace.dart';
+import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/workspace.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
@@ -307,5 +308,64 @@ void main() {
     expect(all.first.tabs, hasLength(1));
     // Its only tab was the repeat, so it is empty rather than sharing it.
     expect(all[1].isEmpty, isTrue);
+  });
+
+  group('store and server lifecycle listeners', () {
+    test('reloads live state on external history workspaces and workspaceIndex writes', () {
+      seedSshServer(id: 's2', name: 'db', host: 'h2', user: 'u');
+      // Initialize provider and verify local writes do not self-reload or drop undo state.
+      ops().addTab(null, WorkspaceView.term, 's1');
+      final extra = ops().addTab(null, WorkspaceView.status, 's1');
+      ops().closeTab(state().current.focusId!, extra.id);
+      expect(state().closed, isNotNull);
+
+      // External update (e.g. restore / sync) replaces workspaces and clears stale undo.
+      final synced = [
+        const Workspace(id: 'sync-w1', name: 'Synced 1'),
+        Workspace(
+          id: 'sync-w2',
+          name: 'Synced 2',
+          root: const WsLeaf('p2'),
+          panes: {
+            'p2': WsPane(
+              id: 'p2',
+              tabs: [
+                const WsTab(id: 't2', view: WorkspaceView.files, serverId: 's2'),
+              ],
+              activeId: 't2',
+            ),
+          },
+          focusId: 'p2',
+        ),
+      ];
+      Stores.history.workspaces.put(
+        jsonEncode([for (final w in synced) w.toJson()]),
+      );
+      expect(state().all.map((w) => w.id), ['sync-w1', 'sync-w2']);
+      expect(state().closed, isNull);
+
+      // External index update switches the selected workspace without re-parsing workspaces.
+      Stores.history.workspaceIndex.put(1);
+      expect(state().index, 1);
+      expect(state().current.id, 'sync-w2');
+      expect(state().current.tabs.single.serverId, 's2');
+    });
+
+    test('prunes dangling tabs when ServersNotifier.reload emits removedIds', () async {
+      seedSshServer(id: 's2', name: 'db', host: 'h2', user: 'u');
+      // Prime both serversProvider and workspacesProvider.
+      expect(container.read(serversProvider).servers.keys, containsAll(['s1', 's2']));
+      ops().addTab(null, WorkspaceView.term, 's1');
+      ops().addTab(null, WorkspaceView.status, 's2');
+      expect(state().current.tabs.map((t) => t.serverId), ['s1', 's2']);
+
+      // Simulate sync/restore deleting s2 directly from SQLite and reloading ServersNotifier.
+      Stores.server.deleteById('s2', notify: false);
+      await container
+          .read(serversProvider.notifier)
+          .reload(refreshConnections: false);
+
+      expect(state().current.tabs.map((t) => t.serverId), ['s1']);
+    });
   });
 }

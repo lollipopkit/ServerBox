@@ -7,10 +7,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/data/model/app/bak/backup_reader.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
-import 'package:server_box/data/model/route/credential.dart' as route;
+import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
+import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/route/topology.dart';
@@ -22,6 +23,90 @@ import 'package:server_box/data/store/store_reload.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/backup/service.dart';
 import 'package:server_box/view/widget/proxy_command_sheet.dart';
+
+/// A v53 route-native bulk server import bundle (`servers`, `nodes`,
+/// `credentials`), distinct from [BackupReader.isBackup]'s `version` + `spis`
+/// full-backup schema.
+final class RouteNativeImportBundle {
+  const RouteNativeImportBundle({
+    required this.servers,
+    this.nodes = const [],
+    this.credentials = const [],
+  });
+
+  final List<({Spi spi, PveConfig? pve})> servers;
+  final List<Node> nodes;
+  final List<Credential> credentials;
+}
+
+/// Decoded payload accepted by [BackupImportActions.bulkImportServers]:
+/// either a v53 route-native object bundle or a legacy top-level array of
+/// [LegacySpiData] entries.
+sealed class ParsedServerImport {
+  const ParsedServerImport();
+
+  int get serverCount;
+  List<ProxyCommandReviewEntry> get proxyCommandEntries;
+}
+
+final class ParsedRouteNativeImport extends ParsedServerImport {
+  const ParsedRouteNativeImport(this.bundles);
+
+  final List<RouteNativeImportBundle> bundles;
+
+  @override
+  int get serverCount =>
+      bundles.fold(0, (sum, bundle) => sum + bundle.servers.length);
+
+  @override
+  List<ProxyCommandReviewEntry> get proxyCommandEntries {
+    final entries = <ProxyCommandReviewEntry>[];
+    for (final bundle in bundles) {
+      final serverNames = {
+        for (final s in bundle.servers) s.spi.id.trim(): s.spi.name,
+      };
+      for (final node in bundle.nodes) {
+        if (node is CommandNode && node.command.trim().isNotEmpty) {
+          entries.add((
+            name: _commandNodeLabel(node, serverNames),
+            command: node.command.trim(),
+          ));
+        }
+      }
+    }
+    return entries;
+  }
+
+  static String _commandNodeLabel(
+    CommandNode node,
+    Map<String, String> serverNames,
+  ) {
+    final explicit = node.name?.trim();
+    if (explicit != null && explicit.isNotEmpty) return explicit;
+    final owner = node.ownerServerId?.trim();
+    if (owner != null && owner.isNotEmpty) {
+      final serverName = serverNames[owner]?.trim();
+      if (serverName != null && serverName.isNotEmpty) return serverName;
+    }
+    return node.id;
+  }
+}
+
+final class ParsedLegacyServerImport extends ParsedServerImport {
+  const ParsedLegacyServerImport(this.records);
+
+  final List<({LegacySpiData data, PveConfig? pve})> records;
+
+  @override
+  int get serverCount => records.length;
+
+  @override
+  List<ProxyCommandReviewEntry> get proxyCommandEntries => [
+    for (final r in records)
+      if (r.data.ssh?.proxyCommand?.trim() case final cmd? when cmd.isNotEmpty)
+        (name: r.data.base.name, command: cmd),
+  ];
+}
 
 abstract final class BackupImportActions {
   static Future<void> importSnippet(BuildContext context, WidgetRef ref) async {
@@ -89,15 +174,128 @@ abstract final class BackupImportActions {
     context.pop();
   }
 
+  /// Example v53 route-native object schema shown by [bulkImportServers].
+  ///
+  /// Uses `servers` / `nodes` / `credentials` without `version` + `spis` so
+  /// [BackupReader.isBackup] never routes it to full backup restore.
+  @visibleForTesting
+  static Map<String, dynamic> get serverImportModelDef => {
+    'servers': [
+      {
+        ...const Spi(
+          id: 'srv-example',
+          name: 'Example Server',
+          routes: [ServerRoute(nodeId: 'node-ssh-example')],
+        ).toJson(),
+        'pve': PveConfig.example.toJson(),
+      },
+    ],
+    'nodes': [
+      const SshNode(
+        id: 'node-ssh-example',
+        ownerServerId: 'srv-example',
+        host: '192.168.1.10',
+        port: 22,
+        credentialId: 'cred-ssh-example',
+      ).toJson(),
+    ],
+    'credentials': [
+      const SshCredential(
+        id: 'cred-ssh-example',
+        ownerServerId: 'srv-example',
+        user: 'root',
+        pwd: 'password',
+      ).toJson(),
+    ],
+  };
+
+  /// Parses either a v53 route-native bulk-import JSON object
+  /// (`{servers, nodes, credentials}` — or an array of such objects as emitted
+  /// by `showImportSheet`'s Example button) or a legacy top-level JSON array
+  /// of [LegacySpiData] entries.
+  @visibleForTesting
+  static ParsedServerImport parseServerImportJson(String text) {
+    final decoded = json.decode(text);
+    if (decoded is Map) {
+      return ParsedRouteNativeImport([
+        _parseRouteNativeMap(Map<String, dynamic>.from(decoded)),
+      ]);
+    }
+    if (decoded is List) {
+      if (decoded.isNotEmpty &&
+          decoded.every((e) => e is Map && e.containsKey('servers'))) {
+        return ParsedRouteNativeImport([
+          for (final entry in decoded)
+            _parseRouteNativeMap(Map<String, dynamic>.from(entry as Map)),
+        ]);
+      }
+      return ParsedLegacyServerImport([
+        for (final e in decoded)
+          (
+            data: LegacySpiData.fromJson(Map<String, dynamic>.from(e as Map)),
+            pve: PveConfig.fromServerRecord(e),
+          ),
+      ]);
+    }
+    throw const FormatException(
+      'Expected a JSON object with "servers" or a JSON array of servers.',
+    );
+  }
+
+  static RouteNativeImportBundle _parseRouteNativeMap(
+    Map<String, dynamic> map,
+  ) {
+    final rawServers = map['servers'];
+    if (rawServers is! List) {
+      throw const FormatException('Missing or invalid "servers" list.');
+    }
+    final rawNodes = map['nodes'];
+    final List<dynamic> nodeList;
+    if (rawNodes == null) {
+      nodeList = const <dynamic>[];
+    } else if (rawNodes is List) {
+      nodeList = rawNodes;
+    } else {
+      throw const FormatException('Invalid "nodes" list.');
+    }
+    final rawCredentials = map['credentials'];
+    final List<dynamic> credentialList;
+    if (rawCredentials == null) {
+      credentialList = const <dynamic>[];
+    } else if (rawCredentials is List) {
+      credentialList = rawCredentials;
+    } else {
+      throw const FormatException('Invalid "credentials" list.');
+    }
+    final servers = <({Spi spi, PveConfig? pve})>[
+      for (final e in rawServers)
+        () {
+          final record = Map<String, dynamic>.from(e as Map);
+          return (
+            spi: Spi.fromJson(record),
+            pve: PveConfig.fromServerRecord(record),
+          );
+        }(),
+    ];
+    final nodes = <Node>[
+      for (final e in nodeList)
+        Node.fromJson(Map<String, dynamic>.from(e as Map)),
+    ];
+    final credentials = <Credential>[
+      for (final e in credentialList)
+        Credential.fromJson(Map<String, dynamic>.from(e as Map)),
+    ];
+    return RouteNativeImportBundle(
+      servers: servers,
+      nodes: nodes,
+      credentials: credentials,
+    );
+  }
+
   static Future<void> bulkImportServers(BuildContext context) async {
     final data = await context.showImportSheet(
       title: libL10n.server,
-      // `pve` beside the server's own fields: it is a table of its own, not
-      // part of `Spi`, and this is the one place the import shape is shown.
-      modelDef: {
-        ...LegacySpiData.exampleJson,
-        'pve': PveConfig.example.toJson(),
-      },
+      modelDef: serverImportModelDef,
     );
     if (data == null || !context.mounted) return;
     String text;
@@ -111,25 +309,11 @@ abstract final class BackupImportActions {
     try {
       text = text.trim();
       if (!await _routeImport(context, text)) return;
-      final (records, err) = await context.showLoadingSheet(
-        fn: () => compute((String val) {
-          final list = json.decode(val) as List;
-          return [
-            for (final e in list)
-              (
-                data: LegacySpiData.fromJson(Map<String, dynamic>.from(e as Map)),
-                pve: PveConfig.fromServerRecord(e),
-              ),
-          ];
-        }, text),
+      final (parsed, err) = await context.showLoadingSheet(
+        fn: () => compute(parseServerImportJson, text),
       );
-      if (err != null || records == null || !context.mounted) return;
-      final cmdEntries = <ProxyCommandReviewEntry>[
-        for (final r in records)
-          if (r.data.ssh?.proxyCommand?.trim() case final cmd?
-              when cmd.isNotEmpty)
-            (name: r.data.base.name, command: cmd),
-      ];
+      if (err != null || parsed == null || !context.mounted) return;
+      final cmdEntries = parsed.proxyCommandEntries;
       final bool allowProxyCommand;
       if (cmdEntries.isNotEmpty) {
         final choice = await showProxyCommandImportReviewSheet(
@@ -142,7 +326,7 @@ abstract final class BackupImportActions {
         final sure = await context.showSheet<bool>(
           title: libL10n.import,
           child: Text(
-            libL10n.askContinue('${records.length} ${libL10n.server}'),
+            libL10n.askContinue('${parsed.serverCount} ${libL10n.server}'),
           ),
           actions: Btnx.oks,
         );
@@ -151,10 +335,18 @@ abstract final class BackupImportActions {
       }
       final (suc, saveErr) = await context.showLoadingSheet(
         fn: () async {
-          persistImportedServers(
-            records,
-            allowProxyCommand: allowProxyCommand,
-          );
+          switch (parsed) {
+            case ParsedRouteNativeImport(:final bundles):
+              persistImportedRouteBundles(
+                bundles,
+                allowProxyCommand: allowProxyCommand,
+              );
+            case ParsedLegacyServerImport(:final records):
+              persistImportedServers(
+                records,
+                allowProxyCommand: allowProxyCommand,
+              );
+          }
           return true;
         },
       );
@@ -179,6 +371,363 @@ abstract final class BackupImportActions {
     }
   }
 
+  /// Persists a v53 route-native [RouteNativeImportBundle] atomically inside
+  /// one transaction, remapping colliding server, node, and credential IDs
+  /// (and shared names) so existing live, held, or pending records are never
+  /// overwritten.
+  ///
+  /// For security parity with legacy bulk import, [CommandNode] entries are
+  /// stripped by default unless [allowProxyCommand] is explicitly true.
+  @visibleForTesting
+  static void persistImportedRouteBundle(
+    RouteNativeImportBundle bundle, {
+    bool allowProxyCommand = false,
+  }) => persistImportedRouteBundles(
+    [bundle],
+    allowProxyCommand: allowProxyCommand,
+  );
+
+  /// Persists one or more v53 route-native [RouteNativeImportBundle]s
+  /// atomically inside one transaction while keeping each bundle's internal ID
+  /// namespace isolated so independently authored bundles reusing example IDs
+  /// never cross-wire servers, nodes, or credentials.
+  @visibleForTesting
+  static void persistImportedRouteBundles(
+    List<RouteNativeImportBundle> bundles, {
+    bool allowProxyCommand = false,
+  }) {
+    var wrotePve = false;
+    try {
+      runStoreTransaction(() {
+        final at = SyncClock.now();
+        final usedServerIds = <String>{};
+        final usedCredIds = <String>{};
+        final usedNodeIds = <String>{};
+        final takenCredNames = <(CredentialKind, String)>{
+          for (final c in Stores.credential.fetch())
+            if (c.name != null) (c.kind, c.name!),
+        };
+        final takenNodeNames = <String>{
+          for (final n in Stores.node.fetch())
+            if (n.name != null) n.name!,
+        };
+
+        for (final bundle in bundles) {
+          final strippedCommandIds = allowProxyCommand
+              ? const <String>{}
+              : {
+                  for (final n in bundle.nodes)
+                    if (n is CommandNode) n.id.trim(),
+                };
+          final filteredNodes = allowProxyCommand
+              ? bundle.nodes
+              : [
+                  for (final n in bundle.nodes)
+                    if (n is! CommandNode)
+                      _clearStrippedVia(n, strippedCommandIds),
+                ];
+
+          // 1. Resolve collision-free server IDs within this bundle's namespace.
+          final serverIdMap = <String, String>{};
+          final resolvedServers = <({Spi spi, PveConfig? pve})>[];
+          for (final (:spi, :pve) in bundle.servers) {
+            final rawId = spi.id.trim();
+            if (rawId.isNotEmpty && serverIdMap.containsKey(rawId)) {
+              throw FormatException(
+                'Duplicate server id "$rawId" in import bundle.',
+              );
+            }
+            final invalidId = rawId.isEmpty || !isValidFileEntryName(rawId);
+            final collides =
+                invalidId ||
+                usedServerIds.contains(rawId) ||
+                Stores.server.hasRawId(rawId);
+            final resolvedId = collides
+                ? Stores.server.generateFreshId(exclude: usedServerIds)
+                : rawId;
+            if (rawId.isNotEmpty) {
+              serverIdMap[rawId] = resolvedId;
+            }
+            usedServerIds.add(resolvedId);
+            resolvedServers.add((
+              spi: spi.copyWith(id: resolvedId).withJoinTimestamp(),
+              pve: pve,
+            ));
+          }
+
+          String? resolveOwnerServerId(String? rawOwner) {
+            final trimmed = rawOwner?.trim();
+            if (trimmed == null || trimmed.isEmpty) return null;
+            final mapped = serverIdMap[trimmed];
+            if (mapped == null) {
+              throw FormatException(
+                'Unknown ownerServerId "$trimmed" in import bundle.',
+              );
+            }
+            return mapped;
+          }
+
+          // 2. Resolve collision-free credential IDs and shared names.
+          final credIdMap = <String, String>{};
+          final resolvedCreds = <Credential>[];
+          for (final rawCred in bundle.credentials) {
+            final rawId = rawCred.id.trim();
+            if (rawId.isNotEmpty && credIdMap.containsKey(rawId)) {
+              throw FormatException(
+                'Duplicate credential id "$rawId" in import bundle.',
+              );
+            }
+            final collides =
+                rawId.isEmpty ||
+                usedCredIds.contains(rawId) ||
+                Stores.credential.hasRawId(rawId) ||
+                Stores.credential.hasPendingRecord(rawId);
+            final resolvedId = collides
+                ? Stores.credential.generateFreshId(
+                    exclude: usedCredIds,
+                    checkPending: true,
+                  )
+                : rawId;
+            if (rawId.isNotEmpty) {
+              credIdMap[rawId] = resolvedId;
+            }
+            usedCredIds.add(resolvedId);
+
+            final mappedOwner = resolveOwnerServerId(rawCred.ownerServerId);
+            if (mappedOwner != null) {
+              resolvedCreds.add(
+                rawCred
+                    .withId(resolvedId)
+                    .withOwnership(name: null, ownerServerId: mappedOwner),
+              );
+            } else {
+              final baseName = (rawCred.name?.trim().isNotEmpty ?? false)
+                  ? rawCred.name!.trim()
+                  : rawCred.derivedLabel;
+              final uniqueName = _uniqueName(
+                baseName,
+                (candidate) =>
+                    takenCredNames.contains((rawCred.kind, candidate)),
+              );
+              takenCredNames.add((rawCred.kind, uniqueName));
+              resolvedCreds.add(
+                rawCred
+                    .withId(resolvedId)
+                    .withOwnership(name: uniqueName, ownerServerId: null),
+              );
+            }
+          }
+
+          // 3. Resolve collision-free node IDs, shared names, and internal refs.
+          final nodeIdMap = <String, String>{};
+          final allocatedNodes =
+              <({Node raw, String id, String? ownerServerId, String? sharedName})>[];
+          for (final rawNode in filteredNodes) {
+            final rawId = rawNode.id.trim();
+            if (rawId.isNotEmpty && nodeIdMap.containsKey(rawId)) {
+              throw FormatException(
+                'Duplicate node id "$rawId" in import bundle.',
+              );
+            }
+            final collides =
+                rawId.isEmpty ||
+                usedNodeIds.contains(rawId) ||
+                Stores.node.hasRawId(rawId) ||
+                Stores.node.hasPendingRecord(rawId);
+            final resolvedId = collides
+                ? Stores.node.generateFreshId(
+                    exclude: usedNodeIds,
+                    checkPending: true,
+                  )
+                : rawId;
+            if (rawId.isNotEmpty) {
+              nodeIdMap[rawId] = resolvedId;
+            }
+            usedNodeIds.add(resolvedId);
+
+            final mappedOwner = resolveOwnerServerId(rawNode.ownerServerId);
+            String? sharedName;
+            if (mappedOwner == null) {
+              final baseName = (rawNode.name?.trim().isNotEmpty ?? false)
+                  ? rawNode.name!.trim()
+                  : rawNode.derivedLabel();
+              sharedName = _uniqueName(baseName, takenNodeNames.contains);
+              takenNodeNames.add(sharedName);
+            }
+            allocatedNodes.add((
+              raw: rawNode,
+              id: resolvedId,
+              ownerServerId: mappedOwner,
+              sharedName: sharedName,
+            ));
+          }
+
+          final resolvedNodes = <Node>[
+            for (final entry in allocatedNodes)
+              _rewriteImportedNode(
+                entry.raw,
+                id: entry.id,
+                ownerServerId: entry.ownerServerId,
+                sharedName: entry.sharedName,
+                nodeIdMap: nodeIdMap,
+                credIdMap: credIdMap,
+              ),
+          ];
+
+          // 4. Write servers first so owned credential/node owner_server_id FKs
+          // are satisfied immediately, then credentials, nodes, links, and PVE.
+          final remappedServers = <({Spi spi, PveConfig? pve})>[
+            for (final (:spi, :pve) in resolvedServers)
+              (
+                spi: spi.copyWith(
+                  routes: [
+                    for (final r in spi.routes)
+                      if (!strippedCommandIds.contains(r.nodeId.trim()))
+                        r.copyWith(
+                          nodeId: nodeIdMap[r.nodeId.trim()] ?? r.nodeId,
+                        ),
+                  ],
+                ),
+                pve: pve,
+              ),
+          ];
+          for (final (:spi, pve: _) in remappedServers) {
+            Stores.server.write(spi);
+            Stores.server.synced.stamp(spi.id, at: at);
+          }
+          for (final cred in resolvedCreds) {
+            Stores.credential.write(cred);
+            Stores.credential.writeLinks(cred, strict: false);
+            Stores.credential.synced.stamp(cred.id, at: at);
+          }
+          final writtenNodes = <Node>[];
+          for (final node in resolvedNodes) {
+            if (node is TailscaleNode &&
+                Stores.tailscaleAccount.fetchOne(node.accountId) == null) {
+              PendingRefs.setPendingNode(
+                Stores.node.db,
+                node.id,
+                node.toJson(),
+              );
+              continue;
+            }
+            Stores.node.write(node);
+            writtenNodes.add(node);
+          }
+          for (final node in writtenNodes) {
+            Stores.node.writeLinks(node, strict: false);
+            Stores.node.synced.stamp(node.id, at: at);
+          }
+          for (final (:spi, :pve) in remappedServers) {
+            Stores.server.writeLinks(spi, strict: false);
+            if (pve != null) {
+              Stores.pve.put(spi.id, pve, notify: false);
+              wrotePve = true;
+            }
+          }
+        }
+      });
+    } catch (_) {
+      Stores.credential.dropCache();
+      Stores.node.dropCache();
+      Stores.server.dropCache();
+      rethrow;
+    }
+    Stores.credential.invalidate();
+    Stores.node.invalidate();
+    Stores.server.invalidate();
+    if (wrotePve) Stores.pve.invalidate();
+  }
+
+  static String _uniqueName(String base, bool Function(String) isTaken) {
+    if (!isTaken(base)) return base;
+    for (var n = 1; ; n++) {
+      final candidate = '$base ($n)';
+      if (!isTaken(candidate)) return candidate;
+    }
+  }
+
+  static Node _clearStrippedVia(Node node, Set<String> strippedIds) {
+    final via = node.via;
+    if (via == null || !strippedIds.contains(via)) return node;
+    return switch (node) {
+      SshNode n => n.copyWith(via: () => null),
+      MonitorNode n => n.copyWith(via: () => null),
+      ProxyNode n => n.copyWith(via: () => null),
+      TailscaleNode() ||
+      TailcatNode() ||
+      CommandNode() ||
+      CloudflareNode() ||
+      LocalNode() => node,
+    };
+  }
+
+  static Node _rewriteImportedNode(
+    Node node, {
+    required String id,
+    required String? ownerServerId,
+    required String? sharedName,
+    required Map<String, String> nodeIdMap,
+    required Map<String, String> credIdMap,
+  }) {
+    final mappedVia = node.via == null
+        ? null
+        : (nodeIdMap[node.via!] ?? node.via!);
+    final mappedCred = node.credentialId == null
+        ? null
+        : (credIdMap[node.credentialId!] ?? node.credentialId!);
+    return switch (node) {
+      SshNode n => n.copyWith(
+        id: id,
+        name: () => sharedName,
+        ownerServerId: () => ownerServerId,
+        credentialId: mappedCred ?? n.credentialId,
+        via: () => mappedVia,
+      ),
+      MonitorNode n => n.copyWith(
+        id: id,
+        name: () => sharedName,
+        ownerServerId: () => ownerServerId,
+        credentialId: mappedCred ?? n.credentialId,
+        via: () => mappedVia,
+      ),
+      ProxyNode n => n.copyWith(
+        id: id,
+        name: () => sharedName,
+        ownerServerId: () => ownerServerId,
+        credentialId: () => mappedCred,
+        via: () => mappedVia,
+      ),
+      TailscaleNode n => TailscaleNode(
+        id: id,
+        name: sharedName,
+        ownerServerId: ownerServerId,
+        accountId: n.accountId,
+      ),
+      TailcatNode n => n.copyWith(
+        id: id,
+        name: () => sharedName,
+        ownerServerId: () => ownerServerId,
+      ),
+      CommandNode n => n.copyWith(
+        id: id,
+        name: () => sharedName,
+        ownerServerId: () => ownerServerId,
+      ),
+      CloudflareNode n => n.copyWith(
+        id: id,
+        name: () => sharedName,
+        ownerServerId: () => ownerServerId,
+        credentialId: () => mappedCred,
+      ),
+      LocalNode n => n.copyWith(
+        id: id,
+        name: () => sharedName,
+        ownerServerId: () => ownerServerId,
+      ),
+    };
+  }
+
   /// Persists bulk-imported server records atomically in topological jump
   /// order, lifting legacy records into v53 routes and preserving unresolved
   /// proxy / Tailscale / jump hops as pending references instead of silently
@@ -191,24 +740,8 @@ abstract final class BackupImportActions {
     List<({LegacySpiData data, PveConfig? pve})> records, {
     bool allowProxyCommand = false,
   }) {
+    var wrotePve = false;
     runStoreTransaction(() {
-      final db = Stores.server.db;
-      bool isHeldServerId(String id) => db
-          .select('SELECT 1 FROM server WHERE id = ? AND held = 1 LIMIT 1;', [
-            id,
-          ])
-          .isNotEmpty;
-      String freshServerId(Set<String> taken) {
-        while (true) {
-          final candidate = ShortId.generate();
-          if (taken.contains(candidate)) continue;
-          final exists = db
-              .select('SELECT 1 FROM server WHERE id = ? LIMIT 1;', [candidate])
-              .isNotEmpty;
-          if (!exists) return candidate;
-        }
-      }
-
       final usedIds = <String>{};
       final remappedHeldServerIds = <String, String>{};
       final rawPrepared = <({LegacySpiData data, PveConfig? pve})>[];
@@ -217,9 +750,11 @@ abstract final class BackupImportActions {
         final id = sanitized.base.id.trim();
         final invalidId = id.isEmpty || !isValidFileEntryName(id);
         final hitsHeld =
-            !invalidId && !usedIds.contains(id) && isHeldServerId(id);
+            !invalidId && !usedIds.contains(id) && Stores.server.isHeld(id);
         final isIdUsed = invalidId || usedIds.contains(id) || hitsHeld;
-        final resolvedId = isIdUsed ? freshServerId(usedIds) : id;
+        final resolvedId = isIdUsed
+            ? Stores.server.generateFreshId(exclude: usedIds)
+            : id;
         if (hitsHeld || (invalidId && id.isNotEmpty)) {
           remappedHeldServerIds.putIfAbsent(id, () => resolvedId);
         }
@@ -289,12 +824,16 @@ abstract final class BackupImportActions {
         }
         // Only when the record has one: an import adds, and a record without
         // PVE says nothing about a server that already had it.
-        if (pve != null) Stores.pve.put(data.base.id, pve, notify: false);
+        if (pve != null) {
+          Stores.pve.put(data.base.id, pve, notify: false);
+          wrotePve = true;
+        }
       }
     });
     Stores.credential.invalidate();
     Stores.node.invalidate();
     Stores.server.invalidate();
+    if (wrotePve) Stores.pve.invalidate();
   }
 
   static LegacySpiData _stripProxyCommand(LegacySpiData data) {
@@ -341,65 +880,38 @@ abstract final class BackupImportActions {
   /// import never overwrites rows it does not own.
   static LiftedServer _remapCollidingOwned(LiftedServer lifted) {
     final serverId = lifted.spi.id;
-    final db = Stores.server.db;
-
-    bool hasPendingRecord(String table, String id) {
-      final prefix = table == 'credential'
-          ? PendingRefs.pendingCredPrefix
-          : PendingRefs.pendingNodePrefix;
-      return db
-          .select('SELECT 1 FROM sync_state WHERE k = ? LIMIT 1;', [
-            '$prefix$id',
-          ])
-          .isNotEmpty;
-    }
-
-    bool collides(String table, String id, String expectedKind) {
-      if (hasPendingRecord(table, id)) return true;
-      final row = db
-          .select(
-            'SELECT t.kind, t.owner_server_id, t.held, s.held AS server_held '
-            'FROM $table t '
-            'LEFT JOIN server s ON s.id = t.owner_server_id '
-            'WHERE t.id = ? LIMIT 1;',
-            [id],
-          )
-          .firstOrNull;
-      if (row == null) return false;
-      return row['owner_server_id'] != serverId ||
-          (row['held'] as int? ?? 0) == 1 ||
-          (row['server_held'] as int? ?? 0) == 1 ||
-          row['kind'] != expectedKind;
-    }
-
-    String freshId(String table, Set<String> taken) {
-      while (true) {
-        final candidate = ShortId.generate();
-        if (taken.contains(candidate)) continue;
-        if (hasPendingRecord(table, candidate)) continue;
-        final exists = db
-            .select('SELECT 1 FROM $table WHERE id = ? LIMIT 1;', [candidate])
-            .isNotEmpty;
-        if (!exists) {
-          taken.add(candidate);
-          return candidate;
-        }
-      }
-    }
 
     final takenCredIds = {for (final c in lifted.credentials) c.id};
     final credIdMap = <String, String>{};
     for (final c in lifted.credentials) {
-      if (collides('credential', c.id, c.kind.name)) {
-        credIdMap[c.id] = freshId('credential', takenCredIds);
+      if (Stores.credential.collidesForOwned(
+        c.id,
+        ownerServerId: serverId,
+        kind: c.kind,
+      )) {
+        final fresh = Stores.credential.generateFreshId(
+          exclude: takenCredIds,
+          checkPending: true,
+        );
+        takenCredIds.add(fresh);
+        credIdMap[c.id] = fresh;
       }
     }
 
     final takenNodeIds = {for (final n in lifted.nodes) n.id};
     final nodeIdMap = <String, String>{};
     for (final n in lifted.nodes) {
-      if (collides('node', n.id, n.kind.name)) {
-        nodeIdMap[n.id] = freshId('node', takenNodeIds);
+      if (Stores.node.collidesForOwned(
+        n.id,
+        ownerServerId: serverId,
+        kind: n.kind,
+      )) {
+        final fresh = Stores.node.generateFreshId(
+          exclude: takenNodeIds,
+          checkPending: true,
+        );
+        takenNodeIds.add(fresh);
+        nodeIdMap[n.id] = fresh;
       }
     }
 
@@ -415,7 +927,7 @@ abstract final class BackupImportActions {
           n.id: nodeIdMap[n.id]!,
     };
 
-    final credentials = <route.Credential>[
+    final credentials = <Credential>[
       for (final c in lifted.credentials)
         if (credIdMap[c.id] case final mapped?) c.withId(mapped) else c,
     ];

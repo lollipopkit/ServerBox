@@ -5,12 +5,13 @@ import 'dart:io';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
-import 'package:server_box/core/route/route_transport.dart';
 import 'package:server_box/core/ssh/mosh.dart';
+import 'package:server_box/core/ssh/route_transport_socket.dart';
+import 'package:server_box/core/ssh/shell_backend.dart';
+import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
@@ -185,9 +186,11 @@ Subsystem sftp internal-sftp
       },
       knownHostFingerprints: const {},
       hostCertAuthorities: const [],
-      onHostKeyPrompt: (_) async => true,
-      onHostKeyAccepted: (_, _) {},
-      timeout: const Duration(seconds: 5),
+      options: RouteDialOptions(
+        onHostKeyPrompt: (_) async => true,
+        onHostKeyAccepted: (_, _) {},
+        timeout: const Duration(seconds: 5),
+      ),
     ).then((c) => c.client);
 
     test(

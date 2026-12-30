@@ -1,58 +1,74 @@
-import 'package:server_box/core/ssh/identities.dart';
-import 'package:server_box/core/ssh/key_passphrase.dart';
-import 'package:server_box/core/ssh/key_unlock.dart';
-import 'package:server_box/data/model/route/credential.dart' as route;
-import 'package:server_box/data/model/route/node.dart';
-import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/store/connection_stats.dart';
+import 'package:server_box/data/store/store_hooks.dart';
 import 'package:server_box/data/store/store_reload.dart';
 import 'package:server_box/data/store/stores.dart';
+
+export 'package:server_box/data/store/store_reload.dart'
+    show StoreBeforeSnapshot;
+
+/// Stores that may be invalidated after a backup restore or incoming log sync.
+enum InvalidatedStore {
+  servers,
+  serverOrder,
+  routeCredentials,
+  nodes,
+  keys,
+  tailscaleAccounts,
+  bmcCredentials,
+  bmcTargets,
+  snippets,
+  portForwards,
+  remoteDesktops,
+  containers,
+}
 
 /// Post-commit store cache invalidation, SSH key cache clearing, and provider
 /// reload shared by backup restore and incoming log sync.
 abstract final class StoreInvalidation {
-  static void after({
-    bool servers = false,
-    bool serverOrder = false,
-    bool credentials = false,
-    bool nodes = false,
-    bool keys = false,
-    bool tailscale = false,
-    bool creds = false,
-    bool bmcTargets = false,
-    bool snippets = false,
-    bool forwards = false,
-    bool remoteDesktops = false,
-    bool containers = false,
-    Iterable<String>? keysBefore,
-    List<TailscaleAccount>? tailscaleAccountsBefore,
-    List<route.Credential>? credentialsBefore,
-    List<Node>? nodesBefore,
-    Map<String, String>? pendingNodeViasBefore,
-    Map<String, String>? pendingNodeCredsBefore,
+  static void after(
+    Set<InvalidatedStore> invalidated, {
+    StoreBeforeSnapshot? before,
     bool fromSync = false,
   }) {
+    final servers = invalidated.contains(InvalidatedStore.servers);
+    final serverOrder = invalidated.contains(InvalidatedStore.serverOrder);
+    final routeCredentials = invalidated.contains(
+      InvalidatedStore.routeCredentials,
+    );
+    final nodes = invalidated.contains(InvalidatedStore.nodes);
+    final keys = invalidated.contains(InvalidatedStore.keys);
+    final tailscale = invalidated.contains(InvalidatedStore.tailscaleAccounts);
+    final bmcCredentials = invalidated.contains(
+      InvalidatedStore.bmcCredentials,
+    );
+    final bmcTargets = invalidated.contains(InvalidatedStore.bmcTargets);
+    final snippets = invalidated.contains(InvalidatedStore.snippets);
+    final portForwards = invalidated.contains(InvalidatedStore.portForwards);
+    final remoteDesktops = invalidated.contains(
+      InvalidatedStore.remoteDesktops,
+    );
+    final containers = invalidated.contains(InvalidatedStore.containers);
+
     if (keys) {
       Stores.key.invalidate(fromSync: fromSync);
-      if (!credentials && !servers) {
+      if (!routeCredentials && !servers) {
         Stores.credential.invalidate(fromSync: fromSync);
       }
-      PrivateKeyUnlock.forgetAll();
-      forgetParsedIdentities();
-      if (keysBefore != null) {
-        KeyPassphrases.forgetGone(
-          keysBefore,
-          Stores.key.fetch().map((e) => e.key),
-        );
-      }
+      final keysBefore = before?.keys;
+      StoreHooks.onKeysInvalidated?.call(
+        keysBefore: keysBefore,
+        keysAfter: keysBefore == null
+            ? null
+            : Stores.key.fetch().map((e) => e.key),
+      );
     }
-    if (credentials) Stores.credential.invalidate(fromSync: fromSync);
+    if (routeCredentials) Stores.credential.invalidate(fromSync: fromSync);
     if (nodes) Stores.node.invalidate(fromSync: fromSync);
     if (tailscale) Stores.tailscaleAccount.invalidate(fromSync: fromSync);
-    if (creds) Stores.bmcCredential.invalidate(fromSync: fromSync);
+    if (bmcCredentials) Stores.bmcCredential.invalidate(fromSync: fromSync);
     if (servers) {
       Stores.server.invalidate(fromSync: fromSync);
-      if (!credentials) Stores.credential.invalidate(fromSync: fromSync);
+      if (!routeCredentials) Stores.credential.invalidate(fromSync: fromSync);
       if (!nodes) Stores.node.invalidate(fromSync: fromSync);
       // A server delete cascades or unlinks these rows even when their own
       // pass had no separate write.
@@ -61,37 +77,36 @@ abstract final class StoreInvalidation {
       Stores.snippet.invalidate(fromSync: fromSync);
       Stores.pve.invalidate();
       Stores.bmcTarget.invalidate(fromSync: fromSync);
+      Stores.serverDist.invalidate();
       ConnectionStatsStore.invalidateCache();
-    } else if (keys || tailscale || credentials || nodes) {
+    } else if (keys || tailscale || routeCredentials || nodes) {
       Stores.server.invalidate(fromSync: fromSync);
     }
-    if ((bmcTargets || creds) && !servers) {
+    if ((bmcTargets || bmcCredentials) && !servers) {
       Stores.bmcTarget.invalidate(fromSync: fromSync);
     }
     if (snippets && !servers) Stores.snippet.invalidate(fromSync: fromSync);
-    if (forwards && !servers) Stores.portForward.invalidate(fromSync: fromSync);
+    if (portForwards && !servers) {
+      Stores.portForward.invalidate(fromSync: fromSync);
+    }
     if (remoteDesktops && !servers) {
       Stores.remoteDesktop.invalidate(fromSync: fromSync);
     }
 
     StoreReload.after(
       {
-        if (servers || keys || tailscale || credentials || nodes)
+        if (servers || keys || tailscale || routeCredentials || nodes)
           ReloadedStore.servers,
         if (serverOrder) ReloadedStore.serverOrder,
-        if (credentials || servers || keys) ReloadedStore.credentials,
+        if (routeCredentials || servers || keys) ReloadedStore.credentials,
         if (nodes || servers || tailscale) ReloadedStore.nodes,
         if (keys) ReloadedStore.keys,
         if (tailscale) ReloadedStore.tailscaleAccounts,
-        if (creds) ReloadedStore.bmcCredentials,
-        if (bmcTargets || servers || creds) ReloadedStore.bmcTargets,
+        if (bmcCredentials) ReloadedStore.bmcCredentials,
+        if (bmcTargets || servers || bmcCredentials) ReloadedStore.bmcTargets,
         if (containers) ReloadedStore.containers,
       },
-      tailscaleAccountsBefore: tailscaleAccountsBefore,
-      credentialsBefore: credentialsBefore,
-      nodesBefore: nodesBefore,
-      pendingNodeViasBefore: pendingNodeViasBefore,
-      pendingNodeCredsBefore: pendingNodeCredsBefore,
+      before: before,
       serverRecordsRewritten: servers || keys || tailscale,
     );
   }

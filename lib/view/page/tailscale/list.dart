@@ -12,59 +12,14 @@ import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/tailscale_account.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/page/server/edit/edit.dart';
+import 'package:server_box/view/page/edit_args.dart';
+import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/page/tailscale/edit.dart';
-import 'package:server_box/view/widget/edit_guard.dart';
+import 'package:server_box/view/widget/master_detail_editor_slot.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/status/server_side_tile.dart';
 
-const _newTailscaleAccount = #newTailscaleAccount;
-const _unset = Object();
-
-final class _TailscaleListState {
-  const _TailscaleListState({this.query = '', this.selected});
-
-  final String query;
-  final Object? selected;
-
-  _TailscaleListState copyWith({String? query, Object? selected = _unset}) =>
-      _TailscaleListState(
-        query: query ?? this.query,
-        selected: identical(selected, _unset) ? this.selected : selected,
-      );
-}
-
-final class _TailscaleListNotifier extends Notifier<_TailscaleListState> {
-  _TailscaleListNotifier(this._key);
-
-  // ignore: unused_field
-  final Object _key;
-
-  @override
-  _TailscaleListState build() => const _TailscaleListState();
-
-  void setQuery(String value) => state = state.copyWith(query: value);
-
-  void selectTarget(Object? target) => state = state.copyWith(selected: target);
-
-  void selectIfUnset(Object target) {
-    if (state.selected == null) state = state.copyWith(selected: target);
-  }
-
-  void clearSelectedIf(Object expected) {
-    if (ref.mounted && state.selected == expected) {
-      state = state.copyWith(selected: null);
-    }
-  }
-}
-
-final _tailscaleListProvider = NotifierProvider.autoDispose
-    .family<_TailscaleListNotifier, _TailscaleListState, Object>(
-      _TailscaleListNotifier.new,
-    );
-
-/// Lists reusable userspace Tailscale / Headscale accounts under Credentials,
-/// matching `SshProxiesListPage`'s adaptive master-detail layout.
+/// Lists reusable userspace Tailscale / Headscale accounts.
 class TailscaleAccountsListPage extends ConsumerStatefulWidget {
   const TailscaleAccountsListPage({super.key});
 
@@ -75,47 +30,26 @@ class TailscaleAccountsListPage extends ConsumerStatefulWidget {
 
 class _TailscaleAccountsListPageState
     extends ConsumerState<TailscaleAccountsListPage> {
-  final _stateKey = Object();
   final _searchCtrl = TextEditingController();
-  bool _editorDirty = false;
-  Object? _editorTarget;
-  GlobalKey _editorKey = GlobalKey();
-
-  _TailscaleListNotifier get _uiNotifier =>
-      ref.read(_tailscaleListProvider(_stateKey).notifier);
-
-  GlobalKey _keyForEditor(Object target) {
-    if (_editorTarget != target) {
-      _editorTarget = target;
-      _editorKey = GlobalKey();
-    }
-    return _editorKey;
-  }
+  final _slot = MasterDetailEditorController();
+  String _query = '';
 
   /// Opens [target] in the editor's place, asked first when that has unsaved
   /// edits.
   Future<void> _openEditor(Object target) async {
-    // Shown already, as the first of the list or of what was searched for:
-    // chosen now, so that it stays when the list changes.
-    if (target == _editorTarget) return _uiNotifier.selectTarget(target);
-    if (!await EditGuard.mayReplace(_editorKey.currentContext)) return;
-    if (mounted) _selectTarget(target);
-  }
-
-  Future<bool> _clearOffstageFor(Object target) async {
-    if (target != _editorTarget) return true;
-    if (!await EditGuard.mayReplace(_editorKey.currentContext) || !mounted) {
-      return false;
+    if (await _slot.open(target, isMounted: () => mounted)) {
+      setState(() {});
     }
-    _editorTarget = null;
-    _editorKey = GlobalKey();
-    _selectTarget(null);
-    return true;
   }
 
   Future<void> _openNarrow(TailscaleAccount? account) async {
-    final target = account?.id ?? _newTailscaleAccount;
-    if (!await _clearOffstageFor(target) || !mounted) return;
+    final target = account?.id ?? MasterDetailEditorController.creating;
+    final ok = await _slot.prepareNarrow(
+      target,
+      isMounted: () => mounted,
+      onCleared: () => setState(() {}),
+    );
+    if (!ok || !mounted) return;
     await TailscaleAccountEditPage.route.go(
       context,
       args: TailscaleAccountEditPageArgs(
@@ -126,8 +60,7 @@ class _TailscaleAccountsListPageState
   }
 
   void _selectTarget(Object? target) {
-    _editorDirty = false;
-    _uiNotifier.selectTarget(target);
+    setState(() => _slot.select(target));
   }
 
   @override
@@ -138,7 +71,6 @@ class _TailscaleAccountsListPageState
 
   @override
   Widget build(BuildContext context) {
-    final ui = ref.watch(_tailscaleListProvider(_stateKey));
     final accounts = ref.watch(tailscaleAccountProvider).accounts;
     ref.watch(serversProvider);
     ref.watch(routeNodesProvider);
@@ -149,11 +81,11 @@ class _TailscaleAccountsListPageState
     };
 
     TailscaleAccount? activeAccount;
-    if (ui.selected case final String id) {
+    if (_slot.selectedId case final String id) {
       activeAccount = accounts.firstWhereOrNull((a) => a.id == id);
       if (activeAccount == null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _uiNotifier.clearSelectedIf(id);
+          if (mounted && _slot.clearIfSelected(id)) setState(() {});
         });
       }
     }
@@ -164,7 +96,7 @@ class _TailscaleAccountsListPageState
         child: StreamBuilder<(String, TailscaleNodeState)>(
           stream: TailscaleManager.shared.stateChanges,
           builder: (context, _) {
-            final needle = ui.query.trim().toLowerCase();
+            final needle = _query.trim().toLowerCase();
             final filtered = [
               for (final account in accounts)
                 if (_matches(
@@ -175,56 +107,32 @@ class _TailscaleAccountsListPageState
                   account,
             ];
 
-            return LayoutBuilder(
-              builder: (context, cons) {
-                final wide = cons.maxWidth >= 720;
-                final isCreating = ui.selected == _newTailscaleAccount;
-                final detailAccount = isCreating
-                    ? null
-                    : (activeAccount ??
-                          (needle.isEmpty
-                              ? accounts.firstOrNull
-                              : filtered.firstOrNull));
-                final editor = _buildEditor(
-                  isCreating: isCreating,
-                  selectedAccount: detailAccount,
-                );
-                if (!wide) {
-                  final narrow = _buildNarrow(
-                    context,
-                    ui.query,
-                    filtered,
-                    usageCount,
-                  );
-                  if (editor == null || (!_editorDirty && !isCreating)) {
-                    return narrow;
-                  }
-                  return Stack(
-                    children: [
-                      narrow,
-                      Offstage(
-                        offstage: true,
-                        child: ExcludeFocus(
-                          child: SizedBox(
-                            width: 600,
-                            height: 600,
-                            child: editor,
-                          ),
-                        ),
-                      ),
-                    ],
-                  );
-                }
-                return _buildWide(
-                  context,
-                  query: ui.query,
-                  filtered: filtered,
-                  usageCount: usageCount,
-                  selectedAccount: detailAccount,
-                  isCreating: isCreating,
-                  editor: editor,
-                );
-              },
+            final isCreating = _slot.isCreating;
+            final detailAccount = isCreating
+                ? null
+                : (activeAccount ??
+                      (needle.isEmpty
+                          ? accounts.firstOrNull
+                          : filtered.firstOrNull));
+            final editor = _buildEditor(
+              isCreating: isCreating,
+              selectedAccount: detailAccount,
+            );
+
+            return MasterDetailEditorSlot(
+              preserveOffstage: _slot.hasDraft,
+              editor: editor,
+              emptyDetail: _buildEmptyDetail(context, wide: true),
+              listBuilder: (context, wide) => wide
+                  ? _buildWideList(
+                      context,
+                      query: _query,
+                      filtered: filtered,
+                      usageCount: usageCount,
+                      selectedAccount: detailAccount,
+                      isCreating: isCreating,
+                    )
+                  : _buildNarrow(context, _query, filtered, usageCount),
             );
           },
         ),
@@ -233,7 +141,7 @@ class _TailscaleAccountsListPageState
   }
 
   static void _openServer(BuildContext context, Spi spi) {
-    unawaited(ServerEditPage.route.go(context, args: ServerEditArgs(spi)));
+    unawaited(AppRoutes.openServerEdit(context, ServerEditArgs(spi)));
   }
 
   Widget? _buildEditor({
@@ -242,10 +150,10 @@ class _TailscaleAccountsListPageState
   }) {
     if (isCreating) {
       return TailscaleAccountEditPage(
-        key: _keyForEditor(_newTailscaleAccount),
+        key: _slot.keyFor(MasterDetailEditorController.creating),
         args: TailscaleAccountEditPageArgs(
           embedded: true,
-          onDirtyChanged: (dirty) => _editorDirty = dirty,
+          onDirtyChanged: (dirty) => _slot.markDirty(dirty),
           onSaved: (saved) => _selectTarget(saved.id),
           onOpenServer: _openServer,
         ),
@@ -253,13 +161,14 @@ class _TailscaleAccountsListPageState
     }
     if (selectedAccount != null) {
       return TailscaleAccountEditPage(
-        key: _keyForEditor(selectedAccount.id),
+        key: _slot.keyFor(selectedAccount.id),
         args: TailscaleAccountEditPageArgs(
           account: selectedAccount,
           embedded: true,
           onDirtyChanged: (dirty) {
-            _editorDirty = dirty;
-            if (dirty) _uiNotifier.selectIfUnset(selectedAccount.id);
+            if (_slot.markDirty(dirty, pinTarget: selectedAccount.id)) {
+              setState(() {});
+            }
           },
           onSaved: (saved) => _selectTarget(saved.id),
           onDeleted: () => _selectTarget(null),
@@ -267,6 +176,7 @@ class _TailscaleAccountsListPageState
         ),
       );
     }
+    _slot.detachEditor();
     return null;
   }
 
@@ -282,99 +192,76 @@ class _TailscaleAccountsListPageState
         (runtime.tailnet?.toLowerCase().contains(needle) ?? false);
   }
 
-  Widget _buildWide(
+  Widget _buildWideList(
     BuildContext context, {
     required String query,
     required List<TailscaleAccount> filtered,
     required Map<String, int> usageCount,
     required TailscaleAccount? selectedAccount,
     required bool isCreating,
-    required Widget? editor,
   }) {
-    final hairline = Hairline.color(context);
     final scheme = Theme.of(context).colorScheme;
     final trimmedQuery = query.trim();
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Column(
       children: [
-        SizedBox(
-          width: 276,
-          child: Column(
-            children: [
-              _buildSearchHeader(context, wide: true),
-              Expanded(
-                child: filtered.isEmpty
-                    ? Center(
-                        child: EmptyMark(
-                          icon: trimmedQuery.isEmpty
-                              ? Icons.hub_outlined
-                              : Icons.search_off,
-                          label: trimmedQuery.isEmpty
-                              ? libL10n.empty
-                              : trimmedQuery,
-                        ),
-                      )
-                    : ListView.builder(
-                        padding: context.padBottom(
-                          const EdgeInsets.fromLTRB(8, 8, 8, 16),
-                        ),
-                        itemCount: filtered.length,
-                        itemBuilder: (_, index) {
-                          final account = filtered[index];
-                          final selected =
-                              !isCreating && selectedAccount?.id == account.id;
-                          final count = usageCount[account.id] ?? 0;
-                          final runtime = TailscaleManager.shared.stateOf(
-                            account.id,
-                          );
-                          final subtitle = runtime.primaryIp != null
-                              ? '${runtime.primaryIp} · ${account.controlHostLabel}'
-                              : account.label;
-                          return StatusSideTile(
-                            selected: selected,
-                            useSidebarTheme: true,
-                            outerPadding: const EdgeInsets.symmetric(
-                              vertical: 1.5,
+        _buildSearchHeader(context, wide: true),
+        Expanded(
+          child: filtered.isEmpty
+              ? Center(
+                  child: EmptyMark(
+                    icon: trimmedQuery.isEmpty
+                        ? Icons.hub_outlined
+                        : Icons.search_off,
+                    label: trimmedQuery.isEmpty ? libL10n.empty : trimmedQuery,
+                  ),
+                )
+              : ListView.builder(
+                  padding: context.padBottom(
+                    const EdgeInsets.fromLTRB(8, 8, 8, 16),
+                  ),
+                  itemCount: filtered.length,
+                  itemBuilder: (_, index) {
+                    final account = filtered[index];
+                    final selected =
+                        !isCreating && selectedAccount?.id == account.id;
+                    final count = usageCount[account.id] ?? 0;
+                    final runtime = TailscaleManager.shared.stateOf(account.id);
+                    final subtitle = runtime.primaryIp != null
+                        ? '${runtime.primaryIp} · ${account.controlHostLabel}'
+                        : account.label;
+                    return StatusSideTile(
+                      selected: selected,
+                      useSidebarTheme: true,
+                      outerPadding: const EdgeInsets.symmetric(vertical: 1.5),
+                      onTap: () => _openEditor(account.id),
+                      title: account.name,
+                      inlineBadge: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _buildStatusBadge(
+                            context,
+                            runtime,
+                            onSelectedRow: selected,
+                          ),
+                          if (account.authMode == TailscaleAuthMode.authKey) ...[
+                            const SizedBox(width: 4),
+                            Icon(
+                              Icons.vpn_key_outlined,
+                              size: 12,
+                              color: scheme.primary,
                             ),
-                            onTap: () => _openEditor(account.id),
-                            title: account.name,
-                            inlineBadge: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _buildStatusBadge(
-                                  context,
-                                  runtime,
-                                  onSelectedRow: selected,
-                                ),
-                                if (account.authMode ==
-                                    TailscaleAuthMode.authKey) ...[
-                                  const SizedBox(width: 4),
-                                  Icon(
-                                    Icons.vpn_key_outlined,
-                                    size: 12,
-                                    color: scheme.primary,
-                                  ),
-                                ],
-                              ],
-                            ),
-                            subtitle: subtitle,
-                            monoSubtitle: true,
-                            trailingBadge: count > 0
-                                ? SidePillBadge(label: '$count', primary: true)
-                                : null,
-                          );
-                        },
+                          ],
+                        ],
                       ),
-              ),
-            ],
-          ),
+                      subtitle: subtitle,
+                      monoSubtitle: true,
+                      trailingBadge: count > 0
+                          ? SidePillBadge(label: '$count', primary: true)
+                          : null,
+                    );
+                  },
+                ),
         ),
-        VerticalDivider(
-          width: Hairline.thickness,
-          thickness: Hairline.thickness,
-          color: hairline,
-        ),
-        Expanded(child: editor ?? _buildEmptyDetail(context, wide: true)),
       ],
     );
   }
@@ -488,7 +375,7 @@ class _TailscaleAccountsListPageState
                     controller: _searchCtrl,
                     hint: libL10n.search,
                     compact: true,
-                    onChanged: _uiNotifier.setQuery,
+                    onChanged: (v) => setState(() => _query = v),
                   ),
                 ),
                 const SizedBox(width: 4),
@@ -573,7 +460,7 @@ class _TailscaleAccountsListPageState
 
   void _onAdd({required bool wide}) {
     if (wide) {
-      unawaited(_openEditor(_newTailscaleAccount));
+      unawaited(_openEditor(MasterDetailEditorController.creating));
     } else {
       unawaited(_openNarrow(null));
     }

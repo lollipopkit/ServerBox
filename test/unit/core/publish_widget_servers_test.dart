@@ -65,4 +65,46 @@ void main() {
       throwsA(isA<PlatformException>()),
     );
   });
+
+  group('widgetTokenState', () {
+    test('returns raw JSON string when platform channel succeeds', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            expect(call.method, 'widgetTokenState');
+            return '[{"id":"a","endpoint":"https://10.0.0.1:3770","expiresAt":1900000000}]';
+          });
+
+      expect(
+        await MethodChans.widgetTokenStateOn(channel),
+        '[{"id":"a","endpoint":"https://10.0.0.1:3770","expiresAt":1900000000}]',
+      );
+    });
+
+    test('catches PlatformException and returns null via _invoke', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            throw PlatformException(
+              code: 'WIDGET_STATE',
+              message: 'keychain locked',
+            );
+          });
+
+      expect(await MethodChans.widgetTokenStateOn(channel), isNull);
+    });
+
+    test('returns null without invoking channel when unsupported', () async {
+      var calls = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            calls++;
+            return '[]';
+          });
+
+      expect(
+        await MethodChans.widgetTokenStateOn(channel, supported: false),
+        isNull,
+      );
+      expect(calls, 0);
+    });
+  });
 }

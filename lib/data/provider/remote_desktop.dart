@@ -7,11 +7,12 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/core/diag.dart';
+import 'package:server_box/core/route/server_tcp.dart';
 import 'package:server_box/core/ssh/local_tunnel.dart';
-import 'package:server_box/core/utils/server_tcp.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/remote_desktop.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/provider/entity_helpers.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/provider/server/tcp_dialer.dart';
@@ -319,9 +320,19 @@ class RemoteDesktopProfiles extends _$RemoteDesktopProfiles {
     state = Stores.remoteDesktop.forServer(serverId);
   }
 
-  void delete(RemoteDesktopProfile profile) {
-    Stores.remoteDesktop.delete(profile);
+  void add(RemoteDesktopProfile profile) {
+    Stores.remoteDesktop.put(profile);
     reload();
+  }
+
+  void update(RemoteDesktopProfile previous, RemoteDesktopProfile next) {
+    if (previous.id != next.id) Stores.remoteDesktop.deleteById(previous.id);
+    Stores.remoteDesktop.put(next);
+    reload();
+  }
+
+  void delete(String id) {
+    state = entityDeleteById(Stores.remoteDesktop, state, id, (e) => e.id);
   }
 }
 
@@ -357,14 +368,13 @@ class AllRemoteDesktopProfiles extends Notifier<List<RemoteDesktopProfile>> {
   }
 
   void update(RemoteDesktopProfile previous, RemoteDesktopProfile next) {
-    if (previous.id != next.id) Stores.remoteDesktop.delete(previous);
+    if (previous.id != next.id) Stores.remoteDesktop.deleteById(previous.id);
     Stores.remoteDesktop.put(next);
     reload();
   }
 
-  void delete(RemoteDesktopProfile profile) {
-    Stores.remoteDesktop.delete(profile);
-    reload();
+  void delete(String id) {
+    state = entityDeleteById(Stores.remoteDesktop, state, id, (e) => e.id);
   }
 }
 
@@ -527,7 +537,7 @@ class RemoteDesktopSessions extends _$RemoteDesktopSessions {
     _syncVisibility();
   }
 
-  Future<void> close(String id) async {
+  void close(String id) {
     final entry = _entries.remove(id);
     if (entry == null) return;
     _keepAlive.unregister(id, owner: _keepAliveOwner);
@@ -544,7 +554,7 @@ class RemoteDesktopSessions extends _$RemoteDesktopSessions {
     );
   }
 
-  Future<void> closeForProfile(String profileId) => close(profileId);
+  void closeForProfile(String profileId) => close(profileId);
 
   Future<void> closeForServer(String serverId) async {
     final ids = _entries.values
@@ -552,7 +562,7 @@ class RemoteDesktopSessions extends _$RemoteDesktopSessions {
         .map((entry) => entry.profile.id)
         .toList();
     for (final id in ids) {
-      await close(id);
+      close(id);
     }
   }
 
@@ -712,6 +722,7 @@ class RemoteDesktopSessions extends _$RemoteDesktopSessions {
       return;
     }
     final generation = ++entry.generation;
+    entry.lastErrorRetryable = false;
     _replaceView(
       entry.profile.id,
       (view) => view.copyWith(
@@ -769,33 +780,16 @@ class RemoteDesktopSessions extends _$RemoteDesktopSessions {
         await tunnel?.close();
         return;
       }
-      final handle = switch (entry.profile.protocol) {
-        RemoteDesktopProtocol.rdp => ffi.RemoteDesktopSessionHandle.startRdp(
-          params: ffi.RdpSessionParams(
-            connectHost: connectHost,
-            connectPort: connectPort,
-            accessToken: accessToken,
-            serverName: entry.profile.host,
-            serverPort: entry.profile.port,
-            username: entry.profile.username ?? '',
-            password: password ?? '',
-            domain: entry.profile.domain,
-            trustedCertSha256: entry.profile.trustedCertSha256,
-            width: entry.width,
-            height: entry.height,
-            scaleFactor: entry.scaleFactor,
-          ),
-        ),
-        RemoteDesktopProtocol.vnc => ffi.RemoteDesktopSessionHandle.startVnc(
-          params: ffi.VncSessionParams(
-            connectHost: connectHost,
-            connectPort: connectPort,
-            accessToken: accessToken,
-            password: password,
-            shared: entry.profile.shared,
-          ),
-        ),
-      };
+      final handle = startSessionHandle(
+        entry.profile,
+        connectHost: connectHost,
+        connectPort: connectPort,
+        accessToken: accessToken,
+        password: password,
+        width: entry.width,
+        height: entry.height,
+        scaleFactor: entry.scaleFactor,
+      );
       if (!_isCurrent(entry, generation)) {
         handle.close();
         await tunnel?.close();
@@ -832,6 +826,44 @@ class RemoteDesktopSessions extends _$RemoteDesktopSessions {
       );
     }
   }
+
+  @visibleForTesting
+  ffi.RemoteDesktopSessionHandle startSessionHandle(
+    RemoteDesktopProfile profile, {
+    required String connectHost,
+    required int connectPort,
+    required Uint8List? accessToken,
+    required String? password,
+    required int width,
+    required int height,
+    required int scaleFactor,
+  }) => switch (profile.protocol) {
+    RemoteDesktopProtocol.rdp => ffi.RemoteDesktopSessionHandle.startRdp(
+      params: ffi.RdpSessionParams(
+        connectHost: connectHost,
+        connectPort: connectPort,
+        accessToken: accessToken,
+        serverName: profile.host,
+        serverPort: profile.port,
+        username: profile.username ?? '',
+        password: password ?? '',
+        domain: profile.domain,
+        trustedCertSha256: profile.trustedCertSha256,
+        width: width,
+        height: height,
+        scaleFactor: scaleFactor,
+      ),
+    ),
+    RemoteDesktopProtocol.vnc => ffi.RemoteDesktopSessionHandle.startVnc(
+      params: ffi.VncSessionParams(
+        connectHost: connectHost,
+        connectPort: connectPort,
+        accessToken: accessToken,
+        password: password,
+        shared: profile.shared,
+      ),
+    ),
+  };
 
   /// Classifies a synchronous or tunnel error from [_connect] by concrete type
   /// so permanent FFI validation failures are reported as configuration errors
@@ -950,6 +982,7 @@ class RemoteDesktopSessions extends _$RemoteDesktopSessions {
         ):
           if (state == ffi.RemoteDesktopConnectionState.connected) {
             entry.retryCount = 0;
+            entry.lastErrorRetryable = false;
           }
           _replaceView(
             entry.profile.id,
@@ -1102,6 +1135,7 @@ class RemoteDesktopSessions extends _$RemoteDesktopSessions {
   }) async {
     if (!_isCurrent(entry, generation)) return;
     await _disposeConnection(entry);
+    if (!_isCurrent(entry, generation)) return;
     _replaceView(
       entry.profile.id,
       (view) => view.copyWith(

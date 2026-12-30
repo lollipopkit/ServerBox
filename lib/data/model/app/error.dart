@@ -1,3 +1,5 @@
+import 'dart:io' show SocketException;
+
 import 'package:dartssh2/dartssh2.dart' show SSHChannelOpenError;
 import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/core/extension/context/locale.dart';
@@ -60,6 +62,23 @@ const _openSshPasswordChangeRequired =
 /// `force_pwchange` non-PTY refusal.
 bool isPasswordChangeRequiredMessage(String text) =>
     text.contains(_openSshPasswordChangeRequired);
+
+/// Whether unstructured error text mentions a timeout.
+bool isTimeoutMessage(String text) {
+  final lower = text.toLowerCase();
+  return lower.contains('timed out') || lower.contains('timeout');
+}
+
+/// Whether [error] represents a socket timeout (POSIX `ETIMEDOUT`, Windows
+/// `WSAETIMEDOUT`, or a timeout message).
+bool isSocketTimeout(SocketException error) {
+  // POSIX ETIMEDOUT (macOS/BSD 60, Linux 110) and Windows WSAETIMEDOUT (10060).
+  final code = error.osError?.errorCode;
+  if (code == 60 || code == 110 || code == 10060) return true;
+  if (isTimeoutMessage(error.message)) return true;
+  final osMsg = error.osError?.message;
+  return osMsg != null && isTimeoutMessage(osMsg);
+}
 
 enum SSHErrType {
   unknown,
@@ -259,10 +278,15 @@ class MonitorHttpErr extends Err<MonitorHttpErrType> {
   const MonitorHttpErr({
     required super.type,
     super.message,
+    this.cause,
     this.cert,
     this.previousFingerprint,
     this.nodeId,
   });
+
+  /// What was thrown, where there was something: kept for typed
+  /// classification and diagnostics rather than matching on [message].
+  final Object? cause;
 
   /// The certificate the agent presented, for [MonitorHttpErrType.certUnconfirmed]
   /// and [MonitorHttpErrType.certChanged].
@@ -483,4 +507,59 @@ class VirtErr extends Err<VirtErrType> {
     VirtErrType.unreachable => cause is Err ? (cause as Err).solution : null,
     _ => null,
   };
+}
+
+/// The server was changed elsewhere since the caller read it.
+class ServerChangedConcurrently implements Exception {
+  const ServerChangedConcurrently();
+
+  @override
+  String toString() => '${libL10n.server}: ${libL10n.retry}';
+}
+
+/// Categories of Mosh bootstrap or UDP session failures.
+enum MoshErrType {
+  /// `mosh-server` was not found on the remote host.
+  serverNotFound,
+
+  /// Authenticated UDP handshake timed out (typically blocked UDP 60000-61000).
+  udpTimeout,
+
+  /// Invalid Mosh configuration (e.g. malformed port range or server path).
+  invalidConfig,
+
+  /// Unacknowledged input buffer exceeded the 1 MiB transport limit.
+  sendBufferFull,
+
+  /// Other bootstrap or transport failure.
+  connectFailed,
+}
+
+/// Structured error raised when starting a Mosh session fails.
+final class MoshException implements Exception {
+  const MoshException(this.type, this.message);
+
+  final MoshErrType type;
+  final String message;
+
+  @override
+  String toString() => 'MoshException(${type.name}): $message';
+}
+
+/// Sudo refused the password it was given (or was given none), for a feature
+/// whose failures are exceptions; one that hands back its result reads
+/// `SudoRejection.sudoRejected` instead, retried with `SudoPassword.retry`.
+final class SudoRejected implements Exception {
+  const SudoRejected();
+
+  @override
+  String toString() => l10n.virtErrSudoRejected;
+}
+
+/// The user was asked for a sudo password and did not give one.
+final class SudoCancelled implements Exception {
+  const SudoCancelled();
+
+  @override
+  String toString() => libL10n.cancel;
 }

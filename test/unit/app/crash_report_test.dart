@@ -12,8 +12,10 @@ import 'package:server_box/core/tailscale/errors.dart';
 import 'package:server_box/data/file/backend/ssh.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
+import 'package:server_box/data/store/stores.dart';
 
 import '../../helpers/route_fixture.dart';
+import '../../helpers/test_db.dart';
 
 /// This text is what a user pastes into an issue, and it is assembled once,
 /// after a crash, on a device nobody can reach. Getting the truncation
@@ -412,6 +414,26 @@ void main() {
         final err = TailscaleErr(type: type, message: 'test');
         expect(ReportFilter.isDefect(err), isTrue, reason: '$type');
       }
+    });
+  });
+
+  group('CrashReport.build store registration guard', () {
+    test('builds safely when Stores.isRegistered is false', () async {
+      await getIt.reset();
+      expect(Stores.isRegistered, isFalse);
+
+      final report = await CrashReport.build();
+      expect(report, contains('### Environment'));
+    });
+
+    test('reads all five stores consistently when Stores.isRegistered is true', () async {
+      await openTestDb();
+      addTearDown(closeTestDb);
+      expect(Stores.isRegistered, isTrue);
+
+      seedSshServer(id: 'cr-s1', name: 'crash-prod', host: '10.9.8.7');
+      final report = await CrashReport.build();
+      expect(report, contains('### Environment'));
     });
   });
 }

@@ -3,8 +3,8 @@ import 'dart:convert';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/core/utils/blake3.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -78,7 +78,6 @@ abstract final class ProxyCommandSheet {
 /// trimmed command string, so any edit, import overwrite, backup restore, or
 /// sync change invalidates prior approval automatically.
 abstract final class ProxyCommandTrust {
-  static Future<void> _writeQueue = Future<void>.value();
   static final Map<String, _InFlightPrompt> _inFlightPrompts = {};
 
   /// Canonical BLAKE3 digest of [command] after trimming surrounding whitespace.
@@ -292,15 +291,12 @@ abstract final class ProxyCommandTrust {
   }
 
   static Future<void> _enqueueWrite(String label, void Function() write) {
-    final next = _writeQueue.then((_) {
-      try {
-        write();
-      } catch (e, s) {
-        Loggers.app.warning(label, e, s);
-      }
-    });
-    _writeQueue = next.catchError((Object _) {});
-    return next;
+    try {
+      write();
+    } catch (e, s) {
+      Loggers.app.warning(label, e, s);
+    }
+    return Future<void>.value();
   }
 }
 

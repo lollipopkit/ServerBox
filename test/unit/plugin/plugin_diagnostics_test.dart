@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/plugin/plugin_diagnostics.dart';
-import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
 import '../../helpers/test_db.dart';

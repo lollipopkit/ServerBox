@@ -8,7 +8,10 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:server_box/core/sync/category.dart';
+import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/server/dist.dart';
+import 'package:server_box/data/model/server/private_key_info.dart';
+import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/store/schema.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/hive/legacy_adapters.dart';
@@ -185,5 +188,78 @@ void main() {
     expect(identical(SyncCategory.passphrases.group, firstGroup), isFalse);
     expect(Stores.server.fetch().map((s) => s.id), isNot(contains('cached-srv')));
     expect(Stores.serverDist.get('cached-srv'), isNull);
+  });
+
+  test('Stores.register wires cross-store invalidation callbacks', () async {
+    await Stores.init();
+
+    var serverInvalidations = 0;
+    var nodeInvalidations = 0;
+    final subServer = Stores.server.watch().listen((_) => serverInvalidations++);
+    final subNode = Stores.node.watch().listen((_) => nodeInvalidations++);
+    addTearDown(subServer.cancel);
+    addTearDown(subNode.cancel);
+
+    final fixture = sshServerFixture(
+      id: 'wired-srv',
+      name: 'wired',
+      host: '10.0.0.9',
+      port: 22,
+      user: 'root',
+    );
+    fixture.save();
+    await Future<void>.delayed(Duration.zero);
+    serverInvalidations = 0;
+
+    Stores.node.promoteToShared(fixture.nodes.single.id);
+    await Future<void>.delayed(Duration.zero);
+    expect(serverInvalidations, greaterThan(0));
+
+    const tsAcc = TailscaleAccount(id: 'wired-ts', name: 'WiredTS');
+    Stores.tailscaleAccount.put(tsAcc);
+    final tsNode = Stores.node.ensureTailscaleNode(tsAcc.id, accountName: tsAcc.name);
+    expect(Stores.node.fetchOneRaw(tsNode.id), isNotNull);
+    await Future<void>.delayed(Duration.zero);
+    serverInvalidations = 0;
+    nodeInvalidations = 0;
+
+    Stores.tailscaleAccount.deleteById(tsAcc.id);
+    await Future<void>.delayed(Duration.zero);
+    expect(nodeInvalidations, greaterThan(0));
+    expect(serverInvalidations, greaterThan(0));
+    expect(Stores.node.fetchOneRaw(tsNode.id), isNull);
+  });
+
+  test('Stores.isRegistered tracks atomic store registration and wires PrivateKeyStore DI', () async {
+    expect(Stores.isRegistered, isFalse);
+    await Stores.init();
+    expect(Stores.isRegistered, isTrue);
+
+    Stores.key.put(
+      const PrivateKeyInfo(id: 'di-k1', name: 'DIKey', key: 'PEM-DI'),
+    );
+    Stores.credential.put(
+      const route.SshCredential(
+        id: 'di-c1',
+        name: 'DICred',
+        user: 'root',
+        keyIds: ['di-k1'],
+      ),
+    );
+    var credInvalidations = 0;
+    var serverInvalidations = 0;
+    final subCred = Stores.credential.watch().listen((_) => credInvalidations++);
+    final subSrv = Stores.server.watch().listen((_) => serverInvalidations++);
+    addTearDown(subCred.cancel);
+    addTearDown(subSrv.cancel);
+
+    Stores.key.deleteById('di-k1');
+    await Future<void>.delayed(Duration.zero);
+    expect(credInvalidations, greaterThan(0));
+    expect(serverInvalidations, greaterThan(0));
+    expect((Stores.credential.fetchOneRaw('di-c1')! as route.SshCredential).keyIds, isEmpty);
+
+    await getIt.reset();
+    expect(Stores.isRegistered, isFalse);
   });
 }

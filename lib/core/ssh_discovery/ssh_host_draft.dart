@@ -5,6 +5,39 @@ import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_ids.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 
+/// Why a discovered SSH host draft could not be converted into saved routes.
+sealed class SshDiscoveryRouteException implements Exception {
+  const SshDiscoveryRouteException();
+}
+
+/// One or more jump servers referenced by [hostName] have no enabled SSH node.
+final class SshDiscoveryMissingJumpException
+    extends SshDiscoveryRouteException {
+  final String hostName;
+  final String? jumpServerId;
+
+  const SshDiscoveryMissingJumpException({
+    required this.hostName,
+    this.jumpServerId,
+  });
+
+  @override
+  String toString() => jumpServerId == null
+      ? 'No SSH route reaches a jump of $hostName'
+      : 'No SSH route reaches jump $jumpServerId of $hostName';
+}
+
+/// The Tailscale account referenced by the draft no longer exists locally.
+final class SshDiscoveryMissingTailscaleAccountException
+    extends SshDiscoveryRouteException {
+  final String accountId;
+
+  const SshDiscoveryMissingTailscaleAccountException(this.accountId);
+
+  @override
+  String toString() => 'Tailscale account $accountId not found';
+}
+
 /// A server found by a discovery or read from `~/.ssh/config`, before it is
 /// saved: the [SshNode] its routes reach, the credential signing in there,
 /// the hop the node goes through from this device ([hop], a shared
@@ -244,12 +277,15 @@ final class SshHostDraft {
         if (id == sid) continue;
         final reached = jumpNodeIds(id);
         if (reached.isEmpty) {
-          throw StateError('No SSH route reaches jump $id of $name');
+          throw SshDiscoveryMissingJumpException(
+            hostName: name,
+            jumpServerId: id,
+          );
         }
         vias.addAll(reached);
       }
       if (vias.isEmpty) {
-        throw StateError('No SSH route reaches a jump of $name');
+        throw SshDiscoveryMissingJumpException(hostName: name);
       }
       for (final via in vias) {
         add(via, altVia: via);
@@ -259,7 +295,7 @@ final class SshHostDraft {
         case TailscaleNode(:final accountId, :final id):
           final account = tailscaleAccountName(accountId);
           if (account == null) {
-            throw StateError('Tailscale account $accountId not found');
+            throw SshDiscoveryMissingTailscaleAccountException(accountId);
           }
           shared.add(TailscaleNode(id: id, name: account, accountId: accountId));
           add(id, altVia: id);

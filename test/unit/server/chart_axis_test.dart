@@ -3,8 +3,8 @@ import 'dart:ui' as ui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/page/server/card/style.dart';
-import 'package:server_box/view/page/server/chart.dart';
+import 'package:server_box/view/widget/chart/metric_chart.dart';
+import 'package:server_box/view/widget/chart/mini_charts.dart';
 
 import '../../helpers/test_db.dart';
 

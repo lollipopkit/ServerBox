@@ -248,4 +248,51 @@ void main() {
     );
     expect(createPage.args?.cred, isNull);
   });
+
+  testWidgets(
+    'split follows AdaptivePanes.kSplitWidth and guards narrow tap over dirty offstage draft',
+    (tester) async {
+      const rack = BmcCredential(
+        id: 'cred-1',
+        name: 'Rack A',
+        user: 'admin',
+        pwd: 'secret',
+      );
+      await pumpList(
+        tester,
+        creds: const [rack],
+        size: const Size(AdaptivePanes.kSplitWidth, 720),
+      );
+      expect(find.byType(BmcCredentialEditPage), findsOneWidget);
+
+      final nameField = find.descendant(
+        of: find.byWidgetPredicate((w) => w is Input && w.label == libL10n.name),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(nameField, 'Rack A Edited');
+      await tester.pump();
+
+      // Just below kSplitWidth switches to narrow while preserving draft offstage.
+      tester.view.physicalSize = const Size(AdaptivePanes.kSplitWidth - 1, 720);
+      await tester.pump();
+      expect(find.byType(BmcCredentialEditPage), findsNothing);
+
+      // Tapping the same credential prompts before discarding offstage edits.
+      await tester.tap(find.text('Rack A'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text(app_locale.l10n.discardUnsaved), findsOneWidget);
+      await tester.tap(find.text(libL10n.cancel));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Widening back restores the dirty draft intact.
+      tester.view.physicalSize = const Size(AdaptivePanes.kSplitWidth, 720);
+      await tester.pump();
+      expect(
+        tester.widget<TextField>(nameField).controller?.text,
+        'Rack A Edited',
+      );
+    },
+  );
 }

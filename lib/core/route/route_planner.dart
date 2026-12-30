@@ -1,10 +1,8 @@
-import 'package:server_box/data/model/route/credential.dart' as route;
-import 'package:server_box/data/model/route/legacy_spi.dart' show isTailnetHost;
+import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/model/server/ssh_proxy.dart' show SshProxy;
 import 'package:server_box/data/model/server/tailscale_account.dart';
 
 /// Pure-Dart topology validator, candidate planner, and isolate snapshot
@@ -29,7 +27,7 @@ final class RoutePlanner {
   static const maxRecommendedViaDepth = 8;
 
   final Map<String, Node> nodesById;
-  final Map<String, route.Credential> credentialsById;
+  final Map<String, Credential> credentialsById;
   final Map<String, TailscaleAccount> tailscaleAccountsById;
 
   /// Locally held (tombstoned-while-referenced) object IDs. References to held
@@ -507,7 +505,7 @@ final class RoutePlanner {
       }
 
       final chain = <Node>[];
-      final creds = <String, route.Credential>{};
+      final creds = <String, Credential>{};
       final accounts = <String, TailscaleAccount>{};
       final visited = <String>{};
       // A synced record never passed this device's validation: what it
@@ -620,7 +618,7 @@ final class RoutePlanner {
     String? Function(String host)? cloudflareTokenOf,
   }) {
     final nodes = <String, Node>{};
-    final credentials = <String, route.Credential>{};
+    final credentials = <String, Credential>{};
     final accounts = <String, TailscaleAccount>{};
     final keys = <String, PrivateKeyInfo>{};
     final pendingVias = <String, String>{};
@@ -664,7 +662,7 @@ final class RoutePlanner {
         final cred = credentialsById[cid];
         if (cred != null) {
           credentials[cid] = cred;
-          if (cred is route.SshCredential) {
+          if (cred is SshCredential) {
             for (final keyId in cred.keyIds) {
               final key = privateKeysById[keyId];
               if (key != null) keys[keyId] = key;
@@ -751,7 +749,7 @@ final class RoutePlanner {
         ? normalized.substring(0, normalized.length - 1)
         : normalized;
     for (final peer in peers) {
-      final p = SshProxy.stripBrackets(peer).toLowerCase();
+      final p = ProxyNode.stripBrackets(peer).toLowerCase();
       final pTrimmed = p.endsWith('.') ? p.substring(0, p.length - 1) : p;
       if (pTrimmed == trimmedDot) return true;
     }

@@ -15,7 +15,7 @@ import '../../helpers/route_fixture.dart';
 import '../../helpers/rust_lib_helper.dart';
 import '../../helpers/test_db.dart';
 
-final class _ResilienceBackend implements FileBackend {
+final class _ResilienceBackend extends FileBackend {
   String content = 'initial';
   int reportedStatSize = 7;
   int? mtimeSecs = 1000;
@@ -137,7 +137,7 @@ void main() {
       spi: spi,
       askPassword: () async => null,
       exec: _FnExec(
-        (_) async => const ExecResult(exitCode: 1, stdout: '', stderr: ''),
+        (_, _, _) async => const ExecResult(exitCode: 1, stdout: '', stderr: ''),
       ),
     ),
     sudoMode: sudoMode,
@@ -381,26 +381,70 @@ void main() {
     () async {
       var sudoStatCalls = 0;
       var onAskPassword = () {};
+      String? stagedText;
       final sudoHelper = SftpSudoHelper(
         spi: spi,
         askPassword: () async {
           onAskPassword();
           return 'secret-pwd';
         },
-        exec: _FnExec((script) async {
+        exec: _FnExec((script, entry, stdin) async {
+          final e = entry ?? '';
+          if (e == 'sh') {
+            if (script.contains('base64 -d')) {
+              final b64 = RegExp(
+                r"printf '%s' '([^']*)' \| base64 -d",
+              ).firstMatch(script)!.group(1)!;
+              stagedText = utf8.decode(base64Decode(b64));
+              return const ExecResult(exitCode: 0, stdout: '', stderr: '');
+            }
+            if (script.contains('rm ')) {
+              stagedText = null;
+              return const ExecResult(exitCode: 0, stdout: '', stderr: '');
+            }
+            if (script.contains('mktemp')) {
+              return const ExecResult(
+                exitCode: 0,
+                stdout: '__sb_out__/tmp/sb-upload.res1__sb_ok__',
+                stderr: '',
+              );
+            }
+          }
+          if (e.contains('sudo -n')) {
+            return const ExecResult(
+              exitCode: 1,
+              stdout: '',
+              stderr: 'sudo: a password is required',
+            );
+          }
+          if (script.trim() == 'true') {
+            return const ExecResult(exitCode: 0, stdout: '', stderr: '');
+          }
+          if (script.contains('readlink -nf')) {
+            return const ExecResult(
+              exitCode: 0,
+              stdout: '__sb_out__/etc/app.conf__sb_ok__',
+              stderr: '',
+            );
+          }
           if (script.contains('__SB_SUDO_B64_EOF__')) {
             final b64 = RegExp(
-              r"<<'__SB_SUDO_B64_EOF__' > [^\n]+\n([A-Za-z0-9+/=]*)\n__SB_SUDO_B64_EOF__",
+              r'''base64 -d <<'__SB_SUDO_B64_EOF__' > "\$tmp"\n([A-Za-z0-9+/=]*)\n__SB_SUDO_B64_EOF__''',
             ).firstMatch(script)!.group(1)!;
             backend.content = utf8.decode(base64Decode(b64));
             backend.mtimeSecs = (backend.mtimeSecs ?? 1000) + 10;
             final record =
-                'f\x00644\x00f\x00${backend.content.length}\x00${backend.mtimeSecs}\x00';
+                'app.conf\x00644\x00f\x00${backend.content.length}\x00${backend.mtimeSecs}\x00';
             return ExecResult(
               exitCode: 0,
               stdout: '__sb_out__${record}__sb_ok__',
               stderr: '',
             );
+          }
+          if (script.contains('invalid staging file')) {
+            backend.content = stagedText ?? '';
+            backend.mtimeSecs = (backend.mtimeSecs ?? 1000) + 10;
+            return const ExecResult(exitCode: 0, stdout: '', stderr: '');
           }
           sudoStatCalls++;
           final record =
@@ -475,14 +519,46 @@ void main() {
       final deletedHelper = SftpSudoHelper(
         spi: spi,
         askPassword: () async => 'secret-pwd',
-        exec: _FnExec((script) async {
+        exec: _FnExec((script, entry, stdin) async {
+          final e = entry ?? '';
+          if (e == 'sh') {
+            if (script.contains('mktemp')) {
+              return const ExecResult(
+                exitCode: 0,
+                stdout: '__sb_out__/tmp/sb-upload.res2__sb_ok__',
+                stderr: '',
+              );
+            }
+            return const ExecResult(exitCode: 0, stdout: '', stderr: '');
+          }
+          if (e.contains('sudo -n')) {
+            return const ExecResult(
+              exitCode: 1,
+              stdout: '',
+              stderr: 'sudo: a password is required',
+            );
+          }
+          if (script.trim() == 'true') {
+            return const ExecResult(exitCode: 0, stdout: '', stderr: '');
+          }
+          if (script.contains('readlink -nf')) {
+            return const ExecResult(
+              exitCode: 0,
+              stdout: '__sb_out__/etc/app.conf__sb_ok__',
+              stderr: '',
+            );
+          }
           if (script.contains('__SB_SUDO_B64_EOF__')) {
             sudoSeesAbsent = false;
             return const ExecResult(
               exitCode: 0,
-              stdout: '__sb_out__f\x00644\x00f\x004\x003000\x00__sb_ok__',
+              stdout: '__sb_out__app.conf\x00644\x00f\x004\x003000\x00__sb_ok__',
               stderr: '',
             );
+          }
+          if (script.contains('invalid staging file')) {
+            sudoSeesAbsent = false;
+            return const ExecResult(exitCode: 0, stdout: '', stderr: '');
           }
           final out = sudoSeesAbsent
               ? '__sb_out____sb_absent____sb_ok__'
@@ -522,7 +598,8 @@ void main() {
 final class _FnExec implements CommandExec {
   const _FnExec(this._run);
 
-  final Future<ExecResult> Function(String script) _run;
+  final Future<ExecResult> Function(String script, String? entry, String? stdin)
+  _run;
 
   @override
   Future<ExecResult> run(
@@ -533,5 +610,5 @@ final class _FnExec implements CommandExec {
     OnExecOutput? onStdout,
     OnExecOutput? onStderr,
     Future<void>? cancel,
-  }) => _run(script);
+  }) => _run(script, entry, stdin);
 }

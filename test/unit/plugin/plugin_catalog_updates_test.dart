@@ -5,14 +5,15 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:dio/dio.dart';
+import 'package:fl_lib/fl_lib.dart' show Paths;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
-import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/core/utils/blake3.dart';
 import 'package:server_box/data/provider/plugin/catalog.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -205,6 +206,15 @@ final class _FakePluginsNotifier extends PluginsNotifier {
 Uint8List _jsonBytes(Object obj) => Uint8List.fromList(utf8.encode(jsonEncode(obj)));
 
 void main() {
+  late Directory docDir;
+  setUpAll(() {
+    docDir = Directory.systemTemp.createTempSync('sbm-plugin-catalog-');
+    Paths.doc = docDir.path;
+  });
+  tearDownAll(() {
+    if (docDir.existsSync()) docDir.deleteSync(recursive: true);
+  });
+
   test('PluginCatalog.fetchAll prioritizes official entries and isolates source errors', () async {
     const officialUrl = 'https://official.example/index.json';
     const thirdPartyOk = 'https://community.example/index.json';
@@ -251,6 +261,7 @@ void main() {
       svc,
       officialUrls: const [officialUrl],
       customUrls: const [thirdPartyOk, thirdPartyBad],
+      onRevocations: (_) async {},
     );
     expect(res.activeOfficialUrl, officialUrl);
     expect(res.sourceErrors.keys, [thirdPartyBad]);
@@ -903,15 +914,24 @@ void main() {
       service,
       officialUrls: const [],
       customUrls: const ['https://custom.example/index.json'],
+      onRevocations: service.applyRevocations,
     );
     expect(adapter.revocations, isEmpty);
     await PluginCatalog.fetchAll(
       service,
       officialUrls: const ['https://official.example/index.json'],
+      onRevocations: service.applyRevocations,
     );
     expect(adapter.revocations, [
       '{"list":"{}","key":"k","signature":"s"}',
     ]);
+    expect(
+      () => PluginCatalog.fetchAll(
+        service,
+        officialUrls: const ['https://official.example/index.json'],
+      ),
+      throwsArgumentError,
+    );
     expect(PluginCatalog.revocationsIn(utf8.encode('[]')), isNull);
     expect(PluginCatalog.revocationsIn(utf8.encode('not json')), isNull);
   });
@@ -1465,7 +1485,7 @@ void main() {
       );
       await expectLater(
         () => PluginCatalog.downloadAndVerify(svc, bad),
-        throwsA(isA<FormatException>()),
+        throwsA(isA<PluginCatalogDigestMismatchException>()),
       );
 
       // Uppercase BLAKE3 hex is normalized; dual-digest rejects when either mismatches.
@@ -1489,7 +1509,7 @@ void main() {
       );
       await expectLater(
         () => PluginCatalog.downloadAndVerify(svc, mismatchSha),
-        throwsA(isA<FormatException>()),
+        throwsA(isA<PluginCatalogDigestMismatchException>()),
       );
     });
   });
@@ -1638,5 +1658,23 @@ void main() {
     );
     expect(adapter.installedIds, ['serverbox.cron']);
     expect(refreshCount, 1);
+  });
+
+  test('PluginCatalog throws typed PluginCatalogInvalidException for empty URLs and malformed JSON', () async {
+    final svc = PluginService(ffiAdapter: _StubFfiAdapter(const {}));
+    addTearDown(svc.dispose);
+    await expectLater(
+      () => PluginCatalog.fetchWithFallback(svc, const []),
+      throwsA(isA<PluginCatalogInvalidException>()),
+    );
+    final base = Uri.parse('https://plugins.example.com/index.json');
+    expect(
+      () => PluginCatalog.parseBytes(utf8.encode('{bad json'), base),
+      throwsA(isA<PluginCatalogInvalidException>()),
+    );
+    expect(
+      () => PluginCatalog.parseBytes(utf8.encode('{"unexpected": 1}'), base),
+      throwsA(isA<PluginCatalogInvalidException>()),
+    );
   });
 }

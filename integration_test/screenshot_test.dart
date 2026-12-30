@@ -15,7 +15,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/app.dart';
 import 'package:server_box/core/app_navigator.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/route.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/service/diagnostics_upload.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
@@ -46,6 +45,7 @@ import 'package:server_box/view/page/container/container.dart';
 import 'package:server_box/view/page/plugin/list.dart';
 import 'package:server_box/view/page/plugin/run.dart';
 import 'package:server_box/view/page/port_forward.dart';
+import 'package:server_box/view/page/routes.dart';
 import 'package:xterm_plus/ui.dart' hide TerminalThemes;
 
 /// Optional comma-separated subset of feature names to capture; empty = all.

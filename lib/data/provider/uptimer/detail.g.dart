@@ -64,7 +64,7 @@ final class UptimerDetailProvider
   }
 }
 
-String _$uptimerDetailHash() => r'8dd53685d4d9cee0537fc9803d3d501c7512e137';
+String _$uptimerDetailHash() => r'8d2cf16f8c2f5ae4dbfe18c9eee86fe7452430c6';
 
 /// On-demand detail data (24h latency series, ranged uptime, outage log, and
 /// latest manual test result) for one Uptimer monitor.

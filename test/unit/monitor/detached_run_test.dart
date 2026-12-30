@@ -9,10 +9,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/monitor/detached_run.dart';
-import 'package:server_box/core/monitor/terminal.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/utils/privileged_exec.dart';
 import 'package:server_box/data/provider/server/monitor_http_source.dart';
+import 'package:server_box/data/terminal/monitor_terminal.dart';
 
 import '../../helpers/fake_agent_health.dart';
 import '../../helpers/route_fixture.dart';

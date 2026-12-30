@@ -7,9 +7,9 @@ import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/provider/server/reconnect.dart';
 import 'package:server_box/data/provider/server/try_limiter.dart';
-import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/stores.dart';
 
 /// Reactive view of all active (non-held) route [Credential]s.
@@ -20,7 +20,15 @@ final routeCredentialsProvider =
 
 class RouteCredentialsNotifier extends Notifier<List<Credential>> {
   @override
-  List<Credential> build() => Stores.credential.fetch();
+  List<Credential> build() {
+    final unregister = ref
+        .read(serverLifecycleProvider)
+        .onTopologyChanged(() {
+          if (ref.mounted) reload();
+        });
+    ref.onDispose(unregister);
+    return Stores.credential.fetch();
+  }
 
   void reload() {
     Stores.credential.dropCache();
@@ -58,7 +66,15 @@ final routeNodesProvider = NotifierProvider<RouteNodesNotifier, List<Node>>(
 
 class RouteNodesNotifier extends Notifier<List<Node>> {
   @override
-  List<Node> build() => Stores.node.fetch();
+  List<Node> build() {
+    final unregister = ref
+        .read(serverLifecycleProvider)
+        .onTopologyChanged(() {
+          if (ref.mounted) reload();
+        });
+    ref.onDispose(unregister);
+    return Stores.node.fetch();
+  }
 
   void reload() {
     Stores.node.dropCache();
@@ -79,11 +95,10 @@ class RouteNodesNotifier extends Notifier<List<Node>> {
   }) {
     final existing = Stores.node.fetchOneRaw(node.id);
     _validateSharedNode(node, existing: existing);
-    final hadPendingVia =
-        PendingRefs.nodeViaOf(Stores.node.db, node.id) != null;
+    final hadPendingVia = Stores.node.pendingViaOf(node.id) != null;
     final hadPendingCred =
         node.kind.credentialOptional &&
-        PendingRefs.allNodeCreds(Stores.node.db).containsKey(node.id);
+        Stores.node.pendingCredOf(node.id) != null;
     final preservePendingVia =
         existing != null &&
         node.via == null &&
@@ -248,7 +263,7 @@ class RouteNodesNotifier extends Notifier<List<Node>> {
         // Check for cycles and unresolved pending links along the `via` chain.
         final path = <String>[node.id];
         final seen = <String>{node.id};
-        final pendingVias = PendingRefs.allNodeVias(Stores.node.db);
+        final pendingVias = Stores.node.allPendingVias();
         var cur = viaId;
         while (true) {
           if (!seen.add(cur)) {

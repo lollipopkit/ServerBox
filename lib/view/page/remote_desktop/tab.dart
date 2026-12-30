@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/inset.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/route.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/utils/tag_group.dart';
 import 'package:server_box/data/model/app/tab.dart';
@@ -21,6 +20,7 @@ import 'package:server_box/view/page/remote_desktop/pane_slide.dart';
 import 'package:server_box/view/page/remote_desktop/profile_edit.dart';
 import 'package:server_box/view/page/remote_desktop/profiles.dart';
 import 'package:server_box/view/page/remote_desktop/viewer.dart';
+import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/widget/dist_icon.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/pane_settings.dart';
@@ -83,10 +83,8 @@ final class _RemoteDesktopTabUiState {
 
 final class _RemoteDesktopTabUiNotifier
     extends Notifier<_RemoteDesktopTabUiState> {
-  _RemoteDesktopTabUiNotifier(this._key);
+  _RemoteDesktopTabUiNotifier(Object _);
 
-  // ignore: unused_field
-  final Object _key;
   late final _sortListenable = ServerPickerSortPref.remoteDesktop.listenable();
 
   @override
@@ -871,7 +869,7 @@ class _RemoteDesktopTabPageState extends ConsumerState<RemoteDesktopTabPage> {
     if (accepted == true) {
       await _sessions.trustCertificate(session.id);
     } else {
-      await _sessions.close(session.id);
+      _sessions.close(session.id);
     }
   }
 }

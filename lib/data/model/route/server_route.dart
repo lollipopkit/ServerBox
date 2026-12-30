@@ -60,6 +60,19 @@ final class ServerRoute {
   final String nodeId;
   final bool enabled;
 
+  /// Picks the SSH destination node IDs used when reaching a jump server from
+  /// its SSH routes in order: the enabled ones, or the first when none is
+  /// enabled.
+  static List<String> dialableSshNodeIds(Iterable<ServerRoute> sshRoutes) {
+    final enabled = [
+      for (final r in sshRoutes)
+        if (r.enabled) r.nodeId,
+    ];
+    if (enabled.isNotEmpty) return enabled;
+    final first = sshRoutes.firstOrNull;
+    return first == null ? const [] : [first.nodeId];
+  }
+
   ServerRoute copyWith({
     String? nodeId,
     bool? enabled,

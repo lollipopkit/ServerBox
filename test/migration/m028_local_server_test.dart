@@ -234,7 +234,7 @@ void main() {
         base: Spi(name: 'me', id: 'l-1'),
         local: true,
         // Parked, not dialled — and kept.
-        ssh: SshCredential(ip: '10.0.0.1'),
+        ssh: LegacySshCredential(ip: '10.0.0.1'),
       ),
     );
 

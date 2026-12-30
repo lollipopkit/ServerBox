@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:ffi/ffi.dart';
 import 'package:fl_lib/fl_lib.dart' show Loggers;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// Thrown when a plugin's store exceeds [PluginStore.maxStoreBytes] or
 /// [PluginStore.maxValueBytes].
@@ -17,6 +18,18 @@ final class PluginStorageFullException implements Exception {
 
   @override
   String toString() => 'Plugin storage limit exceeded ($limitBytes bytes)';
+}
+
+/// Thrown when a plugin supplies an invalid plugin ID, bucket, key, prefix,
+/// or TTL to [PluginStore].
+final class PluginInvalidArgumentException implements Exception {
+  final String field;
+  final String detail;
+
+  const PluginInvalidArgumentException(this.field, [this.detail = '']);
+
+  @override
+  String toString() => detail.isEmpty ? 'invalid$field' : '$field: $detail';
 }
 
 /// Single key-value entry returned by [PluginStore.listEntries].
@@ -112,17 +125,6 @@ final class _StoredValue {
   }
 }
 
-/// Per-plugin isolated bucket/key-value store rooted under `<pluginRoot>/store/`.
-///
-/// Mirrors Monitor's `sbm:app/store` KV semantics (bucket namespaces, arbitrary
-/// byte blobs, optional relative TTLs, prefix listing, and hard byte quotas).
-/// Server-bound calls pass `scope: serverId` and isolate storage under
-/// `<pluginRoot>/store/<pluginId>/<sha256(scope)>.json`, while unscoped calls
-/// use `<pluginRoot>/store/<pluginId>.json`.
-///
-/// Operations on the same `(pluginId, scope)` file are serialized in FIFO order
-/// to prevent concurrent load split-brain, torn `.part` rewrites, or stale
-/// rollbacks.
 typedef _PosixChmodDarwinNative = ffi.Int32 Function(
   ffi.Pointer<Utf8> path,
   ffi.Uint16 mode,
@@ -156,6 +158,17 @@ _PosixChmodDart? _loadPosixChmod() {
   }
 }
 
+/// Per-plugin isolated bucket/key-value store rooted under `<pluginRoot>/store/`.
+///
+/// Mirrors Monitor's `sbm:app/store` KV semantics (bucket namespaces, arbitrary
+/// byte blobs, optional relative TTLs, prefix listing, and hard byte quotas).
+/// Server-bound calls pass `scope: serverId` and isolate storage under
+/// `<pluginRoot>/store/<pluginId>/<sha256(scope)>.json`, while unscoped calls
+/// use `<pluginRoot>/store/<pluginId>.json`.
+///
+/// Operations on the same `(pluginId, scope)` file are serialized in FIFO order
+/// to prevent concurrent load split-brain, torn `.part` rewrites, or stale
+/// rollbacks.
 final class PluginStore {
   static const defaultBucket = 'default';
   static const maxBucketBytes = 128;
@@ -189,6 +202,9 @@ final class PluginStore {
   final Map<String, Future<void>> _scopeBarriers = {};
   int _tmpSeq = 0;
 
+  @visibleForTesting
+  Future<void> Function(String pluginId)? debugBeforeDeletePluginFiles;
+
   PluginStore(
     Directory root, {
     this.maxStoreBytes = defaultMaxStoreBytes,
@@ -220,13 +236,13 @@ final class PluginStore {
     if (value.isEmpty ||
         utf8.encode(value).length > maxBytes ||
         _hasControlChar(value)) {
-      throw ArgumentError('invalid$label');
+      throw PluginInvalidArgumentException(label);
     }
   }
 
   static void _validatePrefix(String prefix) {
     if (utf8.encode(prefix).length > maxKeyBytes || _hasControlChar(prefix)) {
-      throw ArgumentError('invalidPrefix');
+      throw const PluginInvalidArgumentException('Prefix');
     }
   }
 
@@ -242,7 +258,7 @@ final class PluginStore {
 
   File _fileFor(String pluginId, String? scopeHash) {
     if (!_validPluginId(pluginId)) {
-      throw ArgumentError.value(pluginId, 'pluginId', 'Invalid plugin id');
+      throw PluginInvalidArgumentException('pluginId', 'Invalid plugin id: $pluginId');
     }
     if (scopeHash == null) {
       return File('${_dir.path}/$pluginId.json');
@@ -617,7 +633,7 @@ final class PluginStore {
   }) {
     if (!_validPluginId(pluginId)) {
       return Future.error(
-        ArgumentError.value(pluginId, 'pluginId', 'Invalid plugin id'),
+        PluginInvalidArgumentException('pluginId', 'Invalid plugin id: $pluginId'),
       );
     }
     try {
@@ -653,7 +669,7 @@ final class PluginStore {
   }) {
     if (!_validPluginId(pluginId)) {
       return Future.error(
-        ArgumentError.value(pluginId, 'pluginId', 'Invalid plugin id'),
+        PluginInvalidArgumentException('pluginId', 'Invalid plugin id: $pluginId'),
       );
     }
     try {
@@ -663,7 +679,7 @@ final class PluginStore {
       return Future.error(e);
     }
     if (ttlSecs != null && (ttlSecs < 0 || ttlSecs > maxTtlSecs)) {
-      return Future.error(ArgumentError('invalidTtl'));
+      return Future.error(const PluginInvalidArgumentException('Ttl'));
     }
     if (value.length > maxValueBytes) {
       return Future.error(const PluginStorageFullException(maxValueBytes));
@@ -740,7 +756,7 @@ final class PluginStore {
   }) {
     if (!_validPluginId(pluginId)) {
       return Future.error(
-        ArgumentError.value(pluginId, 'pluginId', 'Invalid plugin id'),
+        PluginInvalidArgumentException('pluginId', 'Invalid plugin id: $pluginId'),
       );
     }
     try {
@@ -795,7 +811,7 @@ final class PluginStore {
   }) {
     if (!_validPluginId(pluginId)) {
       return Future.error(
-        ArgumentError.value(pluginId, 'pluginId', 'Invalid plugin id'),
+        PluginInvalidArgumentException('pluginId', 'Invalid plugin id: $pluginId'),
       );
     }
     try {
@@ -866,7 +882,7 @@ final class PluginStore {
   }) {
     if (!_validPluginId(pluginId)) {
       return Future.error(
-        ArgumentError.value(pluginId, 'pluginId', 'Invalid plugin id'),
+        PluginInvalidArgumentException('pluginId', 'Invalid plugin id: $pluginId'),
       );
     }
     try {
@@ -922,7 +938,7 @@ final class PluginStore {
   Future<PluginStoreUsageData> usage(String pluginId, {String? scope}) {
     if (!_validPluginId(pluginId)) {
       return Future.error(
-        ArgumentError.value(pluginId, 'pluginId', 'Invalid plugin id'),
+        PluginInvalidArgumentException('pluginId', 'Invalid plugin id: $pluginId'),
       );
     }
     final scopeHash = _normalizeScope(scope);
@@ -1302,7 +1318,7 @@ final class PluginStore {
   Future<void> deletePlugin(String pluginId) async {
     if (!_validPluginId(pluginId)) return;
     while (true) {
-      final active = _deleting[pluginId];
+      final active = _deleting[pluginId] ?? _scopeBarriers.values.firstOrNull;
       if (active == null) break;
       await active.catchError((_) {});
     }
@@ -1319,6 +1335,7 @@ final class PluginStore {
         if (pending.isEmpty) break;
         await Future.wait(pending);
       }
+      await debugBeforeDeletePluginFiles?.call(pluginId);
       await _removePluginFilesUnlocked(pluginId);
     } finally {
       if (identical(_deleting[pluginId], barrier.future)) {
@@ -1432,6 +1449,16 @@ final class PluginStore {
     }
   }
 
+  @visibleForTesting
+  Future<void> runWithScopeBarrierForTest(
+    String scope,
+    Future<void> Function() action,
+  ) async {
+    final hash = _normalizeScope(scope);
+    if (hash == null) return;
+    await _withScopeBarriers([hash], action);
+  }
+
   /// Blocks new ops on [scopeHashes], drains queued ones, drops their cache
   /// entries, then runs [action].
   Future<void> _withScopeBarriers(
@@ -1440,7 +1467,9 @@ final class PluginStore {
   ) async {
     final hashes = scopeHashes.toSet();
     while (true) {
-      final active = hashes.map((h) => _scopeBarriers[h]).nonNulls.firstOrNull;
+      final active =
+          hashes.map((h) => _scopeBarriers[h]).nonNulls.firstOrNull ??
+          _deleting.values.firstOrNull;
       if (active == null) break;
       await active.catchError((_) {});
     }

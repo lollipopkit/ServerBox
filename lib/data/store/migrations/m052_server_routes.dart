@@ -1,17 +1,17 @@
 import 'dart:convert';
 
 import 'package:fl_lib/fl_lib.dart';
-import 'package:server_box/core/ssh/host_keys.dart';
-import 'package:server_box/data/model/route/credential.dart' as route;
+import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_ids.dart';
 import 'package:server_box/data/model/server/monitor/monitor_http_credential.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/model/server/ssh_credential.dart' as legacy;
+import 'package:server_box/data/model/server/ssh_credential.dart';
 import 'package:server_box/data/model/server/ssh_proxy.dart';
 import 'package:server_box/data/model/server/system.dart';
 import 'package:server_box/data/store/db.dart';
+import 'package:server_box/data/store/host_key_map.dart';
 import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/schema.dart';
 import 'package:server_box/data/store/setting.dart';
@@ -304,8 +304,8 @@ CREATE TABLE IF NOT EXISTS "server_route" (
       }
     }
 
-    final sharedCredNames = <(route.CredentialKind, String)>{};
-    String allocCredName(route.CredentialKind kind, String raw) {
+    final sharedCredNames = <(CredentialKind, String)>{};
+    String allocCredName(CredentialKind kind, String raw) {
       final base = raw.trim().isEmpty ? kind.name : raw.trim();
       if (sharedCredNames.add((kind, base))) return base;
       for (var n = 2; ; n++) {
@@ -390,7 +390,7 @@ CREATE TABLE IF NOT EXISTS "server_route" (
         ),
         ssh: !hasSshRow
             ? null
-            : legacy.SshCredential(
+            : LegacySshCredential(
                 ip: sshIp ?? '',
                 port: r['ssh_port'] as int? ?? 22,
                 user: r['ssh_user'] as String? ?? 'root',
@@ -412,20 +412,20 @@ CREATE TABLE IF NOT EXISTS "server_route" (
                 forwardAgent: (r['ssh_forward_agent'] as int? ?? 0) == 1,
                 controlPath: r['ssh_control_path'] as String?,
                 fileTransport:
-                    legacy.SshFileTransport.values.firstWhereOrNull(
+                    SshFileTransport.values.firstWhereOrNull(
                       (e) => e.name == r['ssh_file_transport'],
                     ) ??
-                    legacy.SshFileTransport.sftp,
+                    SshFileTransport.sftp,
                 allowLegacyAlgorithms:
                     (r['ssh_allow_legacy_algorithms'] as int? ?? 0) == 1,
                 moshEnabled: (r['ssh_mosh_enabled'] as int? ?? 0) == 1,
                 moshPort: r['ssh_mosh_port'] as String?,
                 moshServerPath: r['ssh_mosh_server_path'] as String?,
                 moshPrediction:
-                    legacy.MoshPrediction.values.firstWhereOrNull(
+                    MoshPrediction.values.firstWhereOrNull(
                       (e) => e.name == r['ssh_mosh_prediction'],
                     ) ??
-                    legacy.MoshPrediction.adaptive,
+                    MoshPrediction.adaptive,
                 jumpIds: jumpsByServer[id],
               ),
         monitorHttp: monitorAddr == null
@@ -676,7 +676,7 @@ typedef LegacyServerRow = ({LegacySpiData data, int updatedAt, int rev, String? 
 /// Shared by [ServerRoutesMigration] and `KvToTablesMigration`'s Hive path
 /// (TODO: that use goes with `HiveImport`).
 final class LegacyRouteRows {
-  final _creds = <({route.Credential cred, int updatedAt, int rev, String? hlc})>[];
+  final _creds = <({Credential cred, int updatedAt, int rev, String? hlc})>[];
   final _nodes = <({Node node, int updatedAt, int rev, String? hlc})>[];
   final _routesByServer = <String, List<ServerRoute>>{};
   final _pendingViaRefs = <PendingViaRef>[];
@@ -694,7 +694,7 @@ final class LegacyRouteRows {
     String? hlc,
   }) {
     switch (item) {
-      case final route.Credential cred:
+      case final Credential cred:
         _creds.add((cred: cred, updatedAt: updatedAt, rev: rev, hlc: hlc));
       case final Node node:
         _nodes.add((node: node, updatedAt: updatedAt, rev: rev, hlc: hlc));
@@ -832,7 +832,7 @@ final class LegacyRouteRows {
 
   static void _insertCredential(
     Database db,
-    route.Credential cred, {
+    Credential cred, {
     required int updatedAt,
     required int rev,
     required Set<String> existingKeyIds,
@@ -842,22 +842,22 @@ final class LegacyRouteRows {
     final String? identityAgent;
     final int forwardAgent;
     switch (cred) {
-      case route.SshCredential():
+      case SshCredential():
         user = cred.user;
         pwd = cred.pwd;
         identityAgent = cred.identityAgent;
         forwardAgent = cred.forwardAgent ? 1 : 0;
-      case route.MonitorCredential():
+      case MonitorCredential():
         user = null;
         pwd = cred.pwd;
         identityAgent = null;
         forwardAgent = 0;
-      case route.ProxyCredential():
+      case ProxyCredential():
         user = cred.user;
         pwd = cred.pwd;
         identityAgent = null;
         forwardAgent = 0;
-      case route.CloudflareCredential():
+      case CloudflareCredential():
         // Legacy servers predate Cloudflare credentials (schema v56).
         throw StateError('Unexpected Cloudflare credential ${cred.id}');
     }
@@ -880,7 +880,7 @@ final class LegacyRouteRows {
       ],
     );
 
-    if (cred is route.SshCredential) {
+    if (cred is SshCredential) {
       var ord = 0;
       for (final keyId in cred.keyIds) {
         if (!existingKeyIds.contains(keyId)) continue;

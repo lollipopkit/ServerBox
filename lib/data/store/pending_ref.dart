@@ -1,8 +1,8 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart' show listEquals;
-import 'package:server_box/data/store/entity_store.dart';
-import 'package:server_box/data/store/server_dependents.dart';
+import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/store/local_sync_state.dart';
+import 'package:server_box/data/store/node_cleanup.dart';
+import 'package:server_box/data/store/store_tx.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 /// A single unresolved route entry kept in `sync_state` when its destination
@@ -61,46 +61,27 @@ abstract final class PendingRefs {
   static const pendingCredPrefix = '${_recordPrefix}credential:';
   static const legacyJumpServerPrefix = 'pending_record:legacy_jump_server:';
 
-  static void _put(Database db, String key, Object value) {
-    try {
-      db.execute(
-        'INSERT INTO sync_state (k, v) VALUES (?, ?) '
-        'ON CONFLICT (k) DO UPDATE SET v = excluded.v;',
-        [key, jsonEncode(value)],
-      );
-    } on SqliteException {
-      // Historical migration fixtures may not have `sync_state` yet.
-    }
+  static void _put(Database db, String key, Object value) =>
+      LocalSyncState.writeJson(key, value, db: db);
+
+  static void _delete(Database db, String key) =>
+      LocalSyncState.delete(key, db: db);
+
+  static void _deletePrefix(Database db, String prefix) =>
+      LocalSyncState.deletePrefix(prefix, db: db);
+
+  static String? _parseTargetId(Object? decoded) {
+    final map = decoded as Map;
+    final target = map['targetId'] as String?;
+    return (target != null && target.isNotEmpty) ? target : null;
   }
 
-  static void _delete(Database db, String key) {
-    try {
-      db.execute('DELETE FROM sync_state WHERE k = ?;', [key]);
-    } on SqliteException {
-      // Historical migration fixtures may not have `sync_state` yet.
-    }
-  }
-
-  static void _deletePrefix(Database db, String prefix) {
-    try {
-      db.execute('DELETE FROM sync_state WHERE substr(k, 1, ?) = ?;', [
-        prefix.length,
-        prefix,
-      ]);
-    } on SqliteException {
-      // Historical migration fixtures may not have `sync_state` yet.
-    }
-  }
-
-  static ResultSet? _selectPrefix(Database db, String prefix) {
-    try {
-      return db.select(
-        'SELECT k, v FROM sync_state WHERE substr(k, 1, ?) = ?;',
-        [prefix.length, prefix],
-      );
-    } on SqliteException {
-      return null;
-    }
+  static List<PendingServerRoute> _parseServerRoutes(Object? decoded) {
+    final list = decoded as List;
+    return [
+      for (final item in list)
+        PendingServerRoute.fromJson(Map<String, dynamic>.from(item as Map)),
+    ];
   }
 
   // ---- Pre-v53 server ops waiting for their jump servers ----
@@ -118,16 +99,13 @@ abstract final class PendingRefs {
   static void clearLegacyJumpServer(Database db, String serverId) =>
       _delete(db, '$legacyJumpServerPrefix$serverId');
 
-  static Map<String, Map<String, dynamic>> allLegacyJumpServers(Database db) {
-    final rows = _selectPrefix(db, legacyJumpServerPrefix);
-    if (rows == null || rows.isEmpty) return const {};
-    return {
-      for (final row in rows)
-        if (jsonDecode(row['v'] as String) case final Map<String, dynamic> v)
-          (row['k'] as String).substring(legacyJumpServerPrefix.length):
-              v,
-    };
-  }
+  static Map<String, Map<String, dynamic>> allLegacyJumpServers(Database db) =>
+      LocalSyncState.readPrefixJson<Map<String, dynamic>>(
+        legacyJumpServerPrefix,
+        db: db,
+        parse: (_, decoded) => Map<String, dynamic>.from(decoded as Map),
+      ) ??
+      const {};
 
   // ---- Node.via pending references ----
 
@@ -137,40 +115,20 @@ abstract final class PendingRefs {
   static void clearNodeVia(Database db, String nodeId) =>
       _delete(db, '$nodeViaPrefix$nodeId');
 
-  static String? nodeViaOf(Database db, String nodeId) {
-    try {
-      final row = db
-          .select('SELECT v FROM sync_state WHERE k = ?;', [
-            '$nodeViaPrefix$nodeId',
-          ])
-          .firstOrNull;
-      if (row == null) return null;
-      final decoded = jsonDecode(row['v'] as String);
-      if (decoded is Map) {
-        final target = decoded['targetId'];
-        if (target is String && target.isNotEmpty) return target;
-      }
-    } catch (_) {}
-    return null;
-  }
+  static String? nodeViaOf(Database db, String nodeId) =>
+      LocalSyncState.readJson<String>(
+        '$nodeViaPrefix$nodeId',
+        db: db,
+        parse: _parseTargetId,
+      );
 
-  static Map<String, String> allNodeVias(Database db) {
-    final rows = _selectPrefix(db, nodeViaPrefix);
-    if (rows == null || rows.isEmpty) return const {};
-    final out = <String, String>{};
-    for (final row in rows) {
-      final key = row['k'] as String;
-      final nodeId = key.substring(nodeViaPrefix.length);
-      try {
-        final decoded = jsonDecode(row['v'] as String);
-        if (decoded is Map) {
-          final target = decoded['targetId'];
-          if (target is String && target.isNotEmpty) out[nodeId] = target;
-        }
-      } catch (_) {}
-    }
-    return out;
-  }
+  static Map<String, String> allNodeVias(Database db) =>
+      LocalSyncState.readPrefixJson<String>(
+        nodeViaPrefix,
+        db: db,
+        parse: (_, decoded) => _parseTargetId(decoded),
+      ) ??
+      const {};
 
   // ---- Optional Node.credentialId pending references (proxy, cloudflare) ----
 
@@ -180,53 +138,29 @@ abstract final class PendingRefs {
   static void clearNodeCred(Database db, String nodeId) =>
       _delete(db, '$nodeCredPrefix$nodeId');
 
-  static String? nodeCredOf(Database db, String nodeId) {
-    try {
-      final row = db
-          .select('SELECT v FROM sync_state WHERE k = ?;', [
-            '$nodeCredPrefix$nodeId',
-          ])
-          .firstOrNull;
-      if (row == null) return null;
-      final decoded = jsonDecode(row['v'] as String);
-      if (decoded is Map) {
-        final target = decoded['targetId'];
-        if (target is String && target.isNotEmpty) return target;
-      }
-    } catch (_) {}
-    return null;
-  }
+  static String? nodeCredOf(Database db, String nodeId) =>
+      LocalSyncState.readJson<String>(
+        '$nodeCredPrefix$nodeId',
+        db: db,
+        parse: _parseTargetId,
+      );
 
   /// Whether [nodeId] currently holds any pending link (`via` or optional
   /// `credential_id`) in `sync_state`.
-  static bool hasNodeLinkRef(Database db, String nodeId) {
-    try {
-      return db.select(
-        'SELECT 1 FROM sync_state WHERE k IN (?, ?) LIMIT 1;',
+  static bool hasNodeLinkRef(Database db, String nodeId) =>
+      LocalSyncState.hasAnyKey(
         ['$nodeViaPrefix$nodeId', '$nodeCredPrefix$nodeId'],
-      ).isNotEmpty;
-    } on SqliteException {
-      return false;
-    }
-  }
+        db: db,
+      ) ??
+      false;
 
-  static Map<String, String> allNodeCreds(Database db) {
-    final rows = _selectPrefix(db, nodeCredPrefix);
-    if (rows == null || rows.isEmpty) return const {};
-    final out = <String, String>{};
-    for (final row in rows) {
-      final key = row['k'] as String;
-      final nodeId = key.substring(nodeCredPrefix.length);
-      try {
-        final decoded = jsonDecode(row['v'] as String);
-        if (decoded is Map) {
-          final target = decoded['targetId'];
-          if (target is String && target.isNotEmpty) out[nodeId] = target;
-        }
-      } catch (_) {}
-    }
-    return out;
-  }
+  static Map<String, String> allNodeCreds(Database db) =>
+      LocalSyncState.readPrefixJson<String>(
+        nodeCredPrefix,
+        db: db,
+        parse: (_, decoded) => _parseTargetId(decoded),
+      ) ??
+      const {};
 
   // ---- ServerRoute pending references ----
 
@@ -247,46 +181,28 @@ abstract final class PendingRefs {
   static void clearServerRoutes(Database db, String serverId) =>
       _delete(db, '$serverRoutePrefix$serverId');
 
-  static List<PendingServerRoute> serverRoutesOf(Database db, String serverId) {
-    try {
-      final row = db
-          .select('SELECT v FROM sync_state WHERE k = ?;', [
-            '$serverRoutePrefix$serverId',
-          ])
-          .firstOrNull;
-      if (row == null) return const [];
-      final decoded = jsonDecode(row['v'] as String);
-      if (decoded is! List) return const [];
-      return [
-        for (final item in decoded)
-          if (item is Map)
-            PendingServerRoute.fromJson(Map<String, dynamic>.from(item)),
-      ];
-    } catch (_) {
-      return const [];
-    }
-  }
+  static List<PendingServerRoute> serverRoutesOf(
+    Database db,
+    String serverId,
+  ) =>
+      LocalSyncState.readJson<List<PendingServerRoute>>(
+        '$serverRoutePrefix$serverId',
+        db: db,
+        ifMissing: const [],
+        parse: _parseServerRoutes,
+      ) ??
+      const [];
 
-  static Map<String, List<PendingServerRoute>> allServerRoutes(Database db) {
-    final rows = _selectPrefix(db, serverRoutePrefix);
-    if (rows == null || rows.isEmpty) return const {};
-    final out = <String, List<PendingServerRoute>>{};
-    for (final row in rows) {
-      final key = row['k'] as String;
-      final serverId = key.substring(serverRoutePrefix.length);
-      try {
-        final decoded = jsonDecode(row['v'] as String);
-        if (decoded is! List) continue;
-        final list = [
-          for (final item in decoded)
-            if (item is Map)
-              PendingServerRoute.fromJson(Map<String, dynamic>.from(item)),
-        ];
-        if (list.isNotEmpty) out[serverId] = list;
-      } catch (_) {}
-    }
-    return out;
-  }
+  static Map<String, List<PendingServerRoute>> allServerRoutes(Database db) =>
+      LocalSyncState.readPrefixJson<List<PendingServerRoute>>(
+        serverRoutePrefix,
+        db: db,
+        parse: (_, decoded) {
+          final list = _parseServerRoutes(decoded);
+          return list.isEmpty ? null : list;
+        },
+      ) ??
+      const {};
 
   // ---- Links of a record's own fields to records not here yet ----
 
@@ -360,9 +276,15 @@ abstract final class PendingRefs {
     String id, {
     Map<String, String> targets = const {},
   }) {
-    final rows = _selectExact(db, '$_linksPrefix$table:$id');
-    if (rows == null || rows.isEmpty) return {};
-    final parsed = _parseLinks(rows.first['v'] as String);
+    final parsed =
+        LocalSyncState.readJson<Map<String, List<String>>>(
+          '$_linksPrefix$table:$id',
+          db: db,
+          ifMissing: const {},
+          parse: _parseLinksDecoded,
+        ) ??
+        const {};
+    if (parsed.isEmpty) return const {};
     if (targets.isEmpty) return parsed;
     final filtered = <String, List<String>>{};
     for (final MapEntry(:key, :value) in parsed.entries) {
@@ -381,43 +303,37 @@ abstract final class PendingRefs {
   }
 
   /// The links kept for the records of [table], by record.
-  static Map<String, Map<String, List<String>>> allLinks(Database db, String table) =>
-      _links(db, '$_linksPrefix$table:');
+  static Map<String, Map<String, List<String>>> allLinks(
+    Database db,
+    String table,
+  ) =>
+      LocalSyncState.readPrefixJson<Map<String, List<String>>>(
+        '$_linksPrefix$table:',
+        db: db,
+        parse: (_, decoded) {
+          final parsed = _parseLinksDecoded(decoded);
+          return parsed.isEmpty ? null : parsed;
+        },
+      ) ??
+      const {};
 
-  static Map<String, List<String>> _parseLinks(String raw) {
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) return const {};
-      return {
-        for (final entry in decoded.entries)
-          if (entry.key is String && entry.value is List)
-            entry.key as String: (entry.value as List).whereType<String>().toList(),
-      };
-    } catch (_) {
-      return const {};
-    }
-  }
-
-  static ResultSet? _selectExact(Database db, String key) {
-    try {
-      return db.select('SELECT v FROM sync_state WHERE k = ? LIMIT 1;', [key]);
-    } on SqliteException {
-      return null;
-    }
-  }
-
-  static Map<String, Map<String, List<String>>> _links(Database db, String prefix) {
-    final out = <String, Map<String, List<String>>>{};
-    for (final row in _selectPrefix(db, prefix) ?? const <Row>[]) {
-      final parsed = _parseLinks(row['v'] as String);
-      if (parsed.isNotEmpty) {
-        out[(row['k'] as String).substring(prefix.length)] = parsed;
-      }
-    }
-    return out;
+  static Map<String, List<String>> _parseLinksDecoded(Object? decoded) {
+    final map = decoded as Map;
+    return {
+      for (final entry in map.entries)
+        if (entry.key is String && entry.value is List)
+          entry.key as String: (entry.value as List)
+              .whereType<String>()
+              .toList(),
+    };
   }
 
   // ---- Pending whole records (missing NOT NULL parent FK) ----
+
+  /// Whether [id] in [table] currently has a deferred pending record in
+  /// `sync_state`.
+  static bool hasPendingRecord(Database db, String table, String id) =>
+      LocalSyncState.hasKey('$_recordPrefix$table:$id', db: db) ?? false;
 
   /// A record of [table] whose parent has not arrived.
   static void setPending(
@@ -466,26 +382,21 @@ abstract final class PendingRefs {
   static Map<String, PendingRecord> _allPendingRecords(
     Database db,
     String prefix,
-  ) {
-    final rows = _selectPrefix(db, prefix);
-    if (rows == null || rows.isEmpty) return const {};
-    final out = <String, PendingRecord>{};
-    for (final row in rows) {
-      final key = row['k'] as String;
-      final id = key.substring(prefix.length);
-      try {
-        final decoded = jsonDecode(row['v'] as String);
-        if (decoded is Map && decoded['data'] is Map) {
-          out[id] = PendingRecord(
+  ) =>
+      LocalSyncState.readPrefixJson<PendingRecord>(
+        prefix,
+        db: db,
+        parse: (id, decoded) {
+          final map = decoded as Map;
+          final data = map['data'] as Map;
+          return PendingRecord(
             id: id,
-            data: Map<String, dynamic>.from(decoded['data'] as Map),
-            hlc: decoded['h'] as String?,
+            data: Map<String, dynamic>.from(data),
+            hlc: map['h'] as String?,
           );
-        }
-      } catch (_) {}
-    }
-    return out;
-  }
+        },
+      ) ??
+      const {};
 
   /// Extracts a mapping of `tailscaleNodeId -> accountId` for every pending
   /// Tailscale node currently buffered in `sync_state`.
@@ -494,7 +405,8 @@ abstract final class PendingRefs {
     if (pending.isEmpty) return const {};
     final out = <String, String>{};
     for (final entry in pending.entries) {
-      if (entry.value.data['kind'] == 'tailscale') {
+      if (NodeKind.tryFromName(entry.value.data['kind']) ==
+          NodeKind.tailscale) {
         final accId = entry.value.data['accountId'];
         if (accId is String && accId.isNotEmpty) {
           out[entry.key] = accId;
@@ -670,8 +582,7 @@ abstract final class HeldRows {
   /// purged.
   static Set<String> purgeUnreferenced(Database db) {
     final purgedTables = <String>{};
-    final forgottenSshNodes = <String>{};
-    final droppedMonitorNodes = <String, String?>{};
+    final cleanup = NodeCleanupTargets();
     var progress = true;
     while (progress) {
       progress = false;
@@ -710,13 +621,12 @@ abstract final class HeldRows {
               [id],
             )) {
               final nid = row['id'] as String;
-              final kind = row['kind'] as String?;
               final childUpdatedAt = (row['updated_at'] as int?) ?? 0;
-              if (kind == 'ssh') {
-                forgottenSshNodes.add(nid);
-              } else if (kind == 'monitor') {
-                droppedMonitorNodes[nid] = row['url'] as String?;
-              }
+              cleanup.add(
+                id: nid,
+                kind: NodeKind.tryFromName(row['kind']),
+                url: row['url'] as String?,
+              );
               PendingRefs.clearForNode(db, nid);
               final hasTombstone = db
                   .select(
@@ -745,52 +655,30 @@ abstract final class HeldRows {
                 credSync.tombstone(cid, at: tombstoneAt(childUpdatedAt));
               }
             }
-          } else if (table == 'node') {
-            final row = db
-                .select(
-                  'SELECT kind, url FROM node WHERE id = ? LIMIT 1;',
-                  [id],
-                )
-                .firstOrNull;
-            if (row?['kind'] == 'ssh') {
-              forgottenSshNodes.add(id);
-            } else if (row?['kind'] == 'monitor') {
-              droppedMonitorNodes[id] = row?['url'] as String?;
-            }
-          }
-          db.execute('DELETE FROM $table WHERE id = ? AND held = 1;', [id]);
-          if (table == 'node') {
-            PendingRefs.clearForNode(db, id);
-          } else if (table == 'server') {
+            db.execute('DELETE FROM server WHERE id = ? AND held = 1;', [id]);
             PendingRefs.clearForServer(db, id);
+          } else {
+            cleanup.addAll(
+              deleteRowWithNodeCleanup(
+                db,
+                table: table,
+                id: id,
+                heldOnly: true,
+              ),
+            );
+            if (table == 'node') {
+              PendingRefs.clearForNode(db, id);
+            }
           }
           purgedTables.add(table);
           progress = true;
         }
       }
     }
-    if (forgottenSshNodes.isNotEmpty) {
-      final sshSnapshot = Set<String>.of(forgottenSshNodes);
-      // `stamp: false`: each device independently purges its own held rows once
-      // its last local reference disappears, so host-key cleanup converges
-      // across peers without emitting a synthetic settings sync op.
-      afterStoreCommit(() {
-        for (final nid in sshSnapshot) {
-          ServerDependents.forgetHostKeysIfGone(nid, stamp: false);
-        }
-      });
-    }
-    if (droppedMonitorNodes.isNotEmpty) {
-      final snapshot = Map<String, String?>.of(droppedMonitorNodes);
-      afterStoreCommit(() {
-        for (final entry in snapshot.entries) {
-          ServerDependents.dropMonitorDevicesIfGone(
-            entry.key,
-            oldEndpoint: entry.value,
-          );
-        }
-      });
-    }
+    // `stampHostKeys: false`: each device independently purges its own held
+    // rows once its last local reference disappears, so host-key cleanup
+    // converges across peers without emitting a synthetic settings sync op.
+    cleanup.scheduleAfterCommit(stampHostKeys: false);
     return purgedTables;
   }
 }

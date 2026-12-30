@@ -152,10 +152,7 @@ final _virtBackupUiProvider = NotifierProvider.autoDispose
     );
 
 final class _VirtBackupUiNotifier extends Notifier<_VirtBackupUiState> {
-  _VirtBackupUiNotifier(this._key);
-
-  // ignore: unused_field
-  final Object _key;
+  _VirtBackupUiNotifier(Object _);
 
   @override
   _VirtBackupUiState build() => const _VirtBackupUiState();

@@ -12,18 +12,17 @@ void main() {
   });
 
   group('ServerDetailCards', () {
-    test('every card has a localized or standard label', () {
+    test('contains only the six configurable detail cards with localized labels', () {
+      expect(ServerDetailCards.values, const [
+        ServerDetailCards.about,
+        ServerDetailCards.sensor,
+        ServerDetailCards.pve,
+        ServerDetailCards.bmc,
+        ServerDetailCards.webApps,
+        ServerDetailCards.custom,
+      ]);
       expect(ServerDetailCards.about.toStr, libL10n.about);
-      expect(ServerDetailCards.cpu.toStr, 'CPU');
-      expect(ServerDetailCards.mem.toStr, 'RAM');
-      expect(ServerDetailCards.swap.toStr, 'Swap');
-      expect(ServerDetailCards.gpu.toStr, 'GPU');
-      expect(ServerDetailCards.disk.toStr, libL10n.disk);
-      expect(ServerDetailCards.smart.toStr, l10n.diskHealth);
-      expect(ServerDetailCards.net.toStr, libL10n.net);
       expect(ServerDetailCards.sensor.toStr, libL10n.sensors);
-      expect(ServerDetailCards.temp.toStr, libL10n.temperature);
-      expect(ServerDetailCards.battery.toStr, libL10n.battery);
       expect(ServerDetailCards.pve.toStr, 'PVE');
       expect(ServerDetailCards.bmc.toStr, 'BMC');
       expect(ServerDetailCards.webApps.toStr, l10n.webApps);
@@ -45,9 +44,9 @@ void main() {
     });
 
     test('listTitle returns plain Text when card has no mark', () {
-      final title = ServerDetailCards.cpu.listTitle;
+      final title = ServerDetailCards.about.listTitle;
       expect(title, isA<Text>());
-      expect((title as Text).data, 'CPU');
+      expect((title as Text).data, libL10n.about);
     });
 
     test('listTitle returns Row with Text and BetaTag when card has a mark', () {
@@ -73,7 +72,7 @@ void main() {
           home: Scaffold(
             body: Column(
               children: [
-                ServerDetailCards.cpu.listTitle,
+                ServerDetailCards.about.listTitle,
                 ServerDetailCards.bmc.listTitle,
               ],
             ),
@@ -81,7 +80,7 @@ void main() {
         ),
       );
 
-      expect(find.text('CPU'), findsOneWidget);
+      expect(find.text(libL10n.about), findsOneWidget);
       expect(find.text('BMC'), findsOneWidget);
     });
   });

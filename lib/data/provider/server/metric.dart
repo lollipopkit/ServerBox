@@ -3,7 +3,6 @@ import 'package:icons_plus/icons_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/utils/refresh_interval.dart';
-import 'package:server_box/data/model/app/server_detail_card.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/provider/server/reading_fmt.dart';
 import 'package:server_box/data/provider/server/single.dart';
@@ -18,14 +17,18 @@ String shortMetricName(String name) => name.length <= 4
 
 /// Which reading a row, or the chart above the rows, is showing.
 enum ServerMetricKind {
-  cpu,
-  mem,
-  swap,
-  disk,
-  diskIo,
-  netSpeed,
-  netTraffic,
-  temp,
+  cpu(Icons.memory),
+  mem(Bootstrap.memory),
+  swap(Icons.swap_horiz),
+  disk(Bootstrap.device_hdd_fill),
+  diskIo(MingCute.transfer_3_line),
+  netSpeed(ZondIcons.network),
+  netTraffic(kNetTrafficIcon),
+  temp(FontAwesome.temperature_empty_solid);
+
+  const ServerMetricKind(this.icon);
+
+  final IconData icon;
 }
 
 /// The bytes a rate moved over a window, added up sample by sample: index `i`
@@ -518,37 +521,19 @@ ServerMetric? _extra(List<ServerMetric> all, Set<ServerMetricKind> taken) {
 /// Canonical label and icon for a [ServerMetricKind], shared by cards and
 /// detail rows so both always name each reading identically.
 ({String label, IconData icon}) serverMetricDescriptor(ServerMetricKind kind) =>
-    switch (kind) {
-      ServerMetricKind.cpu => (label: 'CPU', icon: ServerDetailCards.cpu.icon),
-      ServerMetricKind.mem => (
-        label: libL10n.memory,
-        icon: ServerDetailCards.mem.icon,
-      ),
-      ServerMetricKind.swap => (
-        label: 'Swap',
-        icon: ServerDetailCards.swap.icon,
-      ),
-      ServerMetricKind.disk => (
-        label: libL10n.disk,
-        icon: ServerDetailCards.disk.icon,
-      ),
-      ServerMetricKind.diskIo => (
-        label: l10n.diskIo,
-        icon: MingCute.transfer_3_line,
-      ),
-      ServerMetricKind.netSpeed => (
-        label: l10n.netSpeed,
-        icon: ServerDetailCards.net.icon,
-      ),
-      ServerMetricKind.netTraffic => (
-        label: libL10n.traffic,
-        icon: kNetTrafficIcon,
-      ),
-      ServerMetricKind.temp => (
-        label: libL10n.temperature,
-        icon: ServerDetailCards.temp.icon,
-      ),
-    };
+    (
+      label: switch (kind) {
+        ServerMetricKind.cpu => 'CPU',
+        ServerMetricKind.mem => libL10n.memory,
+        ServerMetricKind.swap => 'Swap',
+        ServerMetricKind.disk => libL10n.disk,
+        ServerMetricKind.diskIo => l10n.diskIo,
+        ServerMetricKind.netSpeed => l10n.netSpeed,
+        ServerMetricKind.netTraffic => libL10n.traffic,
+        ServerMetricKind.temp => libL10n.temperature,
+      },
+      icon: kind.icon,
+    );
 
 /// Every reading [srv] currently reports, in display order.
 List<ServerMetric> serverMetrics(ServerState srv) {

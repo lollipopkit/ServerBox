@@ -2,13 +2,17 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' show ChatMeta, LlmStores;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/data/model/app/error.dart';
+import 'package:server_box/data/model/server/dist.dart';
 import 'package:server_box/data/model/server/port_forward.dart';
 import 'package:server_box/data/model/server/remote_desktop.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/snippet.dart';
+import 'package:server_box/data/store/entity_store.dart' show runStoreTransaction;
 import 'package:server_box/data/store/port_forward.dart';
 import 'package:server_box/data/store/remote_desktop.dart';
 import 'package:server_box/data/store/server.dart';
+import 'package:server_box/data/store/server_dist.dart';
 import 'package:server_box/data/store/snippet.dart';
 import 'package:server_box/data/store/stores.dart';
 
@@ -29,6 +33,7 @@ void main() {
   late PortForwardStore forwards;
   late RemoteDesktopStore remoteDesktops;
   late SnippetStore snippets;
+  late ServerDistStore serverDist;
   late RouteServerFixture originalFixture;
   late RouteServerFixture jumpOwnerFixture;
   late Spi original;
@@ -60,12 +65,14 @@ void main() {
     forwards = PortForwardStore();
     remoteDesktops = RemoteDesktopStore();
     snippets = SnippetStore();
+    serverDist = ServerDistStore();
     servers = ServerStore(
       credentials: Stores.credential,
       nodes: Stores.node,
       portForwards: forwards,
       remoteDesktops: remoteDesktops,
       snippets: snippets,
+      serverDist: serverDist,
     );
     originalFixture = sshServerFixture(
       id: 'server-old',
@@ -129,9 +136,11 @@ void main() {
     expect(forwards.fetch().single.serverId, original.id);
     expect(remoteDesktops.fetch().single.serverId, original.id);
     expect(snippets.fetch().single.autoRunOn, [original.id]);
+    expect(serverDist.get(original.id), Dist.ubuntu);
     final forwardChanged = forwards.watch().first;
     final remoteDesktopChanged = remoteDesktops.watch().first;
     final snippetChanged = snippets.watch().first;
+    final distChanged = serverDist.watch().first;
 
     final oldForwardRev =
         SqliteDb.instance.select('SELECT rev FROM port_forward WHERE id = ?;', [
@@ -156,7 +165,10 @@ void main() {
       forwardChanged,
       remoteDesktopChanged,
       snippetChanged,
+      distChanged,
     ]).timeout(const Duration(seconds: 1));
+    expect(serverDist.get(original.id), isNull);
+    expect(serverDist.get(replacement.id), Dist.ubuntu);
 
     expect(servers.fetchOneRaw(original.id), isNull);
     _expectSameRouteSpi(servers.fetchOneRaw(replacement.id)!, replacement);
@@ -283,9 +295,11 @@ void main() {
       expect(forwards.fetch(), [forward]);
       expect(remoteDesktops.fetch(), [remoteDesktop]);
       expect(snippets.fetch().single.autoRunOn, [original.id]);
+      expect(serverDist.get(original.id), Dist.ubuntu);
       final forwardChanged = forwards.watch().first;
       final remoteDesktopChanged = remoteDesktops.watch().first;
       final snippetChanged = snippets.watch().first;
+      final distChanged = serverDist.watch().first;
       final oldSnippetRev =
           SqliteDb.instance.select('SELECT rev FROM snippet WHERE id = ?;', [
                 snippet.id,
@@ -297,7 +311,9 @@ void main() {
         forwardChanged,
         remoteDesktopChanged,
         snippetChanged,
+        distChanged,
       ]).timeout(const Duration(seconds: 1));
+      expect(serverDist.get(original.id), isNull);
 
       expect(forwards.fetch(), isEmpty);
       expect(remoteDesktops.fetch(), isEmpty);
@@ -350,5 +366,23 @@ void main() {
     );
     expect(servers.keys(), isNot(contains('server-new')));
     _expectSameRouteSpi(servers.fetchOne(original.id)!, newer);
+  });
+
+  test('in-transaction rename invalidates ServerDistStore after commit', () async {
+    expect(serverDist.get(original.id), Dist.ubuntu);
+    var distEvents = 0;
+    final sub = serverDist.watch().listen((_) => distEvents++);
+    addTearDown(sub.cancel);
+
+    final replacement = original.copyWith(id: 'server-tx-new');
+    runStoreTransaction(() {
+      servers.rename(original, replacement, insideTransaction: true);
+      expect(distEvents, 0);
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(distEvents, 1);
+    expect(serverDist.get(original.id), isNull);
+    expect(serverDist.get(replacement.id), Dist.ubuntu);
   });
 }

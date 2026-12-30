@@ -10,8 +10,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/monitor/http.dart';
+import 'package:server_box/core/route/failures.dart';
+import 'package:server_box/core/route/route_dial_service.dart';
+import 'package:server_box/core/route/route_dialer.dart';
+import 'package:server_box/core/tailscale/errors.dart';
+import 'package:server_box/core/transport/route_transport.dart';
 import 'package:server_box/data/model/app/error.dart';
 
 import '../../helpers/fake_agent_health.dart';
@@ -62,7 +69,7 @@ void main() {
       return c;
     }
 
-    test('maps WebSocketException (non-upgrade response) to MonitorHttpErr(net)', () async {
+    test('maps WebSocketException (non-upgrade response) to MonitorHttpErr(net) with cause', () async {
       onWs = (req) async {
         req.response
           ..statusCode = 200
@@ -74,12 +81,14 @@ void main() {
       await expectLater(
         c.openStream(timeout: const Duration(seconds: 5)),
         throwsA(
-          isA<MonitorHttpErr>().having((e) => e.type, 'type', MonitorHttpErrType.net),
+          isA<MonitorHttpErr>()
+              .having((e) => e.type, 'type', MonitorHttpErrType.net)
+              .having((e) => e.cause, 'cause', isA<WebSocketException>()),
         ),
       );
     });
 
-    test('maps abrupt socket close during upgrade to MonitorHttpErr(net)', () async {
+    test('maps abrupt socket close during upgrade to MonitorHttpErr(net) with cause', () async {
       onWs = (req) async {
         final socket = await req.response.detachSocket(writeHeaders: false);
         socket.destroy();
@@ -89,12 +98,18 @@ void main() {
       await expectLater(
         c.openTerminal(timeout: const Duration(seconds: 5)),
         throwsA(
-          isA<MonitorHttpErr>().having((e) => e.type, 'type', MonitorHttpErrType.net),
+          isA<MonitorHttpErr>()
+              .having((e) => e.type, 'type', MonitorHttpErrType.net)
+              .having(
+                (e) => e.cause,
+                'cause',
+                anyOf(isA<HttpException>(), isA<SocketException>()),
+              ),
         ),
       );
     });
 
-    test('timeout message includes purpose for stream and listen', () async {
+    test('timeout message includes purpose and TimeoutException cause for stream and listen', () async {
       final hold = Completer<void>();
       addTearDown(() {
         if (!hold.isCompleted) hold.complete();
@@ -112,7 +127,16 @@ void main() {
         throwsA(
           isA<MonitorHttpErr>()
               .having((e) => e.type, 'type', MonitorHttpErrType.net)
-              .having((e) => e.message, 'message', 'Timed out opening the monitor stream'),
+              .having((e) => e.message, 'message', 'Timed out opening the monitor stream')
+              .having(
+                (e) => e.cause,
+                'cause',
+                isA<TimeoutException>().having(
+                  (t) => t.duration,
+                  'duration',
+                  const Duration(milliseconds: 120),
+                ),
+              ),
         ),
       );
 
@@ -121,9 +145,53 @@ void main() {
         throwsA(
           isA<MonitorHttpErr>()
               .having((e) => e.type, 'type', MonitorHttpErrType.net)
-              .having((e) => e.message, 'message', 'Timed out opening the monitor listen'),
+              .having((e) => e.message, 'message', 'Timed out opening the monitor listen')
+              .having(
+                (e) => e.cause,
+                'cause',
+                isA<TimeoutException>().having(
+                  (t) => t.duration,
+                  'duration',
+                  const Duration(milliseconds: 120),
+                ),
+              ),
         ),
       );
+    });
+
+    test('_openWs rethrows non-transport errors with original stack trace', () async {
+      Never throwSentinelFromOpener() {
+        throw StateError('custom opener failure');
+      }
+
+      var failOpener = false;
+      final c = MonitorHttpClient(
+        monitorNodeAt('http://127.0.0.1:${server.port}'),
+        pwd: 'pw',
+        transportOpener: (uri, timeout, cancel) async {
+          if (failOpener && uri.path.endsWith('/ws')) {
+            throwSentinelFromOpener();
+          }
+          final sock = await Socket.connect(
+            InternetAddress.loopbackIPv4,
+            server.port,
+            timeout: timeout,
+          );
+          return SocketRouteTransport(sock);
+        },
+      );
+      addTearDown(c.dispose);
+
+      await c.authenticate();
+      failOpener = true;
+
+      try {
+        await c.openTerminal(timeout: const Duration(seconds: 5));
+        fail('Expected StateError to be rethrown');
+      } on StateError catch (e, s) {
+        expect(e.message, 'custom opener failure');
+        expect(s.toString(), contains('throwSentinelFromOpener'));
+      }
     });
   });
 
@@ -315,6 +383,490 @@ void main() {
       expect(await c.fsRoots(), ['/1']);
       expect(await c.fsRoots(), ['/2']);
       expect(rootsCalls, 2);
+    });
+  });
+
+  group('MonitorHttpErr.cause propagation', () {
+    test('exec HTTP 404 maps to agentTooOld with DioException cause', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        if (await answerAgentHealth(req)) return;
+        await req.drain<void>();
+        if (req.uri.path == '/api/v1/login') {
+          req.response
+            ..statusCode = 200
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode({'token': 't1'}));
+          await req.response.close();
+          return;
+        }
+        req.response
+          ..statusCode = 404
+          ..write('Not Found');
+        await req.response.close();
+      });
+
+      final c = MonitorHttpClient(
+        monitorNodeAt('http://127.0.0.1:${server.port}'),
+        pwd: 'pw',
+      );
+      addTearDown(c.dispose);
+
+      await expectLater(
+        c.exec('echo hi'),
+        throwsA(
+          isA<MonitorHttpErr>()
+              .having((e) => e.type, 'type', MonitorHttpErrType.agentTooOld)
+              .having((e) => e.cause, 'cause', isA<DioException>()),
+        ),
+      );
+    });
+
+    test('openByteStream maps abrupt mid-stream socket close to MonitorHttpErr(net) with cause', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        if (await answerAgentHealth(req)) return;
+        await req.drain<void>();
+        if (req.uri.path == '/api/v1/login') {
+          req.response
+            ..statusCode = 200
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode({'token': 't1'}));
+          await req.response.close();
+          return;
+        }
+        if (req.uri.path == '/api/v1/fs/download') {
+          final socket = await req.response.detachSocket(writeHeaders: false);
+          socket.write(
+            'HTTP/1.1 200 OK\r\n'
+            'Content-Type: application/octet-stream\r\n'
+            'Content-Length: 1000\r\n'
+            '\r\n'
+            'partial',
+          );
+          await socket.flush();
+          socket.destroy();
+          return;
+        }
+        req.response.statusCode = 404;
+        await req.response.close();
+      });
+
+      final c = MonitorHttpClient(
+        monitorNodeAt('http://127.0.0.1:${server.port}'),
+        pwd: 'pw',
+      );
+      addTearDown(c.dispose);
+
+      final stream = await c.openByteStream('/api/v1/fs/download');
+      await expectLater(
+        stream.drain<void>(),
+        throwsA(
+          isA<MonitorHttpErr>()
+              .having((e) => e.type, 'type', MonitorHttpErrType.net)
+              .having(
+                (e) => e.cause,
+                'cause',
+                anyOf(isA<HttpException>(), isA<SocketException>()),
+              ),
+        ),
+      );
+    });
+
+    test('uploadStream stall throws MonitorHttpErr(net) with TimeoutException cause', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        if (await answerAgentHealth(req)) return;
+        if (req.uri.path == '/api/v1/login') {
+          await req.drain<void>();
+          req.response
+            ..statusCode = 200
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode({'token': 't1'}));
+          await req.response.close();
+          return;
+        }
+        // Drain upload chunks silently; the client's idle timer fires before
+        // the request body completes.
+        unawaited(req.drain<void>().catchError((_) {}));
+      });
+
+      final c = MonitorHttpClient(
+        monitorNodeAt('http://127.0.0.1:${server.port}'),
+        pwd: 'pw',
+      );
+      addTearDown(c.dispose);
+
+      final controller = StreamController<List<int>>();
+      addTearDown(controller.close);
+      const idle = Duration(milliseconds: 80);
+
+      await expectLater(
+        c.uploadStream(
+          'PUT',
+          '/api/v1/fs/upload',
+          () => controller.stream,
+          idleTimeout: idle,
+        ),
+        throwsA(
+          isA<MonitorHttpErr>()
+              .having((e) => e.type, 'type', MonitorHttpErrType.net)
+              .having(
+                (e) => e.cause,
+                'cause',
+                isA<TimeoutException>().having((t) => t.duration, 'duration', idle),
+              ),
+        ),
+      );
+    });
+
+    test('Dio receiveTimeout and 500 unknown propagate DioException cause', () async {
+      final hold = Completer<void>();
+      addTearDown(() {
+        if (!hold.isCompleted) hold.complete();
+      });
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        if (await answerAgentHealth(req)) return;
+        await req.drain<void>();
+        if (req.uri.path == '/api/v1/login') {
+          req.response
+            ..statusCode = 200
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode({'token': 't1'}));
+          await req.response.close();
+          return;
+        }
+        if (req.uri.path == '/api/v1/slow') {
+          await hold.future;
+          try {
+            await req.response.close();
+          } catch (_) {}
+          return;
+        }
+        req.response
+          ..statusCode = 500
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode({'error': 'boom'}));
+        await req.response.close();
+      });
+
+      final c = MonitorHttpClient(
+        monitorNodeAt('http://127.0.0.1:${server.port}'),
+        pwd: 'pw',
+      );
+      addTearDown(c.dispose);
+
+      await expectLater(
+        c.getObject('/api/v1/slow', receiveTimeout: const Duration(milliseconds: 80)),
+        throwsA(
+          isA<MonitorHttpErr>()
+              .having((e) => e.type, 'type', MonitorHttpErrType.net)
+              .having(
+                (e) => e.cause,
+                'cause',
+                isA<DioException>().having(
+                  (d) => d.type,
+                  'type',
+                  DioExceptionType.receiveTimeout,
+                ),
+              ),
+        ),
+      );
+
+      await expectLater(
+        c.getObject('/api/v1/fail'),
+        throwsA(
+          isA<MonitorHttpErr>()
+              .having((e) => e.type, 'type', MonitorHttpErrType.unknown)
+              .having((e) => e.cause, 'cause', isA<DioException>()),
+        ),
+      );
+    });
+
+    test('NodeDialFailure from transportOpener after login preserves underlying error as cause', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        if (await answerAgentHealth(req)) return;
+        await req.drain<void>();
+        if (req.uri.path == '/api/v1/login') {
+          req.response
+            ..statusCode = 200
+            ..headers.set(HttpHeaders.connectionHeader, 'close')
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode({'token': 't1'}));
+          await req.response.close();
+          return;
+        }
+        req.response.statusCode = 200;
+        await req.response.close();
+      });
+
+      const hopErr = TailscaleErr(
+        type: TailscaleErrType.timeout,
+        message: 'tailscale hop timed out',
+      );
+      var failTransport = false;
+      final c = MonitorHttpClient(
+        monitorNodeAt('http://127.0.0.1:${server.port}'),
+        pwd: 'pw',
+        transportOpener: (uri, timeout, cancel) async {
+          if (failTransport) {
+            throw NodeDialFailure(
+              nodeId: 'ts1',
+              failureClass: DialFailureClass.unreachable,
+              error: hopErr,
+              stackTrace: StackTrace.current,
+            );
+          }
+          final sock = await Socket.connect(
+            InternetAddress.loopbackIPv4,
+            server.port,
+            timeout: timeout,
+          );
+          return SocketRouteTransport(sock);
+        },
+      );
+      addTearDown(c.dispose);
+
+      await c.authenticate();
+      failTransport = true;
+
+      await expectLater(
+        c.fsRoots(),
+        throwsA(
+          isA<MonitorHttpErr>()
+              .having((e) => e.type, 'type', MonitorHttpErrType.net)
+              .having((e) => e.cause, 'cause', same(hopErr)),
+        ),
+      );
+
+      final fixture = monitorServerFixture(
+        id: 'mon-hop-cause',
+        name: 'MonHop',
+        url: 'http://127.0.0.1:${server.port}',
+        allowInsecure: true,
+      );
+      addTearDown(RouteDialService.resetPoolsForTesting);
+
+      await expectLater(
+        RouteDialService.acquireMonitor(
+          fixture.spi,
+          graph: fixture.graph,
+          dialer: RouteDialer(
+            verifyMonitor: (_, {required cancel}) async => throw hopErr,
+          ),
+        ),
+        throwsA(
+          isA<MonitorHttpErr>()
+              .having((e) => e.type, 'type', MonitorHttpErrType.net)
+              .having((e) => e.cause, 'cause', same(hopErr)),
+        ),
+      );
+    });
+
+    test('RouteDialService.acquireMonitor preserves CloudflareAccessErr.loginRequired without wrapping', () async {
+      addTearDown(RouteDialService.resetPoolsForTesting);
+      final fixture = monitorServerFixture(
+        id: 'mon-cf-login',
+        name: 'MonCf',
+        url: 'https://mon.example.com',
+      );
+      const cfLogin = CloudflareAccessErr(
+        type: CloudflareAccessErrType.loginRequired,
+        host: 'mon.example.com',
+        tokenRevision: 7,
+      );
+
+      await expectLater(
+        RouteDialService.acquireMonitor(
+          fixture.spi,
+          graph: fixture.graph,
+          dialer: RouteDialer(
+            verifyMonitor: (_, {required cancel}) async => throw cfLogin,
+          ),
+        ),
+        throwsA(same(cfLogin)),
+      );
+
+      final wrappedInSsh = SSHErr(
+        type: SSHErrType.connect,
+        message: 'sign in',
+        cause: cfLogin,
+      );
+      await expectLater(
+        RouteDialService.acquireMonitor(
+          fixture.spi,
+          graph: fixture.graph,
+          dialer: RouteDialer(
+            verifyMonitor: (_, {required cancel}) async => throw wrappedInSsh,
+          ),
+        ),
+        throwsA(
+          isA<SSHErr>().having(
+            (e) => CloudflareAccessErr.loginRequiredIn(e),
+            'loginRequiredIn',
+            same(cfLogin),
+          ),
+        ),
+      );
+    });
+  });
+
+  group('malformed JSON responses map to MonitorHttpErr(invalidResponse)', () {
+    late HttpServer server;
+    late Object? Function(HttpRequest req) handler;
+
+    setUp(() async {
+      handler = (_) => const <String, Object?>{};
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((req) async {
+        if (await answerAgentHealth(req)) return;
+        await req.drain<void>();
+        req.response.headers.contentType = ContentType.json;
+        if (req.uri.path == '/api/v1/login') {
+          req.response.write(jsonEncode({'token': 't1'}));
+          await req.response.close();
+          return;
+        }
+        final body = handler(req);
+        if (body != null) {
+          req.response.write(jsonEncode(body));
+        }
+        await req.response.close();
+      });
+    });
+
+    tearDown(() => server.close(force: true));
+
+    MonitorHttpClient client() {
+      final c = MonitorHttpClient(
+        monitorNodeAt('http://127.0.0.1:${server.port}'),
+        pwd: 'pw',
+      );
+      addTearDown(c.dispose);
+      return c;
+    }
+
+    test('history rejects non-object elements with invalidResponse', () async {
+      handler = (_) => ['not-an-object'];
+      final c = client();
+      await expectLater(
+        c.history(),
+        throwsA(
+          isA<MonitorHttpErr>().having(
+            (e) => e.type,
+            'type',
+            MonitorHttpErrType.invalidResponse,
+          ),
+        ),
+      );
+    });
+
+    test('fsList rejects non-object elements with invalidResponse', () async {
+      handler = (_) => [42];
+      final c = client();
+      await expectLater(
+        c.fsList('/'),
+        throwsA(
+          isA<MonitorHttpErr>().having(
+            (e) => e.type,
+            'type',
+            MonitorHttpErrType.invalidResponse,
+          ),
+        ),
+      );
+    });
+
+    test('fsWrite rejects non-object or non-string version with invalidResponse', () async {
+      final c = client();
+      handler = (_) => {'version': 123};
+      await expectLater(
+        c.fsWrite('/a', () => Stream.value(const [1]), size: 1),
+        throwsA(
+          isA<MonitorHttpErr>().having(
+            (e) => e.type,
+            'type',
+            MonitorHttpErrType.invalidResponse,
+          ),
+        ),
+      );
+
+      handler = (_) => ['unexpected'];
+      await expectLater(
+        c.fsWrite('/a', () => Stream.value(const [1]), size: 1),
+        throwsA(
+          isA<MonitorHttpErr>().having(
+            (e) => e.type,
+            'type',
+            MonitorHttpErrType.invalidResponse,
+          ),
+        ),
+      );
+
+      handler = (_) => {'version': 'v2'};
+      expect(
+        await c.fsWrite('/a', () => Stream.value(const [1]), size: 1),
+        'v2',
+      );
+    });
+
+    test('issueWatchToken and createApiToken reject wrong-typed fields with invalidResponse', () async {
+      final c = client();
+      handler = (_) => {'token': 999};
+      await expectLater(
+        c.issueWatchToken('watch:1'),
+        throwsA(
+          isA<MonitorHttpErr>().having(
+            (e) => e.type,
+            'type',
+            MonitorHttpErrType.invalidResponse,
+          ),
+        ),
+      );
+
+      handler = (_) => {'id': 'bad', 'token_value': 'sbt_x'};
+      await expectLater(
+        c.createApiToken(name: 't', password: 'pw'),
+        throwsA(
+          isA<MonitorHttpErr>().having(
+            (e) => e.type,
+            'type',
+            MonitorHttpErrType.invalidResponse,
+          ),
+        ),
+      );
+
+      handler = (_) => {'id': 1, 'token_value': 42};
+      await expectLater(
+        c.createApiToken(name: 't', password: 'pw'),
+        throwsA(
+          isA<MonitorHttpErr>().having(
+            (e) => e.type,
+            'type',
+            MonitorHttpErrType.invalidResponse,
+          ),
+        ),
+      );
+    });
+
+    test('updateStatus and pushChannels hit read-only GET endpoints', () async {
+      final c = client();
+      handler = (req) => switch (req.uri.path) {
+        '/api/v1/update' => {'version': '0.6.0', 'outdated': false},
+        '/api/v1/push' => {'pushes': const [], 'push_types': const ['webhook']},
+        _ => const <String, Object?>{},
+      };
+      final status = await c.updateStatus();
+      expect(status.version, '0.6.0');
+      final channels = await c.pushChannels();
+      expect(channels.pushes, isEmpty);
+      expect(channels.pushTypes, ['webhook']);
     });
   });
 }

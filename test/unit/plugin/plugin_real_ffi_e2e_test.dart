@@ -4,9 +4,9 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/plugin/plugin_dev_server.dart';
-import 'package:server_box/core/plugin/plugin_hooks.dart';
-import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
+import 'package:server_box/data/provider/plugin/plugin_hooks.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
 Future<Directory> _prepareNativeDemoDir(Directory tmp) async {

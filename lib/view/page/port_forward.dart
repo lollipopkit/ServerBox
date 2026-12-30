@@ -6,76 +6,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/inset.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/route.dart';
 import 'package:server_box/data/model/app/feature.dart';
 import 'package:server_box/data/model/server/port_forward.dart';
 import 'package:server_box/data/provider/port_forward.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/group_title.dart';
+import 'package:server_box/view/widget/master_detail_editor_slot.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/status/server_side_tile.dart';
-
-const _newForward = #newForward;
-const _unset = Object();
-
-final class _PortForwardListState {
-  const _PortForwardListState({this.query = '', this.selected});
-
-  final String query;
-  final Object? selected;
-
-  _PortForwardListState copyWith({String? query, Object? selected = _unset}) =>
-      _PortForwardListState(
-        query: query ?? this.query,
-        selected: identical(selected, _unset) ? this.selected : selected,
-      );
-}
-
-final class _PortForwardListNotifier extends Notifier<_PortForwardListState> {
-  _PortForwardListNotifier(this._key);
-
-  // ignore: unused_field
-  final Object _key;
-
-  @override
-  _PortForwardListState build() => const _PortForwardListState();
-
-  void setQuery(String value) => state = state.copyWith(query: value);
-
-  void selectTarget(Object? target) => state = state.copyWith(selected: target);
-
-  void selectIfUnset(Object target) {
-    if (state.selected == null) state = state.copyWith(selected: target);
-  }
-
-  void clearSelectedIf(Object expected) {
-    if (ref.mounted && state.selected == expected) {
-      state = state.copyWith(selected: null);
-    }
-  }
-}
-
-final _portForwardListProvider = NotifierProvider.autoDispose
-    .family<_PortForwardListNotifier, _PortForwardListState, Object>(
-      _PortForwardListNotifier.new,
-    );
-
-final class _BoolFlagNotifier extends Notifier<bool> {
-  _BoolFlagNotifier(this._key);
-
-  // ignore: unused_field
-  final Object _key;
-
-  @override
-  bool build() => false;
-
-  void set(bool value) => state = value;
-}
-
-final _boolFlagProvider = NotifierProvider.autoDispose
-    .family<_BoolFlagNotifier, bool, Object>(_BoolFlagNotifier.new);
 
 typedef _PortForwardFormKey = ({Object key, PortForwardType initialType});
 
@@ -126,56 +67,32 @@ final class PortForwardPage extends ConsumerStatefulWidget {
 }
 
 final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
-  final _stateKey = Object();
   late final PortForwardNotifier _notifier;
   final _searchCtrl = TextEditingController();
-  bool _editorDirty = false;
-  Object? _editorTarget;
-  GlobalKey _editorKey = GlobalKey();
-
-  _PortForwardListState get _ui => ref.read(_portForwardListProvider(_stateKey));
-
-  _PortForwardListNotifier get _uiNotifier =>
-      ref.read(_portForwardListProvider(_stateKey).notifier);
-
-  GlobalKey _keyForEditor(Object target) {
-    if (_editorTarget != target) {
-      _editorTarget = target;
-      _editorKey = GlobalKey();
-    }
-    return _editorKey;
-  }
+  final _slot = MasterDetailEditorController();
+  String _query = '';
 
   /// Opens [target] in the editor's place, asked first when that has unsaved
   /// edits.
   Future<void> _openEditor(Object target) async {
-    // Shown already, as the first of the list or of what was searched for:
-    // chosen now, so that it stays when the list changes.
-    if (target == _editorTarget) return _uiNotifier.selectTarget(target);
-    if (!await EditGuard.mayReplace(_editorKey.currentContext)) return;
-    if (mounted) _selectTarget(target);
-  }
-
-  Future<bool> _clearOffstageFor(Object target) async {
-    if (target != _editorTarget) return true;
-    if (!await EditGuard.mayReplace(_editorKey.currentContext) || !mounted) {
-      return false;
+    if (await _slot.open(target, isMounted: () => mounted)) {
+      setState(() {});
     }
-    _editorTarget = null;
-    _editorKey = GlobalKey();
-    _selectTarget(null);
-    return true;
   }
 
   Future<void> _openNarrow(PortForwardConfig? existing) async {
-    final target = existing?.id ?? _newForward;
-    if (!await _clearOffstageFor(target) || !mounted) return;
+    final target = existing?.id ?? MasterDetailEditorController.creating;
+    final ok = await _slot.prepareNarrow(
+      target,
+      isMounted: () => mounted,
+      onCleared: () => setState(() {}),
+    );
+    if (!ok || !mounted) return;
     _showConfigSheet(existing);
   }
 
   void _selectTarget(Object? target) {
-    _editorDirty = false;
-    _uiNotifier.selectTarget(target);
+    setState(() => _slot.select(target));
   }
 
   @override
@@ -197,7 +114,7 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
   void _showBetaWarning() {
     if (!Feature.portForward.beta) return;
     if (Stores.setting.portForwardBetaWarned.fetch()) return;
-    final noMoreKey = Object();
+    var noMore = false;
     context.showSheet(
       title: libL10n.attention,
       child: Column(
@@ -205,18 +122,15 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
         children: [
           Flexible(child: Text(context.l10n.betaTip)),
           UIs.height13,
-          Consumer(
-            builder: (context, sheetRef, _) {
-              final noMore = sheetRef.watch(_boolFlagProvider(noMoreKey));
+          StatefulBuilder(
+            builder: (context, setSheetState) {
               return Row(
                 children: [
                   Checkbox(
                     value: noMore,
                     onChanged: (v) {
                       final next = v ?? false;
-                      sheetRef
-                          .read(_boolFlagProvider(noMoreKey).notifier)
-                          .set(next);
+                      setSheetState(() => noMore = next);
                       Stores.setting.portForwardBetaWarned.put(next);
                     },
                   ),
@@ -233,10 +147,9 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
 
   @override
   Widget build(BuildContext context) {
-    final ui = ref.watch(_portForwardListProvider(_stateKey));
     final state = ref.watch(portForwardProvider(widget.args.spi.id));
     final configs = state.configs;
-    final needle = ui.query.trim().toLowerCase();
+    final needle = _query.trim().toLowerCase();
     final filtered = [
       for (final config in configs)
         if (needle.isEmpty ||
@@ -246,11 +159,11 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
     ];
 
     PortForwardConfig? activeConfig;
-    if (ui.selected case final String id) {
+    if (_slot.selectedId case final String id) {
       activeConfig = configs.firstWhereOrNull((c) => c.id == id);
       if (activeConfig == null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _uiNotifier.clearSelectedIf(id);
+          if (mounted && _slot.clearIfSelected(id)) setState(() {});
         });
       }
     }
@@ -268,8 +181,8 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
 
     return LayoutBuilder(
       builder: (context, cons) {
-        final wide = cons.maxWidth >= 720;
-        final isCreating = ui.selected == _newForward;
+        final wide = MasterDetailEditorSlot.isWide(cons.maxWidth);
+        final isCreating = _slot.isCreating;
         final detailConfig = isCreating
             ? null
             : (activeConfig ??
@@ -315,50 +228,26 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
           ),
           body: SafeArea(
             bottom: false,
-            child: wide
-                ? _buildWide(
-                    context,
-                    query: ui.query,
-                    state: state,
-                    filtered: filtered,
-                    selected: detailConfig,
-                    isCreating: isCreating,
-                    editor: editor,
-                  )
-                : _buildNarrowWithDraft(
-                    context,
-                    ui.query,
-                    state,
-                    filtered,
-                    editor,
-                    isCreating,
-                  ),
+            child: MasterDetailEditorSlot(
+              wide: wide,
+              listWidth: 300,
+              preserveOffstage: _slot.hasDraft,
+              editor: editor,
+              emptyDetail: _buildEmpty(wide: true),
+              listBuilder: (context, wide) => wide
+                  ? _buildWideList(
+                      context,
+                      query: _query,
+                      state: state,
+                      filtered: filtered,
+                      selected: detailConfig,
+                      isCreating: isCreating,
+                    )
+                  : _buildNarrow(context, _query, state, filtered),
+            ),
           ),
         );
       },
-    );
-  }
-
-  Widget _buildNarrowWithDraft(
-    BuildContext context,
-    String rawQuery,
-    PortForwardState state,
-    List<PortForwardConfig> filtered,
-    Widget? editor,
-    bool isCreating,
-  ) {
-    final narrow = _buildNarrow(context, rawQuery, state, filtered);
-    if (editor == null || (!_editorDirty && !isCreating)) return narrow;
-    return Stack(
-      children: [
-        narrow,
-        Offstage(
-          offstage: true,
-          child: ExcludeFocus(
-            child: SizedBox(width: 600, height: 600, child: editor),
-          ),
-        ),
-      ],
     );
   }
 
@@ -370,15 +259,20 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
     required ({bool relay, bool listen}) kinds,
     required String? listenUnavailable,
   }) {
-    if (!isCreating && selected == null) return null;
-    final target = isCreating ? _newForward : selected!.id;
+    if (!isCreating && selected == null) {
+      _slot.detachEditor();
+      return null;
+    }
+    final target = isCreating
+        ? MasterDetailEditorController.creating
+        : selected!.id;
     return SingleChildScrollView(
       padding: context.padBottom(const EdgeInsets.fromLTRB(20, 14, 20, 32)),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 620),
           child: _PortForwardEditorForm(
-            key: _keyForEditor(target),
+            key: _slot.keyFor(target),
             existing: isCreating ? null : selected,
             status: isCreating || selected == null
                 ? null
@@ -388,13 +282,15 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
             listenUnavailable: listenUnavailable,
             inline: true,
             onDirtyChanged: (dirty) {
-              _editorDirty = dirty;
-              if (dirty && !isCreating && selected != null) {
-                _uiNotifier.selectIfUnset(selected.id);
+              if (_slot.markDirty(
+                dirty,
+                pinTarget: isCreating ? null : selected?.id,
+              )) {
+                setState(() {});
               }
             },
             onSave: (config) async {
-              final selectionAtStart = _ui.selected;
+              final selectionAtStart = _slot.selected;
               await _saveConfig(isCreating ? null : selected, config);
               if (!mounted) return;
               Toast.success(libL10n.saved);
@@ -402,7 +298,7 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
                   .read(portForwardProvider(widget.args.spi.id))
                   .configs
                   .any((c) => c.id == config.id);
-              if (_ui.selected == selectionAtStart && stillPresent) {
+              if (_slot.selected == selectionAtStart && stillPresent) {
                 _selectTarget(config.id);
               }
             },
@@ -421,114 +317,93 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
     );
   }
 
-  Widget _buildWide(
+  Widget _buildWideList(
     BuildContext context, {
     required String query,
     required PortForwardState state,
     required List<PortForwardConfig> filtered,
     required PortForwardConfig? selected,
     required bool isCreating,
-    required Widget? editor,
   }) {
     final trimmedQuery = query.trim();
     final needle = trimmedQuery.toLowerCase();
     final scheme = Theme.of(context).colorScheme;
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Column(
       children: [
-        SizedBox(
-          width: 300,
-          child: Column(
-            children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(
-                  minHeight: CustomAppBar.appBarHeight,
-                ),
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.fromSTEB(10, 4, 6, 4),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: SearchPill(
-                          controller: _searchCtrl,
-                          hint: libL10n.search,
-                          compact: true,
-                          onChanged: _uiNotifier.setQuery,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Btn.icon(
-                        text: libL10n.add,
-                        icon: const Icon(Icons.add, size: 19),
-                        onTap: () => _onAdd(wide: true),
-                      ),
-                    ],
+        ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: CustomAppBar.appBarHeight,
+          ),
+          child: Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(10, 4, 6, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SearchPill(
+                    controller: _searchCtrl,
+                    hint: libL10n.search,
+                    compact: true,
+                    onChanged: (v) => setState(() => _query = v),
                   ),
                 ),
-              ),
-              Divider(
-                height: Hairline.thickness,
-                thickness: Hairline.thickness,
-                color: Hairline.color(context),
-              ),
-              Expanded(
-                child: filtered.isEmpty
-                    ? Center(
-                        child: EmptyMark(
-                          icon: needle.isEmpty
-                              ? Icons.compare_arrows
-                              : Icons.search_off,
-                          label: needle.isEmpty ? libL10n.empty : trimmedQuery,
-                        ),
-                      )
-                    : ListView.builder(
-                        padding: context.padBottom(
-                          const EdgeInsets.fromLTRB(8, 8, 8, 16),
-                        ),
-                        itemCount: filtered.length,
-                        itemBuilder: (context, index) {
-                          final config = filtered[index];
-                          final status = state.activeForwards[config.id];
-                          final isActive = status?.isActive ?? false;
-                          final hasError = status?.error != null;
-                          final isSelected =
-                              !isCreating && selected?.id == config.id;
-                          return StatusSideTile(
-                            selected: isSelected,
-                            useSidebarTheme: true,
-                            outerPadding: const EdgeInsets.symmetric(
-                              vertical: 1.5,
-                            ),
-                            onTap: () => _openEditor(config.id),
-                            dotColor: hasError
-                                ? scheme.error
-                                : isActive
-                                ? Colors.green
-                                : scheme.outlineVariant,
-                            title: config.name,
-                            inlineBadge: _DirectionBadge(type: config.type),
-                            subtitle: config.displayAddr,
-                            monoSubtitle: true,
-                            trailingAction: SwitchX(
-                              value: isActive,
-                              onChanged: (_) =>
-                                  _notifier.toggleForward(config.id),
-                            ),
-                          );
-                        },
-                      ),
-              ),
-            ],
+                const SizedBox(width: 4),
+                Btn.icon(
+                  text: libL10n.add,
+                  icon: const Icon(Icons.add, size: 19),
+                  onTap: () => _onAdd(wide: true),
+                ),
+              ],
+            ),
           ),
         ),
-        VerticalDivider(
-          width: Hairline.thickness,
+        Divider(
+          height: Hairline.thickness,
           thickness: Hairline.thickness,
           color: Hairline.color(context),
         ),
         Expanded(
-          child: editor ?? _buildEmpty(wide: true),
+          child: filtered.isEmpty
+              ? Center(
+                  child: EmptyMark(
+                    icon: needle.isEmpty
+                        ? Icons.compare_arrows
+                        : Icons.search_off,
+                    label: needle.isEmpty ? libL10n.empty : trimmedQuery,
+                  ),
+                )
+              : ListView.builder(
+                  padding: context.padBottom(
+                    const EdgeInsets.fromLTRB(8, 8, 8, 16),
+                  ),
+                  itemCount: filtered.length,
+                  itemBuilder: (context, index) {
+                    final config = filtered[index];
+                    final status = state.activeForwards[config.id];
+                    final isActive = status?.isActive ?? false;
+                    final hasError = status?.error != null;
+                    final isSelected = !isCreating && selected?.id == config.id;
+                    return StatusSideTile(
+                      selected: isSelected,
+                      useSidebarTheme: true,
+                      outerPadding: const EdgeInsets.symmetric(vertical: 1.5),
+                      onTap: () => _openEditor(config.id),
+                      dotColor: hasError
+                          ? scheme.error
+                          : isActive
+                          ? Colors.green
+                          : scheme.outlineVariant,
+                      title: config.name,
+                      inlineBadge: _DirectionBadge(type: config.type),
+                      subtitle: config.displayAddr,
+                      monoSubtitle: true,
+                      trailingAction: SwitchX(
+                        value: isActive,
+                        onChanged: (_) => _notifier.toggleForward(config.id),
+                      ),
+                    );
+                  },
+                ),
         ),
       ],
     );
@@ -553,7 +428,7 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
             controller: _searchCtrl,
             hint: libL10n.search,
             compact: true,
-            onChanged: _uiNotifier.setQuery,
+            onChanged: (v) => setState(() => _query = v),
           ),
         ),
         Expanded(
@@ -733,7 +608,7 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
 
   void _onAdd({required bool wide}) {
     if (wide) {
-      unawaited(_openEditor(_newForward));
+      unawaited(_openEditor(MasterDetailEditorController.creating));
     } else {
       unawaited(_openNarrow(null));
     }
@@ -751,7 +626,7 @@ final class _PortForwardPageState extends ConsumerState<PortForwardPage> {
     );
     if (sure == true) {
       await _notifier.removeConfig(config.id);
-      if (mounted && _ui.selected == config.id) {
+      if (mounted && _slot.selected == config.id) {
         _selectTarget(null);
       }
     }
@@ -826,7 +701,7 @@ final class _DirectionBadge extends StatelessWidget {
   }
 }
 
-class _PortForwardConfigSheet extends ConsumerStatefulWidget {
+class _PortForwardConfigSheet extends StatefulWidget {
   final PortForwardConfig? existing;
   final String serverId;
   final ({bool relay, bool listen}) kinds;
@@ -842,24 +717,22 @@ class _PortForwardConfigSheet extends ConsumerStatefulWidget {
   });
 
   @override
-  ConsumerState<_PortForwardConfigSheet> createState() =>
+  State<_PortForwardConfigSheet> createState() =>
       _PortForwardConfigSheetState();
 }
 
-class _PortForwardConfigSheetState
-    extends ConsumerState<_PortForwardConfigSheet> {
+class _PortForwardConfigSheetState extends State<_PortForwardConfigSheet> {
   final _formKey = GlobalKey<_PortForwardEditorFormState>();
-  final _savingKey = Object();
+  bool _saving = false;
 
   @override
   Widget build(BuildContext context) {
-    final saving = ref.watch(_boolFlagProvider(_savingKey));
     return SheetScaffold(
       title: Text(widget.existing == null ? libL10n.add : libL10n.edit),
       actions: [
         Btn.cancel(),
         Btn.ok(
-          onTap: saving ? null : () => _formKey.currentState?.submit(),
+          onTap: _saving ? null : () => _formKey.currentState?.submit(),
         ),
       ],
       child: SingleChildScrollView(
@@ -871,8 +744,8 @@ class _PortForwardConfigSheetState
           listenUnavailable: widget.listenUnavailable,
           inline: false,
           onSavingChanged: (next) {
-            if (mounted && ref.read(_boolFlagProvider(_savingKey)) != next) {
-              ref.read(_boolFlagProvider(_savingKey).notifier).set(next);
+            if (mounted && _saving != next) {
+              setState(() => _saving = next);
             }
           },
           onSave: (config) async {

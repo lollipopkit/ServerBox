@@ -1,3 +1,5 @@
+import 'package:server_box/core/pve/console.dart';
+import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/virt/virt.dart';
 import 'package:server_box/data/model/virt/virt_backup.dart';
 import 'package:server_box/data/model/virt/virt_backup_schedule.dart';
@@ -16,7 +18,7 @@ import 'package:server_box/data/model/virt/virt_resources.dart';
 ///
 /// Every method throws `VirtErr`. Methods may be called concurrently; a
 /// backend serialises what must not overlap (a PVE login) itself.
-abstract interface class VirtBackend {
+abstract class VirtBackend {
   String get serverId;
   VirtHostKind get kind;
 
@@ -24,6 +26,10 @@ abstract interface class VirtBackend {
   /// needed. Rates come from the difference to the previous [load] — see
   /// `sbm_virt::rates` — so the first load has none.
   Future<VirtSnapshot> load();
+
+  /// Loads host state without raising interactive prompts (for periodic
+  /// automatic refreshes). Defaults to [load].
+  Future<VirtSnapshot> loadUnattended() => load();
 
   /// Runs [action] on [guest] and returns once the host has finished it (PVE:
   /// its task has stopped; libvirt: `virsh` has returned). Throws
@@ -38,12 +44,16 @@ abstract interface class VirtBackend {
   /// connecting: PVE tickets are short-lived.
   Future<VirtConsole> console(VirtGuest guest, VirtConsoleKind kind);
 
+  /// Opens a [PveConsole] over the host's transport and login (PVE only).
+  Future<PveConsoleLink> openConsole(PveConsole console) async =>
+      throw const VirtErr(type: VirtErrType.unsupported);
+
   /// Usage over [window] as the host stored it, oldest first; null when the
   /// host keeps none (`VirtCapabilities.storedHistory` false).
   Future<List<VirtStats>?> history(
     VirtGuest guest, {
     VirtHistoryWindow window = VirtHistoryWindow.hour,
-  });
+  }) async => null;
 
   /// [guest]'s snapshots, in no particular order (`virtSnapshotTree` orders
   /// them). Only where `VirtCapabilities.snapshots`.
@@ -52,7 +62,8 @@ abstract interface class VirtBackend {
   /// The disk chain [guest]'s writable disks are on — one file per layer,
   /// topmost first — and whether an external snapshot can be taken of it.
   /// Only where `VirtCapabilities.snapshotExternal`.
-  Future<VirtSnapChain> snapshotChain(VirtGuest guest);
+  Future<VirtSnapChain> snapshotChain(VirtGuest guest) async =>
+      throw const VirtErr(type: VirtErrType.unsupported);
 
   /// Why a snapshot cannot be taken, in the host's words, or null when one
   /// can. Read before the form offers to make one, so a refusal is said
@@ -127,11 +138,11 @@ abstract interface class VirtBackend {
 
   /// Network configuration written but not applied yet, per node (PVE);
   /// empty where there is none, and on a host without such a thing.
-  Future<List<VirtNetworkChanges>> networkChanges();
+  Future<List<VirtNetworkChanges>> networkChanges() async => const [];
 
   /// The VMID PVE would give a new guest (`/cluster/nextid`); null where the
   /// host has no such thing.
-  Future<int?> nextVmid();
+  Future<int?> nextVmid() async => null;
 
   /// What a new VM on this host can be given besides what every host offers
   /// — its disk bus and NIC model, UEFI, a TPM, a cloud image set up by
@@ -208,8 +219,38 @@ abstract interface class VirtBackend {
   /// turned back and cannot be started again. PVE only, where
   /// `VirtCapabilities.template`: the guest must be stopped and have no
   /// snapshot. Throws `VirtErrType.actionFailed` with the host's words.
-  Future<void> makeTemplate(VirtGuest guest);
+  Future<void> makeTemplate(VirtGuest guest) async =>
+      throw const VirtErr(type: VirtErrType.unsupported);
 
+  /// Submits the TOTP code for [VirtErrType.needTfa] (PVE only).
+  Future<void> submitTfa(String code) async =>
+      throw const VirtErr(type: VirtErrType.unsupported);
+
+  /// Pins [fingerprint] after [VirtErrType.certUnconfirmed] or
+  /// [VirtErrType.certChanged] (PVE only).
+  Future<void> confirmCert(String fingerprint) async =>
+      throw const VirtErr(type: VirtErrType.unsupported);
+
+  /// Supplies a sudo password after [VirtErrType.sudoPasswordRequired] or
+  /// [VirtErrType.sudoPasswordRejected] (libvirt only).
+  void provideSudoPassword(String password) =>
+      throw const VirtErr(type: VirtErrType.unsupported);
+
+  /// Drops a one-time sudo password supplied while in-memory retention is off.
+  void clearTransientSudoPassword() {}
+
+  /// Drops any session, so the next call starts over (a new login, a new
+  /// sudo probe). Keeps what the user confirmed or typed: a pinned
+  /// certificate, a sudo password.
+  Future<void> reset();
+
+  /// Releases everything. The backend is not used afterwards.
+  Future<void> close();
+}
+
+/// Host-managed backup and scheduled backup-job operations, implemented by
+/// backends that support them (`PveBackend`).
+abstract interface class VirtBackupBackend {
   /// [guest]'s backups on every storage that holds backups, newest first.
   /// Only where `VirtCapabilities.backup`.
   Future<List<VirtBackup>> backups(VirtGuest guest);
@@ -230,10 +271,10 @@ abstract interface class VirtBackend {
   Future<void> deleteBackupJob(VirtBackupJob job);
 
   /// Asks the host what it makes of [schedule] — PVE's own parser, through
-  /// the call its job editor's "Simulate" button makes — and returns its
-  /// refusal in its words, or null when it takes it. The next few runs are
-  /// [VirtScheduleCheck.next] as the host computed them, for the form to show
-  /// what the schedule means. Only where `VirtCapabilities.backupJobs`.
+  /// the call its job editor's "Simulate" button makes — and returns a
+  /// [VirtScheduleCheck] carrying the host's refusal in
+  /// [VirtScheduleCheck.error] (null when accepted) and upcoming runs in
+  /// [VirtScheduleCheck.next]. Only where `VirtCapabilities.backupJobs`.
   Future<VirtScheduleCheck> checkSchedule(String schedule);
 
   /// The storages [guest]'s backups can go to.
@@ -267,12 +308,4 @@ abstract interface class VirtBackend {
 
   /// Deletes [backup]. A protected one is refused by the host.
   Future<void> deleteBackup(VirtGuest guest, VirtBackup backup);
-
-  /// Drops any session, so the next call starts over (a new login, a new
-  /// sudo probe). Keeps what the user confirmed or typed: a pinned
-  /// certificate, a sudo password.
-  Future<void> reset();
-
-  /// Releases everything. The backend is not used afterwards.
-  Future<void> close();
 }

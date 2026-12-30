@@ -8,20 +8,6 @@ import 'package:server_box/data/model/virt/virt.dart';
 import 'package:server_box/data/model/virt/virt_manage.dart';
 import 'package:server_box/data/model/virt/virt_resources.dart';
 
-final _deleteStorageProvider = NotifierProvider.autoDispose
-    .family<_DeleteStorageNotifier, bool, Object>(_DeleteStorageNotifier.new);
-
-final class _DeleteStorageNotifier extends Notifier<bool> {
-  _DeleteStorageNotifier(this.key);
-
-  final Object key;
-
-  @override
-  bool build() => false;
-
-  void set(bool value) => state = value;
-}
-
 final class _UploadSheetState {
   const _UploadSheetState({required this.volumes, this.revision = 0});
 
@@ -98,14 +84,13 @@ Future<({bool confirmed, bool deleteStorage})> showVirtPoolDeleteSheet(
   VirtCapabilities caps, {
   required bool pve,
 }) async {
-  final stateKey = Object();
+  var deleteStorage = false;
   final canDeleteStorage =
       caps.poolDeleteStorage && vols.isEmpty && virtPoolIsDirectory(pool);
-  final res = await context.showSheet<({bool confirmed, bool deleteStorage})>(
+  final ok = await context.showSheet<bool>(
     title: libL10n.attention,
-    child: Consumer(
-      builder: (context, ref, _) {
-        final deleteStorage = ref.watch(_deleteStorageProvider(stateKey));
+    child: StatefulBuilder(
+      builder: (context, setSheetState) {
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -134,28 +119,16 @@ Future<({bool confirmed, bool deleteStorage})> showVirtPoolDeleteSheet(
                 value: deleteStorage,
                 title: Text(l10n.virtPoolDeleteStorage),
                 subtitle: Text(pool.path!, style: UIs.text12Grey),
-                onChanged: (v) => ref
-                    .read(_deleteStorageProvider(stateKey).notifier)
-                    .set(v ?? false),
+                onChanged: (v) =>
+                    setSheetState(() => deleteStorage = v ?? false),
               ),
           ],
         );
       },
     ),
-    actions: [
-      Btn.cancel(),
-      Consumer(
-        builder: (sheetCtx, ref, _) => Btn.ok(
-          red: true,
-          onTap: () => sheetCtx.popSheet((
-            confirmed: true,
-            deleteStorage: ref.read(_deleteStorageProvider(stateKey)),
-          )),
-        ),
-      ),
-    ],
+    actions: Btnx.cancelRedOk,
   );
-  return res ?? (confirmed: false, deleteStorage: false);
+  return (confirmed: ok == true, deleteStorage: ok == true && deleteStorage);
 }
 
 /// Picks a local file and asks for its target name in [pool].

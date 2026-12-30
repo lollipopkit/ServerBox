@@ -9,6 +9,8 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/store/sync_recorder.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../helpers/test_db.dart';
+
 String? _stampOf(String id) => SqliteDb.instance
     .select('SELECT hlc FROM sync_record WHERE c = ? AND id = ?;', ['kv:${Stores.syncRemote.name}', id])
     .firstOrNull?['hlc'] as String?;
@@ -26,15 +28,14 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await PrefStore.shared.init();
     FlutterSecureStorage.setMockInitialValues({});
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await openTestDb(initStores: true);
     SyncRecorder.resetForTest();
     SyncedStores.install();
   });
 
   tearDown(() async {
-    await getIt.reset();
-    await SqliteDb.close();
+    await SyncRemotes.reset();
+    await closeTestDb();
   });
 
   test('synced with the secrets', () {
@@ -106,6 +107,14 @@ void main() {
     Stores.syncRemote.set('githubToken', 'tok');
     await Future<void>.delayed(Duration.zero);
     expect(Stores.syncRemote.get<String>('githubToken'), isNull);
+
+    // Re-calling dropRetired replaces the prior subscription rather than stacking,
+    // and concurrent dropRetired() + reset() leaves no leaked listener.
+    await Future.wait([SyncRemotes.dropRetired(), SyncRemotes.dropRetired()]);
+    await SyncRemotes.reset();
+    Stores.syncRemote.set('githubToken', 'tok-after-reset');
+    await Future<void>.delayed(Duration.zero);
+    expect(Stores.syncRemote.get<String>('githubToken'), 'tok-after-reset');
   });
 
   test('fileRemote returns the enabled file-backed remote only when configured', () async {

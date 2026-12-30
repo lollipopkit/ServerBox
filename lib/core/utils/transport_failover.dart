@@ -5,7 +5,6 @@ import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/store/server.dart' show ServerChangedConcurrently;
 
 /// Thrown when the user explicitly dismisses an interactive SSH authentication
 /// prompt (e.g. keyboard-interactive / 2FA), preventing silent failover to
@@ -25,6 +24,7 @@ bool isSshAuthCancelled(Object error) => switch (error) {
   CloudflareAccessErr(type: CloudflareAccessErrType.loginCancelled) => true,
   ServerTcpErr(:final cause?) => isSshAuthCancelled(cause),
   SSHErr(:final cause?) => isSshAuthCancelled(cause),
+  MonitorHttpErr(:final cause?) => isSshAuthCancelled(cause),
   SSHAuthAbortError(:final reason?) => isSshAuthCancelled(reason),
   _ => false,
 };
@@ -56,11 +56,11 @@ bool isTransportFailoverBlocked(Object error) => switch (error) {
   SSHErr(:final type, :final cause) =>
     type == SSHErrType.passwordChangeRequired ||
         (cause != null && isTransportFailoverBlocked(cause)),
-  MonitorHttpErr(:final type) => switch (type) {
+  MonitorHttpErr(:final type, :final cause) => switch (type) {
     MonitorHttpErrType.certChanged ||
     MonitorHttpErrType.certUnconfirmed ||
     MonitorHttpErrType.cancelled => true,
-    _ => false,
+    _ => cause != null && isTransportFailoverBlocked(cause),
   },
   _ => false,
 };
@@ -71,6 +71,7 @@ bool isCommandApprovalRequired(Object? error) => switch (error) {
   ProxyCommandApprovalRequiredException() => true,
   SSHErr(:final cause?) => isCommandApprovalRequired(cause),
   ServerTcpErr(:final cause?) => isCommandApprovalRequired(cause),
+  MonitorHttpErr(:final cause?) => isCommandApprovalRequired(cause),
   _ => false,
 };
 

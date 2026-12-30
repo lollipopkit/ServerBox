@@ -2,11 +2,11 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/route.dart';
-import 'package:server_box/data/admin/custom_cmd_manager.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/src/rust/api/script.dart' as ffi;
+import 'package:server_box/view/page/routes.dart';
+import 'package:server_box/view/page/server/custom_cmd_manager.dart';
 
 /// One custom command as the editor holds it, before it becomes a file.
 typedef _Cmd = ({String name, String cmd});

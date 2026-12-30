@@ -4,19 +4,23 @@ import 'package:fl_lib/fl_lib.dart' show Loggers;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/local/device.dart';
 import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_dev_server.dart';
-import 'package:server_box/core/plugin/plugin_hooks.dart';
-import 'package:server_box/core/plugin/plugin_metrics.dart';
-import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/core/plugin/plugin_image_cache.dart';
+import 'package:server_box/core/plugin/plugin_permissions.dart';
 import 'package:server_box/core/plugin/plugin_web_preview.dart';
-import 'package:server_box/data/provider/plugin/catalog.dart';
+import 'package:server_box/data/model/server/transport.dart';
+import 'package:server_box/data/provider/app_container.dart';
+import 'package:server_box/data/provider/plugin/metrics.dart';
+import 'package:server_box/data/provider/plugin/plugin_hooks.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
-import 'package:server_box/view/widget/plugin_image.dart';
 
 /// Increments the persisted open count for [pluginId] so the plugin picker
 /// sheet's "Frequent" sort adapts to actual usage.
@@ -87,6 +91,197 @@ void clearPluginTracking(String pluginId) {
   }
 }
 
+void _bindServerLifecycleToPlugins(Ref ref, ServerLifecycle lifecycle) {
+  final disposers = <void Function()>[
+    lifecycle.onServersChanged(({required added, required removed}) {
+      if (!ref.mounted) return;
+      unawaited(
+        ref.read(pluginHookDispatcherProvider).onServersChanged(
+          container: ref.container,
+          added: added,
+          removed: removed,
+        ),
+      );
+    }),
+    lifecycle.onServerDataMigrate((oldId, newId) {
+      if (!ref.mounted) return Future<void>.value();
+      final pluginSvc = ref.read(pluginServiceProvider);
+      try {
+        pluginSvc.renameAllowedServer(oldId, newId);
+      } catch (e, s) {
+        Loggers.app.warning('Rename allowed server $oldId -> $newId', e, s);
+      }
+      return pluginSvc
+          .renameServerStore(oldId, newId)
+          .catchError(
+            (Object e, StackTrace s) => Loggers.app.warning(
+              'Move plugin store $oldId -> $newId',
+              e,
+              s,
+            ),
+          );
+    }),
+    lifecycle.onServerRouteChanged((serverId, {required clearFocus}) {
+      if (!ref.mounted) return;
+      try {
+        ref.read(pluginMetricsRevisionsProvider.notifier).removeTarget(serverId);
+      } catch (e, s) {
+        Loggers.app.warning('Clear plugin metrics for server $serverId', e, s);
+      }
+      final pluginSvc = ref.read(pluginServiceProvider);
+      pluginSvc.invalidateUiSpecCache(serverId: serverId);
+      unawaited(
+        pluginSvc
+            .removeProbeTarget(serverId, clearFocus: clearFocus)
+            .catchError(
+              (Object e, StackTrace s) => Loggers.app.warning(
+                'Remove probe target for server $serverId',
+                e,
+                s,
+              ),
+            ),
+      );
+    }),
+    lifecycle.onServerDeleted((id) {
+      if (!ref.mounted) return;
+      try {
+        ref.read(pluginMetricsRevisionsProvider.notifier).removeTarget(id);
+      } catch (e, s) {
+        Loggers.app.warning('Clear plugin metrics for server $id', e, s);
+      }
+      unawaited(
+        ref.read(pluginHookDispatcherProvider).onServersChanged(
+          container: ref.container,
+          removed: [id],
+        ),
+      );
+      final pluginSvc = ref.read(pluginServiceProvider);
+      pluginSvc.invalidateUiSpecCache(serverId: id);
+      try {
+        pluginSvc.removeAllowedServer(id);
+      } catch (e, s) {
+        Loggers.app.warning('Remove allowed server for server $id', e, s);
+      }
+      unawaited(
+        pluginSvc
+            .removeProbeTarget(id, clearFocus: true)
+            .catchError(
+              (Object e, StackTrace s) => Loggers.app.warning(
+                'Remove probe target for server $id',
+                e,
+                s,
+              ),
+            ),
+      );
+      unawaited(
+        pluginSvc
+            .deleteServerStore(id)
+            .catchError(
+              (Object e, StackTrace s) => Loggers.app.warning(
+                'Delete plugin store for server $id',
+                e,
+                s,
+              ),
+            ),
+      );
+    }),
+    lifecycle.onServerRefreshed(({
+      required serverId,
+      required justConnected,
+      required transport,
+      targetOs,
+      sshExec,
+    }) {
+      if (!ref.mounted) return;
+      unawaited(
+        ref.read(pluginHookDispatcherProvider).onServerRefreshed(
+          container: ref.container,
+          serverId: serverId,
+          justConnected: justConnected,
+          transport: transport.name,
+        ),
+      );
+      if (transport == ServerTransport.ssh &&
+          sshExec != null &&
+          targetOs != null) {
+        unawaited(
+          ref.read(pluginServiceProvider).runScheduledSshProbes(
+            container: ref.container,
+            serverId: serverId,
+            targetOs: targetOs,
+            exec: sshExec,
+          ),
+        );
+      } else if (transport == ServerTransport.local &&
+          targetOs != null &&
+          LocalDevice.isOffered) {
+        unawaited(
+          ref.read(pluginServiceProvider).runScheduledLocalProbes(
+            container: ref.container,
+            serverId: serverId,
+            targetOs: targetOs,
+          ),
+        );
+      }
+    }),
+    lifecycle.onServerFailed(({required serverId, required error}) {
+      if (!ref.mounted) return;
+      unawaited(
+        ref.read(pluginHookDispatcherProvider).onServerFailed(
+          container: ref.container,
+          serverId: serverId,
+          error: error,
+        ),
+      );
+    }),
+    lifecycle.onServerClosed(({required serverId, required reason}) {
+      if (!ref.mounted) return;
+      unawaited(
+        ref.read(pluginHookDispatcherProvider).onServerClosed(
+          container: ref.container,
+          serverId: serverId,
+          reason: switch (reason) {
+            ServerCloseReason.closed => ffi.PluginDisconnectReason.closed,
+            ServerCloseReason.edited => ffi.PluginDisconnectReason.edited,
+          },
+        ),
+      );
+    }),
+    lifecycle.onDependenciesInvalidated((serverId) {
+      if (!ref.mounted) return;
+      try {
+        ref
+            .read(pluginServiceProvider)
+            .invalidateDependenciesCache(serverId: serverId);
+      } catch (_) {}
+    }),
+  ];
+  ref.onDispose(() {
+    for (final dispose in disposers) {
+      dispose();
+    }
+  });
+}
+
+/// Installs the process-wide plugin host bridges ([PluginBackup] and
+/// [ServerLifecycle] plugin binder) deterministically at startup so early
+/// sync/restore/server lifecycle events are never dropped before plugin
+/// providers are first read.
+void installPluginBridges() {
+  PluginBackup.setOnPluginDisabling((pluginId) async {
+    final container = AppContainer.maybeContainer;
+    if (container == null) return;
+    try {
+      await container
+          .read(pluginHookDispatcherProvider)
+          .onPluginDisabling(container: container, pluginId: pluginId);
+    } on StateError {
+      // Container was disposed before the last-call hook ran.
+    }
+  });
+  ServerLifecycle.registerBinder(_bindServerLifecycleToPlugins);
+}
+
 /// Singleton [PluginService] exposed via Riverpod so tests can override it.
 final pluginServiceProvider = Provider<PluginService>((ref) {
   final svc = PluginService();
@@ -96,10 +291,58 @@ final pluginServiceProvider = Provider<PluginService>((ref) {
 
 /// Container-scoped lifecycle hook dispatcher tied to the host container.
 final pluginHookDispatcherProvider = Provider<PluginHookDispatcher>((ref) {
-  final dispatcher = PluginHookDispatcher();
+  final dispatcher = PluginHookDispatcher(
+    readPlugins: (container) {
+      try {
+        if (!container.read(pluginsProvider.exists)) return const [];
+        return container.read(pluginsProvider).asData?.value.plugins ??
+            const [];
+      } on StateError {
+        return const [];
+      }
+    },
+    readExcludedPlugins: (container, serverId) {
+      try {
+        return container
+            .read(pluginServiceProvider)
+            .excludedPluginsForServer(serverId);
+      } on StateError {
+        return null;
+      }
+    },
+    dispatchHook: ({
+      required container,
+      required event,
+      only,
+      excludedPlugins,
+    }) => container
+        .read(pluginServiceProvider)
+        .dispatchHook(
+          container: container,
+          event: event,
+          only: only,
+          excludedPlugins: excludedPlugins,
+        ),
+  );
   ref.onDispose(dispatcher.dispose);
   return dispatcher;
 });
+
+/// Tells the plugins of [event] from code that holds no `ref`. Nothing where
+/// the app's providers are not up.
+void tellPlugins(ffi.PluginHookEvent event) {
+  final container = AppContainer.maybeContainer;
+  if (container == null) return;
+  try {
+    unawaited(
+      container
+          .read(pluginHookDispatcherProvider)
+          .tell(container: container, event: event),
+    );
+  } on StateError {
+    // Container was disposed before the event could be dispatched.
+  }
+}
 
 /// Ephemeral LAN/loopback dev hot-reload server for mobile plugin iteration.
 final pluginDevServerProvider = Provider<PluginDevServer>((ref) {
@@ -345,13 +588,13 @@ extension PluginInfoX on ffi.PluginInfo {
   }
 
   /// Whether this plugin supports [targetOs] (when declared in manifest `os`)
-  /// and the server's shell capability (when it requires `process` or `root`).
+  /// and the server's shell capability (when it requires `process`, `exec-argv`,
+  /// or `root`).
   bool supportsServer({
     String? targetOs,
     required bool hasShellAccess,
   }) {
-    final needsShell =
-        permissions.contains('process') || permissions.contains('root');
+    final needsShell = PluginPermissions.requiresShellExec(permissions);
     if (needsShell && !hasShellAccess) return false;
     if (targetOs == null || targetOs.isEmpty) return true;
     return pluginOsMatches(os, targetOs);
@@ -420,10 +663,16 @@ final class PluginsState {
   final String? lastReloadError;
   final String? lastReloadPluginId;
 
+  /// Locale for which initial bundled-plugin seeding has finished, observed by
+  /// `PluginCatalogNotifier` to schedule its due update check without a
+  /// provider import cycle.
+  final String? bundledSeededLocale;
+
   const PluginsState({
     this.plugins = const [],
     this.lastReloadError,
     this.lastReloadPluginId,
+    this.bundledSeededLocale,
   });
 
   ServerCardPlugins get serverCards => ServerCardPlugins([
@@ -447,6 +696,7 @@ final class PluginsState {
     List<ffi.PluginInfo>? plugins,
     String? lastReloadError,
     String? lastReloadPluginId,
+    String? bundledSeededLocale,
     bool clearReloadError = false,
   }) => PluginsState(
     plugins: plugins ?? this.plugins,
@@ -455,6 +705,7 @@ final class PluginsState {
     lastReloadPluginId: clearReloadError
         ? null
         : (lastReloadPluginId ?? this.lastReloadPluginId),
+    bundledSeededLocale: bundledSeededLocale ?? this.bundledSeededLocale,
   );
 }
 
@@ -539,11 +790,12 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
         unawaited(
           svc
               .ensureBundledPlugins(locale: locale)
-              .then((_) async {
+              .then((_) {
                 if (_disposed || !ref.mounted) return;
-                await ref
-                    .read(pluginCatalogProvider.notifier)
-                    .checkIfDue(locale: locale);
+                final cur = state.asData?.value;
+                if (cur != null && cur.bundledSeededLocale != locale) {
+                  state = AsyncData(cur.copyWith(bundledSeededLocale: locale));
+                }
               })
               .catchError((Object e, StackTrace s) {
                 Loggers.app.warning('Seed bundled plugins', e, s);
@@ -594,6 +846,8 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
               }
             case ffi.PluginWatchEvent_Removed(:final id):
               PluginImageCache.evictPlugin(id);
+              svc.invalidateUiSpecCache(pluginId: id);
+              svc.invalidateDependenciesCache(pluginId: id);
               clearPluginTracking(id);
               if (_disposed) break;
               ref
@@ -603,13 +857,16 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
             case ffi.PluginWatchEvent_Installed(:final id) ||
                 ffi.PluginWatchEvent_Reloaded(:final id):
               PluginImageCache.evictPlugin(id);
+              svc.invalidateUiSpecCache(pluginId: id);
+              svc.invalidateDependenciesCache(pluginId: id);
               if (_disposed) break;
               ref
                   .read(pluginMetricsRevisionsProvider.notifier)
                   .syncAllFromBackend();
               await _reloadList(svc, clearReloadError: true);
-            case ffi.PluginWatchEvent_PermissionsChanged() ||
-                ffi.PluginWatchEvent_Toggled():
+            case ffi.PluginWatchEvent_PermissionsChanged(:final id) ||
+                ffi.PluginWatchEvent_Toggled(:final id):
+              svc.invalidateUiSpecCache(pluginId: id);
               if (_disposed) break;
               ref
                   .read(pluginMetricsRevisionsProvider.notifier)
@@ -650,6 +907,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
         plugins: list,
         lastReloadError: reloadError,
         lastReloadPluginId: reloadPluginId,
+        bundledSeededLocale: cur.bundledSeededLocale,
       ),
     );
     unawaited(

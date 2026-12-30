@@ -5,15 +5,15 @@ import 'dart:typed_data';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:server_box/core/plugin/plugin_hooks.dart';
 import 'package:server_box/data/file/transfer.dart';
+import 'package:server_box/data/file/transfer_refs.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/file_transfer.dart';
+import 'package:server_box/data/provider/plugin/plugin_hooks.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
-import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/src/rust/api/plugin.dart';
@@ -22,6 +22,7 @@ import 'package:xterm_plus/core.dart';
 import '../../helpers/plugin_hooks.dart';
 import '../../helpers/route_fixture.dart';
 import '../../helpers/rust_lib_helper.dart';
+import '../../helpers/test_db.dart';
 
 /// What people do in the App, as the plugins hear of it.
 void main() {
@@ -41,8 +42,7 @@ void main() {
   tearDownAll(() async => tempDir.delete(recursive: true));
 
   setUp(() async {
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await openTestDb(initStores: true);
     hooks = RecordingHooks(PluginHookKind.values);
     container = ProviderContainer(overrides: hooks.overrides);
     unbind = AppContainer.bind(container);
@@ -52,8 +52,7 @@ void main() {
   tearDown(() async {
     unbind();
     container.dispose();
-    await getIt.reset();
-    await SqliteDb.close();
+    await closeTestDb();
   });
 
   PluginHookDispatcher dispatcher() => container.read(pluginHookDispatcherProvider);
@@ -186,8 +185,8 @@ void main() {
       final from = seedSshServer(id: 'a', name: 'a', host: '10.0.0.1');
       final to = seedSshServer(id: 'b', name: 'b', host: '10.0.0.2');
       final event = PluginHookEvent.transferFinished(
-        fromServer: SshFileRef.forServer(from, '/x').serverId,
-        toServer: SshFileRef.forServer(to, '/x').serverId,
+        fromServer: TransferRefs.sshForServer(from, '/x').serverId,
+        toServer: TransferRefs.sshForServer(to, '/x').serverId,
         directory: false,
         ok: true,
       );

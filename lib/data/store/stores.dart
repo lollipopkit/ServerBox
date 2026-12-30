@@ -1,6 +1,5 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' show LlmStores;
-import 'package:get_it/get_it.dart';
 import 'package:server_box/data/store/bmc_credential.dart';
 import 'package:server_box/data/store/bmc_target.dart';
 import 'package:server_box/data/store/cloudflare_token.dart';
@@ -9,6 +8,7 @@ import 'package:server_box/data/store/container.dart';
 import 'package:server_box/data/store/credential.dart';
 import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/data/store/history.dart';
+import 'package:server_box/data/store/locator.dart';
 import 'package:server_box/data/store/migrations/m003_hive_to_sqlite.dart';
 import 'package:server_box/data/store/node.dart';
 import 'package:server_box/data/store/port_forward.dart';
@@ -26,7 +26,7 @@ import 'package:server_box/data/store/sync_recorder.dart';
 import 'package:server_box/data/store/tables.dart';
 import 'package:server_box/data/store/tailscale_account.dart';
 
-final GetIt getIt = GetIt.instance;
+export 'package:server_box/data/store/locator.dart' show getIt;
 
 extension SyncSqlitePropWrite<T extends Object> on StoreProp<T> {
   /// Performs a checked synchronous write, so a surrounding SQLite
@@ -46,6 +46,18 @@ extension SyncSqlitePropWrite<T extends Object> on StoreProp<T> {
 }
 
 abstract final class Stores {
+  /// Whether the full store suite has been registered via [register].
+  ///
+  /// [register] registers all 21 stores atomically, so callers never need
+  /// per-store `getIt.isRegistered<...>` checks.
+  static bool get isRegistered => storesAreRegistered;
+
+  /// Cumulative row changes on the open SQLite connection (`total_changes()`),
+  /// used to memoize read-only derived digests without exposing raw SQL.
+  static int get totalChanges =>
+      SqliteDb.instance.select('SELECT total_changes() AS c;').first['c']
+          as int;
+
   static SettingStore get setting => getIt<SettingStore>();
   static ServerStore get server => getIt<ServerStore>();
   static CredentialStore get credential => getIt<CredentialStore>();
@@ -103,7 +115,7 @@ abstract final class Stores {
   ///
   /// `container` and `pve` are absent because their rows are children of
   /// `server`: changing one stamps the server that owns it.
-  static List<EntityStore> get _entityStores => [
+  static List<EntityStore<Object>> get _entityStores => [
     server,
     credential,
     node,
@@ -120,7 +132,7 @@ abstract final class Stores {
   static List<String> get syncedTables => [for (final store in _entityStores) store.table];
 
   /// The stores of [syncedTables], by table.
-  static Map<String, EntityStore> get syncedEntities => {for (final store in _entityStores) store.table: store};
+  static Map<String, EntityStore<Object>> get syncedEntities => {for (final store in _entityStores) store.table: store};
 
   /// Registers all store lazy singletons without opening the database or
   /// running migrations. Shared between [init] and tests (`openTestDb`).
@@ -131,17 +143,20 @@ abstract final class Stores {
       () => NodeStore(
         credentials: credential,
         tailscaleAccounts: tailscaleAccount,
+        onServerChanged: () => server.invalidate(),
       ),
     );
     getIt.registerLazySingleton<ServerStore>(
       () => ServerStore(
         credentials: credential,
         nodes: node,
+        tailscaleAccounts: tailscaleAccount,
         portForwards: portForward,
         remoteDesktops: remoteDesktop,
         snippets: snippet,
         pve: pve,
         bmcTargets: bmcTarget,
+        serverDist: serverDist,
       ),
     );
     getIt.registerLazySingleton<ContainerStore>(
@@ -153,9 +168,17 @@ abstract final class Stores {
     getIt.registerLazySingleton<PveStore>(
       () => PveStore(onServerChanged: () => server.invalidate()),
     );
-    getIt.registerLazySingleton<PrivateKeyStore>(PrivateKeyStore.new);
+    getIt.registerLazySingleton<PrivateKeyStore>(
+      () => PrivateKeyStore(
+        credentials: credential,
+        onServerChanged: () => server.invalidate(),
+      ),
+    );
     getIt.registerLazySingleton<TailscaleAccountStore>(
-      TailscaleAccountStore.new,
+      () => TailscaleAccountStore(
+        onNodesChanged: () => node.invalidate(),
+        onServersChanged: () => server.invalidate(),
+      ),
     );
     getIt.registerLazySingleton<BmcCredentialStore>(BmcCredentialStore.new);
     getIt.registerLazySingleton<BmcTargetStore>(BmcTargetStore.new);
@@ -170,6 +193,9 @@ abstract final class Stores {
     getIt.registerLazySingleton<KeyPassphraseStore>(KeyPassphraseStore.new);
     getIt.registerLazySingleton<SyncRemoteStore>(SyncRemoteStore.new);
     getIt.registerLazySingleton<CloudflareTokenStore>(CloudflareTokenStore.new);
+    getIt.registerSingleton<StoresRegisteredMarker>(
+      const StoresRegisteredMarker(),
+    );
   }
 
   static Future<void> init() async {

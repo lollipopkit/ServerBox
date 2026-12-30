@@ -15,27 +15,30 @@ import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/data/res/chart_series.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/page/server/chart.dart';
 import 'package:server_box/view/page/server/detail/metric_model.dart';
 import 'package:server_box/view/page/server/detail/readout.dart';
 import 'package:server_box/view/page/server/state_ui.dart';
+import 'package:server_box/view/widget/chart/metric_chart.dart';
 
 /// What a poster can carry, in the order it carries them.
 enum PosterSection {
-  cpu(ServerDetailCards.cpu),
-  mem(ServerDetailCards.mem),
-  swap(ServerDetailCards.swap),
-  disk(ServerDetailCards.disk),
-  temp(ServerDetailCards.temp),
-  net(ServerDetailCards.net),
-  sensor(ServerDetailCards.sensor);
+  cpu,
+  mem,
+  swap,
+  disk,
+  temp,
+  net,
+  sensor;
 
-  const PosterSection(this.card);
-
-  /// The detail page's card for the same reading.
-  final ServerDetailCards card;
-
-  IconData get icon => card.icon;
+  IconData get icon => switch (this) {
+    cpu => ServerMetricKind.cpu.icon,
+    mem => ServerMetricKind.mem.icon,
+    swap => ServerMetricKind.swap.icon,
+    disk => ServerMetricKind.disk.icon,
+    temp => ServerMetricKind.temp.icon,
+    net => ServerMetricKind.netSpeed.icon,
+    sensor => ServerDetailCards.sensor.icon,
+  };
 
   /// Drawn half the poster's width, two side by side; one with no half-width
   /// neighbour takes the whole row.

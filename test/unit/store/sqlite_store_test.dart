@@ -5,6 +5,9 @@ import 'dart:typed_data';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:logging/logging.dart' show Level, LogRecord;
+import 'package:server_box/data/store/history.dart';
+import 'package:server_box/data/store/local_sync_state.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../../helpers/test_db.dart';
@@ -406,6 +409,160 @@ void main() {
         store.getAllMap(includeInternalKeys: true).keys,
         contains(store.lastUpdateTsKey),
       );
+    });
+  });
+
+  group('LocalSyncState', () {
+    setUp(openTestDb);
+    tearDown(closeTestDb);
+
+    test('round-trips strings, JSON maps/lists, putIfAbsent, and prefix deletes', () {
+      expect(LocalSyncState.readStringEntry('missing'), isA<SyncStateMissing<String>>());
+      expect(LocalSyncState.readString('missing'), isNull);
+      expect(LocalSyncState.readJsonMap('missing'), isEmpty);
+      expect(LocalSyncState.readJsonList('missing'), isEmpty);
+      expect(LocalSyncState.hasKey('missing'), isFalse);
+
+      expect(LocalSyncState.writeString('k:str', 'hello'), isTrue);
+      expect(
+        LocalSyncState.readStringEntry('k:str'),
+        isA<SyncStateFound<String>>().having((r) => r.value, 'value', 'hello'),
+      );
+      expect(LocalSyncState.hasKey('k:str'), isTrue);
+
+      expect(LocalSyncState.putIfAbsent('k:once', 'first'), 'first');
+      expect(LocalSyncState.putIfAbsent('k:once', 'second'), 'first');
+      expect(LocalSyncState.readString('k:once'), 'first');
+
+      expect(LocalSyncState.writeJson('p:a', {'n': 1}), isTrue);
+      expect(LocalSyncState.writeJson('p:b', {'n': 2}), isTrue);
+      expect(LocalSyncState.writeJson('list', [1, 'two']), isTrue);
+      expect(LocalSyncState.readJsonMap('p:a'), {'n': 1});
+      expect(LocalSyncState.readJsonList('list'), [1, 'two']);
+      expect(
+        LocalSyncState.readPrefixJson<int>(
+          'p:',
+          parse: (_, d) => (d as Map)['n'] as int,
+        ),
+        {'a': 1, 'b': 2},
+      );
+
+      expect(LocalSyncState.delete('p:a'), isTrue);
+      expect(LocalSyncState.hasKey('p:a'), isFalse);
+      expect(LocalSyncState.deletePrefix('p:'), isTrue);
+      expect(LocalSyncState.hasKey('p:b'), isFalse);
+    });
+
+    test('isolates missing sync_state table as empty state without throwing', () {
+      final legacyDb = sqlite3.openInMemory();
+      addTearDown(legacyDb.close);
+
+      expect(
+        LocalSyncState.readStringEntry('k', db: legacyDb),
+        isA<SyncStateMissing<String>>(),
+      );
+      expect(LocalSyncState.readJsonMap('k', db: legacyDb), isEmpty);
+      expect(LocalSyncState.readJsonList('k', db: legacyDb), isEmpty);
+      expect(
+        LocalSyncState.readPrefixJson<Object?>(
+          'p:',
+          db: legacyDb,
+          parse: (_, d) => d,
+        ),
+        isEmpty,
+      );
+      expect(LocalSyncState.hasKey('k', db: legacyDb), isFalse);
+      expect(LocalSyncState.writeJson('k', {'a': 1}, db: legacyDb), isFalse);
+      expect(LocalSyncState.putIfAbsent('k', 'v', db: legacyDb), isNull);
+      expect(LocalSyncState.delete('k', db: legacyDb), isFalse);
+      expect(LocalSyncState.deletePrefix('p:', db: legacyDb), isFalse);
+    });
+
+    test('logs warnings and returns null on corrupt JSON or unexpected JSON types', () {
+      final warnings = <LogRecord>[];
+      final sub = Loggers.app.onRecord.listen((r) {
+        if (r.level >= Level.WARNING) warnings.add(r);
+      });
+      addTearDown(sub.cancel);
+
+      LocalSyncState.writeString('bad:json', '{not valid json');
+      LocalSyncState.writeString('bad:type', '[1, 2, 3]');
+      LocalSyncState.writeString('scan:bad', '{broken');
+      LocalSyncState.writeString('scan:wrong', '"not-a-map"');
+      LocalSyncState.writeJson('scan:ok', {'v': 'good'});
+
+      expect(LocalSyncState.readJsonMap('bad:json'), isNull);
+      expect(LocalSyncState.readJsonMap('bad:type'), isNull);
+      expect(LocalSyncState.readJsonList('bad:json'), isNull);
+      expect(
+        LocalSyncState.readPrefixJson<String>(
+          'scan:',
+          parse: (_, d) => (d as Map)['v'] as String,
+        ),
+        {'ok': 'good'},
+      );
+      expect(warnings.length, greaterThanOrEqualTo(5));
+    });
+
+    test('distinguishes real SQLite storage failures from empty state', () {
+      final warnings = <LogRecord>[];
+      final sub = Loggers.app.onRecord.listen((r) {
+        if (r.level >= Level.WARNING) warnings.add(r);
+      });
+      addTearDown(sub.cancel);
+
+      // Write trigger that raises SQLITE_ABORT while `sync_state` exists.
+      SqliteDb.instance.execute('''
+        CREATE TRIGGER block_sync_state_write BEFORE INSERT ON sync_state
+        BEGIN SELECT RAISE(ABORT, 'disk full'); END;
+      ''');
+      expect(LocalSyncState.writeJson('k:fail', {'a': 1}), isFalse);
+      expect(LocalSyncState.putIfAbsent('k:fail', 'v'), isNull);
+
+      // Closed handle triggers real read/write storage errors.
+      final closed = sqlite3.openInMemory();
+      closed.close();
+      expect(
+        LocalSyncState.readStringEntry('k', db: closed),
+        isA<SyncStateError<String>>(),
+      );
+      expect(LocalSyncState.readJsonMap('k', db: closed), isNull);
+      expect(LocalSyncState.readJsonList('k', db: closed), isNull);
+      expect(
+        LocalSyncState.readPrefixJson<Object?>(
+          'p:',
+          db: closed,
+          parse: (_, d) => d,
+        ),
+        isNull,
+      );
+      expect(LocalSyncState.hasKey('k', db: closed), isNull);
+      expect(LocalSyncState.delete('k', db: closed), isFalse);
+      expect(LocalSyncState.deletePrefix('p:', db: closed), isFalse);
+      expect(warnings, isNotEmpty);
+    });
+  });
+
+  group('HistoryStore malformed JSON resilience', () {
+    setUp(SqliteDb.openInMemory);
+    tearDown(closeTestDb);
+
+    test('filters non-string list and map entries instead of throwing TypeError', () {
+      final history = HistoryStore();
+      history.set('sftpPath', [123, null, '/var/log', {'bad': true}, '/etc']);
+      expect(history.sftpGoPath.all, ['/var/log', '/etc']);
+
+      history.set('sftpPath', 'not-a-list');
+      expect(history.sftpGoPath.all, isEmpty);
+
+      history.set('sftpLastPath', {'srv-a': '/home', 'srv-b': 42, 'srv-c': null});
+      expect(history.sftpLastPath.fetch('srv-a'), '/home');
+      expect(history.sftpLastPath.fetch('srv-b'), isNull);
+      history.sftpLastPath.put('srv-d', '/tmp');
+      expect(history.sftpLastPath.fetch('srv-d'), '/tmp');
+
+      history.set('sftpLastPath', ['not-a-map']);
+      expect(history.sftpLastPath.fetch('srv-a'), isNull);
     });
   });
 }

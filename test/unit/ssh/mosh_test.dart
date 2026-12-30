@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/ssh/mosh.dart';
+import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/ssh_credential.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/src/rust/api/mosh.dart' as mosh_ffi;
@@ -78,7 +79,7 @@ class _FakeMoshBridgeSession implements mosh_ffi.MoshBridgeSession {
 void main() {
   group('SshCredential Mosh fields', () {
     test('defaults and backwards-compatible JSON decoding', () {
-      final cred = SshCredential.fromJson({
+      final cred = LegacySshCredential.fromJson({
         'ip': '192.0.2.10',
         'port': 22,
         'user': 'root',
@@ -89,7 +90,7 @@ void main() {
       expect(cred.moshPrediction, MoshPrediction.adaptive);
 
       // Unknown enum values from newer builds fall back cleanly.
-      final futureCred = SshCredential.fromJson({
+      final futureCred = LegacySshCredential.fromJson({
         'ip': '192.0.2.10',
         'moshEnabled': true,
         'moshPrediction': 'future_mode',
@@ -99,7 +100,7 @@ void main() {
     });
 
     test('roundtrip, equality and hashCode', () {
-      const base = SshCredential(ip: '192.0.2.10', user: 'ops');
+      const base = LegacySshCredential(ip: '192.0.2.10', user: 'ops');
       final withMosh = base.copyWith(
         moshEnabled: true,
         moshPort: () => '60000:60100',
@@ -107,7 +108,7 @@ void main() {
         moshPrediction: MoshPrediction.always,
       );
 
-      final roundtrip = SshCredential.fromJson(withMosh.toJson());
+      final roundtrip = LegacySshCredential.fromJson(withMosh.toJson());
       expect(roundtrip, equals(withMosh));
       expect(roundtrip.hashCode, equals(withMosh.hashCode));
 

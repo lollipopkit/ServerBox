@@ -5,10 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/plugin/plugin_metrics.dart';
+import 'package:server_box/core/route/server_capabilities.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/service/self_addr.dart';
 import 'package:server_box/data/model/route/node.dart';
-import 'package:server_box/data/model/server/capabilities.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/metric.dart';
 import 'package:server_box/data/provider/server/single.dart';
@@ -74,7 +74,7 @@ class ServerOpenFuncBar extends ConsumerWidget {
       access,
       hasContent: hasContent,
     );
-    final hasShellAccess = ServerCapabilities.ofSpi(
+    final hasShellAccess = SpiCapabilities.ofSpi(
       spi,
       granted: access,
     ).shell;
@@ -116,7 +116,7 @@ class ServerOpenFuncBar extends ConsumerWidget {
             hasShellAccess: hasShellAccess,
             trailing: displayIp == null
                 ? null
-                : _TopPublicIpPill(key: ValueKey(id), id: id, ip: displayIp),
+                : _TopPublicIpPill(key: ValueKey(id), ip: displayIp),
           ),
         ),
       ),
@@ -180,35 +180,27 @@ class ServerOpenFuncBar extends ConsumerWidget {
   }
 }
 
-final _topIpShownProvider = NotifierProvider.autoDispose
-    .family<_TopIpShownNotifier, bool, String>(_TopIpShownNotifier.new);
+class _TopPublicIpPill extends StatefulWidget {
+  const _TopPublicIpPill({super.key, required this.ip});
 
-final class _TopIpShownNotifier extends Notifier<bool> {
-  _TopIpShownNotifier(this.id);
-
-  final String id;
+  final String ip;
 
   @override
-  bool build() => false;
-
-  void toggle() => state = !state;
+  State<_TopPublicIpPill> createState() => _TopPublicIpPillState();
 }
 
-class _TopPublicIpPill extends ConsumerWidget {
-  const _TopPublicIpPill({super.key, required this.id, required this.ip});
-
-  final String id;
-  final String ip;
+class _TopPublicIpPillState extends State<_TopPublicIpPill> {
+  bool _shown = false;
 
   static String _maskIp(String ip) =>
       ip.replaceAll(RegExp(r'[0-9a-zA-Z]'), '•');
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final shown = ref.watch(_topIpShownProvider(id));
+  Widget build(BuildContext context) {
+    final shown = _shown;
     final scheme = Theme.of(context).colorScheme;
     final radius = BorderRadius.circular(8);
-    final label = shown ? ip : _maskIp(ip);
+    final label = shown ? widget.ip : _maskIp(widget.ip);
     return Material(
       color: scheme.onSurface.withValues(alpha: context.isDark ? 0.05 : 0.045),
       shape: RoundedRectangleBorder(
@@ -221,9 +213,9 @@ class _TopPublicIpPill extends ConsumerWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         borderRadius: radius,
-        onTap: () => ref.read(_topIpShownProvider(id).notifier).toggle(),
+        onTap: () => setState(() => _shown = !_shown),
         onLongPress: () {
-          Pfs.copy(ip);
+          Pfs.copy(widget.ip);
           Toast.success(libL10n.success);
         },
         child: Padding(

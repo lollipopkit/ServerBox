@@ -9,13 +9,13 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/monitor/http.dart';
-import 'package:server_box/core/monitor/terminal.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
+import 'package:server_box/data/terminal/monitor_terminal.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
-import 'package:server_box/data/terminal/tmux/tmux_export.dart';
+import 'package:server_box/data/terminal/tmux/tmux_session.dart';
 
 import '../../helpers/fake_agent_health.dart';
 import '../../helpers/route_fixture.dart';

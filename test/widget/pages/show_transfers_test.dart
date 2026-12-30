@@ -90,10 +90,10 @@ void main() {
       notifyListeners: () {},
       autoStart: false,
     );
-    for (final event in const [
+    for (final event in const <TransferEvent>[
       TransferLeftOut(['/srv/app/run.sock', '/srv/app/gone']),
-      Duration(seconds: 2),
-      FileTransferStage.finished,
+      TransferSpentTimeEvent(Duration(seconds: 2)),
+      TransferStageEvent(FileTransferStage.finished),
     ]) {
       status.onNotify(event);
     }

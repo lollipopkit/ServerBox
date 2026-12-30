@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:server_box/core/utils/desktop_shortcuts.dart';
+import 'package:server_box/view/page/home/desktop_shortcuts.dart';
 
 /// The bindings, with their keys typed.
 ///

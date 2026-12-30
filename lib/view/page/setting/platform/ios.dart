@@ -173,7 +173,7 @@ class _AutoUpdateHomeWidgetTile extends StatelessWidget {
 }
 
 final _watchPairedProvider = FutureProvider.autoDispose<bool>(
-  (_) => WatchSync.instance.isWatchPaired,
+  (_) => WatchSync.instance.checkWatchPaired(),
   retry: (_, _) => null,
 );
 

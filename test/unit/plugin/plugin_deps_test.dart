@@ -5,12 +5,12 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/local/device.dart';
-import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/model/plugin/deps.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/status.dart';
@@ -620,11 +620,11 @@ void main() {
 
         final report = PluginDepCheckReport.parseJson(_sampleReportJson());
 
-        // Missing serverId -> rejected cleanly.
+        // Empty serverId -> rejected cleanly.
         final missingServer = svc.startInstallDependencies(
           container: container,
           pluginId: 'serverbox.storage',
-          serverId: null,
+          serverId: '',
           report: report,
           selectedTools: const ['smartctl'],
         );
@@ -770,7 +770,6 @@ void main() {
           pluginId: 'serverbox.storage',
           serverId: spi.id,
           locale: 'en',
-          throwOnError: true,
         );
         await gated.enteredParse.future;
 
@@ -924,6 +923,94 @@ void main() {
         expect(receivedTypedPassword, isFalse);
         expect(executedInstallScript, isFalse);
       },
+    );
+
+    test(
+      'checkDependencies auto-inits, resolves optional locale, and always throws typed PluginBridgeError on failures',
+      () async {
+        final adapter = _DepsFfiAdapter()
+          ..probeScript = "printf '### tools\\nok\\n'"
+          ..onParseProbe = (id, stdout, locale) => _sampleReportJson();
+        final tmp = await Directory.systemTemp.createTemp('sbm_deps_errors_');
+        addTearDown(() async {
+          if (await tmp.exists()) await tmp.delete(recursive: true);
+        });
+        final svc = PluginService(ffiAdapter: adapter, rootDir: tmp);
+        addTearDown(svc.dispose);
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        // Empty serverId throws invalidArguments before booting runtime.
+        await expectLater(
+          svc.checkDependencies(
+            container: container,
+            pluginId: 'serverbox.storage',
+            serverId: '',
+          ),
+          throwsA(isA<ffi.PluginBridgeError_InvalidArguments>()),
+        );
+        expect(adapter.initCalls, 0);
+
+        // Omitting locale auto-inits and resolves the host locale.
+        final ok = await svc.checkDependencies(
+          container: container,
+          pluginId: 'serverbox.storage',
+          serverId: LocalDevice.id,
+        );
+        expect(ok, isNotNull);
+        expect(adapter.initCalls, 1);
+        expect(adapter.lastLocale, isNotNull);
+        expect(adapter.lastLocale, isNotEmpty);
+
+        // Denied server scope throws permissionDenied.
+        svc.setAllowedServers('serverbox.storage', const ['other-server']);
+        await expectLater(
+          svc.checkDependencies(
+            container: container,
+            pluginId: 'serverbox.storage',
+            serverId: LocalDevice.id,
+            forceRefresh: true,
+          ),
+          throwsA(isA<ffi.PluginBridgeError_PermissionDenied>()),
+        );
+        svc.setAllowedServers('serverbox.storage', null);
+
+        // Missing server in container throws PluginBridgeError.appError('unavailable').
+        await expectLater(
+          svc.checkDependencies(
+            container: container,
+            pluginId: 'serverbox.storage',
+            serverId: 'missing-server',
+            forceRefresh: true,
+          ),
+          throwsA(
+            isA<ffi.PluginBridgeError_AppError>().having(
+              (e) => e.code,
+              'code',
+              'unavailable',
+            ),
+          ),
+        );
+
+        // Malformed parse response throws PluginBridgeError.appError('invalid_response').
+        adapter.onParseProbe = (id, stdout, locale) => 'not-json';
+        await expectLater(
+          svc.checkDependencies(
+            container: container,
+            pluginId: 'serverbox.storage',
+            serverId: LocalDevice.id,
+            forceRefresh: true,
+          ),
+          throwsA(
+            isA<ffi.PluginBridgeError_AppError>().having(
+              (e) => e.code,
+              'code',
+              'invalid_response',
+            ),
+          ),
+        );
+      },
+      skip: Platform.isWindows,
     );
   });
 }

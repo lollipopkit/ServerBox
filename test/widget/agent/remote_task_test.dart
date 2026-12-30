@@ -12,8 +12,6 @@ import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/provider/ai/remote_agent.dart';
-import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/status.dart';
@@ -197,20 +195,7 @@ void main() {
   late _FakeAgent agent;
   late HttpOverrides? prevHttp;
 
-  setUpAll(() async {
-    await initRustLibForTest();
-    container = ProviderContainer(
-      overrides: [
-        serversProvider.overrideWith(_FakeServersNotifier.new),
-        serverProvider.overrideWith2((_) => _FakeServerNotifier()),
-      ],
-    );
-    final unbind = AppContainer.bind(container);
-    addTearDown(() {
-      unbind();
-      container.dispose();
-    });
-  });
+  setUpAll(initRustLibForTest);
 
   setUp(() async {
     prevHttp = HttpOverrides.current;
@@ -225,12 +210,16 @@ void main() {
         url: agent.addr,
         pwd: 'pw',
       );
-    container.invalidate(serversProvider);
-    container.invalidate(serverProvider('s1'));
+    container = ProviderContainer(
+      overrides: [
+        serversProvider.overrideWith(_FakeServersNotifier.new),
+        serverProvider.overrideWith2((_) => _FakeServerNotifier()),
+      ],
+    );
   });
 
   tearDown(() async {
-    RemoteAgentTasks.reset();
+    container.dispose();
     await agent.close();
     await closeTestDb();
     HttpOverrides.global = prevHttp;
@@ -242,7 +231,8 @@ void main() {
     List<String>? capturedTitles,
   }) async {
     await tester.pumpWidget(
-      ProviderScope(
+      UncontrolledProviderScope(
+        container: container,
         child: MaterialApp(
           locale: const Locale('en'),
           localizationsDelegates: app_locale.appLocalizationsDelegates,
@@ -285,7 +275,6 @@ void main() {
   );
 
   Future<void> finishTest(WidgetTester tester) async {
-    RemoteAgentTasks.reset();
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 15));
   }
