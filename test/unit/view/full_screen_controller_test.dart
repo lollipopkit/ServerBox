@@ -189,6 +189,15 @@ void main() {
     await tester.pump();
     expect(ctrl.pageControllerFor(order).page?.round(), 0);
 
+    // recreateOnOrderChange builds a fresh controller at the new index so a
+    // re-keyed PageView lands on the same server on frame 1 without flashing.
+    final nextOrder = ['a', 'c', 'b'];
+    final recreated = ctrl.pageControllerFor(
+      nextOrder,
+      recreateOnOrderChange: true,
+    );
+    expect(recreated.initialPage, 2);
+
     // Dispose PageView before tearing down controller
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();

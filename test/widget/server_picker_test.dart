@@ -762,6 +762,173 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('subtitleOf overrides default address while preserving tags and address search', (
+    tester,
+  ) async {
+    await raise(
+      tester,
+      (ctx) => pickServer(
+        ctx,
+        subtitleOf: (_, spi) => spi.id == 'a' ? 'CPU 18% · Mem 42%' : null,
+      ),
+    );
+
+    expect(find.text('CPU 18% · Mem 42%'), findsOneWidget);
+    expect(find.textContaining('10.0.0.1'), findsNothing);
+    expect(find.text('#prod'), findsOneWidget);
+    // Server without custom subtitle falls back to its address.
+    expect(find.textContaining('10.0.0.2'), findsOneWidget);
+
+    // Address search still matches servers using a custom subtitle.
+    await type(tester, '10.0.0.1');
+    expect(find.text('alpha'), findsOneWidget);
+    expect(find.text('beta'), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('filterable extras appear after servers and support search, tags, and selection', (
+    tester,
+  ) async {
+    ServerPick<String>? picked;
+    await raise(
+      tester,
+      (ctx) async => picked = await pickServerOr<String>(
+        ctx,
+        extras: const [
+          ServerPickerExtra(
+            icon: Icons.developer_board,
+            title: 'idrac-01',
+            subtitle: 'https://10.9.0.5',
+            tags: ['prod'],
+            filterable: true,
+            selected: true,
+            value: 'bmc:1',
+          ),
+          ServerPickerExtra(
+            icon: Icons.monitor_heart_outlined,
+            title: 'api-probe',
+            subtitle: 'https://api.example.com',
+            tags: ['ops'],
+            filterable: true,
+            value: 'up:2',
+          ),
+        ],
+      ),
+    );
+
+    // Filterable extras sit below servers, and the selected extra is ticked.
+    expect(
+      tester.getTopLeft(find.text('gamma')).dy,
+      lessThan(tester.getTopLeft(find.text('idrac-01')).dy),
+    );
+    expect(tickOf('idrac-01'), findsOneWidget);
+    expect(find.text('https://10.9.0.5'), findsOneWidget);
+
+    // Tag chip includes tags introduced only by filterable extras ('ops') and
+    // narrows both servers and filterable extras together.
+    expect(find.byKey(const ValueKey('server-picker-tag-ops')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('server-picker-tag-prod')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('alpha'), findsOneWidget);
+    expect(find.text('idrac-01'), findsOneWidget);
+    expect(find.text('beta'), findsNothing);
+    expect(find.text('api-probe'), findsNothing);
+
+    // Searching by subtitle narrows to the matching filterable extra.
+    await tester.tap(find.byKey(const ValueKey('server-picker-tag-all')));
+    await tester.pump();
+    await type(tester, 'api.example.com');
+    expect(find.text('api-probe'), findsOneWidget);
+    expect(find.text('alpha'), findsNothing);
+    expect(find.text('idrac-01'), findsNothing);
+
+    await tester.tap(find.text('api-probe'));
+    await settle(tester);
+    expect(picked, isA<PickedExtra<String>>());
+    expect((picked! as PickedExtra<String>).value, 'up:2');
+    await close(tester);
+  });
+
+  testWidgets('initialTag preselects tag and reacts to external ServerSortOrder updates', (
+    tester,
+  ) async {
+    seedSshServer(id: 'd', name: 'delta', host: '10.0.0.4', tags: ['prod']);
+    const ServerSortOrder(
+      ServerSortField.name,
+      ascending: false,
+    ).save('prod');
+
+    await raise(
+      tester,
+      (ctx) => pickServer(ctx, initialTag: 'prod'),
+    );
+
+    List<String?> prodNames() => tester
+        .widgetList<Text>(find.byType(Text))
+        .map((t) => t.data)
+        .where((d) => d == 'alpha' || d == 'delta')
+        .toList();
+
+    expect(find.text('beta'), findsNothing);
+    expect(prodNames(), ['delta', 'alpha']);
+
+    // External update to ServerSortOrder refreshes the open sheet live.
+    const ServerSortOrder(ServerSortField.name, ascending: true).save('prod');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(prodNames(), ['alpha', 'delta']);
+    await close(tester);
+  });
+
+  testWidgets('initialTag preserves kUngroupedTag sort scope on pre-filtered ungrouped servers', (
+    tester,
+  ) async {
+    seedSshServer(id: 'u1', name: 'zulu', host: '10.0.1.1');
+    seedSshServer(id: 'u2', name: 'able', host: '10.0.1.2');
+    Stores.setting.serverTagRegistry.put([
+      const TagEntry(name: 'prod', enabled: true).toJson(),
+    ]);
+    const ServerSortOrder(
+      ServerSortField.name,
+      ascending: true,
+    ).save(kUngroupedTag);
+    const ServerSortOrder(
+      ServerSortField.name,
+      ascending: false,
+    ).save(TagSwitcher.kDefaultTag);
+
+    await raise(
+      tester,
+      (ctx) => pickServer(
+        ctx,
+        where: (_, spi) => spi.id == 'u1' || spi.id == 'u2',
+        initialTag: kUngroupedTag,
+      ),
+    );
+
+    final names = tester
+        .widgetList<Text>(find.byType(Text))
+        .map((t) => t.data)
+        .where((d) => d == 'able' || d == 'zulu')
+        .toList();
+    expect(names, ['able', 'zulu']);
+
+    // Resetting an empty search when no tag strip is rendered preserves the
+    // implicit kUngroupedTag sort scope instead of jumping to All's Z-A order.
+    await type(tester, 'no-such-host');
+    expect(find.text(libL10n.empty), findsOneWidget);
+    await tester.tap(find.text(libL10n.reset));
+    await tester.pump();
+    final namesAfterReset = tester
+        .widgetList<Text>(find.byType(Text))
+        .map((t) => t.data)
+        .where((d) => d == 'able' || d == 'zulu')
+        .toList();
+    expect(namesAfterReset, ['able', 'zulu']);
+    await close(tester);
+  });
+
   testWidgets('multi-select list ink stays above the footer', (tester) async {
     for (var i = 0; i < 12; i++) {
       seedSshServer(id: 's$i', name: 'srv-$i', host: '10.0.1.$i');

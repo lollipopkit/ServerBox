@@ -14,7 +14,6 @@ import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/provider/server/sort.dart';
 import 'package:server_box/data/provider/tag_registry.dart';
 import 'package:server_box/data/res/chart_palette.dart';
-import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/widget/dist_icon.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/server_sort_rows.dart';
@@ -24,18 +23,31 @@ import 'package:server_box/view/widget/tag_manager_sheet.dart';
 /// answer read from a server's state follows it while the sheet is up.
 typedef ServerFilter = bool Function(WidgetRef ref, Spi spi);
 
-/// A row ahead of the servers that answers [value] rather than a server:
-/// this device, every server.
+/// Optional custom subtitle resolver for a server row in [pickServer] /
+/// [pickServerOr]. When it returns a non-empty string (e.g. live CPU/memory
+/// summary), that text replaces the default address line while keeping tags.
+typedef ServerSubtitleBuilder = String? Function(WidgetRef ref, Spi spi);
+
+/// An extra row offered alongside servers in [pickServerOr]: either a fixed
+/// shortcut ahead of servers (such as "This device" or "All", when [filterable]
+/// is false) or a filterable entity after servers (such as a standalone BMC or
+/// Uptimer monitor, when [filterable] is true).
 final class ServerPickerExtra<T> {
   const ServerPickerExtra({
     required this.icon,
     required this.title,
     required this.value,
+    this.subtitle,
+    this.tags,
+    this.filterable = false,
     this.selected = false,
   });
 
   final IconData icon;
   final String title;
+  final String? subtitle;
+  final List<String>? tags;
+  final bool filterable;
   final T value;
   final bool selected;
 }
@@ -75,6 +87,8 @@ Future<Spi?> pickServer(
   String? title,
   ServerFilter? where,
   String? selectedId,
+  String? initialTag,
+  ServerSubtitleBuilder? subtitleOf,
   Widget? Function(Spi spi)? trailingOf,
 }) async {
   final pick = await pickServerOr<Never>(
@@ -82,6 +96,8 @@ Future<Spi?> pickServer(
     title: title,
     where: where,
     selectedId: selectedId,
+    initialTag: initialTag,
+    subtitleOf: subtitleOf,
     trailingOf: trailingOf,
   );
   return switch (pick) {
@@ -90,7 +106,7 @@ Future<Spi?> pickServer(
   };
 }
 
-/// [pickServer] with [extras] listed ahead of the servers.
+/// [pickServer] with [extras] listed alongside the servers.
 ///
 /// Null only when dismissed.
 Future<ServerPick<T>?> pickServerOr<T>(
@@ -98,6 +114,8 @@ Future<ServerPick<T>?> pickServerOr<T>(
   String? title,
   ServerFilter? where,
   String? selectedId,
+  String? initialTag,
+  ServerSubtitleBuilder? subtitleOf,
   Widget? Function(Spi spi)? trailingOf,
   List<ServerPickerExtra<T>> extras = const [],
 }) {
@@ -108,6 +126,8 @@ Future<ServerPick<T>?> pickServerOr<T>(
     builder: (_) => _ServerPickerSheet(
       title: title,
       where: where,
+      initialTag: initialTag,
+      subtitleOf: subtitleOf,
       trailingOf: trailingOf,
       single: _Single(
         selectedId: selectedId,
@@ -117,6 +137,9 @@ Future<ServerPick<T>?> pickServerOr<T>(
             (
               icon: e.icon,
               title: e.title,
+              subtitle: e.subtitle,
+              tags: e.tags,
+              filterable: e.filterable,
               selected: e.selected,
               answer: PickedExtra<T>(e.value),
             ),
@@ -156,9 +179,14 @@ Future<List<Spi>?> pickServers(
 typedef _ExtraRow = ({
   IconData icon,
   String title,
+  String? subtitle,
+  List<String>? tags,
+  bool filterable,
   bool selected,
   Object answer,
 });
+
+const _kDivider = Object();
 
 final class _Single {
   const _Single({
@@ -188,6 +216,8 @@ class _ServerPickerSheet extends ConsumerStatefulWidget {
   const _ServerPickerSheet({
     this.title,
     this.where,
+    this.initialTag,
+    this.subtitleOf,
     this.trailingOf,
     this.single,
     this.multi,
@@ -195,6 +225,8 @@ class _ServerPickerSheet extends ConsumerStatefulWidget {
 
   final String? title;
   final ServerFilter? where;
+  final String? initialTag;
+  final ServerSubtitleBuilder? subtitleOf;
   final Widget? Function(Spi spi)? trailingOf;
   final _Single? single;
   final _Multi? multi;
@@ -236,14 +268,14 @@ final class _ServerPickerState {
 }
 
 final _serverPickerProvider = NotifierProvider.autoDispose
-    .family<_ServerPickerNotifier, _ServerPickerState, (Object, Set<String>)>(
+    .family<_ServerPickerNotifier, _ServerPickerState, (Object, Set<String>, String)>(
       _ServerPickerNotifier.new,
     );
 
 final class _ServerPickerNotifier extends Notifier<_ServerPickerState> {
   _ServerPickerNotifier(this._arg);
 
-  final (Object, Set<String>) _arg;
+  final (Object, Set<String>, String) _arg;
 
   @override
   _ServerPickerState build() {
@@ -253,7 +285,17 @@ final class _ServerPickerNotifier extends Notifier<_ServerPickerState> {
         state = state.copyWith(tag: resolved);
       }
     });
-    return _ServerPickerState(chosen: Set<String>.unmodifiable(_arg.$2));
+    final sortListenable = ServerSortOrder.listenable();
+    void onSortSettingChanged() {
+      if (!ref.mounted) return;
+      bumpSort();
+    }
+    sortListenable.addListener(onSortSettingChanged);
+    ref.onDispose(() => sortListenable.removeListener(onSortSettingChanged));
+    return _ServerPickerState(
+      tag: _arg.$3,
+      chosen: Set<String>.unmodifiable(_arg.$2),
+    );
   }
 
   void setNeedle(String value) {
@@ -303,10 +345,10 @@ final class _ServerPickerNotifier extends Notifier<_ServerPickerState> {
     state = state.copyWith(chosen: Set<String>.unmodifiable(next));
   }
 
-  void resetFilters() {
+  void resetFilters({bool resetTag = true}) {
     state = state.copyWith(
       needle: '',
-      tag: TagSwitcher.kDefaultTag,
+      tag: resetTag ? TagSwitcher.kDefaultTag : state.tag,
       onlySelected: false,
     );
   }
@@ -319,7 +361,11 @@ final class _ServerPickerNotifier extends Notifier<_ServerPickerState> {
 class _ServerPickerSheetState extends ConsumerState<_ServerPickerSheet> {
   final _searchCtrl = TextEditingController();
   final _searchFocus = FocusNode();
-  late final _stateKey = (Object(), widget.multi?.initial ?? const <String>{});
+  late final _stateKey = (
+    Object(),
+    widget.multi?.initial ?? const <String>{},
+    widget.initialTag ?? TagSwitcher.kDefaultTag,
+  );
 
   /// The servers offered, in order, as of the last build.
   var _all = const <Spi>[];
@@ -339,8 +385,9 @@ class _ServerPickerSheetState extends ConsumerState<_ServerPickerSheet> {
   @override
   Widget build(BuildContext context) {
     final ui = ref.watch(_serverPickerProvider(_stateKey));
-    final order = ref.watch(serversProvider.select((s) => s.serverOrder));
-    final byId = {for (final spi in Stores.server.fetch()) spi.id: spi};
+    final serversState = ref.watch(serversProvider);
+    final order = serversState.serverOrder;
+    final byId = serversState.servers;
     final registry = ref.watch(tagRegistryProvider(TagScope.server));
     final where = widget.where;
 
@@ -349,16 +396,33 @@ class _ServerPickerSheetState extends ConsumerState<_ServerPickerSheet> {
         if (byId[id] case final spi? when where == null || where(ref, spi))
           spi,
     ];
+    final allExtras = widget.single?.extras ?? const <_ExtraRow>[];
+    final fixedExtras = [
+      for (final e in allExtras)
+        if (!e.filterable) e,
+    ];
+    final entityExtras = [
+      for (final e in allExtras)
+        if (e.filterable) e,
+    ];
 
     final tagSummary = TagFilterSummary.of(
-      offered.map((spi) => spi.tags),
+      [
+        for (final spi in offered) spi.tags,
+        for (final extra in entityExtras) extra.tags,
+      ],
       registry: registry,
     );
     final tags = tagSummary.visibleTags;
     final tagCounts = tagSummary.tagCounts;
     final ungroupedCount = tagSummary.ungroupedCount;
     final showUngrouped = tagSummary.showUngrouped;
-    final activeTag = tagSummary.resolveVisibleTag(ui.tag);
+    final activeTag =
+        isUngroupedTagFilter(ui.tag) &&
+            registry.hasUngroupedFilter &&
+            ungroupedCount > 0
+        ? ui.tag
+        : tagSummary.resolveVisibleTag(ui.tag);
     if (activeTag != ui.tag) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _notifier.setTag(activeTag);
@@ -400,13 +464,22 @@ class _ServerPickerSheetState extends ConsumerState<_ServerPickerSheet> {
             _matchesNeedle(spi, ui.needle))
           spi,
     ];
-    // Rows with fixed names: under a filter they would read as results.
-    final extras = ui.needle.isEmpty && isAllTagFilter(activeTag)
-        ? widget.single?.extras ?? const <_ExtraRow>[]
+    final hasTagStrip = tags.isNotEmpty || showUngrouped;
+    // Fixed shortcut rows ("This device", "All") hide under any filter;
+    // filterable entity rows (standalone BMC, Uptimer) follow search & tags.
+    final leadingExtras =
+        ui.needle.isEmpty && (isAllTagFilter(activeTag) || !hasTagStrip)
+        ? fixedExtras
         : const <_ExtraRow>[];
+    final trailingExtras = [
+      for (final extra in entityExtras)
+        if (matchesTagFilter(activeTag, extra.tags) &&
+            _matchesExtraNeedle(extra, ui.needle))
+          extra,
+    ];
     final hasFilter =
         ui.needle.isNotEmpty ||
-        !isAllTagFilter(activeTag) ||
+        (hasTagStrip && !isAllTagFilter(activeTag)) ||
         effectiveOnlySelected;
 
     return SheetScaffold(
@@ -420,12 +493,12 @@ class _ServerPickerSheetState extends ConsumerState<_ServerPickerSheet> {
         mainAxisSize: MainAxisSize.min,
         children: [
           _buildSearch(activeTag, sort),
-          if (tags.isNotEmpty || showUngrouped)
+          if (hasTagStrip)
             _buildTagStrip(
               tags: tags,
               tagCounts: tagCounts,
               activeTag: activeTag,
-              totalCount: _all.length,
+              totalCount: _all.length + entityExtras.length,
               ungroupedCount: showUngrouped ? ungroupedCount : 0,
             ),
           _hairline(),
@@ -434,9 +507,17 @@ class _ServerPickerSheetState extends ConsumerState<_ServerPickerSheet> {
       child: Column(
         children: [
           Expanded(
-            child: shown.isEmpty && extras.isEmpty
-                ? _buildEmpty(hasFilter)
-                : _buildList(extras, shown, registry, ui),
+            child: shown.isEmpty &&
+                    leadingExtras.isEmpty &&
+                    trailingExtras.isEmpty
+                ? _buildEmpty(hasFilter, resetTag: hasTagStrip)
+                : _buildList(
+                    leadingExtras,
+                    shown,
+                    trailingExtras,
+                    registry,
+                    ui,
+                  ),
           ),
           if (widget.multi case final multi?)
             _buildMultiFooter(
@@ -466,6 +547,21 @@ class _ServerPickerSheetState extends ConsumerState<_ServerPickerSheet> {
       return true;
     }
     return _addrOf(spi).toLowerCase().contains(needle);
+  }
+
+  bool _matchesExtraNeedle(_ExtraRow extra, String needle) {
+    if (needle.isEmpty) return true;
+    if (extra.title.toLowerCase().contains(needle)) return true;
+    if (extra.subtitle?.toLowerCase().contains(needle) ?? false) return true;
+    if (extra.tags?.any(
+          (t) =>
+              t.toLowerCase().contains(needle) ||
+              '#${t.toLowerCase()}'.contains(needle),
+        ) ??
+        false) {
+      return true;
+    }
+    return false;
   }
 
   /// This device has no address of its own; one parked in its settings is
@@ -508,9 +604,9 @@ extension _Actions on _ServerPickerSheetState {
     _searchFocus.requestFocus();
   }
 
-  void _resetFilters() {
+  void _resetFilters({required bool resetTag}) {
     _searchCtrl.clear();
-    _notifier.resetFilters();
+    _notifier.resetFilters(resetTag: resetTag);
   }
 
   void _confirm() {
@@ -645,13 +741,10 @@ extension _Widgets on _ServerPickerSheetState {
   Future<void> _showSort(String activeTag) => showServerSortSheet(
     context,
     activeTag,
-    () {
-      if (mounted) _notifier.bumpSort();
-    },
     title: libL10n.sort,
   );
 
-  Widget _buildEmpty(bool hasFilter) {
+  Widget _buildEmpty(bool hasFilter, {required bool resetTag}) {
     final scheme = Theme.of(context).colorScheme;
     return Center(
       child: Padding(
@@ -668,7 +761,10 @@ extension _Widgets on _ServerPickerSheetState {
             Text(libL10n.empty, style: UIs.textGrey),
             if (hasFilter) ...[
               UIs.height7,
-              Btn.text(text: libL10n.reset, onTap: _resetFilters),
+              Btn.text(
+                text: libL10n.reset,
+                onTap: () => _resetFilters(resetTag: resetTag),
+              ),
             ],
           ],
         ),
@@ -677,13 +773,21 @@ extension _Widgets on _ServerPickerSheetState {
   }
 
   Widget _buildList(
-    List<_ExtraRow> extras,
+    List<_ExtraRow> leadingExtras,
     List<Spi> shown,
+    List<_ExtraRow> trailingExtras,
     TagRegistryState registry,
     _ServerPickerState ui,
   ) {
-    final divided = extras.isNotEmpty && shown.isNotEmpty;
-    final lead = extras.length + (divided ? 1 : 0);
+    final rows = <Object>[
+      ...leadingExtras,
+      if (leadingExtras.isNotEmpty &&
+          (shown.isNotEmpty || trailingExtras.isNotEmpty))
+        _kDivider,
+      ...shown,
+      if (shown.isNotEmpty && trailingExtras.isNotEmpty) _kDivider,
+      ...trailingExtras,
+    ];
     // Isolate ListTile ink (selectedTileColor, hover/splash) to the list
     // viewport so scrolled tiles cannot paint behind the header or footer.
     return InkBoundary(
@@ -692,30 +796,35 @@ extension _Widgets on _ServerPickerSheetState {
         minVerticalPadding: 4,
         child: ListView.separated(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          itemCount: lead + shown.length,
+          itemCount: rows.length,
           separatorBuilder: (_, i) {
-            if (divided && (i == extras.length - 1 || i == extras.length)) {
+            if (identical(rows[i], _kDivider) ||
+                identical(rows[i + 1], _kDivider)) {
               return const SizedBox.shrink();
             }
             return const SizedBox(height: 4);
           },
-          itemBuilder: (_, i) {
-            if (i < extras.length) return _buildExtra(extras[i]);
-            if (i < lead) {
-              return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                child: _hairline(),
-              );
-            }
-            return _buildTile(shown[i - lead], registry, ui.chosen);
+          itemBuilder: (_, i) => switch (rows[i]) {
+            final row when identical(row, _kDivider) => Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+              child: _hairline(),
+            ),
+            final _ExtraRow extra => _buildExtra(extra, registry),
+            final Spi spi => _buildTile(spi, registry, ui.chosen),
+            _ => const SizedBox.shrink(),
           },
         ),
       ),
     );
   }
 
-  Widget _buildExtra(_ExtraRow extra) {
+  Widget _buildExtra(_ExtraRow extra, TagRegistryState registry) {
     final scheme = Theme.of(context).colorScheme;
+    final sub = extra.subtitle?.trim() ?? '';
+    final tags = [
+      for (final t in extra.tags ?? const <String>[])
+        if (registry.isEnabled(t)) t,
+    ];
     return ListTile(
       shape: const RoundedRectangleBorder(borderRadius: CardX.borderRadius),
       selectedTileColor: scheme.secondaryContainer.withValues(alpha: 0.42),
@@ -740,8 +849,31 @@ extension _Widgets on _ServerPickerSheetState {
       ),
       title: Text(
         extra.title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: extra.selected ? UIs.text15Bold : UIs.text15,
       ),
+      subtitle: sub.isEmpty && tags.isEmpty
+          ? null
+          : Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 3,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (sub.isNotEmpty)
+                    Text(
+                      sub,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: UIs.text12Grey.copyWith(fontFamily: 'monospace'),
+                    ),
+                  for (final tag in tags)
+                    _ServerTagPill(tag: tag, selected: extra.selected),
+                ],
+              ),
+            ),
       selected: extra.selected,
       trailing: extra.selected ? _tick() : null,
       onTap: () => context.popSheet(extra.answer),
@@ -762,6 +894,7 @@ extension _Widgets on _ServerPickerSheetState {
     ];
     final isMulti = widget.multi != null;
     final hasTrailing = trailing != null || isMulti || selected;
+    final subtitleOf = widget.subtitleOf;
 
     return ListTile(
       shape: const RoundedRectangleBorder(borderRadius: CardX.borderRadius),
@@ -808,26 +941,21 @@ extension _Widgets on _ServerPickerSheetState {
           ),
         ],
       ),
-      subtitle: addr.isEmpty && tags.isEmpty
+      subtitle: subtitleOf != null
+          ? _ServerTileSubtitle(
+              spi: spi,
+              fallbackAddr: addr,
+              tags: tags,
+              selected: selected,
+              subtitleOf: subtitleOf,
+            )
+          : addr.isEmpty && tags.isEmpty
           ? null
-          : Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 3,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (addr.isNotEmpty)
-                    Text(
-                      addr,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: UIs.text12Grey.copyWith(fontFamily: 'monospace'),
-                    ),
-                  for (final tag in tags)
-                    _ServerTagPill(tag: tag, selected: selected),
-                ],
-              ),
+          : _ServerTileSubtitleContent(
+              text: addr,
+              isCustom: false,
+              tags: tags,
+              selected: selected,
             ),
       selected: selected,
       trailing: hasTrailing
@@ -999,6 +1127,78 @@ final class _ServerTagPill extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(fontSize: 10.5, color: scheme.onSurfaceVariant),
         ),
+      ),
+    );
+  }
+}
+
+/// Isolates per-row [ServerSubtitleBuilder] `ref.watch` subscriptions from
+/// [_ServerPickerSheetState] so live server polling only rebuilds the affected
+/// row and automatically disposes subscriptions when scrolled off-screen.
+final class _ServerTileSubtitle extends ConsumerWidget {
+  const _ServerTileSubtitle({
+    required this.spi,
+    required this.fallbackAddr,
+    required this.tags,
+    required this.selected,
+    required this.subtitleOf,
+  });
+
+  final Spi spi;
+  final String fallbackAddr;
+  final List<String> tags;
+  final bool selected;
+  final ServerSubtitleBuilder subtitleOf;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final custom = subtitleOf(ref, spi)?.trim();
+    final hasCustom = custom != null && custom.isNotEmpty;
+    final text = hasCustom ? custom : fallbackAddr;
+    if (text.isEmpty && tags.isEmpty) return const SizedBox.shrink();
+    return _ServerTileSubtitleContent(
+      text: text,
+      isCustom: hasCustom,
+      tags: tags,
+      selected: selected,
+    );
+  }
+}
+
+final class _ServerTileSubtitleContent extends StatelessWidget {
+  const _ServerTileSubtitleContent({
+    required this.text,
+    required this.isCustom,
+    required this.tags,
+    required this.selected,
+  });
+
+  final String text;
+  final bool isCustom;
+  final List<String> tags;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 3,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (text.isNotEmpty)
+            Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: isCustom
+                  ? UIs.text12Grey
+                  : UIs.text12Grey.copyWith(fontFamily: 'monospace'),
+            ),
+          for (final tag in tags)
+            _ServerTagPill(tag: tag, selected: selected),
+        ],
       ),
     );
   }

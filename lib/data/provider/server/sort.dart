@@ -1,4 +1,5 @@
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/app/scripts/cmd_types.dart';
@@ -89,6 +90,11 @@ class ServerSortOrder {
 
   final ServerSortField field;
   final bool ascending;
+
+  /// Notified whenever any tag's stored sort order changes (from the status
+  /// tab, the shared server picker, the monitor tab, or sync restore).
+  static ValueListenable<Map<String, String>> listenable() =>
+      Stores.setting.serverListSort.listenable();
 
   /// How the list under [tag] is ordered. The empty tag is "all".
   ///

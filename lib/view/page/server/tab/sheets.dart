@@ -30,8 +30,7 @@ extension _Sheets on _ServerPageState {
   }
 
   /// How to order the list.
-  Future<void> _showSortSheet() =>
-      showServerSortSheet(context, _tag.value, _sortVersion.notify);
+  Future<void> _showSortSheet() => showServerSortSheet(context, _tag.value);
 
   /// Opens the live tag & category filter sheet with a direct entry to Manage tags.
   Future<void> _showTagSheet({bool includeKinds = true}) => showManagedTagSheet(
@@ -46,44 +45,54 @@ extension _Sheets on _ServerPageState {
 
   /// Every machine, for picking one without going back to the grid.
   ///
-  /// The column beside an open card is this same list, where there is room
-  /// for one; this is for where there is not, and for a list long enough to
-  /// want something to type into and the tags to group by.
+  /// Reuses the global [pickServerOr] sheet so search, per-tag sorting, tag
+  /// filtering, distribution marks, and live summaries stay consistent across
+  /// pure-server and mixed server/BMC/Uptimer lists.
   Future<void> _showItemSheet(
     List<StatusCardItem> filtered,
     StatusCardItem openItem,
   ) async {
-    final hasNonServer = filtered.any((i) => i is! ServerCardItem);
-    if (!hasNonServer && openItem is ServerCardItem) {
-      final picked = await showServerSwitcher(
-        context,
-        ids: [for (final i in filtered) i.id],
-        current: openItem.id,
-      );
-      if (picked == null || !mounted) return;
-      final item = filtered.firstWhereOrNull((i) => i.id == picked);
-      if (item != null) _openDetail(item);
-      return;
-    }
-
-    final picked = await showRowsSheet<StatusCardItem>(
+    final serverItems = <String, ServerCardItem>{
+      for (final item in filtered)
+        if (item is ServerCardItem) item.id: item,
+    };
+    final nonServers = <StatusCardItem>[
+      for (final item in filtered)
+        if (item is! ServerCardItem) item,
+    ];
+    final picked = await pickServerOr<StatusCardItem>(
       context,
-      rows: (ctx) => [
-        for (final item in filtered)
-          SheetChoiceTile(
+      where: (_, spi) => serverItems.containsKey(spi.id),
+      selectedId: openItem is ServerCardItem ? openItem.id : null,
+      initialTag: _tag.value,
+      subtitleOf: (innerRef, spi) =>
+          innerRef.watch(serverProvider(spi.id).select((s) => s.listLine)),
+      extras: [
+        for (final item in nonServers)
+          ServerPickerExtra<StatusCardItem>(
             icon: switch (item) {
               ServerCardItem() => BoxIcons.bx_server,
               BmcCardItem() => Icons.developer_board,
               UptimerCardItem(:final monitor) => uptimerTypeIcon(monitor.type),
             },
             title: item.name,
-            subtitle: item.displayAddr,
+            subtitle: switch (item) {
+              ServerCardItem() => null,
+              BmcCardItem() => item.displayAddr,
+              UptimerCardItem() => item.displayAddr,
+            },
+            tags: item.tags,
+            filterable: true,
             selected: item.cardKey == openItem.cardKey,
-            onTap: () => Navigator.of(ctx).pop(item),
+            value: item,
           ),
       ],
     );
     if (picked == null || !mounted) return;
-    _openDetail(picked);
+    final target = switch (picked) {
+      PickedServer(:final spi) => serverItems[spi.id] ?? ServerCardItem(spi),
+      PickedExtra(:final value) => value,
+    };
+    _openDetail(target);
   }
 }

@@ -32,51 +32,58 @@ extension _FullScreen on _ServerPageState {
                 split: false,
                 onOpen: _openRequestedServer,
                 child: ListenableBuilder(
-                  listenable: Listenable.merge([_fullScreen.barVisible, _tag]),
-                  builder: (context, _) {
-                    final order = _fullScreenOrder();
-                    return GestureDetector(
-                      behavior: HitTestBehavior.translucent,
-                      onTap: () => _fullScreen.barVisible.value =
-                          !_fullScreen.barVisible.value,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          ValBuilder<Offset>.child(
-                            listenable: _fullScreen.offset,
-                            builder: (offset, child) => Padding(
-                              padding: const EdgeInsets.all(
-                                FullScreenController.burnInShift,
+                  listenable: _fullScreenListenable,
+                  builder: (context, _) => Consumer(
+                    builder: (context, fsRef, _) {
+                      final order = _fullScreenOrder(fsRef);
+                      return GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onTap: () => _fullScreen.barVisible.value =
+                            !_fullScreen.barVisible.value,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            ValBuilder<Offset>.child(
+                              listenable: _fullScreen.offset,
+                              builder: (offset, child) => Padding(
+                                padding: const EdgeInsets.all(
+                                  FullScreenController.burnInShift,
+                                ),
+                                child: Transform.translate(
+                                  offset: offset,
+                                  child: child,
+                                ),
                               ),
-                              child: Transform.translate(
-                                offset: offset,
-                                child: child,
+                              // Clear of the bar while it is showing, so it
+                              // covers nothing.
+                              child: AnimatedPadding(
+                                duration: const Duration(milliseconds: 200),
+                                curve: Curves.easeOutCubic,
+                                padding: EdgeInsets.only(
+                                  top: _fullScreen.barVisible.value
+                                      ? ServerFullScreenBar.height
+                                      : 0,
+                                ),
+                                child: SafeArea(
+                                  child: _buildFullScreenBody(order),
+                                ),
                               ),
                             ),
-                            // Clear of the bar while it is showing, so it
-                            // covers nothing.
-                            child: AnimatedPadding(
-                              duration: const Duration(milliseconds: 200),
-                              curve: Curves.easeOutCubic,
-                              padding: EdgeInsets.only(
-                                top: _fullScreen.barVisible.value
-                                    ? ServerFullScreenBar.height
-                                    : 0,
+                            if (_fullScreen.barVisible.value)
+                              Positioned(
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                child: _buildFullScreenBar(
+                                  order,
+                                  manual: manual,
+                                ),
                               ),
-                              child: SafeArea(child: _buildFullScreenBody(order)),
-                            ),
-                          ),
-                          if (_fullScreen.barVisible.value)
-                            Positioned(
-                              top: 0,
-                              left: 0,
-                              right: 0,
-                              child: _buildFullScreenBar(order, manual: manual),
-                            ),
-                        ],
-                      ),
-                    );
-                  },
+                          ],
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
@@ -86,15 +93,26 @@ extension _FullScreen on _ServerPageState {
     );
   }
 
-  /// The servers in the tag picked, in the order of the settings.
-  List<String> _fullScreenOrder() {
-    final state = ref.watch(serversProvider);
+  /// The servers in the tag picked, following the tag's configured sort order.
+  List<String> _fullScreenOrder(WidgetRef targetRef, {bool watch = true}) {
+    final state = watch
+        ? targetRef.watch(serversProvider)
+        : targetRef.read(serversProvider);
     final tag = _tag.value;
-    if (isAllTagFilter(tag)) return state.serverOrder;
-    return [
-      for (final id in state.serverOrder)
-        if (matchesTagFilter(tag, state.servers[id]?.tags)) id,
-    ];
+    final base = isAllTagFilter(tag)
+        ? state.serverOrder
+        : [
+            for (final id in state.serverOrder)
+              if (matchesTagFilter(tag, state.servers[id]?.tags)) id,
+          ];
+    final sortOrder = ServerSortOrder.of(tag);
+    return sortOrder.apply(
+      base,
+      state.servers,
+      (id) => watch && sortOrder.field.readsStatus
+          ? targetRef.watch(serverProvider(id))
+          : targetRef.read(serverProvider(id)),
+    );
   }
 
   Widget _buildFullScreenBody(List<String> order) {
@@ -108,7 +126,10 @@ extension _FullScreen on _ServerPageState {
 
   Widget _buildFullScreenOne(List<String> order) {
     _fullScreen.syncSelection(order);
-    final controller = _fullScreen.pageControllerFor(order);
+    final controller = _fullScreen.pageControllerFor(
+      order,
+      recreateOnOrderChange: true,
+    );
     return PageView.builder(
       controller: controller,
       key: ValueKey(order.join(',')),
@@ -297,12 +318,16 @@ extension _FullScreen on _ServerPageState {
   }
 
   Future<void> _pickFullScreenServer(List<String> order, String current) async {
-    final picked = await showServerSwitcher(
+    final orderSet = order.toSet();
+    final picked = await pickServer(
       context,
-      ids: order,
-      current: current,
+      where: (_, spi) => orderSet.contains(spi.id),
+      selectedId: current,
+      initialTag: _tag.value,
+      subtitleOf: (innerRef, spi) =>
+          innerRef.watch(serverProvider(spi.id).select((s) => s.listLine)),
     );
     if (picked == null || !mounted) return;
-    _fullScreen.jumpToId(order, picked);
+    _fullScreen.jumpToId(_fullScreenOrder(ref, watch: false), picked.id);
   }
 }

@@ -16,9 +16,11 @@ import 'package:server_box/data/model/server/monitor/monitor_overview.dart';
 import 'package:server_box/data/model/server/monitor/monitor_stack.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/model/server/server_sort.dart';
 import 'package:server_box/data/provider/monitor_release.dart';
 import 'package:server_box/data/provider/server/monitor_overview.dart';
 import 'package:server_box/data/provider/server/single.dart';
+import 'package:server_box/data/provider/server/sort.dart';
 import 'package:server_box/data/provider/server/web_apps.dart';
 import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -507,6 +509,69 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(_calls, ['audit b -']);
     expect(find.textContaining('df -h'), findsOneWidget);
+  });
+
+  testWidgets('wide monitor rail follows shared server sort order and reacts to sort sheet', (
+    tester,
+  ) async {
+    _seedAgent('z', 'zulu');
+    _seedAgent('a', 'alpha');
+    Stores.setting.serverOrder.put(['z', 'a']);
+
+    await pump(tester, wide: true);
+
+    double yOf(String name) =>
+        tester.getTopLeft(find.widgetWithText(SideBarTile, name)).dy;
+
+    // Default manual order follows serverOrder: zulu before alpha.
+    expect(yOf('zulu'), lessThan(yOf('alpha')));
+
+    // Tap the wide rail sort button and choose name ascending.
+    await tester.tap(find.byTooltip(libL10n.sort));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    const asc = ServerSortOrder(ServerSortField.name, ascending: true);
+    await tester.tap(find.text(asc.label));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(yOf('alpha'), lessThan(yOf('zulu')));
+    expect(asc.isCurrentFor(TagSwitcher.kDefaultTag), isTrue);
+  });
+
+  testWidgets('unselected scoped section stays pinned to its agent across dynamic sort changes', (
+    tester,
+  ) async {
+    _seedAgent('a', 'alpha');
+    _seedAgent('b', 'zulu');
+    Stores.setting.serverOrder.put(['a', 'b']);
+    _audits['a'] = const [
+      MonitorAuditEntry(id: 1, kind: 'exec', action: 'open', result: 'ok', subject: 'alpha-cmd'),
+    ];
+    _audits['b'] = const [
+      MonitorAuditEntry(id: 2, kind: 'exec', action: 'open', result: 'ok', subject: 'zulu-cmd'),
+    ];
+
+    await pump(tester, wide: true);
+
+    // Open Audit with serverId == null ("All"): picks first agent ('alpha').
+    await tester.tap(find.widgetWithText(SideBarTile, MonitorSection.audit.label));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.textContaining('alpha-cmd'), findsOneWidget);
+
+    // Reordering agents so 'zulu' moves ahead of 'alpha' must not jump the
+    // open Audit view away from 'alpha'.
+    const ServerSortOrder(
+      ServerSortField.name,
+      ascending: false,
+    ).save(TagSwitcher.kDefaultTag);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.textContaining('alpha-cmd'), findsOneWidget);
+    expect(find.textContaining('zulu-cmd'), findsNothing);
+    expect(_calls, ['audit a -']);
   });
 
   testWidgets('says how to get an agent when there is none', (tester) async {

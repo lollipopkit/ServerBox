@@ -40,6 +40,7 @@ final class FullScreenController {
   String? seenId;
 
   PageController? _pageController;
+  String? _lastOrderKey;
   Window? _window;
   ListenerId? _windowListenerId;
   bool _windowWasFull = false;
@@ -145,6 +146,7 @@ final class FullScreenController {
   void _dropPageController() {
     final controller = _pageController;
     _pageController = null;
+    _lastOrderKey = null;
     if (controller != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         controller.dispose();
@@ -181,11 +183,24 @@ final class FullScreenController {
     }
   }
 
-  PageController pageControllerFor(List<String> order) {
+  PageController pageControllerFor(
+    List<String> order, {
+    bool recreateOnOrderChange = false,
+  }) {
     final seen = seenId;
-    _pageController ??= PageController(
-      initialPage: seen == null ? 0 : math.max(0, order.indexOf(seen)),
-    );
+    final targetPage = seen == null ? 0 : math.max(0, order.indexOf(seen));
+    final orderKey = order.join(',');
+    if (recreateOnOrderChange &&
+        _pageController != null &&
+        _lastOrderKey != null &&
+        _lastOrderKey != orderKey &&
+        _pageController!.initialPage != targetPage) {
+      // The caller re-keys the PageView when `order` changes; recreating the
+      // controller with the new index avoids a 1-frame flash of the wrong card.
+      _dropPageController();
+    }
+    _lastOrderKey = orderKey;
+    _pageController ??= PageController(initialPage: targetPage);
     final itemCount = order.length;
     if (_pageController!.hasClients) {
       final page = _pageController!.page;

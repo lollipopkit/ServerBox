@@ -10,6 +10,7 @@ import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/monitor_overview.dart';
 import 'package:server_box/data/provider/server/single.dart';
+import 'package:server_box/data/provider/server/sort.dart';
 import 'package:server_box/view/page/monitor/apps.dart';
 import 'package:server_box/view/page/monitor/audit.dart';
 import 'package:server_box/view/page/monitor/common.dart';
@@ -19,6 +20,7 @@ import 'package:server_box/view/page/monitor/overview.dart';
 import 'package:server_box/view/page/server/add_menu.dart';
 import 'package:server_box/view/widget/pane_settings.dart';
 import 'package:server_box/view/widget/server_picker.dart';
+import 'package:server_box/view/widget/server_sort_rows.dart';
 import 'package:server_box/view/widget/swap_switcher.dart';
 
 const _unset = Object();
@@ -27,17 +29,27 @@ final class _MonitorTabState {
   final MonitorSection section;
   final String? serverId;
 
+  /// Pinned agent used when viewing a [MonitorSection.scoped] section while
+  /// [serverId] is null ("All"), so live status-based re-sorting does not jump
+  /// the open Audit/Live view to a different server mid-session.
+  final String? scopedFallbackId;
+
   const _MonitorTabState({
     this.section = MonitorSection.overview,
     this.serverId,
+    this.scopedFallbackId,
   });
 
   _MonitorTabState copyWith({
     MonitorSection? section,
     Object? serverId = _unset,
+    Object? scopedFallbackId = _unset,
   }) => _MonitorTabState(
     section: section ?? this.section,
     serverId: identical(serverId, _unset) ? this.serverId : serverId as String?,
+    scopedFallbackId: identical(scopedFallbackId, _unset)
+        ? this.scopedFallbackId
+        : scopedFallbackId as String?,
   );
 }
 
@@ -50,11 +62,22 @@ final class _MonitorTabNotifier extends Notifier<_MonitorTabState> {
   @override
   _MonitorTabState build() => const _MonitorTabState();
 
-  void selectSection(MonitorSection section) =>
-      state = state.copyWith(section: section);
+  void selectSection(MonitorSection section, {String? scopedFallbackId}) =>
+      state = state.copyWith(
+        section: section,
+        scopedFallbackId: section.scoped ? scopedFallbackId : null,
+      );
 
-  void selectServer(String? serverId) =>
-      state = state.copyWith(serverId: serverId);
+  void selectServer(String? serverId) => state = state.copyWith(
+    serverId: serverId,
+    scopedFallbackId: null,
+  );
+
+  void pinScopedFallback(String? serverId) {
+    if (!state.section.scoped || state.serverId != null) return;
+    if (state.scopedFallbackId == serverId) return;
+    state = state.copyWith(scopedFallbackId: serverId);
+  }
 
   void open(MonitorSection section, String serverId) =>
       state = _MonitorTabState(section: section, serverId: serverId);
@@ -68,7 +91,7 @@ final class _MonitorTabNotifier extends Notifier<_MonitorTabState> {
 /// Two columns: the sections and the servers, and the section under a head
 /// saying which servers it is for. One column is the section, with the
 /// section and the server behind the bar's switcher and its server button.
-class MonitorTabPage extends ConsumerWidget {
+class MonitorTabPage extends StatelessWidget {
   const MonitorTabPage({super.key});
 
   static bool _isAgent(Spi spi) =>
@@ -78,12 +101,31 @@ class MonitorTabPage extends ConsumerWidget {
   // agents it polled.
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    return ServerSortOrder.listenable().listenVal(
+      (_) => Consumer(
+        builder: (context, ref, _) => _buildContent(context, ref),
+      ),
+    );
+  }
+
+  Widget _buildContent(BuildContext context, WidgetRef ref) {
     // Watched here, on this page's element: the pane builders run on theirs.
     final all = ref.watch(serversProvider);
-    final servers = <Spi>[
+    final agentIds = <String>[
       for (final id in all.serverOrder)
-        if (all.servers[id] case final spi? when _isAgent(spi)) spi,
+        if (all.servers[id] case final spi? when _isAgent(spi)) id,
+    ];
+    final sortOrder = ServerSortOrder.of(TagSwitcher.kDefaultTag);
+    final orderedIds = sortOrder.apply(
+      agentIds,
+      all.servers,
+      (id) => sortOrder.field.readsStatus
+          ? ref.watch(serverProvider(id))
+          : ref.read(serverProvider(id)),
+    );
+    final servers = <Spi>[
+      for (final id in orderedIds) ?all.servers[id],
     ];
     ref.listen(serversProvider, (_, next) {
       final cur = ref.read(_monitorTabProvider).serverId;
@@ -107,7 +149,25 @@ class MonitorTabPage extends ConsumerWidget {
             .split(',')
             .toSet(),
     };
-    final scope = _scope(section, serverId, servers, offered);
+    final scope = _scope(
+      section,
+      serverId,
+      servers,
+      offered,
+      scopedFallbackId: tabState.scopedFallbackId,
+    );
+    if (section.scoped && serverId == null) {
+      final resolvedFallback = scope.firstOrNull?.id;
+      if (resolvedFallback != tabState.scopedFallbackId) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (context.mounted) {
+            ref
+                .read(_monitorTabProvider.notifier)
+                .pinScopedFallback(resolvedFallback);
+          }
+        });
+      }
+    }
 
     return PaneSettings.listenAll((paneWidth, paneCollapsed) {
       return AdaptivePanes.detail(
@@ -136,18 +196,49 @@ class MonitorTabPage extends ConsumerWidget {
           ),
         ),
         listBuilder: (_, split) => split
-            ? _buildRail(context, ref, section, serverId, servers, scope)
+            ? _buildRail(
+                context,
+                ref,
+                section,
+                serverId,
+                servers,
+                scope,
+                offered,
+                sortOrder,
+              )
             : _buildSection(
                 ref,
                 section,
                 serverId,
                 servers,
                 scope,
-                (actions, {search, searchHint}) =>
-                    _narrowBar(context, ref, section, serverId, servers, scope, actions, search, searchHint),
+                (actions, {search, searchHint}) => _narrowBar(
+                  context,
+                  ref,
+                  section,
+                  serverId,
+                  servers,
+                  scope,
+                  offered,
+                  actions,
+                  search,
+                  searchHint,
+                ),
               ),
       );
     });
+  }
+
+  String? _firstEligibleId(
+    MonitorSection section,
+    List<Spi> servers,
+    Map<String, Set<String>> offered,
+  ) {
+    final feature = section.feature;
+    if (feature == null) return null;
+    return servers
+        .firstWhereOrNull((s) => offered[s.id]?.contains(feature) ?? false)
+        ?.id;
   }
 
   /// The servers the section shows: every one, the one chosen, or for a
@@ -156,11 +247,20 @@ class MonitorTabPage extends ConsumerWidget {
     MonitorSection section,
     String? serverId,
     List<Spi> servers,
-    Map<String, Set<String>> offered,
-  ) {
+    Map<String, Set<String>> offered, {
+    String? scopedFallbackId,
+  }) {
     final chosen = serverId == null ? servers : servers.where((s) => s.id == serverId).toList();
     if (!section.scoped) return chosen;
     final feature = section.feature!;
+    if (serverId == null && scopedFallbackId != null) {
+      final pinned = chosen.firstWhereOrNull(
+        (s) =>
+            s.id == scopedFallbackId &&
+            (offered[s.id]?.contains(feature) ?? false),
+      );
+      if (pinned != null) return [pinned];
+    }
     final first = chosen.firstWhereOrNull((s) => offered[s.id]?.contains(feature) ?? false);
     return [?first];
   }
@@ -230,6 +330,7 @@ class MonitorTabPage extends ConsumerWidget {
     String? serverId,
     List<Spi> servers,
     List<Spi> scope,
+    Map<String, Set<String>> offered,
     List<BarAction> actions,
     InlineSearchController? search,
     String? searchHint,
@@ -241,7 +342,7 @@ class MonitorTabPage extends ConsumerWidget {
       switcher: SessionSwitcherLabel(
         name: section.label,
         icon: section.icon,
-        onTap: () => _pickSection(context, ref, section),
+        onTap: () => _pickSection(context, ref, section, serverId, servers, offered),
       ),
       actions: [
         if (search != null) BarAction(icon: Icons.search, label: libL10n.search, onTap: search.start),
@@ -264,6 +365,8 @@ class MonitorTabPage extends ConsumerWidget {
     String? serverId,
     List<Spi> servers,
     List<Spi> scope,
+    Map<String, Set<String>> offered,
+    ServerSortOrder sortOrder,
   ) {
     final scheme = Theme.of(context).colorScheme;
     final notifier = ref.read(_monitorTabProvider.notifier);
@@ -304,6 +407,16 @@ class MonitorTabPage extends ConsumerWidget {
             label: libL10n.refresh,
             onTap: () => unawaited(_refreshAll(ref, servers)),
           ),
+          if (servers.length > 1)
+            BarAction(
+              icon: sortOrder.icon,
+              label: libL10n.sort,
+              onTap: () => showServerSortSheet(
+                context,
+                TagSwitcher.kDefaultTag,
+                title: libL10n.sort,
+              ),
+            ),
           BarAction.menu(icon: Icons.add, label: libL10n.add, menu: () => addServerMenu(context, ref)),
         ],
         padding: const EdgeInsets.only(bottom: 13),
@@ -319,7 +432,12 @@ class MonitorTabPage extends ConsumerWidget {
                 _ => null,
               },
               selected: currentSection == section,
-              onTap: () => notifier.selectSection(section),
+              onTap: () => notifier.selectSection(
+                section,
+                scopedFallbackId: serverId == null
+                    ? _firstEligibleId(section, servers, offered)
+                    : null,
+              ),
             ),
           if (servers.length > 1) ...[
             SideBarSection(libL10n.servers),
@@ -355,7 +473,14 @@ class MonitorTabPage extends ConsumerWidget {
     for (final spi in servers) ref.read(monitorOverviewProvider(spi.id).notifier).refresh(),
   ]);
 
-  Future<void> _pickSection(BuildContext context, WidgetRef ref, MonitorSection current) => showRowsSheet<void>(
+  Future<void> _pickSection(
+    BuildContext context,
+    WidgetRef ref,
+    MonitorSection current,
+    String? serverId,
+    List<Spi> servers,
+    Map<String, Set<String>> offered,
+  ) => showRowsSheet<void>(
     context,
     rows: (ctx) => [
       for (final section in MonitorSection.values)
@@ -365,7 +490,14 @@ class MonitorTabPage extends ConsumerWidget {
           selected: current == section,
           onTap: () {
             Navigator.of(ctx).pop();
-            ref.read(_monitorTabProvider.notifier).selectSection(section);
+            ref
+                .read(_monitorTabProvider.notifier)
+                .selectSection(
+                  section,
+                  scopedFallbackId: serverId == null
+                      ? _firstEligibleId(section, servers, offered)
+                      : null,
+                );
           },
         ),
     ],

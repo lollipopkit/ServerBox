@@ -59,7 +59,6 @@ import 'package:server_box/view/page/server/card/focus.dart';
 import 'package:server_box/view/page/server/card/notices.dart';
 import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/page/server/card/swap.dart';
-import 'package:server_box/view/page/server/card/switcher.dart';
 import 'package:server_box/view/page/server/detail/bar_actions.dart';
 import 'package:server_box/view/page/server/detail/detail_providers.dart';
 import 'package:server_box/view/page/server/detail/metric_model.dart';
@@ -84,6 +83,7 @@ import 'package:server_box/view/widget/chart/metric_chart.dart';
 import 'package:server_box/view/widget/dist_icon.dart';
 import 'package:server_box/view/widget/pane_settings.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
+import 'package:server_box/view/widget/server_picker.dart';
 import 'package:server_box/view/widget/server_sort_rows.dart';
 import 'package:server_box/view/widget/status/density.dart';
 import 'package:server_box/view/widget/status/element_flight.dart';
@@ -323,6 +323,12 @@ class _ServerPageState extends ConsumerState<ServerPage>
   /// list rather than anything the providers hold — so nothing else would
   /// rebuild it.
   final _sortVersion = RNode();
+
+  late final _fullScreenListenable = Listenable.merge([
+    _fullScreen.barVisible,
+    _tag,
+    _sortVersion,
+  ]);
 
   /// The bar's search: what is typed, and whether the bar is a field at all.
   ///
@@ -750,6 +756,7 @@ class _ServerPageState extends ConsumerState<ServerPage>
     Stores.setting.serverListGroup.listenable().removeListener(
       _sortVersion.notify,
     );
+    ServerSortOrder.listenable().removeListener(_sortVersion.notify);
     Stores.setting.serverGridMetric.listenable().removeListener(
       _sortVersion.notify,
     );
@@ -791,6 +798,7 @@ class _ServerPageState extends ConsumerState<ServerPage>
     Stores.setting.serverListGroup.listenable().addListener(
       _sortVersion.notify,
     );
+    ServerSortOrder.listenable().addListener(_sortVersion.notify);
     Stores.setting.serverGridMetric.listenable().addListener(
       _sortVersion.notify,
     );
