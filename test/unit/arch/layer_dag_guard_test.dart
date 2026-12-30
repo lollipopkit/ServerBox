@@ -210,7 +210,8 @@ void main() {
         bool isLeafCoreHelper(String dst) =>
             dst.startsWith('lib/core/extension/') ||
             dst.startsWith('lib/core/color/') ||
-            dst == 'lib/core/utils/secure_endpoint.dart';
+            dst == 'lib/core/utils/secure_endpoint.dart' ||
+            dst == 'lib/core/utils/tailnet.dart';
 
         const allowedCoreEdges = <String>{
           'lib/data/model/ai/agent_command.dart -> lib/core/local/device.dart',
