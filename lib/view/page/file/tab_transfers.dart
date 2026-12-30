@@ -250,6 +250,8 @@ final class _GlobalTransfersButton extends StatelessWidget {
         ? scheme.primary
         : scheme.onSurfaceVariant;
 
+    final countLabel = activeCount > 99 ? '99+' : '$activeCount';
+
     return Tooltip(
       message: libL10n.mission,
       child: Hover(
@@ -264,24 +266,26 @@ final class _GlobalTransfersButton extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: activeCount > 0 ? 7 : 6,
-                vertical: 5,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(Icons.downloading, size: 17, color: fg),
                   if (activeCount > 0) ...[
-                    const SizedBox(width: 4),
-                    Text(
-                      '$activeCount',
-                      style: TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: fg,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                    const SizedBox(width: 3),
+                    MediaQuery.withClampedTextScaling(
+                      maxScaleFactor: 1.3,
+                      child: Text(
+                        countLabel,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: fg,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ),
                   ],

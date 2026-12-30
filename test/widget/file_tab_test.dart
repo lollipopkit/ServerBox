@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
@@ -6,9 +7,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/data/file/transfer.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/provider/file_transfer.dart';
+import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/file/file_browser.dart';
 import 'package:server_box/view/page/file/file_workspace_scope.dart';
@@ -16,6 +20,7 @@ import 'package:server_box/view/page/file/local.dart';
 import 'package:server_box/view/page/file/send_to.dart';
 import 'package:server_box/view/page/file/tab.dart';
 
+import '../helpers/route_fixture.dart';
 import '../helpers/test_db.dart';
 
 /// What the file tab opens with on a cold start, plus multi-pane workspace
@@ -25,35 +30,58 @@ void main() {
 
   late Directory tempDir;
 
-  setUp(() async {
+  setUpAll(() async {
     tempDir = await Directory.systemTemp.createTemp('server-box-filetab-');
+    Paths.file = tempDir.path;
+  });
+
+  tearDownAll(() async {
+    await tempDir.delete(recursive: true);
+  });
+
+  setUp(() async {
     await openTestDb();
   });
 
   tearDown(() async {
     await closeTestDb();
-    await tempDir.delete(recursive: true);
   });
 
-  Future<void> pump(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(1200, 900);
+  Future<void> pump(
+    WidgetTester tester, {
+    Size size = const Size(1200, 900),
+    ProviderContainer? container,
+    double textScale = 1.0,
+    TextDirection textDirection = TextDirection.ltr,
+  }) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(
-      ProviderScope(
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: Builder(
-            builder: (context) {
-              l10n = AppLocalizations.of(context)!;
-              context.setLibL10n();
-              return const Scaffold(body: FileTabPage());
-            },
-          ),
+    final app = MaterialApp(
+      localizationsDelegates: appLocalizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      builder: (context, child) => Directionality(
+        textDirection: textDirection,
+        child: MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
         ),
       ),
+      home: Builder(
+        builder: (context) {
+          l10n = AppLocalizations.of(context)!;
+          context.setLibL10n();
+          return const Scaffold(body: FileTabPage());
+        },
+      ),
+    );
+    await tester.pumpWidget(
+      container == null
+          ? ProviderScope(child: app)
+          : UncontrolledProviderScope(container: container, child: app),
     );
     for (var i = 0; i < 20; i++) {
       await tester.pump(const Duration(milliseconds: 50));
@@ -61,11 +89,299 @@ void main() {
     addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
   }
 
+  void seedSortableServers({List<String>? tags}) {
+    final z = seedSshServer(
+      id: 'srv-z',
+      name: 'Zulu',
+      host: 'h1',
+      user: 'u',
+      tags: tags,
+    );
+    final m = seedSshServer(id: 'srv-m', name: 'Mike', host: 'h2', user: 'u');
+    final a = seedSshServer(id: 'srv-a', name: 'Alpha', host: 'h3', user: 'u');
+    Stores.server.put(z.copyWith(createdAt: 2000));
+    Stores.server.put(m.copyWith(createdAt: 3000));
+    Stores.server.put(a.copyWith(createdAt: 1000));
+    Stores.setting.serverOrder.put(['srv-z', 'srv-m', 'srv-a']);
+  }
+
+  IconData sortButtonIcon(WidgetTester tester) {
+    final icon = tester.widget<Icon>(
+      find.descendant(
+        of: find.byKey(const ValueKey('file-server-sort')),
+        matching: find.byType(Icon),
+      ),
+    );
+    return icon.icon!;
+  }
+
+  Future<void> openNarrowPicker(WidgetTester tester) async {
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SessionSwitcherLabel),
+        matching: find.text(libL10n.device),
+      ),
+    );
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+    await tester.tap(find.text(libL10n.select));
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+  }
+
   testWidgets('a cold start opens on this device', (tester) async {
     await pump(tester);
 
     expect(find.byType(LocalFilePage), findsOneWidget);
   });
+
+  testWidgets(
+    'narrow file picker sort defaults to sequence, persists, and reacts to store updates',
+    (tester) async {
+      seedSortableServers();
+
+      await pump(tester, size: const Size(400, 800));
+      await openNarrowPicker(tester);
+
+      double yOf(String name) => tester.getTopLeft(find.text(name).first).dy;
+
+      // Default order follows `serverOrder` (Sequence): Device -> Zulu -> Mike -> Alpha.
+      expect(Stores.setting.filePageSortBy.fetch(), 'manual');
+      expect(sortButtonIcon(tester), Icons.format_list_numbered);
+      expect(yOf(libL10n.device), lessThan(yOf('Zulu')));
+      expect(yOf('Zulu'), lessThan(yOf('Mike')));
+      expect(yOf('Mike'), lessThan(yOf('Alpha')));
+
+      // Open sort sheet and verify all 5 shared options.
+      await tester.tap(
+        find.byKey(const ValueKey('file-server-sort')).hitTestable().first,
+      );
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      expect(find.text(libL10n.sequence), findsOneWidget);
+      expect(find.text('${libL10n.sortByName} (A-Z)'), findsOneWidget);
+      expect(find.text('${libL10n.sortByName} (Z-A)'), findsOneWidget);
+      expect(
+        find.text('${l10n.sortByJoinTime} (${libL10n.ascending})'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('${l10n.sortByJoinTime} (${libL10n.descending})'),
+        findsOneWidget,
+      );
+
+      // Select By name (A-Z); file tab setting updates independently of SSH tab.
+      await tester.tap(find.text('${libL10n.sortByName} (A-Z)'));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      expect(Stores.setting.filePageSortBy.fetch(), 'name');
+      expect(Stores.setting.filePageSortAsc.fetch(), isTrue);
+      expect(Stores.setting.sshPageSortBy.fetch(), 'manual');
+      expect(sortButtonIcon(tester), Icons.sort_by_alpha);
+      expect(yOf(libL10n.device), lessThan(yOf('Alpha')));
+      expect(yOf('Alpha'), lessThan(yOf('Mike')));
+      expect(yOf('Mike'), lessThan(yOf('Zulu')));
+
+      // Re-mounting the tab remembers the chosen sort order.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await pump(tester, size: const Size(400, 800));
+      await openNarrowPicker(tester);
+      expect(sortButtonIcon(tester), Icons.sort_by_alpha);
+      expect(yOf('Alpha'), lessThan(yOf('Mike')));
+      expect(yOf('Mike'), lessThan(yOf('Zulu')));
+
+      // External store update (e.g. sync restore / MCP) updates the list and icon live.
+      // Join times: Alpha(1000) < Zulu(2000) < Mike(3000) -> desc: Mike, Zulu, Alpha.
+      Stores.setting.filePageSortBy.put('added');
+      Stores.setting.filePageSortAsc.put(false);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      expect(sortButtonIcon(tester), Icons.arrow_downward);
+      expect(yOf('Mike'), lessThan(yOf('Zulu')));
+      expect(yOf('Zulu'), lessThan(yOf('Alpha')));
+
+      // Switching back to manual restores `serverOrder` and icon.
+      Stores.setting.filePageSortBy.put('manual');
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      expect(sortButtonIcon(tester), Icons.format_list_numbered);
+      expect(yOf('Zulu'), lessThan(yOf('Mike')));
+      expect(yOf('Mike'), lessThan(yOf('Alpha')));
+    },
+  );
+
+  testWidgets(
+    'wide file rail and split menu follow file sort order without overflowing at min rail width',
+    (tester) async {
+      seedSortableServers();
+
+      final container = ProviderContainer();
+      final gate = Completer<FileEntry?>();
+      final queue = container.read(fileTransferProvider.notifier);
+      addTearDown(() {
+        queue.dispose();
+        if (!gate.isCompleted) gate.complete(null);
+        container.dispose();
+      });
+
+      // Use an in-memory pending backend so all 12 transfers stay genuinely
+      // active without touching the host filesystem.
+      final pendingBackend = _PendingTransferBackend(gate.future);
+      Stores.setting.paneListWidth.put(160.0);
+      for (var i = 0; i < 12; i++) {
+        queue.add(
+          FileTransfer(
+            from: LocalFileRef('/mem/src-$i.txt'),
+            to: LocalFileRef('/mem/dst-$i.txt'),
+            isDir: false,
+          ),
+          backendFactory: (_) => pendingBackend,
+        );
+      }
+
+      await pump(
+        tester,
+        size: const Size(1200, 900),
+        container: container,
+        textScale: 2.0,
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.text('12'), findsOneWidget);
+      // Verify the active transfer count sits completely inside the 160px rail
+      // without clipping against the right rail edge.
+      final countRect = tester.getRect(find.text('12'));
+      expect(countRect.right, lessThanOrEqualTo(160.0));
+
+      // Typing into the rail SearchPill reveals its clear button; verify zero
+      // overflow at 160px min rail width and 2.0x textScale.
+      await tester.enterText(find.byType(TextField).first, 'a');
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('srv-srv-a')), findsOneWidget);
+      await tester.enterText(find.byType(TextField).first, '');
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+
+      // Without tags, `tagManage` sits once beside the Servers header.
+      expect(find.byTooltip(l10n.tagManage), findsOneWidget);
+
+      double railYOf(String id) =>
+          tester.getTopLeft(find.byKey(ValueKey('srv-$id'))).dy;
+
+      // Default manual order: Zulu -> Mike -> Alpha.
+      expect(sortButtonIcon(tester), Icons.format_list_numbered);
+      expect(railYOf('srv-z'), lessThan(railYOf('srv-m')));
+      expect(railYOf('srv-m'), lessThan(railYOf('srv-a')));
+
+      // Switch to By name (A-Z) via the rail sort button.
+      await tester.tap(
+        find.byKey(const ValueKey('file-server-sort')).hitTestable().first,
+      );
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      await tester.tap(find.text('${libL10n.sortByName} (A-Z)'));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+
+      expect(sortButtonIcon(tester), Icons.sort_by_alpha);
+      expect(railYOf('srv-a'), lessThan(railYOf('srv-m')));
+      expect(railYOf('srv-m'), lessThan(railYOf('srv-z')));
+
+      // Pane header split menu lists servers in the same sorted order.
+      await tester.tap(find.byIcon(Icons.vertical_split_outlined).last);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      double menuYOf(String name) => tester.getTopLeft(find.text(name).last).dy;
+      expect(menuYOf('Alpha'), lessThan(menuYOf('Mike')));
+      expect(menuYOf('Mike'), lessThan(menuYOf('Zulu')));
+
+      // Dismiss split menu, then verify external store update (sync/MCP)
+      // updates rail list, sort icon, and split menu live.
+      await tester.tapAt(const Offset(10, 10));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      Stores.setting.filePageSortBy.put('added');
+      Stores.setting.filePageSortAsc.put(false);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      expect(sortButtonIcon(tester), Icons.arrow_downward);
+      expect(railYOf('srv-m'), lessThan(railYOf('srv-z')));
+      expect(railYOf('srv-z'), lessThan(railYOf('srv-a')));
+
+      await tester.tap(find.byIcon(Icons.vertical_split_outlined).last);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      expect(menuYOf('Mike'), lessThan(menuYOf('Zulu')));
+      expect(menuYOf('Zulu'), lessThan(menuYOf('Alpha')));
+      await tester.tapAt(const Offset(10, 10));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+
+      // RTL layout + tagged servers (showTagStrip == true): tagManage appears
+      // once (in the tag strip), '99+' stays unclipped at 160px @ 2.0x with
+      // non-empty search text, and tapping tagManage opens the sheet.
+      for (var i = 12; i < 105; i++) {
+        queue.add(
+          FileTransfer(
+            from: LocalFileRef('/mem/src-$i.txt'),
+            to: LocalFileRef('/mem/dst-$i.txt'),
+            isDir: false,
+          ),
+          backendFactory: (_) => pendingBackend,
+        );
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      seedSortableServers(tags: const ['prod']);
+      Stores.setting.ensureServerTagsRegistered(const ['prod']);
+      await container
+          .read(serversProvider.notifier)
+          .reload(refreshConnections: false);
+      await pump(
+        tester,
+        size: const Size(1200, 900),
+        container: container,
+        textScale: 2.0,
+        textDirection: TextDirection.rtl,
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.text('prod'), findsOneWidget);
+      expect(find.text('99+'), findsOneWidget);
+      // In RTL the rail is on the right edge ([1040, 1200]); verify '99+' stays
+      // completely inside the rail bounds.
+      final badge99Rect = tester.getRect(find.text('99+'));
+      expect(badge99Rect.left, greaterThanOrEqualTo(1040.0));
+      expect(badge99Rect.right, lessThanOrEqualTo(1200.0));
+
+      await tester.enterText(find.byType(TextField).first, 'a');
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await tester.enterText(find.byType(TextField).first, '');
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+
+      expect(find.byTooltip(l10n.tagManage), findsOneWidget);
+      await tester.ensureVisible(find.byTooltip(l10n.tagManage));
+      await tester.pump();
+      await tester.tap(find.byTooltip(l10n.tagManage).hitTestable().first);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('splitting opens a second pane side-by-side and closing restores', (
     tester,
@@ -537,4 +853,13 @@ final class _InMemoryBackend implements FileBackend {
     void Function(FileEntry entry)? onWrittenEntry,
     bool replace = true,
   }) async {}
+}
+
+final class _PendingTransferBackend extends _InMemoryBackend {
+  _PendingTransferBackend(this._gate) : super(const {});
+
+  final Future<FileEntry?> _gate;
+
+  @override
+  Future<FileEntry?> stat(String path, {bool followLinks = false}) => _gate;
 }

@@ -2,9 +2,9 @@ import 'package:fl_lib/fl_lib.dart';
 
 /// How a server picker orders its list.
 ///
-/// Stored by [name] under `sshPageSortBy` / `remoteDesktopSortBy`; legacy
-/// `Enum.index` integers from older builds (0 = `name`, 1 = `added`) are still
-/// accepted on read.
+/// Stored by [name] under `sshPageSortBy` / `filePageSortBy` /
+/// `remoteDesktopSortBy`; legacy `Enum.index` integers from older builds
+/// (0 = `name`, 1 = `added`) are still accepted on read.
 enum ServerPickerSortField {
   manual,
   name,

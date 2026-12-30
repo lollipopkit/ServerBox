@@ -90,7 +90,7 @@ class _LocalFilePageState extends ConsumerState<LocalFilePage> {
       Directory(LocalFileBackend.nativePath(path)).watch().map((_) {});
 
   Widget _framed(Widget child) => widget.args?.actionsSink != null
-      ? child
+      ? Center(child: child)
       : Scaffold(
           appBar: CustomAppBar(title: Text(libL10n.device)),
           body: Center(child: child),

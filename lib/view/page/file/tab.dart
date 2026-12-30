@@ -15,6 +15,7 @@ import 'package:server_box/data/provider/app/session_requests.dart';
 import 'package:server_box/data/provider/file_transfer.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/tag_registry.dart';
+import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/agent/screen.dart';
 import 'package:server_box/view/page/file/file_pane.dart';
 import 'package:server_box/view/page/file/file_workspace_scope.dart';
@@ -26,12 +27,18 @@ import 'package:server_box/view/widget/dist_icon.dart';
 import 'package:server_box/view/widget/group_title.dart';
 import 'package:server_box/view/widget/pane_settings.dart';
 import 'package:server_box/view/widget/search_pill.dart';
+import 'package:server_box/view/widget/server_picker_sort.dart';
 import 'package:server_box/view/widget/status/server_side_tile.dart';
 import 'package:server_box/view/widget/tag_manager_sheet.dart';
 
 part 'tab_pane.dart';
 part 'tab_rail.dart';
 part 'tab_transfers.dart';
+
+ServerPickerSortPref get _fileSortPref => ServerPickerSortPref(
+  sortBy: Stores.setting.filePageSortBy,
+  sortAsc: Stores.setting.filePageSortAsc,
+);
 
 /// Every open file browser, one session each, shown either as a single-column
 /// tab strip on narrow screens or a multi-pane workspace beside a Scheme A
@@ -289,17 +296,35 @@ class _FileTabPageState extends ConsumerState<FileTabPage>
 
   late final VoidCallback _hideFromAgent;
 
+  /// Notified whenever the file picker's stored sort order changes (from the
+  /// sort sheet, sync restore, or MCP).
+  late final Listenable _sortListenable = Listenable.merge([
+    Stores.setting.filePageSortBy.listenable(),
+    Stores.setting.filePageSortAsc.listenable(),
+  ]);
+
   /// The bar's search: narrows the rail and narrow picker server lists.
   final _search = InlineSearchController();
 
   /// Active tag filter on the wide server rail.
   final _tag = TagSwitcher.kDefaultTag.vn;
 
+  /// Cached listenables so rebuilds do not churn listener subscriptions.
+  late final _pickerVersion = Listenable.merge([_sortListenable, _search]);
+  late final _tabBarVersion = Listenable.merge([_sessions, _sortListenable]);
+  late final _railVersion = Listenable.merge([
+    _sessions,
+    _search,
+    _tag,
+    _sortListenable,
+  ]);
+
   /// Whether the last build had a column beside the rail.
   var _split = false;
 
   late final _picker = _PickPage(
     search: _search,
+    sortVersion: _pickerVersion,
     onLocal: () => _openLocal(),
     onServer: (spi) => _openRemote(spi),
   );
@@ -384,8 +409,10 @@ class _FileTabPageState extends ConsumerState<FileTabPage>
         sideBuilder: (_) => _FileSideRail(
           sessions: _sessions,
           visiblePaneIds: tabState.paneIds,
+          refreshListenable: _railVersion,
           search: _search,
           tag: _tag,
+          onSort: _showSortMenu,
           canSplitMore: tabState.paneIds.length < _kMaxSplitPanes,
           transfersOpen: tabState.paneView != null,
           onToggleTransfers: _toggleTransfersOverlay,
@@ -693,6 +720,7 @@ class _FileTabPageState extends ConsumerState<FileTabPage>
         behavior: HitTestBehavior.translucent,
         onPointerDown: (_) => _activateTabById(tab.id),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _FilePaneHeader(
               tab: tab,
@@ -760,7 +788,7 @@ class _FileTabPageState extends ConsumerState<FileTabPage>
   }
 
   PreferredSizeWidget get _tabBar => PreferredSizeListenBuilder(
-    listenable: _sessions,
+    listenable: _tabBarVersion,
     preferSize: const Size.fromHeight(SessionTabBar.height),
     builder: () {
       final actions = _sessions.current?.data.actions ?? _noActions;
@@ -775,7 +803,7 @@ class _FileTabPageState extends ConsumerState<FileTabPage>
           detailOf: _sessionPath,
           leadingOf: _sessions.markOf,
           sessionActions: actions.value,
-          leadingActions: [_searchAction],
+          leadingActions: [_sortAction, _searchAction],
           search: _search,
         ),
       );
@@ -967,11 +995,24 @@ extension _Sessions on _FileTabPageState {
 final _noActions = ValueNotifier<List<BarAction>>(const []);
 
 extension _Actions on _FileTabPageState {
+  BarAction get _sortAction => BarAction.listen(
+    key: const ValueKey('file-server-sort'),
+    listenable: _sortListenable,
+    build: (_) => BarAction(
+      icon: _fileSortPref.read().icon,
+      label: libL10n.sort,
+      onTap: _showSortMenu,
+    ),
+  );
+
   BarAction get _searchAction => BarAction(
     icon: Icons.search,
     label: libL10n.search,
     onTap: _search.start,
   );
+
+  Future<void> _showSortMenu() =>
+      showServerPickerSortSheet(context, _fileSortPref);
 }
 
 bool _canBrowse(WidgetRef ref, Spi spi) => canTransferTo(ref, spi);
@@ -980,28 +1021,40 @@ bool _canBrowse(WidgetRef ref, Spi spi) => canTransferTo(ref, spi);
 class _PickPage extends ConsumerWidget {
   const _PickPage({
     required this.search,
+    required this.sortVersion,
     required this.onLocal,
     required this.onServer,
   });
 
   final InlineSearchController search;
+  final Listenable sortVersion;
   final VoidCallback onLocal;
   final void Function(Spi spi) onServer;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(serversProvider);
+    final browsableIds = [
+      for (final id in state.serverOrder)
+        if (state.servers[id] case final spi? when _canBrowse(ref, spi)) id,
+    ];
 
     return ListenBuilder(
-      listenable: search,
+      listenable: sortVersion,
       builder: () {
         final needle = search.needle;
+        final orderedIds = _fileSortPref.read().apply(
+          browsableIds,
+          state.servers,
+        );
         final found = [
-          for (final id in state.serverOrder)
-            if (state.servers[id] case final spi? when _canBrowse(ref, spi))
+          for (final id in orderedIds)
+            if (state.servers[id] case final spi?)
               if (needle.isEmpty ||
                   spi.name.toLowerCase().contains(needle) ||
-                  SpiRouteQuery.displayAddrOf(spi).toLowerCase().contains(needle))
+                  SpiRouteQuery.displayAddrOf(spi)
+                      .toLowerCase()
+                      .contains(needle))
                 spi,
         ];
 

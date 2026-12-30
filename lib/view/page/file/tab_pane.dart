@@ -37,9 +37,9 @@ final class _FilePaneHeader extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     final hairline = Hairline.color(context);
     final servers = ref.watch(serversProvider);
-    final browsable = [
+    final browsableIds = [
       for (final id in servers.serverOrder)
-        if (servers.servers[id] case final spi? when _canBrowse(ref, spi)) spi,
+        if (servers.servers[id] case final spi? when _canBrowse(ref, spi)) id,
     ];
 
     final leadingMark = SideRowMark(
@@ -111,26 +111,32 @@ final class _FilePaneHeader extends ConsumerWidget {
                               if (canSplit)
                                 ContextMenuButton(
                                   tooltip: l10n.workspaceSplitRight,
-                                  actions: () => [
-                                    ContextMenuAction(
-                                      icon: Icons.vertical_split_outlined,
-                                      text:
-                                          '${l10n.workspaceNewPane} · ${tab.name}',
-                                      note: tab.data.currentPath,
-                                      onTap: onSplitDuplicate,
-                                    ),
-                                    ContextMenuAction(
-                                      icon: Icons.smartphone,
-                                      text: libL10n.device,
-                                      onTap: onSplitLocal,
-                                    ),
-                                    for (final spi in browsable)
+                                  actions: () {
+                                    final orderedIds = _fileSortPref
+                                        .read()
+                                        .apply(browsableIds, servers.servers);
+                                    return [
                                       ContextMenuAction(
-                                        icon: Icons.dns_outlined,
-                                        text: spi.name,
-                                        onTap: () => onSplitServer(spi),
+                                        icon: Icons.vertical_split_outlined,
+                                        text:
+                                            '${l10n.workspaceNewPane} · ${tab.name}',
+                                        note: tab.data.currentPath,
+                                        onTap: onSplitDuplicate,
                                       ),
-                                  ],
+                                      ContextMenuAction(
+                                        icon: Icons.smartphone,
+                                        text: libL10n.device,
+                                        onTap: onSplitLocal,
+                                      ),
+                                      for (final id in orderedIds)
+                                        if (servers.servers[id] case final spi?)
+                                          ContextMenuAction(
+                                            icon: Icons.dns_outlined,
+                                            text: spi.name,
+                                            onTap: () => onSplitServer(spi),
+                                          ),
+                                    ];
+                                  },
                                   child: Padding(
                                     padding: const EdgeInsets.all(6),
                                     child: Icon(

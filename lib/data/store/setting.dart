@@ -1270,6 +1270,15 @@ class SettingStore extends SqliteStore with ThemeSettings {
   );
   late final sshPageSortAsc = propertyDefault('sshPageSortAsc', true);
 
+  /// The file tab's server picker shares the terminal picker's sort orders,
+  /// keeping its own choice so changing tabs does not change the ordering.
+  late final filePageSortBy = propertyDefault<String>(
+    'filePageSortBy',
+    ServerPickerSortField.manual.name,
+    fromObj: (obj) => ServerPickerSortField.fromStored(obj).name,
+  );
+  late final filePageSortAsc = propertyDefault('filePageSortAsc', true);
+
   /// The remote desktop server picker shares the terminal picker's sort
   /// orders, but keeps its own choice so changing tabs does not change the
   /// ordering.

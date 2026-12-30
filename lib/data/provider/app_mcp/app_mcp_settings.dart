@@ -67,6 +67,7 @@ Map<String, McpPreference> mcpPreferences(ProviderContainer container) {
     s.serverTabConnBadge,
     s.termMetricsBar,
     s.sshPageSortAsc,
+    s.filePageSortAsc,
     s.remoteDesktopSortAsc,
   ]) {
     add(prop, {'type': 'boolean'}, (v) => v is bool ? v : null);
@@ -107,7 +108,11 @@ Map<String, McpPreference> mcpPreferences(ProviderContainer container) {
   paletteId(s.termPaletteLightId);
   paletteId(s.termPaletteDarkId);
   add(s.termFollowAppBg, {'type': 'boolean'}, (v) => v is bool ? v : null);
-  for (final prop in [s.sshPageSortBy, s.remoteDesktopSortBy]) {
+  for (final prop in [
+    s.sshPageSortBy,
+    s.filePageSortBy,
+    s.remoteDesktopSortBy,
+  ]) {
     add(
       prop,
       {
@@ -118,6 +123,7 @@ Map<String, McpPreference> mcpPreferences(ProviderContainer container) {
           v is String && ServerPickerSortField.values.any((f) => f.name == v)
               ? v
               : null,
+      encode: (v) => ServerPickerSortField.fromStored(v).name,
     );
   }
 

@@ -255,5 +255,47 @@ void main() {
       expect(Stores.setting.sshPageSortBy.fetch(), 'manual');
       expect(Stores.setting.sshPageSortAsc.fetch(), isTrue);
     });
+
+    test('filePageSort settings are independent from sshPageSort and sanitize invalid stored values', () {
+      final filePref = ServerPickerSortPref(
+        sortBy: Stores.setting.filePageSortBy,
+        sortAsc: Stores.setting.filePageSortAsc,
+      );
+      final sshPref = ServerPickerSortPref(
+        sortBy: Stores.setting.sshPageSortBy,
+        sortAsc: Stores.setting.sshPageSortAsc,
+      );
+
+      expect(
+        filePref.read(),
+        const ServerPickerSortOrder(
+          ServerPickerSortField.manual,
+          ascending: true,
+        ),
+      );
+
+      filePref.write(
+        const ServerPickerSortOrder(
+          ServerPickerSortField.name,
+          ascending: false,
+        ),
+      );
+      expect(Stores.setting.filePageSortBy.fetch(), 'name');
+      expect(Stores.setting.filePageSortAsc.fetch(), isFalse);
+      expect(sshPref.read().field, ServerPickerSortField.manual);
+
+      // Corrupt or future-version stored values fall back cleanly to manual.
+      Stores.setting.set(
+        'filePageSortBy',
+        'future_field',
+        updateLastUpdateTsOnSet: false,
+      );
+      expect(filePref.read().field, ServerPickerSortField.manual);
+
+      // Non-string values (e.g. unexpected sync payloads) normalize via fromObj.
+      Stores.setting.set('filePageSortBy', 99, updateLastUpdateTsOnSet: false);
+      expect(Stores.setting.filePageSortBy.fetch(), 'manual');
+      expect(filePref.read().field, ServerPickerSortField.manual);
+    });
   });
 }

@@ -2,14 +2,17 @@ part of 'tab.dart';
 
 /// Scheme A left sidebar matching the Terminal and Snippet tabs: compact
 /// `SearchPill` bar + 1px hairline, `Browsing` open-pane list with slot badges,
-/// horizontal `TagOptionChip` strip, and `StatusSideTile` server list with
-/// privacy-preserving hover address and 1-click split button.
+/// `Servers` header with sort + tag controls, horizontal `TagOptionChip` strip,
+/// and `StatusSideTile` server list with privacy-preserving hover address and
+/// 1-click split button.
 final class _FileSideRail extends ConsumerWidget {
   const _FileSideRail({
     required this.sessions,
     required this.visiblePaneIds,
+    required this.refreshListenable,
     required this.search,
     required this.tag,
+    required this.onSort,
     required this.canSplitMore,
     required this.transfersOpen,
     required this.onToggleTransfers,
@@ -22,8 +25,10 @@ final class _FileSideRail extends ConsumerWidget {
 
   final SessionTabsController<FileSession> sessions;
   final List<String> visiblePaneIds;
+  final Listenable refreshListenable;
   final InlineSearchController search;
   final ValueNotifier<String> tag;
+  final VoidCallback onSort;
   final bool canSplitMore;
   final bool transfersOpen;
   final VoidCallback onToggleTransfers;
@@ -42,16 +47,21 @@ final class _FileSideRail extends ConsumerWidget {
         .where((t) => t.status != FileTransferStage.finished && t.error == null)
         .length;
     final hasTransferError = transfers.any((t) => t.error != null);
-    final browsable = [
+    final browsableIds = [
       for (final id in state.serverOrder)
-        if (state.servers[id] case final spi? when _canBrowse(ref, spi)) spi,
+        if (state.servers[id] case final spi? when _canBrowse(ref, spi)) id,
     ];
 
     return ListenBuilder(
-      listenable: Listenable.merge([sessions, search, tag]),
+      listenable: refreshListenable,
       builder: () {
         final needle = search.needle;
         final activeTag = tagRegistry.resolveFilter(tag.value);
+        final sortOrder = _fileSortPref.read();
+        final orderedIds = sortOrder.apply(browsableIds, state.servers);
+        final browsable = [
+          for (final id in orderedIds) ?state.servers[id],
+        ];
 
         final tagCounts = <String, int>{};
         var ungroupedCount = 0;
@@ -102,6 +112,7 @@ final class _FileSideRail extends ConsumerWidget {
 
         return Scaffold(
           appBar: CustomAppBar(
+            titleSpacing: 8,
             title: SearchPill(
               controller: search.text,
               hint: libL10n.search,
@@ -109,18 +120,6 @@ final class _FileSideRail extends ConsumerWidget {
               onChanged: (v) => search.value = v.isEmpty ? null : v,
             ),
             actions: [
-              if (!showTagStrip)
-                Btn.icon(
-                  text: l10n.tagManage,
-                  icon: Icon(
-                    Icons.tune_rounded,
-                    size: 17,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                  onTap: () => unawaited(
-                    showTagManagerSheet(context, scope: TagScope.server),
-                  ),
-                ),
               _GlobalTransfersButton(
                 activeCount: activeTransferCount,
                 hasError: hasTransferError,
@@ -208,14 +207,51 @@ final class _FileSideRail extends ConsumerWidget {
                   ),
                 ),
               ],
-              GroupTitle(
-                libL10n.servers,
-                right: '${filtered.length}',
-                padding: EdgeInsets.fromLTRB(
+              Padding(
+                padding: EdgeInsetsDirectional.fromSTEB(
                   8,
                   (sessions.tabs.isEmpty && !showDevice) ? 2 : 12,
-                  8,
+                  4,
                   6,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: GroupTitle(
+                        libL10n.servers,
+                        right: '${filtered.length}',
+                        padding: EdgeInsets.zero,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Btn.icon(
+                      key: const ValueKey('file-server-sort'),
+                      text: libL10n.sort,
+                      padding: const EdgeInsets.all(4),
+                      icon: Icon(
+                        sortOrder.icon,
+                        size: 15,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      onTap: onSort,
+                    ),
+                    if (!showTagStrip)
+                      Btn.icon(
+                        text: l10n.tagManage,
+                        padding: const EdgeInsets.all(4),
+                        icon: Icon(
+                          Icons.tune_rounded,
+                          size: 15,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        onTap: () => unawaited(
+                          showTagManagerSheet(
+                            context,
+                            scope: TagScope.server,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
               if (showTagStrip)

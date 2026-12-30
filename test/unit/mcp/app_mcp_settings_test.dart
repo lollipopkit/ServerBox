@@ -94,11 +94,27 @@ void main() {
       expect(lightPalette.read(), builtinId);
       expect(lightPalette.write('nonexistent-palette-id'), isFalse);
 
-      final sortBy = prefs[Stores.setting.sshPageSortBy.key]!;
-      final field = ServerPickerSortField.values.first.name;
-      expect(sortBy.write(field), isTrue);
-      expect(sortBy.read(), field);
-      expect(sortBy.write('unknown'), isFalse);
+      for (final key in [
+        Stores.setting.sshPageSortBy.key,
+        Stores.setting.filePageSortBy.key,
+        Stores.setting.remoteDesktopSortBy.key,
+      ]) {
+        final sortBy = prefs[key]!;
+        final field = ServerPickerSortField.name.name;
+        expect(sortBy.write(field), isTrue);
+        expect(sortBy.read(), field);
+        expect(sortBy.write('unknown'), isFalse);
+
+        // Unknown future-version values normalize to `manual` on read so MCP
+        // output always conforms to its declared enum schema.
+        Stores.setting.set(key, 'future_field', updateLastUpdateTsOnSet: false);
+        expect(sortBy.read(), ServerPickerSortField.manual.name);
+      }
+
+      final fileSortAsc = prefs[Stores.setting.filePageSortAsc.key]!;
+      expect(fileSortAsc.write(false), isTrue);
+      expect(fileSortAsc.read(), isFalse);
+      expect(fileSortAsc.write('false'), isFalse);
     });
 
     test('validates locale, grid metric, motion, and editor themes', () {
