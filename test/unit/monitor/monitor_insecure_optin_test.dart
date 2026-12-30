@@ -5,7 +5,8 @@ import '../../helpers/route_fixture.dart';
 
 void main() {
   group('plaintextNeedsOptIn', () {
-    bool needsOptIn(String url) => plaintextNeedsOptIn(Uri.parse(url));
+    bool needsOptIn(String url, {bool allowInsecure = false}) =>
+        plaintextNeedsOptIn(Uri.parse(url), allowInsecure: allowInsecure);
 
     test('plaintext away from loopback needs the opt-in', () {
       expect(needsOptIn('http://10.0.0.1:3770'), isTrue);
@@ -32,7 +33,11 @@ void main() {
         monitorNodeAt('http://127.0.0.1:3770'),
         monitorNodeAt('http://10.0.0.1:3770', allowInsecure: true),
       ]) {
-        expect(needsOptIn(node.url.toString()), isFalse, reason: '${node.url}');
+        expect(
+          needsOptIn(node.url.toString(), allowInsecure: node.allowInsecure),
+          isFalse,
+          reason: '${node.url}',
+        );
       }
     });
 
@@ -148,7 +153,7 @@ void main() {
       );
       final after = before.copyWith(allowInsecure: true);
 
-      expect(needsOptIn(after.url.toString()), isFalse);
+      expect(needsOptIn(after.url.toString(), allowInsecure: true), isFalse);
       expect(after.url, before.url);
       expect(after.certSha256, before.certSha256);
       // A changed node is what reconnects after the one-tap fix.
