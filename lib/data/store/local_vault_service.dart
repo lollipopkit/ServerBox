@@ -106,9 +106,25 @@ abstract final class LocalVaultService {
     syncDbEphemeral();
   }
 
-  static Future<void> setAutoLock(VaultAutoLock next) async {
-    autoLock.value = next;
-    await _autoLockPref.set(next.wire);
+  static Future<void>? _autoLockWrite;
+
+  static Future<void> setAutoLock(VaultAutoLock next) {
+    final prev = _autoLockWrite;
+    final gate = Completer<void>();
+    final tail = gate.future;
+    _autoLockWrite = tail;
+
+    Future<void> run() async {
+      try {
+        await _autoLockPref.set(next.wire);
+        autoLock.value = next;
+      } finally {
+        if (identical(_autoLockWrite, tail)) _autoLockWrite = null;
+        gate.complete();
+      }
+    }
+
+    return prev == null ? run() : prev.then((_) => run());
   }
 
   /// Promotes an open in-memory ephemeral database to an encrypted on-disk

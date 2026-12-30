@@ -87,8 +87,7 @@ class _LocalVaultSettingsTileState extends State<LocalVaultSettingsTile> {
                           label: l10n.vaultAutoLock60m,
                         ),
                       ],
-                      onSelected: (v) =>
-                          unawaited(LocalVaultService.setAutoLock(v)),
+                      onSelected: (v) => unawaited(_setAutoLock(v)),
                     ),
                   ),
                 ],
@@ -108,7 +107,7 @@ class _LocalVaultSettingsTileState extends State<LocalVaultSettingsTile> {
               leading: const Icon(Icons.lock_clock_outlined),
               title: Text(l10n.vaultLockNow),
               trailing: const Icon(Icons.keyboard_arrow_right),
-              onTap: _busy ? null : () => unawaited(LocalVaultService.lockNow()),
+              onTap: _busy ? null : () => unawaited(_lockNow()),
             ),
           ],
           if (status.mode != LocalVaultMode.passphrase) ...[
@@ -252,6 +251,24 @@ class _LocalVaultSettingsTileState extends State<LocalVaultSettingsTile> {
       if (mounted) Toast.error('$e');
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _setAutoLock(VaultAutoLock next) async {
+    if (_busy || next == LocalVaultService.autoLock.value) return;
+    try {
+      await LocalVaultService.setAutoLock(next);
+    } catch (e) {
+      if (mounted) Toast.error('$e');
+    }
+  }
+
+  Future<void> _lockNow() async {
+    if (_busy) return;
+    try {
+      await LocalVaultService.lockNow();
+    } catch (e) {
+      if (mounted) Toast.error('$e');
     }
   }
 }
