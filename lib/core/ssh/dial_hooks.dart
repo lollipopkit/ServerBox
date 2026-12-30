@@ -20,6 +20,7 @@ final class SshDialAttempt {
     required this.host,
     required this.port,
     this.through,
+    this.tailnetPeerOnly = false,
   });
 
   final SshDialVia via;
@@ -27,6 +28,11 @@ final class SshDialAttempt {
   final String host;
   final int port;
   final String? through;
+
+  /// Whether the real bridge would refuse this destination unless it is a
+  /// tailnet peer. A test seam opens no socket, so it only records the
+  /// contract; the native dialer is where it is enforced.
+  final bool tailnetPeerOnly;
 }
 
 /// The client the route-layer SSH dialer makes on a stream it opened, as [user].

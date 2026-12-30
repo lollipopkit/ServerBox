@@ -68,6 +68,13 @@ final class TailscaleManager {
   final _loginWatches = <int>{};
   final _cachedStatus = <String, TailscaleTailnetStatus>{};
   final _cachedStatusAt = <String, DateTime>{};
+
+  /// Bumped whenever [_cachedStatus] changes, so the route UI can re-read
+  /// [cachedPeerHostsByAccount] instead of waiting for an unrelated rebuild.
+  final _peerHostsRevision = ValueNotifier<int>(0);
+
+  /// Fires when [cachedPeerHostsByAccount] may have changed.
+  ValueListenable<int> get peerHostsRevision => _peerHostsRevision;
   static const _statusCacheTtl = Duration(seconds: 30);
   final _refreshChains = <String, Future<void>>{};
   var _reconcileSeq = 0;
@@ -122,8 +129,7 @@ final class TailscaleManager {
     if (trimmed.isEmpty) return;
     _accountMutationSeq[trimmed] = ++_opSeq;
     _deletedAccountIds.add(trimmed);
-    _cachedStatus.remove(trimmed);
-    _cachedStatusAt.remove(trimmed);
+    _forgetPeers(trimmed);
     _engine.setAccountDeleted(trimmed, deleted: true);
   }
 
@@ -573,8 +579,7 @@ final class TailscaleManager {
     final parsed = TailscaleTailnetStatus.fromFfi(item);
     if ((_epochs[account.id] ?? 0) == epoch &&
         !_deletedAccountIds.contains(account.id)) {
-      _cachedStatus[account.id] = parsed;
-      _cachedStatusAt[account.id] = DateTime.now();
+      _rememberPeers(account.id, parsed);
     }
     return parsed;
   }
@@ -601,15 +606,14 @@ final class TailscaleManager {
           _closing.containsKey(account.id)) {
         return null;
       }
-      _cachedStatus[account.id] = parsed;
-      _cachedStatusAt[account.id] = DateTime.now();
+      _rememberPeers(account.id, parsed);
       return parsed;
     } catch (_) {
       return null;
     }
   }
 
-  /// Best-effort peer address lookup for save-time validation warnings.
+  /// Best-effort peer address lookup for save-time route validation.
   ///
   /// Uses fresh cached peers when available and queries already-running
   /// accounts with a short timeout; never starts stopped accounts or throws.
@@ -663,6 +667,18 @@ final class TailscaleManager {
     return out;
   }
 
+  /// [cachedPeerHostsByAccount] restricted to [accounts], without querying:
+  /// what the last status snapshot (including a save-time fetch) proved.
+  Map<String, Set<String>> cachedSafePeerHostsFor(
+    Iterable<TailscaleAccount> accounts,
+  ) {
+    final cached = cachedPeerHostsByAccount;
+    return {
+      for (final acc in accounts)
+        if (cached[acc.id] case final peers?) acc.id: peers,
+    };
+  }
+
   static Set<String> _peerAddressesOf(TailscaleTailnetStatus status) {
     final addrs = <String>{};
     for (final peer in status.peers) {
@@ -680,8 +696,7 @@ final class TailscaleManager {
   /// Unlike [peerAddressesForSave], the bare host name is left out: it is not a
   /// name MagicDNS is guaranteed to answer, so `tsnet` may resolve it with the
   /// host resolver and dial it outside the tailnet.
-  static Set<String> _safePeerHostsOf(TailscaleTailnetStatus? status) {
-    if (status == null) return const {};
+  static Set<String> _safePeerHostsOf(TailscaleTailnetStatus status) {
     final hosts = <String>{};
     for (final peer in status.peers) {
       if (peer.ipv4 case final v4? when v4.isNotEmpty) {
@@ -697,10 +712,22 @@ final class TailscaleManager {
     return hosts;
   }
 
+  void _rememberPeers(String accountId, TailscaleTailnetStatus status) {
+    _cachedStatus[accountId] = status;
+    _cachedStatusAt[accountId] = DateTime.now();
+    _peerHostsRevision.value++;
+  }
+
+  void _forgetPeers(String accountId) {
+    final had = _cachedStatus.remove(accountId) != null;
+    _cachedStatusAt.remove(accountId);
+    if (had) _peerHostsRevision.value++;
+  }
+
   /// [TailscaleAccount.id] -> the safe peer addresses from the last status
   /// snapshot: tailnet IPs, plus MagicDNS names while MagicDNS is on. An
   /// account with no snapshot is absent, which the UI reads as "not known
-  /// yet" rather than "not a peer".
+  /// yet" for an address that could still be a peer.
   Map<String, Set<String>> get cachedPeerHostsByAccount => {
     for (final entry in _cachedStatus.entries)
       entry.key: _safePeerHostsOf(entry.value),
@@ -729,6 +756,16 @@ final class TailscaleManager {
         timeout,
         peerOnly: peerOnly,
       );
+    } on TailscaleErr catch (e) {
+      if (e.type == TailscaleErrType.notPeer) {
+        // The bridge just read this account's netmap to refuse the dial. Keep
+        // that snapshot so the UI can offer the opt-in instead of waiting for
+        // an unrelated status refresh.
+        unawaited(
+          _fetchStatusIfRunning(account, timeout: const Duration(seconds: 2)),
+        );
+      }
+      rethrow;
     } finally {
       unawaited(refreshState(account.id, handle: handle).catchError((Object _) {
         return const TailscaleNodeState();
@@ -867,8 +904,7 @@ final class TailscaleManager {
   /// concurrent starts cannot race with directory removal.
   Future<void> disconnect(String accountId, {bool deleteState = false}) {
     _bumpEpoch(accountId);
-    _cachedStatus.remove(accountId);
-    _cachedStatusAt.remove(accountId);
+    _forgetPeers(accountId);
     final pending = _opening.remove(accountId);
     return _runTrackedClose(accountId, () async {
       final handle = _handles.remove(accountId) ?? _engine.lookupNode(accountId);
@@ -914,8 +950,7 @@ final class TailscaleManager {
     if (orphan && _ownsDir(accountId)) return Future.value();
     if (!orphan && waitFor == null) {
       _bumpEpoch(accountId);
-      _cachedStatus.remove(accountId);
-    _cachedStatusAt.remove(accountId);
+      _forgetPeers(accountId);
       if (force) _knownAccounts.remove(accountId);
     }
     final pending = (orphan || waitFor != null)
@@ -933,8 +968,7 @@ final class TailscaleManager {
         }
         if (!orphan) {
           _bumpEpoch(accountId);
-          _cachedStatus.remove(accountId);
-    _cachedStatusAt.remove(accountId);
+          _forgetPeers(accountId);
           if (force) _knownAccounts.remove(accountId);
           deferredPending = _opening.remove(accountId);
         }

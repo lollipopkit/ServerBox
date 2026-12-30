@@ -31,6 +31,7 @@ import 'package:server_box/view/page/server/edit/tailcat_qr.dart' as tailcat_qr;
 import 'package:server_box/view/page/tailscale/edit.dart';
 import 'package:server_box/view/widget/cert_sheet.dart';
 import 'package:server_box/view/widget/cloudflare_node_fields.dart';
+import 'package:server_box/view/widget/monitor_allow_http_tile.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 
 /// Opens a sheet to pick a server's SSH / Monitor destination node as a hop
@@ -717,15 +718,6 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
     final rawUrl = _urlCtrl.text.trim();
     final isHttp = rawUrl.toLowerCase().startsWith('http://');
     final viaId = _viaNodeId;
-    final needsInsecure = plaintextNeedsOptIn(
-      Uri.tryParse(rawUrl) ?? Uri(),
-      allowInsecure: _allowInsecure,
-      firstHop: viaId == null
-          ? null
-          : (mergedNodes[viaId] ?? mergedNodes[keyRemap[viaId]]),
-      tailscalePeerHostsByAccountId:
-          TailscaleManager.shared.cachedPeerHostsByAccount,
-    );
     return [
       Input(
         controller: _urlCtrl,
@@ -771,16 +763,14 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
           trailing: const Icon(Icons.keyboard_arrow_right),
           onTap: () => _reviewMonitorCert(mergedNodes, mergedCreds, keyRemap),
         ).cardx,
-      if (needsInsecure || _allowInsecure)
-        ListTile(
-          leading: const Icon(Icons.warning_amber_rounded),
-          title: Text(l10n.monitorAllowInsecureHttp),
-          trailing: SwitchX(
-            value: _allowInsecure,
-            onChanged: (v) => setState(() => _allowInsecure = v),
-          ),
-          onTap: () => setState(() => _allowInsecure = !_allowInsecure),
-        ).cardx,
+      MonitorAllowHttpTile(
+        url: Uri.tryParse(rawUrl) ?? Uri(),
+        firstHop: viaId == null
+            ? null
+            : (mergedNodes[viaId] ?? mergedNodes[keyRemap[viaId]]),
+        allowInsecure: _allowInsecure,
+        onChanged: (v) => setState(() => _allowInsecure = v),
+      ),
     ];
   }
 

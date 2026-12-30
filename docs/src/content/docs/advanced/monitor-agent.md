@@ -476,7 +476,7 @@ network) sending `X-Forwarded-Proto: https` or `Forwarded: proto=https`.
 `X-Forwarded-Proto` and `Forwarded` from peers outside `trusted_proxies` are ignored.
 
 On a private network that already encrypts traffic, such as Tailscale, set
-`[remote_access] allow_insecure = true` and enable **Allow insecure HTTP** for
+`[remote_access] allow_insecure = true` and enable **Allow HTTP** for
 this server in the App; both are required. Legacy per-endpoint
 `[remote_access.terminal] allow_insecure` and
 `[remote_access.fs] allow_insecure` keys are retired and warn at startup rather
@@ -485,13 +485,15 @@ than silently enabling plaintext across every endpoint.
 Reaching the Monitor through the App's own Tailscale account — the route's
 first hop, not the system VPN — is different, but only while the Monitor's
 address is one of that account's tailnet peers. The App dials a peer inside
-WireGuard, so plaintext HTTP there does not need **Allow insecure HTTP** in the
-App. Any other address — a LAN or subnet address, a public host, or a name
-MagicDNS does not answer — is not carried by the tailnet (the embedded node
-falls back to the host network), so the App refuses plaintext to it unless the
-setting is on. The Monitor still applies the rule above, because it only sees
-the peer address, so set `[remote_access] allow_insecure = true` (or terminate
-TLS on the Monitor) before using anything beyond reading the numbers.
+WireGuard, so plaintext HTTP there does not need **Allow HTTP** in the App. Any
+other address — a LAN or subnet address, a public host, or a name that is not
+the peer's MagicDNS FQDN — is not proven to stay inside WireGuard end-to-end:
+a subnet route is encrypted only as far as the advertising router, and a
+public host may leave the tunnel at an exit node. The App therefore refuses plaintext
+to it unless the setting is on. The Monitor still applies the rule above,
+because it sees only the address that reaches it, so set
+`[remote_access] allow_insecure = true` (or terminate TLS on the Monitor)
+before using anything beyond reading the numbers.
 
 For path validation, endpoint behavior, and error codes, see
 [Monitor API and access model](/docs/development/monitor-agent/).

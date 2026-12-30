@@ -54,6 +54,7 @@ final class TailscaleNodeDialer implements NodeDialer {
             host: host,
             port: next.port,
             through: account.id,
+            tailnetPeerOnly: next.tailscalePeerOnly,
           ),
         );
         if (cancel.isCancelled) {
@@ -103,7 +104,7 @@ final class TailscaleNodeDialer implements NodeDialer {
       if (e.type == TailscaleErrType.notPeer) {
         throw RouteConfigurationException(
           l10n.monitorPlaintextNotPeer(host, account.name),
-          nodeId: node.id,
+          nodeId: next.nodeId ?? node.id,
         );
       }
       final isLocalHopError =

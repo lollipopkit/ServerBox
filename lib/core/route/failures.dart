@@ -301,10 +301,12 @@ DialFailureClass classifyDialFailure(
         MonitorHttpErrType.unknown => DialFailureClass.unreachable,
       };
     case TailscaleErr(:final type):
-      // Invalid Tailcat/Tailscale arguments are configuration errors and must
-      // not silently fall back to an alternate route; signed out / peer
-      // offline / timeout / dialFailed / unavailable try the next candidate.
-      if (type == TailscaleErrType.invalidArg) {
+      // Invalid Tailcat/Tailscale arguments and an unproven plaintext peer are
+      // configuration errors and must not silently fall back to an alternate
+      // route; signed out / peer offline / timeout / dialFailed / unavailable
+      // try the next candidate.
+      if (type == TailscaleErrType.invalidArg ||
+          type == TailscaleErrType.notPeer) {
         return DialFailureClass.configuration;
       }
       return DialFailureClass.unreachable;

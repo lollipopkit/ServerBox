@@ -14,6 +14,9 @@ import 'dart:io';
 /// type; the proof checks do not, because `tsnet` does not index one. An IP
 /// literal written with a trailing dot is a name to the resolver, not the
 /// address it spells. The bare `ts.net` apex is not a host.
+///
+/// Every tailnet peer is in this space, so a host this rejects is provably not
+/// a peer, even before a status snapshot names them.
 bool isTailnetHost(String rawHost) {
   final name = normalizeHost(rawHost);
   if (name.isEmpty) return false;

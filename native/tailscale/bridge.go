@@ -49,6 +49,7 @@ const (
 	CodeIO             int32 = -10
 	CodeInternal       int32 = -11
 	CodeNotPeer        int32 = -12
+	CodeLeftTailnet    int32 = -13 // the peer-only dial left the tailnet
 )
 
 // controlMarker names the file in a state directory recording the control
@@ -806,7 +807,7 @@ func (n *managedNode) dialTCP(host string, port int32, timeout time.Duration, pe
 	// stayed inside WireGuard.
 	if peerOnly && !n.ownTailnetAddr(c.LocalAddr()) {
 		_ = c.Close()
-		return 0, CodeNotPeer, "dial left the tailnet"
+		return 0, CodeLeftTailnet, "dial left the tailnet"
 	}
 
 	id := registerConn(n, c)
@@ -897,6 +898,11 @@ func peerAddrInStatus(st *ipnstate.Status, host string) (netip.Addr, string) {
 // ownTailnetAddr reports whether addr is one of this node's tailnet IPs, which
 // is the local address of a connection that tsnet carried through its netstack.
 func (n *managedNode) ownTailnetAddr(addr net.Addr) bool {
+	v4, v6 := n.srv.TailscaleIPs()
+	return addrIsOwnTailnet(addr, v4, v6)
+}
+
+func addrIsOwnTailnet(addr net.Addr, v4, v6 netip.Addr) bool {
 	if addr == nil {
 		return false
 	}
@@ -908,7 +914,6 @@ func (n *managedNode) ownTailnetAddr(addr net.Addr) bool {
 	if err != nil || ip.Zone() != "" {
 		return false
 	}
-	v4, v6 := n.srv.TailscaleIPs()
 	return (v4.IsValid() && ip == v4) || (v6.IsValid() && ip == v6)
 }
 

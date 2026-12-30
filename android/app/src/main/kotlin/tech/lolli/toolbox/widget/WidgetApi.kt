@@ -111,7 +111,11 @@ object WidgetApi {
     private const val MAX_PIN_CACHE_SIZE = 64
     private val PIN_HEX_REGEX = Regex("^[0-9a-f]{64}$")
 
-    /** Only a literal's shape, so `InetAddress.getByName` never does DNS. */
+    /**
+     * Keeps ordinary host names out of `InetAddress.getByName`. A malformed
+     * colon-bearing string can still reach the resolver, but a non-loopback
+     * answer fails the check below, so it never becomes a trusted address.
+     */
     private val IPV6_LITERAL_REGEX = Regex("^[0-9A-Fa-f:.]+$")
 
     private val httpExecutor = ThreadPoolExecutor(

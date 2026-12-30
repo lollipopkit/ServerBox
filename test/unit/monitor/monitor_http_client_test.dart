@@ -21,6 +21,14 @@ import '../../helpers/rust_lib_helper.dart';
 void main() {
   setUpAll(initRustLibForTest);
 
+  test('an encrypted transport needs the opener that proves it', () {
+    final node = monitorNodeAt('http://127.0.0.1:3770');
+    expect(
+      () => MonitorHttpClient(node, transportEncrypted: true),
+      throwsArgumentError,
+    );
+  });
+
   group('_openWs error contract', () {
     late HttpServer server;
     late void Function(HttpRequest req) onWs;

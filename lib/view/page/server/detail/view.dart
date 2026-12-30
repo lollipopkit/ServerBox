@@ -318,6 +318,7 @@ final class _DetailViewNotifier extends Notifier<_DetailViewState> {
 
 class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
   final _stateKey = Object();
+  late final _peerHosts = TailscaleManager.shared.peerHostsRevision;
 
   (Object, String) get _viewKey => (_stateKey, widget.args.spi.id);
   _DetailViewNotifier get _viewNotifier =>
@@ -445,8 +446,13 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
     if (mounted) _viewNotifier.batch(update);
   }
 
+  void _onPeerHostsChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    _peerHosts.removeListener(_onPeerHostsChanged);
     _pluginService.releaseProbeFocus(widget.args.spi.id);
     _coreScrollTimer?.cancel();
     _coreScrollTimer = null;
@@ -492,6 +498,7 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
   @override
   void initState() {
     super.initState();
+    _peerHosts.addListener(_onPeerHostsChanged);
     _cardsOff.addAll(_settings.detailCardDisabled.fetch());
     final serverId = widget.args.spi.id;
     _pluginService = ref.read(pluginServiceProvider);

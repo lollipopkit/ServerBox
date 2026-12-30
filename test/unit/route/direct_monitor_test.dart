@@ -362,6 +362,7 @@ void main() {
                 'class',
                 DialFailureClass.configuration,
               )
+              .having((e) => e.nodeId, 'nodeId', 'mon')
               .having(
                 (e) => e.error,
                 'error',
@@ -369,6 +370,41 @@ void main() {
                   (e) => e.message,
                   'message',
                   contains('not a Lab Tailscale peer'),
+                ),
+              ),
+        ),
+      );
+      expect(calls, [true]);
+    });
+
+    test('a dial that left the tailnet is a retryable transport failure',
+        () async {
+      final calls = <bool>[];
+      install(_FakeTsEngine(
+        failWith: TailscaleErrType.leftTailnet,
+        calls: calls,
+      ));
+      final opener = openerAt(nodeAt('http://100.64.0.11:3770'));
+      await expectLater(
+        opener(
+          Uri.parse('http://100.64.0.11:3770/api/v1/health'),
+          const Duration(seconds: 1),
+          null,
+        ),
+        throwsA(
+          isA<NodeDialFailure>()
+              .having(
+                (e) => e.failureClass,
+                'class',
+                DialFailureClass.unreachable,
+              )
+              .having(
+                (e) => e.error,
+                'error',
+                isA<SSHErr>().having(
+                  (e) => e.retryable,
+                  'retryable',
+                  isTrue,
                 ),
               ),
         ),

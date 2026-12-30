@@ -307,7 +307,7 @@ IPv6 `::ffff:127.0.0.0/104` on dual-stack listeners), or a peer matching
 Legacy per-endpoint `[remote_access.terminal] allow_insecure` and
 `[remote_access.fs] allow_insecure` keys are no longer accepted and warn at
 startup instead of silently widening plaintext access to every endpoint. A plaintext connection from
-the App also needs **Allow insecure HTTP** for that server. Without either,
+the App also needs **Allow HTTP** for that server. Without either,
 capabilities report `access` with `why: insecure_transport`, and the
 endpoints answer `forbidden`.
 

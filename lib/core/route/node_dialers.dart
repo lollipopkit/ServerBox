@@ -243,7 +243,13 @@ Future<RouteTransport> openTransportChainForNode(
     final failureClass = e is NodeDialFailure
         ? e.failureClass
         : classifyDialFailure(e, fromProxy: hop is ProxyNode);
-    final failingNodeId = e is NodeDialFailure ? e.nodeId : hop.id;
+    // A configuration error names the node it is about; a plain transport
+    // failure names the hop that could not be opened.
+    final failingNodeId = switch (e) {
+      NodeDialFailure(:final nodeId) => nodeId,
+      RouteConfigurationException(:final nodeId?) => nodeId,
+      _ => hop.id,
+    };
     final failingKind = context.nodesById[failingNodeId]?.kind ?? hop.kind;
     final stage = e is NodeDialFailure
         ? (e.stage ?? DialStage.transport)
@@ -259,11 +265,12 @@ Future<RouteTransport> openTransportChainForNode(
     );
     if (e is NodeDialFailure) rethrow;
     throw NodeDialFailure(
-      nodeId: hop.id,
+      nodeId: failingNodeId,
       failureClass: failureClass,
       error: e,
       stackTrace: s,
-      credentialId: hop.credentialId,
+      credentialId:
+          context.nodesById[failingNodeId]?.credentialId ?? hop.credentialId,
       stage: stage,
     );
   }

@@ -19,6 +19,10 @@ enum TailscaleErrType {
 
   /// `tsnet` would dial this address over the host network, not the tailnet.
   notPeer,
+
+  /// The dial was honored, but its local address was not this node's tailnet
+  /// IP: the peer left the netmap and `tsnet` fell back to the host network.
+  leftTailnet,
 }
 
 /// Typed exception raised by userspace Tailscale operations.
@@ -54,6 +58,7 @@ final class TailscaleErr implements Exception {
     -10 => TailscaleErrType.io,
     -11 => TailscaleErrType.internal,
     -12 => TailscaleErrType.notPeer,
+    -13 => TailscaleErrType.leftTailnet,
     _ => TailscaleErrType.internal,
   };
 
@@ -78,6 +83,8 @@ final class TailscaleErr implements Exception {
       'Userspace Tailscale runtime is unavailable on this build.',
     TailscaleErrType.notPeer =>
       'The destination is not a peer of this Tailscale account.',
+    TailscaleErrType.leftTailnet =>
+      'The connection left the tailnet while it was being opened.',
   };
 
   /// Whether this failure represents an authentication or authorization stop
@@ -90,7 +97,8 @@ final class TailscaleErr implements Exception {
   bool get isRetryable =>
       type == TailscaleErrType.timeout ||
       type == TailscaleErrType.dialFailed ||
-      type == TailscaleErrType.io;
+      type == TailscaleErrType.io ||
+      type == TailscaleErrType.leftTailnet;
 
   @override
   String toString() => 'TailscaleErr(${type.name}): $message';

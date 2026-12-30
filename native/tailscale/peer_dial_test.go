@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"net/netip"
 	"testing"
 
@@ -73,3 +74,36 @@ func TestPeerAddrInStatus(t *testing.T) {
 		t.Errorf("peer IP accepted without a status: %v", got)
 	}
 }
+
+// addrIsOwnTailnet is the post-dial half of the peer-only promise: a peer that
+// left the netmap would be dialed over the host network, where the local
+// address is no longer one of this node's tailnet IPs.
+func TestAddrIsOwnTailnet(t *testing.T) {
+	v4 := netip.MustParseAddr("100.64.0.2")
+	v6 := netip.MustParseAddr("fd7a:115c:a1e0::2")
+	tcp := func(ip string) net.Addr {
+		return &net.TCPAddr{IP: net.ParseIP(ip), Port: 3770}
+	}
+	for _, tc := range []struct {
+		name string
+		addr net.Addr
+		want bool
+	}{
+		{"own v4", tcp("100.64.0.2"), true},
+		{"own v6", tcp("fd7a:115c:a1e0::2"), true},
+		{"another peer", tcp("100.64.0.3"), false},
+		{"host network", tcp("192.168.1.5"), false},
+		{"zoned v6", &net.TCPAddr{IP: net.ParseIP("fe80::1"), Zone: "en0", Port: 3770}, false},
+		{"no port", addrString("100.64.0.2"), false},
+		{"nil", nil, false},
+	} {
+		if got := addrIsOwnTailnet(tc.addr, v4, v6); got != tc.want {
+			t.Errorf("%s: addrIsOwnTailnet(%v) = %v, want %v", tc.name, tc.addr, got, tc.want)
+		}
+	}
+}
+
+type addrString string
+
+func (a addrString) Network() string { return "tcp" }
+func (a addrString) String() string  { return string(a) }

@@ -368,6 +368,11 @@ extension _SaveActions on _ServerEditPageState {
         : await TailscaleManager.shared.peerAddressesForSave(
             referencedTsAccounts,
           );
+    // The plaintext check needs the same proof the dialer uses: tailnet IPs
+    // and MagicDNS names, never bare host names.
+    final plaintextPeerMap = referencedTsAccounts.isEmpty
+        ? null
+        : TailscaleManager.shared.cachedSafePeerHostsFor(referencedTsAccounts);
     if (!mounted) return;
     // If the user edited the name or route draft while awaiting Tailscale peer
     // lists, stay on the form so edits are never silently discarded.
@@ -463,15 +468,16 @@ extension _SaveActions on _ServerEditPageState {
     );
 
     // Warn when an enabled Monitor route uses plaintext HTTP that needs the
-    // per-server opt-in. [peerMap] is the save-time peer snapshot: an account
-    // it does not name is not known yet, and warns about nothing.
+    // per-server opt-in. [plaintextPeerMap] is the save-time snapshot of what
+    // proves a tailnet peer: an account it does not name is not known yet, and
+    // warns about nothing.
     final needsInsecureOptIn = pruned.routes.any((r) {
       if (!r.enabled) return false;
       final n = merged.nodesById[r.nodeId];
       return n is MonitorNode &&
           n.needsInsecureOptInVia(
             n.via == null ? null : merged.nodesById[n.via],
-            tailscalePeerHostsByAccountId: peerMap,
+            tailscalePeerHostsByAccountId: plaintextPeerMap,
           );
     });
     if (needsInsecureOptIn) {

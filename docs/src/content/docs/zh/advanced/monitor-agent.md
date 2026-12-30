@@ -276,7 +276,7 @@ Monitor 保存的外部凭据（BMC 与 Proxmox VE 密码、Agent 模式的模�
 
 若在已加密的私有网络（如 Tailscale）中直接通过明文 HTTP 访问，需在配置文件中设置 `[remote_access] allow_insecure = true`，并在 App 中为该服务器开启**允许 HTTP**（两项均需开启）。旧版单端点 `[remote_access.terminal] allow_insecure` 和 `[remote_access.fs] allow_insecure` 已废弃，不会再自动开启全局明文放行，启动时会打印告警提示迁移。
 
-如果 App 是通过自身内置的 Tailscale 账号（路由的第一跳，而不是系统 VPN）连接 Monitor，只有当 Monitor 的地址是该账号 tailnet 中的节点时，明文 HTTP 才由 WireGuard 承载，App 侧不需要开启**允许 HTTP**。局域网地址、子网地址、公网地址，以及 MagicDNS 无法解析的名字都不经 tailnet（内置节点会退回系统网络直连），App 会拒绝这些地址的明文连接，除非开启该选项。Monitor 仍按上面的规则判断，因为它只看到对端地址：在使用读取指标之外的功能前，仍需设置 `[remote_access] allow_insecure = true`，或为 Monitor 终结 TLS。
+如果 App 是通过自身内置的 Tailscale 账号（路由的第一跳，而不是系统 VPN）连接 Monitor，只有当 Monitor 的地址是该账号 tailnet 中的节点时，明文 HTTP 才由 WireGuard 承载，App 侧不需要开启**允许 HTTP**。局域网地址、子网地址、公网地址，以及不是该节点 MagicDNS FQDN 的名字，都无法证明全程留在 WireGuard 内：子网流量只加密到宣告路由的节点，公网流量可能从出口节点离开隧道。App 因此会拒绝这些地址的明文连接，除非开启该选项。Monitor 仍按上面的规则判断，因为它只看到对端地址：在使用读取指标之外的功能前，仍需设置 `[remote_access] allow_insecure = true`，或为 Monitor 终结 TLS。
 
 路径校验、接口行为与错误码说明详见[Monitor API 与访问模型](/docs/zh/development/monitor-agent/)。
 

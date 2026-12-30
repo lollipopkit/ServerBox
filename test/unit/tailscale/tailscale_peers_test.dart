@@ -189,6 +189,55 @@ void main() {
       );
     });
 
+    test('cachedPeerHostsByAccount keeps only proof addresses', () async {
+      var magicDns = true;
+      final mgr = TailscaleManager(
+        engine: _FakeEngine('{}'),
+        stateRootResolver: () async => '/fake/ts',
+        defaultHostnameResolver: () => 'test-host',
+        statusParser: (_) => ts_ffi.TailscaleStatusItem(
+          state: 'Running',
+          magicDnsEnabled: magicDns,
+          peers: const [
+            ts_ffi.TailscalePeerItem(
+              id: 'p1',
+              name: 'nas',
+              dnsName: 'nas.lab.ts.net.',
+              ips: ['100.64.0.10', 'fd7a:115c:a1e0::10'],
+              online: true,
+            ),
+          ],
+        ),
+      );
+      const acc = TailscaleAccount(
+        id: 'acc-peers',
+        name: 'Peers',
+        authMode: TailscaleAuthMode.authKey,
+        authKey: 'tskey-auth-1',
+      );
+      var revisions = 0;
+      mgr.peerHostsRevision.addListener(() => revisions++);
+
+      await mgr.fetchStatus(acc);
+      // The bare host name is not a name tsnet is guaranteed to resolve
+      // inside the tailnet, so it stays out.
+      expect(mgr.cachedPeerHostsByAccount, {
+        'acc-peers': {
+          '100.64.0.10',
+          'fd7a:115c:a1e0::10',
+          'nas.lab.ts.net',
+        },
+      });
+      expect(revisions, 1);
+
+      magicDns = false;
+      await mgr.fetchStatus(acc);
+      expect(mgr.cachedPeerHostsByAccount, {
+        'acc-peers': {'100.64.0.10', 'fd7a:115c:a1e0::10'},
+      });
+      expect(revisions, 2);
+    });
+
     test('UserspaceTailscaleDiscovery.auto tracks whether the account node is running', () async {
       final engine = _FakeEngine('{}');
       final mgr = TailscaleManager(

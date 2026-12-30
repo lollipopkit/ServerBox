@@ -77,13 +77,20 @@ void main() {
           reason: url,
         );
       }
-      // Peers unknown: no warning. A cold start has no status yet, and the
-      // dial layer still refuses plaintext it cannot prove is a peer.
+      // Peers unknown: a tailnet-looking address may be a peer, so a cold
+      // start neither warns nor blocks on it; the dial layer still refuses
+      // plaintext it cannot prove.
       final node = monitorNodeAt('http://100.64.0.10:3770', via: hop.id);
       expect(node.needsInsecureOptInVia(hop), isFalse);
       expect(
         plaintextOptIn(node.url, firstHop: hop),
         PlaintextOptIn.unknown,
+      );
+      // Without a snapshot, anything that cannot be a tailnet peer is still
+      // known to need the opt-in.
+      expect(
+        plaintextOptIn(Uri.parse('http://10.0.0.1:3770'), firstHop: hop),
+        PlaintextOptIn.needed,
       );
     });
 

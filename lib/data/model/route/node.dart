@@ -2,7 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:server_box/core/utils/secure_endpoint.dart';
-import 'package:server_box/core/utils/tailnet.dart' show isTailnetPeerHost;
+import 'package:server_box/core/utils/tailnet.dart'
+    show isTailnetHost, isTailnetPeerHost;
 import 'package:server_box/data/model/route/credential.dart';
 
 /// Kind discriminator stored in `node.kind`.
@@ -447,10 +448,11 @@ enum PlaintextOptIn {
 ///
 /// HTTPS, loopback, a malformed URL and a non-HTTP scheme are
 /// [PlaintextOptIn.notNeeded]: no opt-in would change their answer. A
-/// `TailscaleNode` [firstHop] keeps the link encrypted only when [url]'s host
-/// is one of that account's peers ([tailscalePeerHostsByAccountId]); every
-/// other destination leaves the netstack for the host network, where plaintext
-/// is not encrypted.
+/// `TailscaleNode` [firstHop] keeps the link inside WireGuard only when
+/// [url]'s host is one of that account's peers
+/// ([tailscalePeerHostsByAccountId]); every other destination either falls back
+/// to the host network or leaves the tunnel at a subnet router, so plaintext is
+/// not encrypted end to end.
 PlaintextOptIn plaintextOptIn(
   Uri url, {
   bool allowInsecure = false,
@@ -466,7 +468,13 @@ PlaintextOptIn plaintextOptIn(
   final hop = firstHop;
   if (hop is! TailscaleNode) return PlaintextOptIn.needed;
   final peers = tailscalePeerHostsByAccountId?[hop.accountId];
-  if (peers == null) return PlaintextOptIn.unknown;
+  if (peers == null) {
+    // Without a snapshot, only a tailnet-looking address could still be a
+    // peer; a LAN or public address demonstrably is not.
+    return isTailnetHost(url.host)
+        ? PlaintextOptIn.unknown
+        : PlaintextOptIn.needed;
+  }
   return isTailnetPeerHost(url.host, peers)
       ? PlaintextOptIn.notNeeded
       : PlaintextOptIn.needed;

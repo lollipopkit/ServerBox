@@ -113,5 +113,5 @@ a server there; it has no separate setting in ServerBox.
 ## Security
 
 - Prefer HTTPS.
-- To use plaintext HTTP with a non-loopback address, enable **Allow insecure HTTP** for that server in the App. Widget endpoints (`/api/v1/metrics`, `/api/v1/metrics/history`, and `/api/v1/watch-token`) have no Monitor-side switch; `[remote_access] allow_insecure` gates interactive and mutating remote-access endpoints instead. The widget has no built-in Tailscale, so a tailnet address needs this setting there even when the App reaches the same Monitor through its own Tailscale account.
+- To use plaintext HTTP with a non-loopback address, enable **Allow HTTP** for that server in the App. Widget endpoints (`/api/v1/metrics`, `/api/v1/metrics/history`, and `/api/v1/watch-token`) have no Monitor-side switch; `[remote_access] allow_insecure` gates interactive and mutating remote-access endpoints instead. The widget has no built-in Tailscale, so a tailnet address needs this setting there even when the App reaches the same Monitor through its own Tailscale account.
 - Keep Monitor credentials and widget tokens out of public documentation and version control.

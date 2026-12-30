@@ -386,8 +386,9 @@ abstract final class SpiRouteQuery {
   ///
   /// [tailscalePeerHostsByAccountId] defaults to the last status snapshot: a
   /// plaintext route through the built-in tailnet needs no opt-in only while
-  /// its destination is one of that account's peers. An account with no
-  /// snapshot yet raises no notice rather than calling a peer route insecure.
+  /// its destination is one of that account's peers. Without a snapshot, a
+  /// tailnet-looking destination raises no notice rather than calling a peer
+  /// route insecure; anything else cannot be a peer and still does.
   static ({String addr, bool isPrimary})? insecureMonitorEndpointOf(
     Spi spi, {
     Map<String, Node>? nodesById,

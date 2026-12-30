@@ -341,12 +341,14 @@ ${err.message ?? 'null'}
                 allowInsecure: n.allowInsecure,
                 firstHop: n.via == null ? null : nodesById[n.via],
                 tailscalePeerHostsByAccountId: peersByAccount,
-              ) !=
-              PlaintextOptIn.notNeeded)
+              ) ==
+              PlaintextOptIn.needed)
             n,
       ];
-      final targets = insecure.isNotEmpty ? insecure : routeNodes;
-      for (final node in targets) {
+      // The snapshot may have changed since the button was drawn; never turn
+      // plaintext on for a route the notice no longer names.
+      if (insecure.isEmpty) return;
+      for (final node in insecure) {
         Stores.node.put(node.copyWith(allowInsecure: true));
       }
       TryLimiter.reset(srv.spi.id);
