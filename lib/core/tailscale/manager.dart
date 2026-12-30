@@ -675,7 +675,7 @@ final class TailscaleManager {
     final cached = cachedPeerHostsByAccount;
     return {
       for (final acc in accounts)
-        if (cached[acc.id] case final peers?) acc.id: peers,
+        acc.id: ?cached[acc.id],
     };
   }
 
