@@ -20,15 +20,6 @@ import 'package:server_box/src/rust/api/control_master.dart';
 /// multiplexing.
 bool get controlMasterSupported => isLinux || isMacOS;
 
-/// A stream to [host]:[port] from the OpenSSH master [jump] names
-/// (`SshCredential.controlPath`), as `ssh -W host:port` asks one; null when
-/// there is no master to use, so the caller connects through [jump] itself.
-///
-/// The master opens the stream and the caller authenticates over it as over
-/// any other: the master's own session is never used.
-///
-/// Throws [SSHErr] when a master refuses the stream: the target it cannot
-/// reach, a connection of the caller's own through [jump] cannot either.
 /// Opens a forwarded stream to [host]:[port] through the external OpenSSH
 /// ControlMaster configured on [jump] (`SshNode.controlPath`).
 ///

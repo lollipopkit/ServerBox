@@ -1,15 +1,12 @@
-import 'package:fl_lib/fl_lib.dart' show SqliteDb;
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:server_box/data/model/bmc/bmc_cfg.dart';
-import 'package:server_box/data/model/route/credential.dart' as route;
+import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/ssh_proxy.dart';
-import 'package:server_box/data/store/pending_ref.dart';
-import 'package:server_box/data/store/stores.dart';
 
 part 'server_share.freezed.dart';
 part 'server_share.g.dart';
@@ -84,6 +81,28 @@ class ServerShareTooNewException implements Exception {
       'ServerShareTooNewException($version > ${ServerShare.formatVer})';
 }
 
+List<Credential> _credentialsFromJson(List<dynamic>? raw) => raw == null
+    ? const <Credential>[]
+    : [
+        for (final item in raw)
+          Credential.fromJson(Map<String, dynamic>.from(item as Map)),
+      ];
+
+List<Map<String, dynamic>> _credentialsToJson(List<Credential> items) => [
+  for (final item in items) item.toJson(),
+];
+
+List<Node> _nodesFromJson(List<dynamic>? raw) => raw == null
+    ? const <Node>[]
+    : [
+        for (final item in raw)
+          Node.fromJson(Map<String, dynamic>.from(item as Map)),
+      ];
+
+List<Map<String, dynamic>> _nodesToJson(List<Node> items) => [
+  for (final item in items) item.toJson(),
+];
+
 /// One server, packed to be handed to another device.
 ///
 /// Distinct from `BackupV2` on purpose. A backup is the whole state and is
@@ -116,11 +135,15 @@ abstract class ServerShare with _$ServerShare {
     /// [spi]'s SSH proxy, carried by value in legacy v3/v4 payloads.
     SshProxy? proxy,
 
-    /// Self-contained route credentials (v5+ payloads), serialized as JSON maps.
-    @Default(<Map<String, dynamic>>[]) List<Map<String, dynamic>> credentials,
+    /// Self-contained route credentials (v5+ payloads).
+    @Default(<Credential>[])
+    @JsonKey(fromJson: _credentialsFromJson, toJson: _credentialsToJson)
+    List<Credential> credentials,
 
-    /// Self-contained route nodes (v5+ payloads), serialized as JSON maps.
-    @Default(<Map<String, dynamic>>[]) List<Map<String, dynamic>> nodes,
+    /// Self-contained route nodes (v5+ payloads).
+    @Default(<Node>[])
+    @JsonKey(fromJson: _nodesFromJson, toJson: _nodesToJson)
+    List<Node> nodes,
 
     /// Decoded legacy v1–v4 server payload carried for backward-compatible
     /// import after [Spi] dropped its legacy connection fields (#2107).
@@ -174,226 +197,19 @@ abstract class ServerShare with _$ServerShare {
   /// (#2107).
   static const formatVer = 5;
 
-  /// Decoded v5 route credentials.
-  List<route.Credential> get decodedCredentials => [
-    for (final m in credentials) route.Credential.fromJson(m),
-  ];
-
-  /// Decoded v5 route nodes.
-  List<Node> get decodedNodes => [
-    for (final m in nodes) Node.fromJson(m),
-  ];
-
-  /// Packs [spi] and whatever key, credential, or node it points at.
-  ///
-  /// [ttl] sets [expiresAt]. Null means the payload never expires.
-  static ServerShare of(Spi spi, {Duration? ttl}) {
-    final packed = _packRoutes(spi);
-    final bmcTarget = Stores.bmcTarget.forServer(spi.id);
-    return ServerShare(
-      version: formatVer,
-      spi: packed.spi,
-      keys: packed.keys,
-      credentials: [for (final c in packed.credentials) c.toJson()],
-      nodes: [for (final n in packed.nodes) n.toJson()],
-      pve: Stores.pve.fetch(spi.id),
-      bmc: bmcTarget == null
-          ? null
-          : BmcCfg(
-              addr: bmcTarget.addr,
-              certSha256: bmcTarget.certSha256,
-            ),
-      expiresAt: ttl == null
-          ? null
-          : DateTime.now().add(ttl).millisecondsSinceEpoch,
-    );
-  }
-
-  /// Whether [spi] still has at least one shareable route after applying
-  /// [omissionsOf].
-  static bool canShare(Spi spi) {
-    final packed = _packRoutes(spi);
-    return packed.spi.routes.any((r) => r.enabled);
-  }
-
-  static ({
-    Spi spi,
-    List<PrivateKeyInfo> keys,
-    List<route.Credential> credentials,
-    List<Node> nodes,
-    Set<ServerShareOmission> omissions,
-  })
-  _packRoutes(Spi spi) {
-    final omissions = <ServerShareOmission>{};
-    ServerShareOmission missingCredential(Node node) => node is CloudflareNode
-        ? ServerShareOmission.missingCloudflareToken
-        : ServerShareOmission.missingProxy;
-    final nodesById = {for (final n in Stores.node.fetch()) n.id: n};
-    final credsById = {for (final c in Stores.credential.fetch()) c.id: c};
-    final pendingVias = PendingRefs.allNodeVias(SqliteDb.instance);
-    final pendingCreds = PendingRefs.allNodeCreds(SqliteDb.instance);
-    final pendingTs = PendingRefs.pendingTailscaleAccountsByNodeId(
-      SqliteDb.instance,
-    );
-
-    final keptRoutes = <ServerRoute>[];
-    final includedNodes = <String, Node>{};
-    final includedCreds = <String, route.Credential>{};
-    final includedKeys = <String, PrivateKeyInfo>{};
-
-    for (final r in spi.routes) {
-      final chain = <Node>[];
-      final visited = <String>{};
-      var dropRoute = false;
-      String? curId = r.nodeId;
-
-      while (curId != null) {
-        if (!visited.add(curId)) {
-          dropRoute = true;
-          break;
-        }
-        final node = nodesById[curId];
-        if (node == null) {
-          if (pendingTs.containsKey(curId)) {
-            omissions.add(ServerShareOmission.tailscale);
-          } else {
-            omissions.add(ServerShareOmission.missingProxy);
-          }
-          dropRoute = true;
-          break;
-        }
-        if (node is TailscaleNode) {
-          omissions.add(ServerShareOmission.tailscale);
-          dropRoute = true;
-          break;
-        }
-        if (node is CommandNode) {
-          omissions.add(ServerShareOmission.proxyCommand);
-          dropRoute = true;
-          break;
-        }
-        if (node is LocalNode) {
-          omissions.add(ServerShareOmission.localDevice);
-          dropRoute = true;
-          break;
-        }
-        if (node.isOwned && node.ownerServerId != spi.id) {
-          omissions.add(ServerShareOmission.jumpServer);
-          dropRoute = true;
-          break;
-        }
-        if (pendingVias[node.id] case final pendingTarget?) {
-          if (pendingTs.containsKey(pendingTarget)) {
-            omissions.add(ServerShareOmission.tailscale);
-          } else {
-            omissions.add(ServerShareOmission.missingProxy);
-          }
-          dropRoute = true;
-          break;
-        }
-        if (node.kind.credentialOptional &&
-            node.credentialId == null &&
-            pendingCreds.containsKey(node.id)) {
-          omissions.add(missingCredential(node));
-          dropRoute = true;
-          break;
-        }
-        if (node.credentialId case final cid?) {
-          if (!credsById.containsKey(cid)) {
-            omissions.add(missingCredential(node));
-            dropRoute = true;
-            break;
-          }
-        }
-        chain.add(node);
-        curId = node.via;
-      }
-
-      if (dropRoute || chain.isEmpty) continue;
-      keptRoutes.add(r);
-
-      for (final node in chain) {
-        final ownedNode = node.withOwnership(
-          name: null,
-          ownerServerId: spi.id,
-        );
-        includedNodes[node.id] = switch (ownedNode) {
-          // Strip device-local socket paths and legacy crypto downgrades so
-          // shares never carry them to another device.
-          SshNode() => ownedNode.copyWith(
-            controlPath: () => null,
-            legacyAlgorithms: false,
-          ),
-          _ => ownedNode,
-        };
-        if (node.credentialId case final cid?) {
-          final rawCred = credsById[cid]!;
-          if (rawCred is route.SshCredential) {
-            final hasIdentityAgent =
-                rawCred.identityAgent != null &&
-                rawCred.identityAgent!.trim().isNotEmpty;
-            if (rawCred.identityFiles.isNotEmpty || hasIdentityAgent) {
-              omissions.add(ServerShareOmission.localKeyPath);
-            }
-            final keptKeyIds = <String>[];
-            for (final keyId in rawCred.keyIds) {
-              final k = Stores.key.fetchOne(keyId);
-              if (k == null) {
-                omissions.add(ServerShareOmission.missingKey);
-              } else {
-                includedKeys[k.id] = k;
-                keptKeyIds.add(k.id);
-              }
-            }
-            includedCreds[cid] = rawCred.copyWith(
-              name: () => null,
-              ownerServerId: () => spi.id,
-              keyIds: keptKeyIds,
-              identityFiles: const [],
-              identityAgent: () => null,
-              forwardAgent: false,
-            );
-          } else {
-            includedCreds[cid] = rawCred.withOwnership(
-              name: null,
-              ownerServerId: spi.id,
-            );
-          }
-        }
-      }
-    }
-
-    if (Stores.bmcTarget.forServer(spi.id)?.credId != null) {
-      omissions.add(ServerShareOmission.bmcCredential);
-    }
-
-    return (
-      spi: spi.copyWith(routes: keptRoutes),
-      keys: includedKeys.values.toList(),
-      credentials: includedCreds.values.toList(),
-      nodes: includedNodes.values.toList(),
-      omissions: omissions,
-    );
-  }
-
-  /// What [of] would leave behind, so a dialog can say so before anything is
-  /// handed over.
-  static Set<ServerShareOmission> omissionsOf(Spi spi) =>
-      _packRoutes(spi).omissions;
-
   /// Whether a password, token or key goes along by value.
   bool get carriesSecret {
     if (keys.isNotEmpty) return true;
-    for (final c in decodedCredentials) {
+    for (final c in credentials) {
       final secret = switch (c) {
-        route.SshCredential(:final pwd) => pwd,
-        route.MonitorCredential(:final pwd) => pwd,
-        route.ProxyCredential(:final pwd) => pwd,
-        route.CloudflareCredential(:final clientSecret) => clientSecret,
+        SshCredential(:final pwd) => pwd,
+        MonitorCredential(:final pwd) => pwd,
+        ProxyCredential(:final pwd) => pwd,
+        CloudflareCredential(:final clientSecret) => clientSecret,
       };
       if (secret != null && secret.isNotEmpty) return true;
     }
-    for (final n in decodedNodes) {
+    for (final n in nodes) {
       if (n is TailcatNode && n.address.isNotEmpty) return true;
     }
     return [
@@ -421,7 +237,7 @@ abstract class ServerShare with _$ServerShare {
   /// device-local nodes unsafe to import from another device.
   void validate() {
     if (version > formatVer) throw ServerShareTooNewException(version);
-    for (final node in decodedNodes) {
+    for (final node in nodes) {
       if (node is CommandNode) {
         throw const ServerShareUnsafeException('commandNode');
       }

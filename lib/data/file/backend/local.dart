@@ -9,7 +9,7 @@ import 'package:server_box/src/rust/api/file.dart' as native_file;
 ///
 /// No connection, no authentication, and no failure worth retrying: what this
 /// cannot do, it cannot do because the OS said so.
-class LocalFileBackend implements FileBackend {
+class LocalFileBackend extends FileBackend {
   const LocalFileBackend({this.notifyMutations = true});
 
   /// Whether mutations through this backend invoke [onMutated].

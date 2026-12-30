@@ -10,32 +10,33 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
-import 'package:server_box/core/plugin/plugin_service.dart';
-import 'package:server_box/core/route.dart';
 import 'package:server_box/data/model/app/scripts/cmd_types.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/status/disk.dart';
 import 'package:server_box/data/model/server/status/memory.dart';
 import 'package:server_box/data/model/server/status/status_history.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
-import 'package:server_box/view/page/server/chart.dart';
+import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/page/server/detail/detail_header.dart';
 import 'package:server_box/view/page/server/detail/focus_parts.dart';
 import 'package:server_box/view/page/server/detail/info_card.dart';
 import 'package:server_box/view/page/server/detail/view.dart';
 import 'package:server_box/view/page/server/widget/server_func_btns.dart';
+import 'package:server_box/view/widget/chart/metric_chart.dart';
 
 import '../helpers/l10n.dart';
 import '../helpers/route_fixture.dart';
@@ -43,6 +44,15 @@ import '../helpers/test_db.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory docDir;
+  setUpAll(() {
+    docDir = Directory.systemTemp.createTempSync('sbm-detail-states-');
+    Paths.doc = docDir.path;
+  });
+  tearDownAll(() {
+    if (docDir.existsSync()) docDir.deleteSync(recursive: true);
+  });
 
   const sid = 'srv-states';
   late Spi spi;
@@ -559,6 +569,9 @@ final class _StaticPluginsNotifier extends PluginsNotifier {
 }
 
 final class _StaticCardFfiAdapter implements PluginFfiAdapter {
+  @override
+  Future<void> init(String rootDir) async {}
+
   @override
   Future<String> invoke(
     ffi.PluginInvokeRequest req,

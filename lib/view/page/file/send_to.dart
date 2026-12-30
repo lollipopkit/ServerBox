@@ -8,6 +8,7 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/file/transfer.dart';
+import 'package:server_box/data/file/transfer_refs.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/route/node.dart';
@@ -281,7 +282,7 @@ FileRef? _destinationOf(WidgetRef ref, _Destination chosen, FileRef source) {
             SpiRouteQuery.isLocalServer(spi) ? LocalFileRef(chosen.dir) : null,
           ServerTransport.monitorHttp =>
             SpiRouteQuery.hasEnabledKind(spi, NodeKind.monitor)
-                ? MonitorFileRef.forServer(
+                ? TransferRefs.monitorForServer(
                     spi,
                     chosen.dir,
                     pinnedNodeId: chosen.monitorNodeId,
@@ -289,7 +290,7 @@ FileRef? _destinationOf(WidgetRef ref, _Destination chosen, FileRef source) {
                 : null,
           ServerTransport.ssh =>
             SpiRouteQuery.hasEnabledKind(spi, NodeKind.ssh)
-                ? SshFileRef.forServer(spi, chosen.dir)
+                ? TransferRefs.sshForServer(spi, chosen.dir)
                 : null,
         };
       } else {

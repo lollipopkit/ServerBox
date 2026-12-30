@@ -8,9 +8,6 @@ typedef PluginActionDispatcher =
       Map<String, Object?>? row,
     });
 
-double clampReactiveSpacing(double? raw, {required double fallback}) =>
-    raw != null && raw.isFinite ? raw.clamp(0.0, 64.0) : fallback;
-
 Widget sliverWithBottomGap(Widget sliver, double gap) =>
     gap.isFinite && gap > 0
         ? SliverPadding(padding: EdgeInsets.only(bottom: gap), sliver: sliver)

@@ -16,7 +16,6 @@ import 'package:server_box/core/sync/remotes.dart';
 import 'package:server_box/core/sync/sync.dart';
 import 'package:server_box/data/res/misc.dart';
 import 'package:server_box/data/store/schema.dart';
-import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/generated/l10n/l10n_en.dart';
 import 'package:server_box/view/page/backup.dart';
@@ -24,6 +23,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webdav_client_plus/webdav_client_plus.dart';
 
 import '../helpers/sync_key.dart';
+import '../helpers/test_db.dart';
 
 const _davPropOk = '''<?xml version="1.0" encoding="utf-8"?>
 <D:multistatus xmlns:D="DAV:">
@@ -69,8 +69,7 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({
       SecureStoreProps.bakPwd.key: 'backup-secret-pass',
     });
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await openTestDb(initStores: true);
     SyncRecorder.resetForTest();
     // Initialize SyncKeyring in setUp (real async Zone.root, outside FakeAsync)
     // so Rust->Dart secret callbacks never deadlock with testWidgets FakeAsync.
@@ -133,8 +132,7 @@ void main() {
     SyncKeyring.resetForTest();
     SyncKeyring.init(label: 'ServerBox sync key');
     SyncRecorder.resetForTest();
-    await getIt.reset();
-    await SqliteDb.close();
+    await closeTestDb();
   });
 
   Future<void> pumpAnim(WidgetTester tester) async {

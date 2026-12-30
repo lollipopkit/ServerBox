@@ -1,9 +1,9 @@
-/// [SshCredential] as a value: two that compare equal must hash alike.
+/// [LegacySshCredential] as a value: two that compare equal must hash alike.
 ///
 /// The two are not derived from the same fields, which is how they came apart.
 /// A jump server is stored as `jumpId` by old records and as `jumpIds` by
 /// everything written since; `==` compares the
-/// normalised [SshCredential.resolvedJumpIds] while `hashCode` hashed the two
+/// normalised [LegacySshCredential.resolvedJumpIds] while `hashCode` hashed the two
 /// raw fields. So the same single jump server had two spellings that were equal
 /// and hashed differently — and a `Set` or `Map` keyed on one could not find
 /// the other.
@@ -13,12 +13,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/model/server/ssh_credential.dart';
 
 void main() {
-  final legacy = SshCredential.fromJson({
+  final legacy = LegacySshCredential.fromJson({
     'ip': '10.0.0.1',
     'user': 'me',
     'jumpId': 'j-1',
   });
-  const current = SshCredential(
+  const current = LegacySshCredential(
     ip: '10.0.0.1',
     user: 'me',
     jumpIds: ['j-1'],
@@ -38,7 +38,7 @@ void main() {
   });
 
   test('a different jump server is still a different credential', () {
-    const elsewhere = SshCredential(
+    const elsewhere = LegacySshCredential(
       ip: '10.0.0.1',
       user: 'me',
       jumpIds: ['j-2'],
@@ -50,7 +50,7 @@ void main() {
   test('and so is a different file transport', () {
     // Not in `isSameAs` — the same session carries either protocol — but a
     // change all the same, and `==` says so. What hashes it must too.
-    const scp = SshCredential(
+    const scp = LegacySshCredential(
       ip: '10.0.0.1',
       user: 'me',
       jumpIds: ['j-1'],
@@ -61,7 +61,7 @@ void main() {
   });
 
   test('and so is the legacy-algorithms switch', () {
-    const permissive = SshCredential(
+    const permissive = LegacySshCredential(
       ip: '10.0.0.1',
       user: 'me',
       jumpIds: ['j-1'],
@@ -72,8 +72,8 @@ void main() {
   });
 
   test('no jump server at all hashes as no jump server', () {
-    const a = SshCredential(ip: '10.0.0.1', user: 'me');
-    const b = SshCredential(ip: '10.0.0.1', user: 'me', jumpIds: []);
+    const a = LegacySshCredential(ip: '10.0.0.1', user: 'me');
+    const b = LegacySshCredential(ip: '10.0.0.1', user: 'me', jumpIds: []);
     expect(a, b);
     expect(a.hashCode, b.hashCode);
   });

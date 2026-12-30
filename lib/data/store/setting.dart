@@ -621,10 +621,6 @@ class SettingStore extends SqliteStore with ThemeSettings {
     'appCustomBackgroundPath',
     'appImportedFontPath',
     'themeStoreCache',
-    // What this device's themes directory holds, like `appThemePackage`.
-    // TODO: remove with the key; no theme is bundled any more, it only
-    // records the ones seeded before.
-    'bundledThemesSeeded',
     // The rootfs manifest this device last verified: a cache, re-verified
     // when read.
     'rootfsManifestSerial',
@@ -1176,8 +1172,7 @@ class SettingStore extends SqliteStore with ThemeSettings {
   ///
   /// A new key rather than the old `showDistIcon`, which defaulted to on and
   /// would have carried that answer past the terms for anyone who had it
-  /// stored. TODO: the old key sits unread in the `setting` table on installs
-  /// that wrote it; nothing looks at it.
+  /// stored.
   late final showDistMark = propertyDefault('showDistMark', false);
 
   /// Hide port forward beta warning
@@ -1532,6 +1527,8 @@ class SettingStore extends SqliteStore with ThemeSettings {
         'serverPageSortAsc',
         'noNotiPerm',
         'showDistIcon',
+        // No theme is bundled anymore; drop the historical seeding marker.
+        'bundledThemesSeeded',
         // The platform now selects launcher icon appearances automatically.
         'appIconPreset',
         // The detail page no longer has a user-defined card order. Its remaining

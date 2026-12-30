@@ -6,9 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/local/device.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/provider/ai/tool_helpers.dart';
 import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/server/all.dart';
-import 'package:server_box/view/agent/tool_helpers.dart';
 import 'package:server_box/view/agent/tools.dart';
 
 import '../../helpers/route_fixture.dart';

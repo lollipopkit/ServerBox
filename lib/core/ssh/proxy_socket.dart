@@ -3,13 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:server_box/core/route/dial_cancel.dart';
-import 'package:server_box/core/route/failures.dart';
-import 'package:server_box/core/route/route_transport.dart';
 import 'package:server_box/core/ssh/socks5.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/route_transport.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/node.dart' show ProxyNode, ProxyType;
-import 'package:server_box/data/model/server/ssh_proxy.dart';
 
 /// The SOCKS5 (RFC 1928 / RFC 1929) and HTTP CONNECT (RFC 9110 §9.3.6)
 /// handshakes, run over a route's own transport.
@@ -158,7 +156,7 @@ abstract final class ProxySocket {
     required Duration Function() remaining,
   }) async {
     final useAuth = hasAuth;
-    if (!SshProxy.isValidSocks5Auth(user, pwd)) {
+    if (!ProxyNode.isValidSocks5Auth(user, pwd)) {
       throw SSHErr(
         type: SSHErrType.auth,
         message:

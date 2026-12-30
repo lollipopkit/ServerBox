@@ -10,11 +10,11 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/local/server.dart';
 import 'package:server_box/core/monitor/exec.dart';
-import 'package:server_box/core/plugin/plugin_metrics.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
+import 'package:server_box/core/route/connection_result.dart';
 import 'package:server_box/core/route/dial_trace_exporter.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
+import 'package:server_box/core/route/server_capabilities.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/auth.dart';
 import 'package:server_box/core/ssh/bounded_exec.dart';
@@ -23,6 +23,7 @@ import 'package:server_box/core/ssh/exec.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/ssh/system_detector.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
@@ -42,6 +43,7 @@ import 'package:server_box/data/model/server/status/net_speed.dart';
 import 'package:server_box/data/model/server/status/status_history.dart';
 import 'package:server_box/data/model/server/status/temp.dart';
 import 'package:server_box/data/model/server/system.dart';
+import 'package:server_box/data/provider/plugin/metrics.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/provider/server/monitor_http_source.dart';
@@ -52,7 +54,6 @@ import 'package:server_box/data/res/status.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/persistent_shell.dart';
 import 'package:server_box/data/terminal/session_manager.dart';
-import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 import 'package:server_box/src/rust/api/script.dart' as ffi;
 
 part 'single.g.dart';
@@ -149,7 +150,7 @@ abstract class ServerState with _$ServerState {
   /// hiding half of them behind a preference about *ordering* would take
   /// features away for no reason the user could see.
   ServerCapabilities get capabilities =>
-      ServerCapabilities.ofSpi(spi, granted: agentAccess);
+      SpiCapabilities.ofSpi(spi, granted: agentAccess);
 
   /// The transport currently carrying this server, falling back to the
   /// configured primary before any poll has answered.
@@ -303,7 +304,8 @@ mixin _ServerCore on _$ServerNotifier {
   }
   void _setFailedState(ServerStatus status);
   void _disconnectStatusSession(String serverId);
-  Future<CommandExec> ensureScriptExec({VoidCallback? onSshDial, bool unattended = false});
+  Future<CommandExec> ensureScriptExec({VoidCallback? onSshDial});
+  Future<CommandExec> ensureUnattendedScriptExec();
 }
 
 /// Result of attempting a single transport during [_refreshStatus].
@@ -428,11 +430,13 @@ class ServerNotifier extends _$ServerNotifier
         spi,
         preferNodeId: state.activeRouteNodeId,
         cancel: dialCancel,
-        timeout: timeout,
-        onKeyboardInteractive: onKeyboardInteractive,
-        unattended: unattended,
-        allowBrowserAuth: allowBrowserAuth,
-        allowProxyCommandPrompt: allowProxyCommandPrompt,
+        options: RouteDialOptions(
+          timeout: timeout,
+          onKeyboardInteractive: onKeyboardInteractive,
+          unattended: unattended,
+          allowBrowserAuth: allowBrowserAuth,
+          allowProxyCommandPrompt: allowProxyCommandPrompt,
+        ),
       );
       return (
         client: conn.client,
@@ -802,7 +806,7 @@ class ServerNotifier extends _$ServerNotifier
       agentVersion: null,
       agentCapabilities: null,
     );
-    _tellPluginsClosed(ffi_plugin.PluginDisconnectReason.edited);
+    _notifyServerClosed(ServerCloseReason.edited);
   }
 
   /// Publishes [caps] fetched outside the status poller (for example by a
@@ -1006,11 +1010,11 @@ class ServerNotifier extends _$ServerNotifier
     );
     if (!_deleted && ref.mounted) {
       publishCoreServerOffline(ref, state.spi.id);
-      _tellPluginsClosed(ffi_plugin.PluginDisconnectReason.closed);
+      _notifyServerClosed(ServerCloseReason.closed);
     }
   }
 
-  void _tellPluginsClosed(ffi_plugin.PluginDisconnectReason reason) {
+  void _notifyServerClosed(ServerCloseReason reason) {
     ref.read(serverLifecycleProvider).notifyServerClosed(
       serverId: state.spi.id,
       reason: reason,
@@ -1519,7 +1523,17 @@ class ServerNotifier extends _$ServerNotifier
   /// [unattended]: connecting asks the person nothing, as
   /// [ensureUnattendedExec].
   @override
-  Future<CommandExec> ensureScriptExec({VoidCallback? onSshDial, bool unattended = false}) async {
+  Future<CommandExec> ensureScriptExec({VoidCallback? onSshDial}) =>
+      _ensureScriptExec(onSshDial: onSshDial);
+
+  @override
+  Future<CommandExec> ensureUnattendedScriptExec() =>
+      _ensureScriptExec(unattended: true);
+
+  Future<CommandExec> _ensureScriptExec({
+    VoidCallback? onSshDial,
+    bool unattended = false,
+  }) async {
     // Before the connect: a server edited or reconnected while it is pending
     // must not have this one's script written for it.
     final gen = _operationGeneration;

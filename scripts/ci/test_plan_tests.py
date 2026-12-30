@@ -221,6 +221,49 @@ class PlanTestsNativeNarrowingTest(unittest.TestCase):
             )
             self.assertEqual(refs, {"sub", "base", "other", "nested_ref"})
 
+    def test_lib_dart_change_and_deletion_select_arch_guardrails(self) -> None:
+        for changed in (
+            ["lib/main.dart"],
+            ["lib/data/model/server/dist.dart"],
+            ["gone:lib/data/model/server/dist.dart"],
+        ):
+            selected = self._select(changed)
+            self.assertIn("test/unit/arch/paths_init_test.dart", selected, changed)
+            self.assertIn(
+                "test/unit/arch/route_registration_guard_test.dart",
+                selected,
+                changed,
+            )
+            self.assertIn("test/unit/arch/layer_dag_guard_test.dart", selected, changed)
+            self.assertIn(
+                "test/unit/arch/transport_failover_guard_test.dart",
+                selected,
+                changed,
+            )
+
+        # Updating the shared route registry triggers both the static arch guard
+        # and the widget way-back suite without firing the widget suite on
+        # unrelated lib/ edits.
+        route_reg = self._select(["test/helpers/pushed_page_routes.dart"])
+        self.assertIn("test/unit/arch/route_registration_guard_test.dart", route_reg)
+        self.assertIn("test/widget/pushed_page_way_back_test.dart", route_reg)
+        self.assertNotIn(
+            "test/widget/pushed_page_way_back_test.dart",
+            self._select(["lib/data/model/server/dist_license.dart"]),
+        )
+
+    def test_lib_dart_exact_path_literal_triggers_reading_test(self) -> None:
+        edited = self._select(["lib/data/model/server/dist_license.dart"])
+        self.assertIn("test/unit/server/dist_icon_test.dart", edited)
+        self.assertNotIn("test/unit/mcp/app_mcp_test.dart", edited)
+        self.assertLess(len(edited), 40)
+
+        deleted = self._select(["gone:lib/data/model/server/dist_license.dart"])
+        self.assertIn("test/unit/server/dist_icon_test.dart", deleted)
+        self.assertIn("test/unit/arch/paths_init_test.dart", deleted)
+        self.assertNotIn("test/unit/mcp/app_mcp_test.dart", deleted)
+        self.assertLess(len(deleted), 20)
+
     def test_transitive_test_helper_reachability(self) -> None:
         tests = ["test/a_test.dart", "test/b_test.dart"]
         test_graph = {

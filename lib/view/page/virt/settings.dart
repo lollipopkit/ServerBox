@@ -145,10 +145,7 @@ final _virtSettingsProvider = NotifierProvider.autoDispose
     );
 
 final class _VirtSettingsNotifier extends Notifier<_VirtSettingsState> {
-  _VirtSettingsNotifier(this._key);
-
-  // ignore: unused_field
-  final Object _key;
+  _VirtSettingsNotifier(Object _);
 
   @override
   _VirtSettingsState build() => const _VirtSettingsState();

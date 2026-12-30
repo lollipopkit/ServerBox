@@ -22,17 +22,17 @@ mixin MonitorAdminHttp on MonitorHttpTransport {
       '/api/v1/watch-token',
       data: {'client_id': clientId},
     );
-    final token = resp['token'] as String?;
-    if (token == null || token.isEmpty) {
+    final token = resp['token'];
+    if (token is! String || token.isEmpty) {
       throw const MonitorHttpErr(
         type: MonitorHttpErrType.invalidResponse,
-        message: 'Empty token in /api/v1/watch-token response',
+        message: 'Empty or invalid token in /api/v1/watch-token response',
       );
     }
     final expiresAt = resp['expires_at'];
     return (
       token: token,
-      expiresAt: expiresAt is num ? expiresAt.toInt() : 0,
+      expiresAt: expiresAt is num && expiresAt.isFinite ? expiresAt.toInt() : 0,
     );
   }
 
@@ -55,7 +55,7 @@ mixin MonitorAdminHttp on MonitorHttpTransport {
   Future<void> saveSettings(MonitorSettings settings) =>
       putVoid('/api/v1/settings', data: settings.toPayload());
 
-  Future<MonitorPushList> push() async =>
+  Future<MonitorPushList> pushChannels() async =>
       MonitorPushList.fromJson(await getObject('/api/v1/push'));
 
   /// Answers with the saved set read back, not with what was sent: after a
@@ -130,10 +130,26 @@ mixin MonitorAdminHttp on MonitorHttpTransport {
         'days': ?days,
       },
     );
-    return (
-      token: MonitorApiToken.fromJson(json),
-      value: json['token_value'] as String? ?? '',
-    );
+    final tokenValue = json['token_value'];
+    if (tokenValue != null && tokenValue is! String) {
+      throw MonitorHttpErr(
+        type: MonitorHttpErrType.invalidResponse,
+        message:
+            '/api/v1/api-tokens token_value had '
+            '${tokenValue.runtimeType}, not a String',
+      );
+    }
+    try {
+      return (
+        token: MonitorApiToken.fromJson(json),
+        value: tokenValue is String ? tokenValue : '',
+      );
+    } on FormatException catch (e) {
+      throw MonitorHttpErr(
+        type: MonitorHttpErrType.invalidResponse,
+        message: e.message,
+      );
+    }
   }
 
   Future<MonitorApiToken> updateApiToken(
@@ -152,7 +168,14 @@ mixin MonitorAdminHttp on MonitorHttpTransport {
         'current_password': password,
       },
     );
-    return MonitorApiToken.fromJson(json);
+    try {
+      return MonitorApiToken.fromJson(json);
+    } on FormatException catch (e) {
+      throw MonitorHttpErr(
+        type: MonitorHttpErrType.invalidResponse,
+        message: e.message,
+      );
+    }
   }
 
   Future<void> revokeApiToken(int id) => delete('/api/v1/api-tokens/$id');

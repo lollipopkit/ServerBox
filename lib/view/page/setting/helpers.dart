@@ -7,10 +7,7 @@ import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
 
 final class _HostRefreshNotifier extends Notifier<int> {
-  _HostRefreshNotifier(this._key);
-
-  // ignore: unused_field
-  final Object _key;
+  _HostRefreshNotifier(Object _);
 
   @override
   int build() => 0;

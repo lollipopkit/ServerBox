@@ -352,6 +352,7 @@ void main() {
         openLocalFiles: (_, _) => pickLocal(),
         openServerFiles: (_, _) async => null,
         openServerEdit: (_, _) async => null,
+        openPluginRun: (_, _) async {},
       );
     });
 

@@ -198,10 +198,7 @@ final _virtCreateProvider = NotifierProvider.autoDispose
     );
 
 final class _VirtCreateNotifier extends Notifier<_VirtCreateState> {
-  _VirtCreateNotifier(this._key);
-
-  // ignore: unused_field
-  final Object _key;
+  _VirtCreateNotifier(Object _);
 
   @override
   _VirtCreateState build() => _VirtCreateState();

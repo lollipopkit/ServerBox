@@ -30,11 +30,13 @@ class FileTransferNotifier extends _$FileTransferNotifier {
   /// dozens of Isolates, RustLib runtimes, and SSH sessions simultaneously.
   static const maxConcurrent = 4;
 
+  List<FileTransferStatus> _transfers = const [];
   final List<FileTransferStatus> _queue = [];
   final Set<FileTransferStatus> _active = {};
 
   @override
   FileTransferState build() {
+    ref.onDispose(_disposeTrackedTransfers);
     return const FileTransferState();
   }
 
@@ -127,24 +129,30 @@ class FileTransferNotifier extends _$FileTransferNotifier {
   }
 
   Set<FileTransferStatus> _trackedTransfers() => {
-    ...state.transfers,
+    ..._transfers,
+    ..._queue,
     ..._active,
   };
 
-  void dispose() {
+  void _disposeTrackedTransfers() {
     final tracked = _trackedTransfers();
+    _transfers = const [];
     _queue.clear();
     _active.clear();
     for (final item in tracked) {
       item.dispose();
     }
-    _setTransfers([]);
+  }
+
+  void dispose() {
+    _disposeTrackedTransfers();
+    if (ref.mounted) _setTransfers([]);
   }
 
   void cancel(int id) {
     final idx = state.transfers.indexWhere((e) => e.id == id);
     if (idx < 0 || idx >= state.transfers.length) {
-      dprint('FileTransferNotifier.cancel: id $id not found');
+      Loggers.app.fine('FileTransferNotifier.cancel: id $id not found');
       return;
     }
     final item = state.transfers[idx];
@@ -292,10 +300,12 @@ class FileTransferNotifier extends _$FileTransferNotifier {
   }
 
   void _setTransfers(List<FileTransferStatus> transfers) {
+    _transfers = transfers;
     state = state.copyWith(transfers: transfers, revision: state.revision + 1);
   }
 
   void _notifyUpdated() {
+    if (!ref.mounted) return;
     // FileTransferStatus is mutable, so bump revision to make updates
     // observable.
     state = state.copyWith(

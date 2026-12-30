@@ -58,7 +58,7 @@ final class _RemoteNode {
   int get size => utf8.encode(content).length;
 }
 
-final class _FakeRemoteBackend implements FileBackend {
+final class _FakeRemoteBackend extends FileBackend {
   _FakeRemoteBackend({
     Map<String, _RemoteNode>? sharedNodes,
     this.escalation,
@@ -240,100 +240,179 @@ void main() {
 
   String localAt(String name) => '${localDir.path}/$name';
 
-  SftpSudoHelper makeSudoHelper() => SftpSudoHelper(
-    spi: spi,
-    askPassword: () async {
-      passwordAskCalls++;
-      return passwordPrompts.isEmpty ? null : passwordPrompts.removeAt(0);
-    },
-    exec: _FnExec((script) async {
-      if (!script.contains('secret-pwd')) {
-        return const ExecResult(exitCode: 1, stdout: '', stderr: 'Sorry, try again.');
-      }
-      var unquoted = script;
-      while (unquoted.contains(r"'\''")) {
-        unquoted = unquoted.replaceAll(r"'\''", "'");
-      }
-      // Atomic sudo write script via heredoc (`__SB_SUDO_B64_EOF__`).
-      if (script.contains('__SB_SUDO_B64_EOF__')) {
-        final b64Match = RegExp(
-          r"<<'__SB_SUDO_B64_EOF__' > [^\n]+\n([A-Za-z0-9+/=]*)\n__SB_SUDO_B64_EOF__",
-        ).firstMatch(script);
-        final pathMatch = RegExp(r"p='([^']+)'").firstMatch(unquoted);
-        final rawPath = pathMatch!.group(1)!;
-        final targetPath =
-            backend._resolveTarget(rawPath, requireAuth: false) ?? rawPath;
-        final decoded = utf8.decode(base64Decode(b64Match!.group(1)!));
-        final existing = backend.nodes[targetPath];
-        final _RemoteNode writtenNode;
-        if (existing != null) {
-          existing
-            ..content = decoded
-            ..mtimeSecs += backend.writeTick;
-          writtenNode = existing;
-        } else {
-          writtenNode = _RemoteNode.file(decoded, mtimeSecs: 3000);
-          backend.nodes[targetPath] = writtenNode;
+  SftpSudoHelper makeSudoHelper() {
+    final stagedPayloads = <String, String>{};
+    return SftpSudoHelper(
+      spi: spi,
+      askPassword: () async {
+        passwordAskCalls++;
+        return passwordPrompts.isEmpty ? null : passwordPrompts.removeAt(0);
+      },
+      exec: _FnExec((script, entry, stdin) async {
+        final e = entry ?? '';
+        // Unprivileged staging commands (`sh`).
+        if (e == 'sh') {
+          if (script.contains('base64 -d')) {
+            final m = RegExp(
+              r"printf '%s' '([^']*)' \| base64 -d \| tee -- '([^']+)'",
+            ).firstMatch(script)!;
+            stagedPayloads[m.group(2)!] = utf8.decode(base64Decode(m.group(1)!));
+            return const ExecResult(exitCode: 0, stdout: '', stderr: '');
+          }
+          if (script.contains('rm ')) {
+            stagedPayloads.clear();
+            return const ExecResult(exitCode: 0, stdout: '', stderr: '');
+          }
+          if (script.contains('mktemp')) {
+            return const ExecResult(
+              exitCode: 0,
+              stdout: '__sb_out__/tmp/sb-upload.edit1__sb_ok__',
+              stderr: '',
+            );
+          }
         }
-        final modeOct = writtenNode.mode.toRadixString(8);
-        final record =
-            'f\x00$modeOct\x00f\x00${writtenNode.size}\x00${writtenNode.mtimeSecs}\x00';
-        return ExecResult(
-          exitCode: 0,
-          stdout: '__sb_out__${record}__sb_ok__',
-          stderr: '',
-        );
-      }
-      // Stat command framed with OUT_MARK / OK_MARK.
-      if (unquoted.contains(files.filesStatMarkers().absentMark)) {
-        final pathMatch = RegExp(r"path='([^']+)'").firstMatch(unquoted);
-        final rawPath = pathMatch?.group(1) ?? '';
-        final targetPath = backend._resolveTarget(rawPath, requireAuth: false);
-        final f = targetPath == null ? null : backend.nodes[targetPath];
-        if (f == null) {
-          final mark = files.filesStatMarkers().absentMark;
+
+        if (e.contains('sudo -n')) {
+          return const ExecResult(
+            exitCode: 1,
+            stdout: '',
+            stderr: 'sudo: a password is required',
+          );
+        }
+        if (e.contains('sudo -S')) {
+          if (stdin?.split('\n').first != 'secret-pwd') {
+            return const ExecResult(
+              exitCode: 1,
+              stdout: '',
+              stderr: 'Sorry, try again.',
+            );
+          }
+        }
+
+        if (script.trim() == 'true') {
+          return const ExecResult(exitCode: 0, stdout: '', stderr: '');
+        }
+        var unquoted = script;
+        while (unquoted.contains(r"'\''")) {
+          unquoted = unquoted.replaceAll(r"'\''", "'");
+        }
+        // Root atomic write script (`filesRootAtomicWriteScript`).
+        if (script.contains('__SB_SUDO_B64_EOF__')) {
+          final pMatch = RegExp(r"p='([^']+)'").firstMatch(unquoted)!;
+          final b64Match = RegExp(
+            r'''base64 -d <<'__SB_SUDO_B64_EOF__' > "\$tmp"\n([A-Za-z0-9+/=]*)\n__SB_SUDO_B64_EOF__''',
+          ).firstMatch(script)!;
+          final rawPath = pMatch.group(1)!;
+          final targetPath =
+              backend._resolveTarget(rawPath, requireAuth: false) ?? rawPath;
+          final decoded = utf8.decode(base64Decode(b64Match.group(1)!));
+          final existing = backend.nodes[targetPath];
+          final _RemoteNode updated;
+          if (existing != null) {
+            existing
+              ..content = decoded
+              ..mtimeSecs += backend.writeTick;
+            updated = existing;
+          } else {
+            updated = _RemoteNode.file(decoded, mtimeSecs: 3000);
+            backend.nodes[targetPath] = updated;
+          }
+          final name = targetPath.split('/').last;
+          final modeOct = updated.mode.toRadixString(8);
+          final record =
+              '$name\x00$modeOct\x00f\x00${updated.size}\x00${updated.mtimeSecs}\x00';
           return ExecResult(
             exitCode: 0,
-            stdout: '__sb_out__${mark}__sb_ok__',
+            stdout: '__sb_out__${record}__sb_ok__',
             stderr: '',
           );
         }
-        final name = rawPath.split('/').last;
-        final kindCode = f.kind == FileKind.file
-            ? 'f'
-            : f.kind == FileKind.dir
-            ? 'd'
-            : 'u';
-        final modeOct = f.mode.toRadixString(8);
-        final record =
-            '$name\x00$modeOct\x00$kindCode\x00${f.size}\x00${f.mtimeSecs}\x00';
-        return ExecResult(
-          exitCode: 0,
-          stdout: '__sb_out__${record}__sb_ok__',
-          stderr: '',
-        );
-      }
-      // Binary-safe framed sudo read (`head -c ... < "$p" | base64`).
-      if (unquoted.contains('| base64')) {
-        final pathMatch = RegExp(r"p='([^']+)'").firstMatch(unquoted);
-        final maxMatch = RegExp(r'-le (\d+)').firstMatch(unquoted);
-        final rawPath = pathMatch!.group(1)!;
-        final maxBytes = int.parse(maxMatch!.group(1)!);
-        final targetPath = backend._resolveTarget(rawPath, requireAuth: false)!;
-        final f = backend.nodes[targetPath]!;
-        final raw = utf8.encode(f.content);
-        final payload = raw.length <= maxBytes
-            ? '${raw.length}\n${base64Encode(raw)}\n'
-            : '${raw.length}\n';
-        return ExecResult(
-          exitCode: 0,
-          stdout: 'sudo lecture\n__sb_out__${payload}__sb_ok__',
-          stderr: '',
-        );
-      }
-      throw StateError('Unhandled sudo script: $script');
-    }),
-  );
+        // Staged root install (`filesInstallStagedCommand`).
+        if (script.contains('invalid staging file')) {
+          final sMatch = RegExp(r"s='([^']+)'").firstMatch(unquoted)!;
+          final pMatch = RegExp(r"p='([^']+)'").firstMatch(unquoted)!;
+          final stagedPath = sMatch.group(1)!;
+          final rawPath = pMatch.group(1)!;
+          final decoded = stagedPayloads[stagedPath] ?? '';
+          final existing = backend.nodes[rawPath];
+          if (existing != null) {
+            existing
+              ..content = decoded
+              ..mtimeSecs += backend.writeTick;
+          } else {
+            backend.nodes[rawPath] = _RemoteNode.file(decoded, mtimeSecs: 3000);
+          }
+          return const ExecResult(exitCode: 0, stdout: '', stderr: '');
+        }
+        // Symlink resolution (`filesResolvePathCommand`).
+        if (unquoted.contains('readlink -nf')) {
+          final pMatch = RegExp(r"p='([^']+)'").firstMatch(unquoted)!;
+          final rawPath = pMatch.group(1)!;
+          final targetPath =
+              backend._resolveTarget(rawPath, requireAuth: false) ?? rawPath;
+          return ExecResult(
+            exitCode: 0,
+            stdout: '__sb_out__${targetPath}__sb_ok__',
+            stderr: '',
+          );
+        }
+        // Stat command framed with OUT_MARK / OK_MARK.
+        if (unquoted.contains(files.filesStatMarkers().absentMark)) {
+          final pathMatch = RegExp(r"path='([^']+)'").firstMatch(unquoted);
+          final rawPath = pathMatch?.group(1) ?? '';
+          final targetPath = backend._resolveTarget(
+            rawPath,
+            requireAuth: false,
+          );
+          final f = targetPath == null ? null : backend.nodes[targetPath];
+          if (f == null) {
+            final mark = files.filesStatMarkers().absentMark;
+            return ExecResult(
+              exitCode: 0,
+              stdout: '__sb_out__${mark}__sb_ok__',
+              stderr: '',
+            );
+          }
+          final name = rawPath.split('/').last;
+          final kindCode = f.kind == FileKind.file
+              ? 'f'
+              : f.kind == FileKind.dir
+              ? 'd'
+              : 'u';
+          final modeOct = f.mode.toRadixString(8);
+          final record =
+              '$name\x00$modeOct\x00$kindCode\x00${f.size}\x00${f.mtimeSecs}\x00';
+          return ExecResult(
+            exitCode: 0,
+            stdout: '__sb_out__${record}__sb_ok__',
+            stderr: '',
+          );
+        }
+        // Binary-safe framed sudo read (`head -c ... < "$p" | base64`).
+        if (unquoted.contains('| base64')) {
+          final pathMatch = RegExp(r"p='([^']+)'").firstMatch(unquoted);
+          final maxMatch = RegExp(r'-le (\d+)').firstMatch(unquoted);
+          final rawPath = pathMatch!.group(1)!;
+          final maxBytes = int.parse(maxMatch!.group(1)!);
+          final targetPath = backend._resolveTarget(
+            rawPath,
+            requireAuth: false,
+          )!;
+          final f = backend.nodes[targetPath]!;
+          final raw = utf8.encode(f.content);
+          final payload = raw.length <= maxBytes
+              ? '${raw.length}\n${base64Encode(raw)}\n'
+              : '${raw.length}\n';
+          return ExecResult(
+            exitCode: 0,
+            stdout: 'sudo lecture\n__sb_out__${payload}__sb_ok__',
+            stderr: '',
+          );
+        }
+        throw StateError('Unhandled sudo script: $script');
+      }),
+    );
+  }
 
   setUp(() async {
     await openTestDb();
@@ -691,7 +770,8 @@ void main() {
 final class _FnExec implements CommandExec {
   const _FnExec(this._run);
 
-  final Future<ExecResult> Function(String script) _run;
+  final Future<ExecResult> Function(String script, String? entry, String? stdin)
+  _run;
 
   @override
   Future<ExecResult> run(
@@ -702,5 +782,5 @@ final class _FnExec implements CommandExec {
     OnExecOutput? onStdout,
     OnExecOutput? onStderr,
     Future<void>? cancel,
-  }) => _run(script);
+  }) => _run(script, entry, stdin);
 }

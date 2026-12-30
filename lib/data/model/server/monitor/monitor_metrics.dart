@@ -91,7 +91,8 @@ class MonitorMetrics {
 
   /// TCP socket counts grouped by state: `[["ESTAB", 248], ...]`. Null on
   /// agents predating this field.
-  final List<List<dynamic>>? tcpStates;
+  @JsonKey(fromJson: _tcpStatesFromJson, toJson: _tcpStatesToJson)
+  final List<({String state, int count})>? tcpStates;
 
   /// Interface name → primary IP/CIDR pairs: `[["eth0", "10.0.0.2/24"], ...]`.
   /// Null on agents predating this field.
@@ -99,7 +100,8 @@ class MonitorMetrics {
 
   /// Interface name → physical link speed in Mbps: `[["eth0", 2500], ...]`.
   /// Null on agents predating this field.
-  final List<List<dynamic>>? ifaceSpeeds;
+  @JsonKey(fromJson: _ifaceSpeedsFromJson, toJson: _ifaceSpeedsToJson)
+  final Map<String, int>? ifaceSpeeds;
 
   const MonitorMetrics({
     required this.timestamp,
@@ -141,6 +143,51 @@ class MonitorMetrics {
 
   Map<String, dynamic> toJson() => _$MonitorMetricsToJson(this);
 }
+
+int? _positiveInt(Object? raw) {
+  final n = switch (raw) {
+    final int v => v,
+    final num v when v.isFinite => v.toInt(),
+    final String s => int.tryParse(s),
+    _ => null,
+  };
+  return n != null && n > 0 ? n : null;
+}
+
+List<({String state, int count})>? _tcpStatesFromJson(Object? raw) {
+  if (raw is! List) return null;
+  final parsed = <({String state, int count})>[];
+  for (final pair in raw) {
+    if (pair is! List || pair.length < 2) continue;
+    final state = pair[0];
+    final count = _positiveInt(pair[1]);
+    if (state is String && state.isNotEmpty && count != null) {
+      parsed.add((state: state, count: count));
+    }
+  }
+  return parsed;
+}
+
+List<List<Object>>? _tcpStatesToJson(
+  List<({String state, int count})>? value,
+) => value == null ? null : [for (final e in value) [e.state, e.count]];
+
+Map<String, int>? _ifaceSpeedsFromJson(Object? raw) {
+  if (raw is! List) return null;
+  final speeds = <String, int>{};
+  for (final pair in raw) {
+    if (pair is! List || pair.length < 2) continue;
+    final iface = pair[0];
+    final mbps = _positiveInt(pair[1]);
+    if (iface is String && iface.isNotEmpty && mbps != null) {
+      speeds[iface] = mbps;
+    }
+  }
+  return speeds;
+}
+
+List<List<Object>>? _ifaceSpeedsToJson(Map<String, int>? value) =>
+    value == null ? null : [for (final e in value.entries) [e.key, e.value]];
 
 @JsonSerializable(fieldRename: FieldRename.snake)
 class MonitorCpuCoreTime {

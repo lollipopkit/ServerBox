@@ -69,6 +69,7 @@ void main() {
   });
 
   tearDown(() async {
+    SyncClock.offsetMs = 0;
     BakSyncer.keyForTest = null;
     SyncKeyring.resetForTest();
     SyncKeyring.init(label: 'ServerBox sync key');
@@ -103,6 +104,7 @@ void main() {
 
   Future<void> seedDesktop() async {
     await become(desktop);
+    SyncClock.offsetMs += 10;
     Stores.setting.timeout.put(30);
     await _settle();
   }
@@ -176,6 +178,7 @@ void main() {
     final settled = remote.uploads;
 
     // And an edit still goes up.
+    SyncClock.offsetMs += 10;
     Stores.setting.maxRetryCount.put(4);
     await _settle();
     await sync();
@@ -188,6 +191,7 @@ void main() {
     await _settle();
     await sync();
     await become(desktop);
+    SyncClock.offsetMs += 10;
     Stores.setting.maxRetryCount.put(9);
     await _settle();
     final later = Stores.setting.lastUpdateTs!['maxRetryCount'];
@@ -475,7 +479,7 @@ void main() {
     await sync();
 
     // Delete on desktop, then capture the remote backup holding the tombstone.
-    await Future<void>.delayed(const Duration(milliseconds: 5));
+    SyncClock.offsetMs += 10;
     Stores.snippet.deleteById('snip-revive');
     await _settle();
     await sync();
@@ -484,7 +488,7 @@ void main() {
     // Recreate on phone with a strictly newer timestamp and sync it up.
     await become(phone);
     await sync();
-    await Future<void>.delayed(const Duration(milliseconds: 5));
+    SyncClock.offsetMs += 10;
     Stores.snippet.put(
       const Snippet(id: 'snip-revive', name: 'r', script: 'echo 2'),
     );
@@ -523,7 +527,7 @@ void main() {
 
     // Capture the backup that still holds `s2`, then delete `s2` on desktop.
     final staleBytes = await remote.file.readAsBytes();
-    await Future<void>.delayed(const Duration(milliseconds: 5));
+    SyncClock.offsetMs += 10;
     Stores.server.deleteById('s2');
     await _settle();
     await sync();
@@ -685,9 +689,7 @@ void writeStamps(Map<String, int> map) {
 }
 
 /// Lets the timestamps written behind the stores land.
-Future<void> _settle() async {
-  await Future<void>.delayed(const Duration(milliseconds: 5));
-}
+Future<void> _settle() => pumpEventQueue();
 
 Future<void> _leave() async {
   await _settle();

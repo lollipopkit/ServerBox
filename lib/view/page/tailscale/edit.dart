@@ -17,9 +17,10 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/tailscale_account.dart';
 import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/view/page/edit_args.dart';
 import 'package:server_box/view/page/routes.dart';
-import 'package:server_box/view/page/server/edit/edit_args.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
+import 'package:server_box/view/widget/embedded_edit_scaffold.dart';
 import 'package:server_box/view/widget/group_title.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 import 'package:server_box/view/widget/ssh_discovery/view.dart';
@@ -92,10 +93,8 @@ final class TailscaleAccountEditPageArgs {
 
 /// Creates or edits one reusable userspace Tailscale / Headscale account.
 ///
-/// Mirrors `SshProxyEditPage`'s header, embedded/standalone layout, and linked
-/// servers section, with a top Session & Login Status card that stays visible
-/// immediately after saving so the user can manually sign in and monitor live
-/// connection state.
+/// Keeps a top Session & Login Status card visible immediately after saving so
+/// the user can manually sign in and monitor live connection state.
 class TailscaleAccountEditPage extends ConsumerStatefulWidget {
   final TailscaleAccountEditPageArgs? args;
 
@@ -422,123 +421,55 @@ class _TailscaleAccountEditPageState
       ),
     );
 
-    if (_embedded) {
-      return Scaffold(
-        body: Column(
-          children: [
-            _buildEmbeddedHeader(context, existing, shared),
-            Expanded(child: body),
-          ],
-        ),
-      );
-    }
-
-    return Scaffold(
-      appBar: CustomAppBar(
-        title: Text(existing == null ? libL10n.add : existing.name),
-        actions: _buildHeaderActions(existing, shared),
-      ),
+    return EmbeddedEditScaffold(
+      embedded: _embedded,
+      title: Text(existing == null ? libL10n.add : existing.name),
+      embeddedTitle: _buildEmbeddedTitle(existing),
+      onSave: _onSave,
+      onDelete: existing == null ? null : () => _onDelete(existing, shared),
       body: body,
     );
   }
 
-  Widget _buildEmbeddedHeader(
-    BuildContext context,
-    TailscaleAccount? existing,
-    int shared,
-  ) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ConstrainedBox(
-          constraints: const BoxConstraints(
-            minHeight: CustomAppBar.appBarHeight,
-          ),
-          child: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(18, 4, 8, 4),
-            child: Row(
-              children: [
-                Expanded(
-                  child: existing == null
-                      ? Text(
-                          '${libL10n.add} ${l10n.tailscaleAccounts}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        )
-                      : StreamBuilder<(String, TailscaleNodeState)>(
-                          stream: TailscaleManager.shared.stateChanges.where(
-                            (e) => e.$1 == existing.id,
-                          ),
-                          builder: (context, _) {
-                            final runtime = TailscaleManager.shared.stateOf(
-                              existing.id,
-                            );
-                            final (label, bg, fg) = tailscaleStatusBadgeStyle(
-                              context,
-                              runtime,
-                            );
-                            return Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    existing.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                SidePillBadge(
-                                  label: label,
-                                  backgroundColor: bg,
-                                  foregroundColor: fg,
-                                ),
-                              ],
-                            );
-                          },
-                        ),
-                ),
-                ..._buildHeaderActions(existing, shared),
-              ],
-            ),
-          ),
-        ),
-        Divider(
-          height: Hairline.thickness,
-          thickness: Hairline.thickness,
-          color: Hairline.color(context),
-        ),
-      ],
-    );
-  }
-
-  List<Widget> _buildHeaderActions(TailscaleAccount? existing, int shared) {
-    return [
-      if (existing != null)
-        Btn.icon(
-          text: libL10n.delete,
-          onTap: () => _onDelete(existing, shared),
-          icon: const Icon(Icons.delete_outline, size: 18),
-        ),
-      Padding(
-        padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 8, 0),
-        child: FilledButton(
-          onPressed: _onSave,
-          style: FilledButton.styleFrom(
-            padding: const EdgeInsets.symmetric(horizontal: 17),
-            visualDensity: VisualDensity.compact,
-          ),
-          child: Text(libL10n.save),
-        ),
+  Widget _buildEmbeddedTitle(TailscaleAccount? existing) {
+    if (existing == null) {
+      return Text(
+        '${libL10n.add} ${l10n.tailscaleAccounts}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+      );
+    }
+    return StreamBuilder<(String, TailscaleNodeState)>(
+      stream: TailscaleManager.shared.stateChanges.where(
+        (e) => e.$1 == existing.id,
       ),
-    ];
+      builder: (context, _) {
+        final runtime = TailscaleManager.shared.stateOf(existing.id);
+        final (label, bg, fg) = tailscaleStatusBadgeStyle(context, runtime);
+        return Row(
+          children: [
+            Flexible(
+              child: Text(
+                existing.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            SidePillBadge(
+              label: label,
+              backgroundColor: bg,
+              foregroundColor: fg,
+            ),
+          ],
+        );
+      },
+    );
   }
 
   Widget _buildRuntimeSection(BuildContext context, TailscaleAccount existing) {
@@ -1042,7 +973,7 @@ extension on _TailscaleAccountEditPageState {
     );
     if (!confirmed || !mounted) return;
     try {
-      _notifier.delete(existing);
+      await _notifier.delete(existing.id);
     } on SharedObjectInUseException catch (e) {
       if (mounted) {
         await confirmDeleteSharedObject(
@@ -1055,6 +986,7 @@ extension on _TailscaleAccountEditPageState {
       }
       return;
     }
+    if (!mounted) return;
     if (_embedded) {
       widget.args?.onDeleted?.call();
     } else {

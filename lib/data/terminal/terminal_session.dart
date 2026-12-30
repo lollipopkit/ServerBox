@@ -13,15 +13,14 @@ import 'package:flutter/widgets.dart';
 import 'package:server_box/core/app_navigator.dart';
 import 'package:server_box/core/diag.dart';
 import 'package:server_box/core/local/server.dart';
-import 'package:server_box/core/monitor/terminal.dart';
-import 'package:server_box/core/plugin/plugin_hooks.dart';
 import 'package:server_box/core/route/connection.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/auth.dart';
-import 'package:server_box/core/ssh/client.dart';
+import 'package:server_box/core/ssh/disconnect.dart';
 import 'package:server_box/core/ssh/mosh.dart';
+import 'package:server_box/core/ssh/shell_backend.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/node.dart' show NodeKind, SshNode;
@@ -29,7 +28,8 @@ import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/model/terminal/shell_backend.dart';
+import 'package:server_box/data/provider/plugin/plugins.dart';
+import 'package:server_box/data/terminal/monitor_terminal.dart';
 import 'package:server_box/data/terminal/redrawing_shell.dart';
 import 'package:server_box/data/terminal/shell_pin.dart';
 import 'package:server_box/data/terminal/terminal_commands.dart';
@@ -139,7 +139,8 @@ class TerminalSession {
     required this.source,
     this._backend,
     this._sshDialer,
-  }) {
+    bool adopted = false,
+  }) : _backendAdopted = _backend != null && adopted {
     terminal.onPrivateOSC = _handlePrivateOSC;
     terminal.onStatus = _handleTerminalStatus;
     terminal.onTitleChange = _handleTitleChange;
@@ -362,6 +363,14 @@ class TerminalSession {
   /// the server refreshing.
   bool _ownsBackend = false;
 
+  /// Whether the currently installed [backend] came from [adopt] (either a
+  /// borrowed shared SSH client or an unprobed Monitor grant) rather than a
+  /// fresh [connect].
+  bool _backendAdopted = false;
+
+  /// Whether [backend] was installed via [adopt] rather than a fresh [connect].
+  bool get hasAdoptedBackend => _backend != null && _backendAdopted;
+
   /// The shell the terminal is bound to, if one is running.
   ShellSession? get foreground => _foreground;
 
@@ -466,6 +475,7 @@ class TerminalSession {
               adoptedRouteNodeId: activeRouteNodeId,
             );
       _ownsBackend = false;
+      _backendAdopted = true;
       return;
     }
     _backend = _grantedBackend(
@@ -474,6 +484,7 @@ class TerminalSession {
       activeTransport: activeTransport,
     );
     _ownsBackend = _backend != null;
+    _backendAdopted = _backend != null;
   }
 
   /// Connects a new source of shells, replacing whatever [backend] held.
@@ -519,6 +530,7 @@ class TerminalSession {
         }
       }
       _ownsBackend = owned;
+      _backendAdopted = false;
       return _backend = backend;
     }
 
@@ -720,8 +732,8 @@ class TerminalSession {
       try {
         sshConn = await RouteDialService.dialSsh(
           server,
-          onKeyboardInteractive: onKi,
           cancel: dialCancel,
+          options: RouteDialOptions(onKeyboardInteractive: onKi),
         );
         client = sshConn.client;
       } catch (e) {
@@ -879,7 +891,6 @@ class TerminalSession {
         !serverShellUsesAgent(spi, granted, activeTransport: activeTransport)) {
       return null;
     }
-    if (!SpiRouteQuery.hasEnabledKind(spi, NodeKind.monitor)) return null;
     return MonitorShellBackend.forServer(
       spi,
       supportsTmux:
@@ -1017,8 +1028,7 @@ class TerminalSession {
   }
 
   Future<void> _handleOsc52(String selection, String data) async {
-    final targetsClipboard =
-        selection.isEmpty || selection.codeUnits.contains('c'.codeUnitAt(0));
+    final targetsClipboard = selection.codeUnits.contains('c'.codeUnitAt(0));
     if (!targetsClipboard) return;
 
     // A query would hand the local clipboard to whatever runs on the server,
@@ -1268,6 +1278,7 @@ class TerminalSession {
     final closing = _backend;
     _backend = null;
     _ownsBackend = false;
+    _backendAdopted = false;
     try {
       closing?.close();
     } catch (e, st) {
@@ -1300,6 +1311,235 @@ class TerminalSession {
       closeBackend();
     } else {
       _backend = null;
+      _backendAdopted = false;
+    }
+  }
+
+  /// Probes whether the currently installed [backend] answers a keep-alive ping.
+  Future<bool> probeBackendAlive({
+    Duration timeout = const Duration(seconds: 2),
+  }) async {
+    final current = backend;
+    if (current == null || current.isClosed) return false;
+    try {
+      await current.ping().timeout(timeout);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Ensures a healthy [backend] is connected and executes [action] (such as
+  /// opening a shell, attaching tmux, or opening an exec channel), handling:
+  /// - Optional health probing of an adopted backend before dispatching [action].
+  /// - Liveness probing and [dropBackend] (`alive:`) on failure so a healthy
+  ///   shared SSH client stays alive while a dead one is closed.
+  /// - Single-pass recovery from a failed adopted backend onto a fresh
+  ///   connection, and pre-shell transport-exclusion failover across configured
+  ///   transports when permitted.
+  Future<T> runWithBackendFailover<T>({
+    required Future<T> Function() action,
+    Future<ShellBackend?> Function(
+      Set<ServerTransport> excludeTransports, {
+      required bool allowAdoptMonitor,
+      required bool allowAdoptShared,
+    })?
+    connectBackend,
+    MonitorAccess? granted,
+    MonitorCapabilities? agentCapabilities,
+    ServerTransport? activeTransport,
+    BuildContext? Function()? context,
+    void Function(MonitorCapabilities caps)? onAgentCapabilities,
+    void Function(
+      ServerTransport transport, {
+      Set<ServerTransport> excluded,
+    })?
+    onTransportConnected,
+    void Function()? onConnecting,
+    void Function()? onBackendReady,
+    bool Function()? isActive,
+    bool checkAdoptedHealth = false,
+    bool allowTransportFailover = true,
+    bool Function(Object error)? canRetryActionError,
+    bool dropOnError = true,
+    Duration pingTimeout = const Duration(seconds: 2),
+    void Function(Object error, StackTrace stackTrace)? onAttemptError,
+  }) async {
+    bool active() => !isClosed && (isActive?.call() ?? true);
+
+    final excluded = <ServerTransport>{};
+    var allowAdoptMonitor = true;
+    var allowAdoptShared = true;
+    var recoveredAdopted = false;
+    final server = spi;
+    final hasFallback =
+        server != null &&
+        pin == null &&
+        SpiRouteQuery.fallbackTransportOf(server) != null;
+
+    while (true) {
+      if (!active()) throw const TerminalSessionClosed();
+
+      var inAction = false;
+      var pingFailedOnAdopted = false;
+      var wasAdopted = hasAdoptedBackend;
+      try {
+        final current = backend;
+        if (current != null && current.isClosed) {
+          dropBackend(alive: false);
+          wasAdopted = false;
+        }
+        if (backend == null) {
+          wasAdopted = false;
+          onConnecting?.call();
+          if (connectBackend != null) {
+            await connectBackend(
+              Set<ServerTransport>.unmodifiable(excluded),
+              allowAdoptMonitor: allowAdoptMonitor,
+              allowAdoptShared: allowAdoptShared,
+            );
+          } else {
+            await connect(
+              granted: granted,
+              agentCapabilities: agentCapabilities,
+              activeTransport: activeTransport,
+              excludeTransports: excluded,
+              context: context?.call(),
+              onAgentCapabilities: onAgentCapabilities,
+              onTransportConnected: onTransportConnected == null
+                  ? null
+                  : (t) => onTransportConnected(
+                      t,
+                      excluded: Set<ServerTransport>.unmodifiable(excluded),
+                    ),
+            );
+          }
+          if (!active()) throw const TerminalSessionClosed();
+          wasAdopted = hasAdoptedBackend;
+        } else if (checkAdoptedHealth && wasAdopted) {
+          try {
+            await backend!.ping().timeout(pingTimeout);
+          } catch (_) {
+            pingFailedOnAdopted = true;
+            rethrow;
+          }
+          if (!active()) throw const TerminalSessionClosed();
+        }
+
+        onBackendReady?.call();
+        inAction = true;
+        return await action();
+      } catch (error, stackTrace) {
+        onAttemptError?.call(error, stackTrace);
+        if (!active()) {
+          if (isClosed) throw const TerminalSessionClosed();
+          rethrow;
+        }
+
+        final failedTransport = backendTransport;
+        final blocked =
+            isTransportFailoverBlocked(error) ||
+            error is TerminalSessionClosed ||
+            pin != null;
+
+        var shouldRetry = false;
+        if (!blocked) {
+          if (!inAction) {
+            // Connect or adopted-health-probe failure.
+            if (pingFailedOnAdopted && wasAdopted && !recoveredAdopted) {
+              recoveredAdopted = true;
+              allowAdoptShared = false;
+              allowAdoptMonitor = false;
+              shouldRetry = true;
+            } else if (error is! TimeoutException &&
+                !(error is MonitorHttpErr &&
+                    error.type == MonitorHttpErrType.invalidResponse)) {
+              if (wasAdopted && !recoveredAdopted) {
+                recoveredAdopted = true;
+                allowAdoptShared = false;
+                allowAdoptMonitor = false;
+                shouldRetry = true;
+              } else if (allowTransportFailover &&
+                  hasFallback &&
+                  failedTransport != null &&
+                  !excluded.contains(failedTransport)) {
+                final nextExcluded = {...excluded, failedTransport};
+                final remaining = SpiRouteQuery.orderedTransportsOf(
+                  server,
+                  allowed: const {
+                    ServerTransport.ssh,
+                    ServerTransport.monitorHttp,
+                  }.difference(nextExcluded),
+                );
+                if (remaining.isNotEmpty) {
+                  excluded.add(failedTransport);
+                  allowAdoptShared = false;
+                  allowAdoptMonitor = false;
+                  shouldRetry = true;
+                }
+              }
+            }
+          } else if (canRetryActionError == null || canRetryActionError(error)) {
+            // Pre-shell / channel-open action failure.
+            final preferExcludeMonitor =
+                wasAdopted &&
+                failedTransport == ServerTransport.monitorHttp &&
+                allowTransportFailover &&
+                hasFallback;
+            if (wasAdopted && !recoveredAdopted && !preferExcludeMonitor) {
+              recoveredAdopted = true;
+              allowAdoptShared = false;
+              allowAdoptMonitor = false;
+              shouldRetry = true;
+            } else if (allowTransportFailover &&
+                hasFallback &&
+                failedTransport != null &&
+                !excluded.contains(failedTransport)) {
+              final nextExcluded = {...excluded, failedTransport};
+              final remaining = SpiRouteQuery.orderedTransportsOf(
+                server,
+                allowed: const {
+                  ServerTransport.ssh,
+                  ServerTransport.monitorHttp,
+                }.difference(nextExcluded),
+              );
+              if (remaining.isNotEmpty) {
+                excluded.add(failedTransport);
+                allowAdoptShared = false;
+                allowAdoptMonitor = false;
+                shouldRetry = true;
+              }
+            }
+          }
+        }
+
+        if (shouldRetry && !allowTransportFailover && failedTransport != null) {
+          // When transport failover is disabled (e.g. retrying an SSH `execute`
+          // call after adopted-channel exhaustion), restrict reconnection to
+          // `failedTransport` so `connect` never falls back to a different
+          // backend type such as `MonitorShellBackend`.
+          for (final t in const {
+            ServerTransport.ssh,
+            ServerTransport.monitorHttp,
+          }) {
+            if (t != failedTransport) excluded.add(t);
+          }
+        }
+
+        if (shouldRetry || dropOnError) {
+          final alive = pingFailedOnAdopted
+              ? false
+              : await probeBackendAlive(timeout: pingTimeout);
+          if (!active()) {
+            if (isClosed) throw const TerminalSessionClosed();
+            rethrow;
+          }
+          dropBackend(alive: alive);
+        }
+
+        if (shouldRetry) continue;
+        rethrow;
+      }
     }
   }
 

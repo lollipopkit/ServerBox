@@ -5,12 +5,13 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:server_box/core/route/hop_pool.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
+import 'package:server_box/core/route/server_capabilities.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/file/backend/local.dart';
+import 'package:server_box/data/file/transfer_refs.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/route/node.dart';
-import 'package:server_box/data/model/server/capabilities.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/server/single.dart';
@@ -44,7 +45,7 @@ bool serverFilesUseAgent(
       SpiRouteQuery.hasEnabledKind(spi, NodeKind.ssh)) {
     return false;
   }
-  return ServerCapabilities.filesViaAgent(spi);
+  return SpiCapabilities.filesViaAgent(spi);
 }
 
 /// Whether [a] and [b] reach the same files the same way: the same server,
@@ -182,11 +183,11 @@ FileRef serverFileRef(WidgetRef ref, Spi spi, String path) {
     server.agentAccess,
     activeTransport: server.activeTransport,
   )) {
-    return MonitorFileRef.forServer(spi, path);
+    return TransferRefs.monitorForServer(spi, path);
   }
   return server.capabilities.byteStream
-      ? SshFileRef.forServer(spi, path)
-      : MonitorFileRef.forServer(spi, path);
+      ? TransferRefs.sshForServer(spi, path)
+      : TransferRefs.monitorForServer(spi, path);
 }
 
 /// Rewrites [destination] to use the transport represented by [template] while
@@ -211,7 +212,7 @@ FileRef applyResolvedTransport(FileRef destination, FileRef template) =>
           hostCertAuthorities: hostCertAuthorities,
           pinnedNodeId: pinnedNodeId,
         ),
-      SshFileRef(:final spi) => SshFileRef.forServer(spi, destination.path),
+      SshFileRef(:final spi) => TransferRefs.sshForServer(spi, destination.path),
     };
 
 /// Whether a server's files can be reached at all.

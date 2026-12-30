@@ -48,8 +48,8 @@ String _payload() {
     ServerShare(
       version: ServerShare.formatVer,
       spi: fx.spi,
-      credentials: [for (final c in fx.credentials) c.toJson()],
-      nodes: [for (final n in fx.nodes) n.toJson()],
+      credentials: fx.credentials,
+      nodes: fx.nodes,
       keys: const [
         PrivateKeyInfo(id: 'k1', name: 'their-key', key: _keyMaterial),
       ],

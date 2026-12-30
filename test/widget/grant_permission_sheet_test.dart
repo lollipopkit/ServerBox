@@ -5,6 +5,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:server_box/app.dart' show installAppRoutes;
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/core/ssh/exec.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
@@ -13,6 +14,8 @@ import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/status.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
+import 'package:server_box/view/page/routes.dart';
+import 'package:server_box/view/page/ssh/page/args.dart';
 import 'package:server_box/view/widget/grant_permission_sheet.dart';
 
 import '../helpers/route_fixture.dart';
@@ -270,6 +273,46 @@ void main() {
       expect(sshExec.calls.single.script, contains('bob'));
       expect(sshExec.calls.single.script, isNot(contains('alice')));
       expect(stub.closed, 1);
+    },
+  );
+
+  testWidgets(
+    'opening terminal delegates through AppRoutes.openSsh without direct page import',
+    (tester) async {
+      final spi = dualSpi();
+      final sshExec = _FakeSshExec('alice');
+      final state = ServerState(
+        spi: spi,
+        status: InitStatus.status,
+        activeTransport: ServerTransport.ssh,
+      );
+      SshPageArgs? launched;
+      addTearDown(installAppRoutes);
+      AppRoutes.register(
+        openSsh: (_, args) async => launched = args,
+        openLocalFiles: (_, _) async => null,
+        openServerFiles: (_, _) async => null,
+        openServerEdit: (_, _) async => null,
+        openPluginRun: (_, _) async {},
+      );
+
+      await pumpHost(
+        tester,
+        spi: spi,
+        initialState: state,
+        createNotifier: () => _StubServerNotifier(state, () async => sshExec),
+      );
+
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text(app_locale.l10n.smartOpenTerminal));
+      await tester.pumpAndSettle();
+
+      expect(launched, isNotNull);
+      expect(launched!.spi?.id, spi.id);
+      expect(launched!.initCmd, contains('docker'));
+      expect(launched!.notFromTab, isTrue);
     },
   );
 }

@@ -32,7 +32,7 @@ import 'package:server_box/src/rust/api/files.dart' as files;
 /// done; [close] ends any tracked channels, sessions and active spools, and
 /// rejects subsequent file I/O calls ([list], [stat], [read], [write], [mkdir],
 /// [delete], [rename], [chmod]), escalated ones included.
-class ScpFileBackend implements FileBackend {
+class ScpFileBackend extends FileBackend {
   ScpFileBackend(this._client, {this.escalation, this.timeout});
 
   final SSHClient _client;

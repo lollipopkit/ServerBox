@@ -16,8 +16,8 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/route/credentials_page.dart';
 import 'package:server_box/view/page/route/nodes_page.dart';
+import 'package:server_box/view/page/route/route_draft.dart';
 import 'package:server_box/view/page/server/edit/edit.dart';
-import 'package:server_box/view/page/server/edit/route_draft.dart';
 import 'package:server_box/view/page/server/edit/route_editor.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 

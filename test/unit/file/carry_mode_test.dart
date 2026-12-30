@@ -3,7 +3,7 @@ import 'package:server_box/data/model/file/file_backend.dart';
 
 /// A filesystem that is a map, so what a staged replace does to a mode can be
 /// asserted without a server on the other end.
-final class _FakeBackend implements FileBackend {
+final class _FakeBackend extends FileBackend {
   _FakeBackend({
     this.permissions = true,
     this.statThrows = false,

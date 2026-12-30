@@ -76,11 +76,13 @@ extension BackupV1Restore on BackupV1 {
     });
 
     StoreInvalidation.after(
-      servers: true,
-      keys: true,
-      snippets: true,
-      containers: true,
-      keysBefore: keysBefore,
+      const {
+        InvalidatedStore.servers,
+        InvalidatedStore.keys,
+        InvalidatedStore.snippets,
+        InvalidatedStore.containers,
+      },
+      before: StoreBeforeSnapshot(keys: keysBefore),
       fromSync: !force,
     );
     await Provider.reload();

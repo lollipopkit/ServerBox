@@ -107,6 +107,19 @@ class CredentialStore extends EntityStore<Credential> {
       if (c.ownerServerId == serverId) c,
   ];
 
+  /// Whether writing an owned credential of [kind] under [id] for
+  /// [ownerServerId] would collide with an unrelated, shared, held, mismatched-
+  /// kind, or pending sync row.
+  bool collidesForOwned(
+    String id, {
+    required String ownerServerId,
+    required CredentialKind kind,
+  }) => hasOwnedRowCollision(
+    id,
+    ownerServerId: ownerServerId,
+    expectedKind: kind.name,
+  );
+
   Map<String, List<String>> _group(String sql, String col) =>
       _groupWhere(sql, const [], col);
 

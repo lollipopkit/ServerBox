@@ -104,9 +104,13 @@ class MonitorRemoteListener {
       );
       listener.port = await listener._ready.future.timeout(
         timeout,
-        onTimeout: () => throw const MonitorHttpErr(
+        onTimeout: () => throw MonitorHttpErr(
           type: MonitorHttpErrType.net,
           message: 'The Monitor did not start listening in time',
+          cause: TimeoutException(
+            'The Monitor did not start listening in time',
+            timeout,
+          ),
         ),
       );
     } catch (_) {

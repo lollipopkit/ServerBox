@@ -46,7 +46,7 @@ final class MonitorHopDialer implements NodeDialer {
       tailscaleAccountsById: context.tailscaleAccountsById,
       privateKeyOf: context.storedKeyMaterial,
       identityFileOf: (sshNode, path) =>
-          identityFiles[route.SshCredential.identityFileRef(path, sshNode.id)],
+          identityFiles[SshCredential.identityFileRef(path, sshNode.id)],
       unattended: context.unattended != null,
       noBrowser: context.declinesBrowserSignInFor(node),
       noProxyCommandPrompt: context.declinesProxyCommandPromptFor(node),

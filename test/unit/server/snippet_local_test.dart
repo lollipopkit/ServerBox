@@ -1,9 +1,13 @@
 import 'dart:async';
 
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/snippet.dart';
+import 'package:server_box/data/provider/snippet.dart';
+import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/snippet_runner.dart';
 import 'package:xterm_plus/xterm_plus.dart';
 
 import '../../helpers/route_fixture.dart';
@@ -65,6 +69,30 @@ void main() {
       async.flushMicrotasks();
     });
     expect(typed.toString(), 'echo box\r\x03');
+  });
+
+  group('SnippetNotifier listeners', () {
+    test('reloads order when Stores.setting.snippetOrder changes externally and guards disposed reload', () {
+      Stores.snippet.put(const Snippet(id: 'sn-a', name: 'alpha', script: 'ls'));
+      Stores.snippet.put(const Snippet(id: 'sn-b', name: 'beta', script: 'pwd'));
+
+      final container = ProviderContainer();
+      final notifier = container.read(snippetProvider.notifier);
+      expect(
+        container.read(snippetProvider).snippets.map((s) => s.name),
+        ['alpha', 'beta'],
+      );
+
+      Stores.setting.snippetOrder.put(const ['beta', 'alpha']);
+      expect(
+        container.read(snippetProvider).snippets.map((s) => s.name),
+        ['beta', 'alpha'],
+      );
+
+      container.dispose();
+      // Calling reload() after dispose must safely no-op via `if (!ref.mounted) return;`.
+      expect(notifier.reload, returnsNormally);
+    });
   });
 }
 

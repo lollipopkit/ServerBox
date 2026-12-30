@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:dio/dio.dart';
+import 'package:server_box/core/cloudflare/errors.dart';
+import 'package:server_box/core/route/failures.dart';
+import 'package:server_box/core/tailscale/errors.dart';
 import 'package:server_box/data/model/app/error.dart';
 
 /// What a failed file operation actually means.
@@ -29,6 +32,19 @@ enum FileIssue {
 FileIssue classifyFileError(Object? error) => switch (error) {
   SftpUnavailable(:final cause) => classifyFileError(cause),
   TimeoutException() => FileIssue.timeout,
+  SocketException() =>
+    isSocketTimeout(error) ? FileIssue.timeout : FileIssue.unknown,
+  HttpException() ||
+  HandshakeException() ||
+  WebSocketException() => FileIssue.unknown,
+  RouteDialException(:final primaryError) => classifyFileError(primaryError),
+  NodeDialFailure(:final error) => classifyFileError(error),
+  ProxyDenialException() || RouteConfigurationException() => FileIssue.unknown,
+  TailscaleErr(type: TailscaleErrType.timeout) => FileIssue.timeout,
+  TailscaleErr() => FileIssue.unknown,
+  CloudflareAccessErr(type: CloudflareAccessErrType.loginTimeout) =>
+    FileIssue.timeout,
+  CloudflareAccessErr() => FileIssue.unknown,
   // dart:io maps each platform's codes onto these; macOS TCC's EPERM for
   // protected folders such as Documents is a PathAccessException too.
   PathNotFoundException() => FileIssue.notFound,
@@ -53,11 +69,27 @@ FileIssue classifyFileError(Object? error) => switch (error) {
   SSHAuthAbortError(:final reason?) => classifyFileError(reason),
   SSHSocketError(:final error) => classifyFileError(error),
   SSHError() => FileIssue.unknown,
+  SSHErr(:final cause?) =>
+    classifyFileError(cause) == FileIssue.timeout
+        ? FileIssue.timeout
+        : FileIssue.unknown,
+  SSHErr() => FileIssue.unknown,
+  ServerTcpErr(:final cause?) =>
+    classifyFileError(cause) == FileIssue.timeout
+        ? FileIssue.timeout
+        : FileIssue.unknown,
+  ServerTcpErr() => FileIssue.unknown,
   // 403 is a monitor agent refusing a path outside the roots it serves.
   MonitorHttpErr(type: MonitorHttpErrType.forbidden) => FileIssue.denied,
   MonitorHttpErr(type: MonitorHttpErrType.notFound) => FileIssue.notFound,
-  // A transport failure carries the client's words (a Dio timeout, say).
-  MonitorHttpErr(type: MonitorHttpErrType.net) => _classifyText('$error'),
+  // A transport failure carries its typed cause (a Dio timeout,
+  // TimeoutException, or SocketException) so non-English localized timeout
+  // messages still classify as timeout while untrusted transport text never
+  // misclassifies as a file refusal or absence.
+  MonitorHttpErr(type: MonitorHttpErrType.net, :final cause?) =>
+    classifyFileError(cause) == FileIssue.timeout
+        ? FileIssue.timeout
+        : FileIssue.unknown,
   MonitorHttpErr() => FileIssue.unknown,
   DioException(type: DioExceptionType.connectionTimeout) ||
   DioException(type: DioExceptionType.sendTimeout) ||
@@ -79,7 +111,7 @@ FileIssue _classifyText(String text) {
   // refusal test below would also match.
   if (message.contains('no such file')) return FileIssue.notFound;
 
-  if (message.contains('timed out') || message.contains('timeout')) {
+  if (isTimeoutMessage(message)) {
     return FileIssue.timeout;
   }
 

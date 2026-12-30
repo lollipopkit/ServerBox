@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
 import 'package:server_box/data/file/transfer.dart';
+import 'package:server_box/data/file/transfer_refs.dart';
 import 'package:server_box/data/file/transfer_status.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/server/port_forward.dart';
@@ -125,7 +126,7 @@ void main() {
 
     (FileTransferStatus, Future<bool>) start({required bool upload}) {
       final here = LocalFileRef('${dir.path}/here');
-      final there = SshFileRef.forServer(spi, '${dir.path}/there');
+      final there = TransferRefs.sshForServer(spi, '${dir.path}/there');
       final done = Completer<bool>();
       final status = FileTransferStatus(
         // Replacing: this device's no-replace rename is native, and the isolate

@@ -10,29 +10,29 @@ import 'package:server_box/core/ssh/control_master.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/core/tailscale/tailcat_addr.dart';
-import 'package:server_box/data/model/route/credential.dart' as rc;
+import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/model/server/ssh_proxy.dart';
 import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/tailscale_account.dart';
 import 'package:server_box/data/store/entity_store.dart';
-import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/page/route/credentials_page.dart';
+import 'package:server_box/view/page/edit_args.dart';
 import 'package:server_box/view/page/route/node_kind_ui.dart';
+import 'package:server_box/view/page/route/route_draft.dart';
+import 'package:server_box/view/page/route/tailcat_qr.dart' as tailcat_qr;
 import 'package:server_box/view/page/routes.dart';
-import 'package:server_box/view/page/server/edit/edit_args.dart';
-import 'package:server_box/view/page/server/edit/route_draft.dart';
-import 'package:server_box/view/page/server/edit/tailcat_qr.dart' as tailcat_qr;
 import 'package:server_box/view/widget/cert_sheet.dart';
 import 'package:server_box/view/widget/cloudflare_node_fields.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
+import 'package:server_box/view/widget/embedded_edit_scaffold.dart';
+import 'package:server_box/view/widget/master_detail_editor_slot.dart';
 import 'package:server_box/view/widget/monitor_allow_http_tile.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 import 'package:server_box/view/widget/search_pill.dart';
+import 'package:server_box/view/widget/shared_credential_tile.dart';
 
 export 'package:server_box/view/page/route/node_kind_ui.dart';
 
@@ -56,11 +56,9 @@ class SharedNodesPage extends ConsumerStatefulWidget {
 
 class _SharedNodesPageState extends ConsumerState<SharedNodesPage> {
   final _searchCtrl = TextEditingController();
+  final _slot = MasterDetailEditorController();
   String _query = '';
   NodeKind? _kindFilter;
-  String? _selectedId;
-  bool _creating = false;
-  GlobalKey _detailKey = GlobalKey();
 
   @override
   void dispose() {
@@ -95,100 +93,61 @@ class _SharedNodesPageState extends ConsumerState<SharedNodesPage> {
       for (final n in shared) n.id: Stores.node.dependantsOf(n.id).length,
     };
 
-    final active = _selectedId == null
+    final selectedId = _slot.selectedId;
+    final active = selectedId == null
         ? null
-        : shared.firstWhereOrNull((n) => n.id == _selectedId);
-    if (_selectedId != null && active == null) {
+        : shared.firstWhereOrNull((n) => n.id == selectedId);
+    if (selectedId != null && active == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) setState(() => _selectedId = null);
+        if (mounted && _slot.clearIfSelected(selectedId)) setState(() {});
       });
     }
 
-    return LayoutBuilder(
-      builder: (context, cons) {
-        final wide = cons.maxWidth >= AdaptivePanes.kSplitWidth;
-        final listPane = _buildListPane(
-          context,
-          filtered: filtered,
-          usageCount: usageCount,
-          wide: wide,
-          selectedId: _creating ? null : active?.id,
-        );
-        final Widget? activeEditor = _creating
-            ? SharedNodeEditPage(
-                key: _detailKey,
-                args: SharedNodeEditArgs(
-                  initialKind: _kindFilter ?? NodeKind.ssh,
-                  embedded: true,
-                  onSaved: (saved) => setState(() {
-                    _creating = false;
-                    _selectedId = saved.id;
-                    _detailKey = GlobalKey();
-                  }),
-                  onDeleted: () => setState(() {
-                    _creating = false;
-                    _selectedId = null;
-                    _detailKey = GlobalKey();
-                  }),
-                ),
-              )
-            : active != null
-            ? SharedNodeEditPage(
-                key: _detailKey,
-                args: SharedNodeEditArgs(
-                  node: active,
-                  embedded: true,
-                  onSaved: (saved) => setState(() => _selectedId = saved.id),
-                  onDeleted: () => setState(() {
-                    _selectedId = null;
-                    _detailKey = GlobalKey();
-                  }),
-                ),
-              )
-            : null;
+    final Widget? activeEditor;
+    if (_slot.isCreating) {
+      activeEditor = SharedNodeEditPage(
+        key: _slot.keyFor(MasterDetailEditorController.creating),
+        args: SharedNodeEditArgs(
+          initialKind: _kindFilter ?? NodeKind.ssh,
+          embedded: true,
+          onSaved: (saved) => setState(() => _slot.select(saved.id)),
+          onDeleted: () => setState(() => _slot.select(null)),
+        ),
+      );
+    } else if (active != null) {
+      activeEditor = SharedNodeEditPage(
+        key: _slot.keyFor(active.id),
+        args: SharedNodeEditArgs(
+          node: active,
+          embedded: true,
+          onSaved: (saved) => setState(() => _slot.select(saved.id)),
+          onDeleted: () => setState(() => _slot.select(null)),
+        ),
+      );
+    } else {
+      _slot.detachEditor();
+      activeEditor = null;
+    }
 
-        if (!wide) {
-          if (activeEditor == null) return listPane;
-          return Stack(
-            children: [
-              listPane,
-              Positioned.fill(
-                child: ExcludeFocus(
-                  excluding: true,
-                  child: Offstage(
-                    offstage: true,
-                    child: TickerMode(enabled: false, child: activeEditor),
-                  ),
-                ),
-              ),
-            ],
-          );
-        }
-
-        final detail =
-            activeEditor ??
-            EmptyPane(
-              icon: Icons.hub_outlined,
-              title: l10n.sharedNodes,
-              action: FilledButton.icon(
-                onPressed: () => _onAdd(true),
-                icon: const Icon(Icons.add),
-                label: Text(libL10n.add),
-              ),
-            );
-
-        return Row(
-          children: [
-            SizedBox(width: 288, child: listPane),
-            VerticalDivider(
-              width: Hairline.thickness,
-              thickness: Hairline.thickness,
-              color: Hairline.color(context),
-            ),
-            Expanded(child: detail),
-          ],
-        );
-      },
+    return MasterDetailEditorSlot(
+      listWidth: 288,
+      editor: activeEditor,
+      emptyDetail: EmptyPane(
+        icon: Icons.hub_outlined,
+        title: l10n.sharedNodes,
+        action: FilledButton.icon(
+          onPressed: () => _onAdd(true),
+          icon: const Icon(Icons.add),
+          label: Text(libL10n.add),
+        ),
+      ),
+      listBuilder: (context, wide) => _buildListPane(
+        context,
+        filtered: filtered,
+        usageCount: usageCount,
+        wide: wide,
+        selectedId: _slot.isCreating ? null : active?.id,
+      ),
     );
   }
 
@@ -280,32 +239,20 @@ class _SharedNodesPageState extends ConsumerState<SharedNodesPage> {
   /// Shows [id], a new one for null, in the editor's place, asked first when
   /// that has unsaved edits.
   Future<void> _open(String? id) async {
-    if (id == null ? _creating : !_creating && _selectedId == id) return;
-    if (!await EditGuard.mayReplace(_detailKey.currentContext) || !mounted) return;
-    setState(() {
-      _detailKey = GlobalKey();
-      _creating = id == null;
-      _selectedId = id;
-    });
+    final target = id ?? MasterDetailEditorController.creating;
+    if (await _slot.open(target, isMounted: () => mounted)) {
+      setState(() {});
+    }
   }
 
   Future<void> _openNarrow(Node? node) async {
-    final matchesOffstage = node == null
-        ? _creating
-        : !_creating && _selectedId == node.id;
-    if (matchesOffstage) {
-      if (!await EditGuard.mayReplace(_detailKey.currentContext) || !mounted) {
-        return;
-      }
-      setState(() {
-        _detailKey = GlobalKey();
-        if (node == null) {
-          _creating = false;
-        } else {
-          _selectedId = null;
-        }
-      });
-    }
+    final target = node?.id ?? MasterDetailEditorController.creating;
+    final ok = await _slot.prepareNarrow(
+      target,
+      isMounted: () => mounted,
+      onCleared: () => setState(() {}),
+    );
+    if (!ok || !mounted) return;
     await SharedNodeEditPage.route.go(
       context,
       args: node == null
@@ -388,7 +335,7 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
   String? _currentEffectiveVia() {
     if (_viaNodeId != null) return _viaNodeId;
     if (!_viaEdited && _existing != null) {
-      return PendingRefs.nodeViaOf(Stores.node.db, _existing!.id);
+      return Stores.node.pendingViaOf(_existing!.id);
     }
     return null;
   }
@@ -426,11 +373,9 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
   void initState() {
     super.initState();
     final cur = _loaded = widget.args?.node;
-    _loadedPendingVia = cur == null
-        ? null
-        : PendingRefs.nodeViaOf(Stores.node.db, cur.id);
+    _loadedPendingVia = cur == null ? null : Stores.node.pendingViaOf(cur.id);
     _loadedPendingCred = cur != null && cur.kind.credentialOptional
-        ? PendingRefs.allNodeCreds(Stores.node.db)[cur.id]
+        ? Stores.node.pendingCredOf(cur.id)
         : null;
     _kind = cur?.kind ?? widget.args?.initialKind ?? NodeKind.ssh;
     if (cur != null) {
@@ -533,7 +478,7 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
 
     final neededCredKind = _kind.credentialKind;
     final sharedCreds = neededCredKind == null
-        ? const <rc.Credential>[]
+        ? const <Credential>[]
         : ([
             for (final c in allCreds)
               if (c.isShared && c.kind == neededCredKind) c,
@@ -603,68 +548,33 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
       ),
     );
 
-    final actions = [
-      if (existing != null)
-        Btn.icon(
-          icon: Icon(
-            Icons.delete_outline,
-            color: Theme.of(context).colorScheme.error,
-          ),
-          text: libL10n.delete,
-          onTap: () => _onDelete(existing),
-        ),
-      Padding(
-        padding: const EdgeInsets.only(right: 8),
-        child: FilledButton(
-          onPressed: _onSave,
-          child: Text(libL10n.save),
-        ),
-      ),
-    ];
-
-    if (_embedded) {
-      return Column(
+    final titleText = existing?.name ?? l10n.sharedNodes;
+    return EmbeddedEditScaffold(
+      embedded: _embedded,
+      title: Text(titleText),
+      embeddedTitle: Row(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(17, 10, 9, 6),
-            child: Row(
-              children: [
-                Icon(nodeKindIcon(_kind), size: 18),
-                UIs.width7,
-                Expanded(
-                  child: Text(
-                    existing?.name ?? l10n.sharedNodes,
-                    style: UIs.text15Bold,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                ...actions,
-              ],
+          Icon(nodeKindIcon(_kind), size: 18),
+          UIs.width7,
+          Expanded(
+            child: Text(
+              titleText,
+              style: UIs.text15Bold,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
-          Divider(
-            height: Hairline.thickness,
-            thickness: Hairline.thickness,
-            color: Hairline.color(context),
-          ),
-          Expanded(child: content),
         ],
-      );
-    }
-
-    return Scaffold(
-      appBar: CustomAppBar(
-        title: Text(existing?.name ?? l10n.sharedNodes),
-        actions: actions,
       ),
+      onSave: _onSave,
+      onDelete: existing == null ? null : () => _onDelete(existing),
       body: content,
     );
   }
 
   List<Widget> _buildKindFields(
-    List<rc.Credential> sharedCreds,
-    rc.CredentialKind? neededCredKind,
+    List<Credential> sharedCreds,
+    CredentialKind? neededCredKind,
     List<Node> allNodes,
   ) {
     switch (_kind) {
@@ -847,8 +757,8 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
   }
 
   Widget _buildCredentialPicker(
-    List<rc.Credential> sharedCreds,
-    rc.CredentialKind kind, {
+    List<Credential> sharedCreds,
+    CredentialKind kind, {
     required bool required,
   }) => SharedCredentialTile(
     kind: kind,
@@ -869,7 +779,7 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
     final selfId = _existing?.id;
     final candidates = _validSharedViaCandidates(allNodes, selfId: selfId);
     final pendingViaId = (!_viaEdited && selfId != null && _viaNodeId == null)
-        ? PendingRefs.nodeViaOf(Stores.node.db, selfId)
+        ? Stores.node.pendingViaOf(selfId)
         : null;
     final effectiveViaId = _viaNodeId ?? pendingViaId;
     final current = effectiveViaId == null
@@ -986,7 +896,7 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
     }
     final selfId = _existing?.id;
     final pendingViaId = (!_viaEdited && selfId != null && _viaNodeId == null)
-        ? PendingRefs.nodeViaOf(Stores.node.db, selfId)
+        ? Stores.node.pendingViaOf(selfId)
         : null;
     if (pendingViaId != null) {
       Toast.error(l10n.routeErrPendingRef);
@@ -1007,7 +917,7 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
     final useViaHop = capturedViaId != null && viaNode is! TailscaleNode;
     final credsMap = useViaHop
         ? {for (final c in ref.read(routeCredentialsProvider)) c.id: c}
-        : const <String, rc.Credential>{};
+        : const <String, Credential>{};
     bool stale() =>
         !mounted ||
         _urlCtrl.text.trim() != raw ||
@@ -1057,7 +967,7 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
         !existing.kind.credentialOptional) {
       return null;
     }
-    return PendingRefs.allNodeCreds(Stores.node.db)[existing.id];
+    return Stores.node.pendingCredOf(existing.id);
   }
 
   Future<void> _onDelete(Node existing) async {
@@ -1108,7 +1018,7 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
           Toast.show('${libL10n.empty}: ${libL10n.host}');
           return;
         }
-        if (!SshProxy.isValidHost(SshProxy.stripBrackets(host))) {
+        if (!ProxyNode.isValidHost(ProxyNode.stripBrackets(host))) {
           Toast.show(l10n.invalidHostFormat);
           return;
         }
@@ -1174,7 +1084,7 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
       case NodeKind.proxy:
         final host = _hostCtrl.text.trim();
         final port = int.tryParse(_portCtrl.text.trim());
-        if (!SshProxy.isValidHost(SshProxy.stripBrackets(host))) {
+        if (!ProxyNode.isValidHost(ProxyNode.stripBrackets(host))) {
           Toast.show('${libL10n.invalid}: ${libL10n.host}');
           return;
         }
@@ -1184,8 +1094,8 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
         }
         if (_proxyType == ProxyType.socks5 && _credentialId != null) {
           final cred = Stores.credential.fetchOneRaw(_credentialId!);
-          if (cred is rc.ProxyCredential &&
-              !SshProxy.isValidSocks5Auth(cred.user, cred.pwd)) {
+          if (cred is ProxyCredential &&
+              !ProxyNode.isValidSocks5Auth(cred.user, cred.pwd)) {
             Toast.show('${libL10n.invalid}: ${libL10n.user}/${libL10n.pwd}');
             return;
           }
@@ -1242,13 +1152,10 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
       var observedPendingCred = _loadedPendingCred;
       while (true) {
         final latestNode = Stores.node.fetchOneRaw(_existing!.id);
-        final latestPendingVia = PendingRefs.nodeViaOf(
-          Stores.node.db,
-          _existing!.id,
-        );
+        final latestPendingVia = Stores.node.pendingViaOf(_existing!.id);
         final latestPendingCred =
             latestNode != null && latestNode.kind.credentialOptional
-            ? PendingRefs.allNodeCreds(Stores.node.db)[_existing!.id]
+            ? Stores.node.pendingCredOf(_existing!.id)
             : null;
         if (latestNode == observedNode &&
             latestPendingVia == observedPendingVia &&
@@ -1265,13 +1172,10 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
         // another revision (including its `via` or pending refs) while the
         // prompt was open, confirm again.
         final afterNode = Stores.node.fetchOneRaw(_existing!.id);
-        final afterPendingVia = PendingRefs.nodeViaOf(
-          Stores.node.db,
-          _existing!.id,
-        );
+        final afterPendingVia = Stores.node.pendingViaOf(_existing!.id);
         final afterPendingCred =
             afterNode != null && afterNode.kind.credentialOptional
-            ? PendingRefs.allNodeCreds(Stores.node.db)[_existing!.id]
+            ? Stores.node.pendingCredOf(_existing!.id)
             : null;
         if (afterNode == latestNode &&
             afterPendingVia == latestPendingVia &&
@@ -1290,8 +1194,8 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
         built.type == ProxyType.socks5 &&
         built.credentialId != null) {
       final cred = Stores.credential.fetchOneRaw(built.credentialId!);
-      if (cred is rc.ProxyCredential &&
-          !SshProxy.isValidSocks5Auth(cred.user, cred.pwd)) {
+      if (cred is ProxyCredential &&
+          !ProxyNode.isValidSocks5Auth(cred.user, cred.pwd)) {
         Toast.show('${libL10n.invalid}: ${libL10n.user}/${libL10n.pwd}');
         return;
       }
@@ -1357,9 +1261,9 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
     }
     _loaded = toSave;
     _stored = _entered;
-    _loadedPendingVia = PendingRefs.nodeViaOf(Stores.node.db, toSave.id);
+    _loadedPendingVia = Stores.node.pendingViaOf(toSave.id);
     _loadedPendingCred = toSave.kind.credentialOptional
-        ? PendingRefs.allNodeCreds(Stores.node.db)[toSave.id]
+        ? Stores.node.pendingCredOf(toSave.id)
         : null;
     _viaEdited = false;
     _credEdited = false;

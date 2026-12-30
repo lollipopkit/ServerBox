@@ -92,7 +92,7 @@ extension _SshWidgets on _ServerEditPageState {
             controller: _identityAgentCtrl,
             type: TextInputType.text,
             label: 'IdentityAgent',
-            hint: rc.SshCredential.authSock,
+            hint: SshCredential.authSock,
             icon: Icons.cable,
             suggestion: false,
           ),

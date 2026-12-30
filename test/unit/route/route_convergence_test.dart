@@ -14,7 +14,7 @@ import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/route/route_ids.dart';
 import 'package:server_box/data/model/server/monitor/monitor_http_credential.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/model/server/ssh_credential.dart' as legacy;
+import 'package:server_box/data/model/server/ssh_credential.dart';
 import 'package:server_box/data/model/server/ssh_proxy.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/store/pending_ref.dart';
@@ -225,7 +225,7 @@ void main() {
       };
       const target = LegacySpiData(
         base: Spi(id: 's-target', name: 'target'),
-        ssh: legacy.SshCredential(ip: '10.0.0.5', user: 'root', pwd: 'pw', jumpIds: ['s-jump']),
+        ssh: LegacySshCredential(ip: '10.0.0.5', user: 'root', pwd: 'pw', jumpIds: ['s-jump']),
       );
       EntityRecords.instance.write([
         (c: 'server', id: target.base.id, h: h(1), d: envelope(target)),
@@ -250,7 +250,7 @@ void main() {
       );
       const jump = LegacySpiData(
         base: Spi(id: 's-jump', name: 'jump'),
-        ssh: legacy.SshCredential(ip: '10.0.0.1', user: 'ops', pwd: 'jp', proxyId: 'p-jump'),
+        ssh: LegacySshCredential(ip: '10.0.0.1', user: 'ops', pwd: 'jp', proxyId: 'p-jump'),
       );
       EntityRecords.instance.write([
         (c: 'ssh_proxy', id: proxy.id, h: h(2), d: proxy.toJson()),
@@ -286,7 +286,7 @@ void main() {
       Stores.server.saveLegacy(
         const LegacySpiData(
           base: Spi(id: 's-prom', name: 'app'),
-          ssh: legacy.SshCredential(ip: '10.0.0.5', user: 'root', pwd: 'old'),
+          ssh: LegacySshCredential(ip: '10.0.0.5', user: 'root', pwd: 'old'),
         ),
       );
       final credId = RouteIds.sshCredential('s-prom');
@@ -308,7 +308,7 @@ void main() {
             'spi': BackupV2.toJsonValue(
               const LegacySpiData(
                 base: Spi(id: 's-prom', name: 'app'),
-                ssh: legacy.SshCredential(
+                ssh: LegacySshCredential(
                   ip: '10.0.0.5',
                   user: 'root',
                   pwd: 'stale-legacy-pw',
@@ -388,7 +388,7 @@ void main() {
         spis: {
           's-old': const LegacySpiData(
             base: Spi(id: 's-old', name: 'legacy-srv'),
-            ssh: legacy.SshCredential(
+            ssh: LegacySshCredential(
               ip: '10.0.0.7',
               user: 'root',
               proxyId: 'p1',
@@ -500,22 +500,22 @@ void main() {
 
       final app = Stores.server.fetchOneRaw('app')!;
       expect(
-        ServerShare.omissionsOf(app),
+        ServerShareCodec.omissionsOf(app),
         unorderedEquals([ServerShareOmission.jumpServer, ServerShareOmission.tailscale]),
       );
-      expect(ServerShare.canShare(app), isTrue);
+      expect(ServerShareCodec.canShare(app), isTrue);
 
-      final share = ServerShare.of(app);
+      final share = ServerShareCodec.of(app);
       expect(share.version, ServerShare.formatVer);
       expect(share.spi.routes, hasLength(1));
       expect(share.carriesSecret, isTrue);
       // Shared proxy + proxy credential were inlined as owned copies.
       expect(
-        share.decodedNodes.every((n) => n.isOwned && n.name == null),
+        share.nodes.every((n) => n.isOwned && n.name == null),
         isTrue,
       );
       expect(
-        share.decodedCredentials.every((c) => c.isOwned && c.name == null),
+        share.credentials.every((c) => c.isOwned && c.name == null),
         isTrue,
       );
 
@@ -550,9 +550,9 @@ void main() {
         ],
       );
       final jumpOnly = Stores.server.fetchOneRaw('jump-only')!;
-      expect(ServerShare.canShare(jumpOnly), isFalse);
+      expect(ServerShareCodec.canShare(jumpOnly), isFalse);
       expect(
-        () => ServerShareInstaller.install(ServerShare.of(jumpOnly)),
+        () => ServerShareInstaller.install(ServerShareCodec.of(jumpOnly)),
         throwsA(isA<RouteValidationException>()),
       );
 
@@ -563,28 +563,28 @@ void main() {
 
       // A malformed v5 share whose node references a missing `via` must fail
       // validation instead of silently downgrading to direct.
-      final badShare = ServerShare(
+      const badShare = ServerShare(
         version: ServerShare.formatVer,
-        spi: const Spi(
+        spi: Spi(
           id: 'bad-share',
           name: 'BadShare',
           routes: [ServerRoute(nodeId: 'n-bad')],
         ),
         credentials: [
-          const route.SshCredential(
+          route.SshCredential(
             id: 'c-bad',
             ownerServerId: 'bad-share',
             user: 'root',
-          ).toJson(),
+          ),
         ],
         nodes: [
-          const SshNode(
+          SshNode(
             id: 'n-bad',
             ownerServerId: 'bad-share',
             host: '10.0.0.50',
             credentialId: 'c-bad',
             via: 'missing-hop',
-          ).toJson(),
+          ),
         ],
       );
       expect(
@@ -709,7 +709,7 @@ void main() {
       Stores.server.saveLegacy(
         const LegacySpiData(
           base: Spi(id: 's-leg', name: 'Legacy'),
-          ssh: legacy.SshCredential(
+          ssh: LegacySshCredential(
             ip: '10.0.0.10',
             alterUrl: 'root@alt.example.com:22',
           ),
@@ -735,7 +735,7 @@ void main() {
       );
       final legacySpi = const LegacySpiData(
         base: Spi(id: 's-leg', name: 'Legacy'),
-        ssh: legacy.SshCredential(ip: '10.0.0.10'),
+        ssh: LegacySshCredential(ip: '10.0.0.10'),
       ).toJson();
       final touched = EntityRecords.instance.write([
         (
@@ -766,18 +766,18 @@ void main() {
 
       final targetLegacy = const LegacySpiData(
         base: Spi(id: 's-multi-jump', name: 'MultiJump'),
-        ssh: legacy.SshCredential(
+        ssh: LegacySshCredential(
           ip: '10.0.0.99',
           jumpIds: ['j-1', 'j-2'],
         ),
       ).toJson();
       final j1Legacy = const LegacySpiData(
         base: Spi(id: 'j-1', name: 'Jump1'),
-        ssh: legacy.SshCredential(ip: '10.0.0.1'),
+        ssh: LegacySshCredential(ip: '10.0.0.1'),
       ).toJson();
       final j2Legacy = const LegacySpiData(
         base: Spi(id: 'j-2', name: 'Jump2'),
-        ssh: legacy.SshCredential(ip: '10.0.0.2'),
+        ssh: LegacySshCredential(ip: '10.0.0.2'),
       ).toJson();
 
       // Target arrives first, then secondary jump j-2, then primary jump j-1.
@@ -839,15 +839,15 @@ void main() {
       );
       final kLegacy = const LegacySpiData(
         base: Spi(id: 'k-chain', name: 'K'),
-        ssh: legacy.SshCredential(ip: '10.0.0.3', proxyId: 'p-chain'),
+        ssh: LegacySshCredential(ip: '10.0.0.3', proxyId: 'p-chain'),
       ).toJson();
       final jLegacy = const LegacySpiData(
         base: Spi(id: 'j-chain', name: 'J'),
-        ssh: legacy.SshCredential(ip: '10.0.0.2', jumpIds: ['k-chain']),
+        ssh: LegacySshCredential(ip: '10.0.0.2', jumpIds: ['k-chain']),
       ).toJson();
       final tLegacy = const LegacySpiData(
         base: Spi(id: 't-chain', name: 'T'),
-        ssh: legacy.SshCredential(ip: '10.0.0.1', jumpIds: ['j-chain']),
+        ssh: LegacySshCredential(ip: '10.0.0.1', jumpIds: ['j-chain']),
       ).toJson();
 
       // Arrive out of order: T, then J, then K, then proxy P.
@@ -916,7 +916,7 @@ void main() {
 
       final targetLegacy = const LegacySpiData(
         base: Spi(id: 's-lww-mon', name: 'LwwMon'),
-        ssh: legacy.SshCredential(ip: '10.0.0.50', jumpIds: ['j-lww']),
+        ssh: LegacySshCredential(ip: '10.0.0.50', jumpIds: ['j-lww']),
         monitorHttp: MonitorHttpCredential(
           addr: 'https://10.0.0.50:3770',
           tailscaleAccountId: 'ts-missing',
@@ -924,7 +924,7 @@ void main() {
       ).toJson();
       final jumpLegacy = const LegacySpiData(
         base: Spi(id: 'j-lww', name: 'JumpLww'),
-        ssh: legacy.SshCredential(ip: '10.0.0.51'),
+        ssh: LegacySshCredential(ip: '10.0.0.51'),
       ).toJson();
 
       EntityRecords.instance.write([

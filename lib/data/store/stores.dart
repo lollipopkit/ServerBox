@@ -46,6 +46,18 @@ extension SyncSqlitePropWrite<T extends Object> on StoreProp<T> {
 }
 
 abstract final class Stores {
+  /// Whether the full store suite has been registered via [register].
+  ///
+  /// [register] registers all 21 stores atomically, so callers never need
+  /// per-store `getIt.isRegistered<...>` checks.
+  static bool get isRegistered => storesAreRegistered;
+
+  /// Cumulative row changes on the open SQLite connection (`total_changes()`),
+  /// used to memoize read-only derived digests without exposing raw SQL.
+  static int get totalChanges =>
+      SqliteDb.instance.select('SELECT total_changes() AS c;').first['c']
+          as int;
+
   static SettingStore get setting => getIt<SettingStore>();
   static ServerStore get server => getIt<ServerStore>();
   static CredentialStore get credential => getIt<CredentialStore>();
@@ -144,6 +156,7 @@ abstract final class Stores {
         snippets: snippet,
         pve: pve,
         bmcTargets: bmcTarget,
+        serverDist: serverDist,
       ),
     );
     getIt.registerLazySingleton<ContainerStore>(
@@ -155,7 +168,12 @@ abstract final class Stores {
     getIt.registerLazySingleton<PveStore>(
       () => PveStore(onServerChanged: () => server.invalidate()),
     );
-    getIt.registerLazySingleton<PrivateKeyStore>(PrivateKeyStore.new);
+    getIt.registerLazySingleton<PrivateKeyStore>(
+      () => PrivateKeyStore(
+        credentials: credential,
+        onServerChanged: () => server.invalidate(),
+      ),
+    );
     getIt.registerLazySingleton<TailscaleAccountStore>(
       () => TailscaleAccountStore(
         onNodesChanged: () => node.invalidate(),
@@ -175,6 +193,9 @@ abstract final class Stores {
     getIt.registerLazySingleton<KeyPassphraseStore>(KeyPassphraseStore.new);
     getIt.registerLazySingleton<SyncRemoteStore>(SyncRemoteStore.new);
     getIt.registerLazySingleton<CloudflareTokenStore>(CloudflareTokenStore.new);
+    getIt.registerSingleton<StoresRegisteredMarker>(
+      const StoresRegisteredMarker(),
+    );
   }
 
   static Future<void> init() async {

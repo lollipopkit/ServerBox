@@ -5,6 +5,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/workspace/tree.dart';
 import 'package:server_box/data/model/workspace/workspace.dart';
+import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 
@@ -50,6 +51,8 @@ class Workspaces extends _$Workspaces {
   /// to be built. Keyed by that tab's id; taken once.
   final _handoff = <String, TerminalSession>{};
 
+  var _writing = false;
+
   @override
   WorkspacesState build() {
     // Every way a tab leaves — closed, its pane or workspace closed, its
@@ -57,6 +60,43 @@ class Workspaces extends _$Workspaces {
     // state, so this is the one place a shell still waiting for its tab is
     // let go of. Its tab was never built, so nothing else holds it.
     listenSelf((_, next) => _dropOrphans(next));
+
+    final workspacesListenable = Stores.history.workspaces.listenable();
+    final indexListenable = Stores.history.workspaceIndex.listenable();
+    void onWorkspacesChanged() {
+      if (_writing || !ref.mounted) return;
+      final nextAll = _restore();
+      final at = Stores.history.workspaceIndex.fetch();
+      state = WorkspacesState(
+        all: nextAll,
+        index: at >= 0 && at < nextAll.length ? at : 0,
+      );
+    }
+
+    void onIndexChanged() {
+      if (_writing || !ref.mounted) return;
+      final at = Stores.history.workspaceIndex.fetch();
+      final nextIndex = at >= 0 && at < state.all.length ? at : 0;
+      if (nextIndex == state.index) return;
+      state = state.copyWith(index: nextIndex);
+    }
+
+    workspacesListenable.addListener(onWorkspacesChanged);
+    indexListenable.addListener(onIndexChanged);
+    final unregisterServers = ref
+        .read(serverLifecycleProvider)
+        .onServersChanged(({required added, required removed}) {
+          if (!ref.mounted) return;
+          for (final id in removed) {
+            removeServer(id);
+          }
+        });
+    ref.onDispose(() {
+      workspacesListenable.removeListener(onWorkspacesChanged);
+      indexListenable.removeListener(onIndexChanged);
+      unregisterServers();
+    });
+
     final all = _restore();
     final at = Stores.history.workspaceIndex.fetch();
     return WorkspacesState(
@@ -124,10 +164,15 @@ class Workspaces extends _$Workspaces {
   static String _defaultName(int n) => '${l10n.workspace} $n';
 
   void _save() {
-    Stores.history.workspaces.put(
-      jsonEncode([for (final ws in state.all) ws.toJson()]),
-    );
-    Stores.history.workspaceIndex.put(state.index);
+    _writing = true;
+    try {
+      Stores.history.workspaces.put(
+        jsonEncode([for (final ws in state.all) ws.toJson()]),
+      );
+      Stores.history.workspaceIndex.put(state.index);
+    } finally {
+      _writing = false;
+    }
   }
 
   /// The current workspace replaced by what [f] makes of it.

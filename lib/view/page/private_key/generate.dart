@@ -52,10 +52,7 @@ final class _PrivateKeyGenerateState {
 
 final class _PrivateKeyGenerateNotifier
     extends Notifier<_PrivateKeyGenerateState> {
-  _PrivateKeyGenerateNotifier(this._key);
-
-  // ignore: unused_field
-  final Object _key;
+  _PrivateKeyGenerateNotifier(Object _);
 
   @override
   _PrivateKeyGenerateState build() => const _PrivateKeyGenerateState();

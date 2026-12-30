@@ -12,7 +12,6 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/reading_fmt.dart';
 import 'package:server_box/data/provider/virt/virt.dart';
 import 'package:server_box/data/res/chart_palette.dart';
-import 'package:server_box/view/page/server/chart.dart';
 import 'package:server_box/view/page/virt/backup_jobs.dart';
 import 'package:server_box/view/page/virt/backups.dart';
 import 'package:server_box/view/page/virt/common.dart';
@@ -21,6 +20,7 @@ import 'package:server_box/view/page/virt/console_connect.dart';
 import 'package:server_box/view/page/virt/hardware.dart';
 import 'package:server_box/view/page/virt/settings.dart';
 import 'package:server_box/view/page/virt/snapshots.dart';
+import 'package:server_box/view/widget/chart/metric_chart.dart';
 import 'package:server_box/view/widget/progress_line.dart';
 
 part 'overview.dart';

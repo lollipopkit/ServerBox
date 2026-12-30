@@ -341,8 +341,8 @@ Future<SSHClient> _createClient({
     privateKeysByKeyId: privateKey != null && keyId != null
         ? {route.SshCredential.keyRefForId(keyId): privateKey}
         : null,
-    onKeyboardInteractive: onKeyboardInteractive,
     knownHostFingerprints: const {},
+    options: RouteDialOptions(onKeyboardInteractive: onKeyboardInteractive),
   );
   client.authenticated.ignore();
   client.done.ignore();

@@ -45,7 +45,7 @@ final class TailscaleAccountNotifierProvider
 }
 
 String _$tailscaleAccountNotifierHash() =>
-    r'53317b7d9f2bd6526eb5bdf00f8086b00d9a94b5';
+    r'6bb9cca15183c7c8b839fef1535d9499d820e7a3';
 
 /// Reusable userspace Tailscale / Headscale accounts.
 

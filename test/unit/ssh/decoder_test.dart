@@ -28,6 +28,11 @@ void main() {
       const gbkBytes = [0xD6, 0xD0, 0xCE, 0xC4];
       expect(SSHDecoder.decode(gbkBytes, isWindows: true), '中文');
     });
+
+    test('Windows GBK fallback replaces trailing unpaired lead bytes instead of dropping chunk', () {
+      expect(SSHDecoder.decode(const [0xD6, 0xD0, 0xFF], isWindows: true), '中\uFFFD');
+      expect(SSHDecoder.decode(const [0xD6, 0xD0, 0x80], isWindows: true), '中\uFFFD');
+    });
   });
 
   group('WindowsStreamDecoder UTF-8', () {
@@ -115,6 +120,11 @@ void main() {
       // GBK '中' + unpaired trailing 0xFF.
       expect(decoder.add([0xD6, 0xD0, 0xFF]), '中');
       expect(decoder.flush(), '\uFFFD');
+
+      final decoder80 = WindowsStreamDecoder();
+      // GBK '中' + unpaired trailing 0x80.
+      expect(decoder80.add([0xD6, 0xD0, 0x80]), '中');
+      expect(decoder80.flush(), '\uFFFD');
     });
 
     test('handles ASCII mixed with split GBK bytes', () {

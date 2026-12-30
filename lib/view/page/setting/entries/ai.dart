@@ -3,6 +3,7 @@ import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' show LocalPermissionsSource, llm
 import 'package:fl_tty/fl_tty.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/utils/app_auth.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/agent/permissions.dart';
 import 'package:server_box/view/page/agent/settings.dart';
@@ -118,7 +119,10 @@ extension AiSettingEntries on AppSettingsHost {
       () => ListTile(
         leading: const Icon(Icons.computer_outlined),
         title: TipText(label, tip),
-        trailing: StoreSwitch(prop: setting.agentLocalExec),
+        trailing: StoreSwitch(
+          prop: setting.agentLocalExec,
+          validator: (enable) async => !enable || await AppAuth.confirm(),
+        ),
       ),
       keywords: tip,
     );

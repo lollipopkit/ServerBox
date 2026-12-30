@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/sync/backup_restore.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
+import 'package:server_box/data/model/app/bak/backup_reader.dart';
 import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
 import 'package:server_box/data/model/container/type.dart';
@@ -33,6 +34,7 @@ import 'package:server_box/data/store/stores.dart';
 
 import '../../helpers/route_fixture.dart';
 import '../../helpers/rust_lib_helper.dart';
+import '../../helpers/test_db.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -328,15 +330,9 @@ void main() {
 
     tearDownAll(() async => tempDir.delete(recursive: true));
 
-    setUp(() async {
-      SqliteDb.openInMemory();
-      await Stores.init();
-    });
+    setUp(() => openTestDb(initStores: true));
 
-    tearDown(() async {
-      await getIt.reset();
-      await SqliteDb.close();
-    });
+    tearDown(closeTestDb);
 
     test('keeps timestamps but excludes device-local markers', () async {
       const importMarker = '${StoreDefaults.prefixKey}hiveImported';
@@ -392,7 +388,7 @@ void main() {
           name: 'cmds host',
           custom: ServerCustom(netDev: 'eth0', logoUrl: 'https://l/x.png'),
         ),
-        ssh: SshCredential(ip: '10.0.0.4'),
+        ssh: LegacySshCredential(ip: '10.0.0.4'),
       );
       final serverJson = json.decode(json.encode(server.toJson())) as Map;
       (serverJson['custom'] as Map)['cmds'] = {'up': 'uptime'};
@@ -426,7 +422,7 @@ void main() {
       final server = serverFx.spi;
       const legacyServer = LegacySpiData(
         base: Spi(id: 'pve-host', name: 'pve host'),
-        ssh: SshCredential(ip: '10.0.0.2'),
+        ssh: LegacySshCredential(ip: '10.0.0.2'),
       );
       const pve = PveConfig(
         addr: 'https://127.0.0.1:8006',
@@ -601,9 +597,6 @@ void main() {
       });
 
       test('a server deleted by a merge is announced to PVE', () async {
-        // This group's database is opened without it; the cascade is the
-        // subject here.
-        SqliteDb.instance.execute('PRAGMA foreign_keys = ON;');
         serverFx.save();
         Stores.pve.put(server.id, pve);
         final raw =
@@ -939,7 +932,7 @@ void main() {
         );
         const server = LegacySpiData(
           base: Spi(id: 'srv-1', name: 'prod'),
-          ssh: SshCredential(ip: '10.0.0.1', keyId: 'work'),
+          ssh: LegacySshCredential(ip: '10.0.0.1', keyId: 'work'),
         );
         final backup = BackupV2(
           version: BackupV2.formatVer,
@@ -976,7 +969,7 @@ void main() {
         );
         const incoming = LegacySpiData(
           base: Spi(id: 'backup-server-id', name: 'prod'),
-          ssh: SshCredential(ip: '10.0.0.2'),
+          ssh: LegacySshCredential(ip: '10.0.0.2'),
         );
         const snippet = Snippet(
           id: 'snippet-1',
@@ -1051,11 +1044,11 @@ void main() {
       () async {
         const first = LegacySpiData(
           base: Spi(id: 'shared-backup-id', name: 'first'),
-          ssh: SshCredential(ip: '10.0.0.1'),
+          ssh: LegacySshCredential(ip: '10.0.0.1'),
         );
         const second = LegacySpiData(
           base: Spi(id: 'shared-backup-id', name: 'second'),
-          ssh: SshCredential(ip: '10.0.0.2'),
+          ssh: LegacySshCredential(ip: '10.0.0.2'),
         );
         Map<String, Object?> stored(LegacySpiData server) =>
             Map<String, Object?>.from(
@@ -1355,7 +1348,6 @@ void main() {
     test(
       'sync server delete tombstones owned nodes/credentials and cleans host keys without bumping setting ts',
       () async {
-        SqliteDb.instance.execute('PRAGMA foreign_keys = ON;');
         final fx = sshServerFixture(id: 'srv-del', name: 'del-host', host: '10.0.0.8');
         fx.save();
         final sshNodeId = fx.nodes.single.id;
@@ -1407,7 +1399,6 @@ void main() {
     test(
       'sync server delete preserves owned node/credential promoted to shared and keeps its host key',
       () async {
-        SqliteDb.instance.execute('PRAGMA foreign_keys = ON;');
         final fx = sshServerFixture(
           id: 'srv-promote-del',
           name: 'promote-host',
@@ -1476,7 +1467,6 @@ void main() {
     test(
       'sync server delete rejects stale backup node older than local pre-delete stamp and cleans host key',
       () async {
-        SqliteDb.instance.execute('PRAGMA foreign_keys = ON;');
         final fx = sshServerFixture(
           id: 'srv-stale-del',
           name: 'stale-host',
@@ -1545,7 +1535,6 @@ void main() {
     test(
       'held server owned nodes and credentials are omitted from snapshot timestamps as well as values',
       () {
-        SqliteDb.instance.execute('PRAGMA foreign_keys = ON;');
         final fx = sshServerFixture(
           id: 'srv-held-snap',
           name: 'held-snap',
@@ -1608,6 +1597,54 @@ void main() {
         await backup.merge(force: true);
         expect(Stores.sudoPassword.get('srv-local-id'), 'secret-sudo');
         expect(Stores.sudoPassword.get('prod-web'), isNull);
+      },
+    );
+
+    test(
+      'BackupArchive.backup compresses unconditionally and MergeableBackup accepts sealed BackupPayload',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('sb-bak-compress-');
+        addTearDown(() => dir.delete(recursive: true));
+
+        Stores.snippet.put(
+          const Snippet(id: 'sn-comp', name: 'comp', script: 'echo ok'),
+        );
+        final path = await BackupArchive.backup(
+          'test.age',
+          SealWithPassword('test-pass'),
+          dir: dir.path,
+        );
+        final encrypted = await File(path).readAsBytes();
+        final plain = await BackupV2.unlock(encrypted, 'test-pass');
+        // Gzip magic header (0x1f 0x8b) confirms unconditional compression.
+        expect(plain.length, greaterThanOrEqualTo(2));
+        expect(plain[0], 0x1f);
+        expect(plain[1], 0x8b);
+
+        final (payload, _) = BackupReader.fromBytes(plain);
+        expect(payload, isA<BackupV2>());
+
+        Stores.snippet.deleteById('sn-comp');
+        expect(Stores.snippet.fetchOneRaw('sn-comp'), isNull);
+
+        await MergeableBackup(payload).merge(force: true);
+        expect(Stores.snippet.fetchOneRaw('sn-comp')?.script, 'echo ok');
+
+        // Also verify BackupV1 as a BackupPayload through MergeableBackup.
+        const BackupPayload v1Payload = BackupV1(
+          version: 1,
+          date: '12:00',
+          spis: [],
+          snippets: [
+            Snippet(id: 'sn-v1', name: 'from-v1', script: 'uptime'),
+          ],
+          keys: [],
+          container: {},
+          history: {},
+          settings: {},
+        );
+        await MergeableBackup(v1Payload).merge(force: true);
+        expect(Stores.snippet.fetchByName('from-v1')?.script, 'uptime');
       },
     );
   });

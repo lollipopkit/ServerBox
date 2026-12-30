@@ -4,11 +4,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:server_box/core/route/failures.dart';
-import 'package:server_box/core/route/route_transport.dart';
 import 'package:server_box/core/ssh/proxy_socket.dart';
 import 'package:server_box/core/ssh/socks5.dart';
+import 'package:server_box/core/transport/route_transport.dart';
 import 'package:server_box/data/model/app/error.dart';
+import 'package:server_box/data/model/route/node.dart' show ProxyNode;
 import 'package:server_box/data/model/server/ssh_proxy.dart';
 
 Future<Uint8List> _readExact(StreamIterator<Uint8List> it, List<int> buf, int n) async {
@@ -38,16 +38,16 @@ Future<String> _readBanner(Stream<Uint8List> stream, String expected) async {
 }
 
 void main() {
-  group('SshProxy.isValidHost', () {
+  group('ProxyNode.isValidHost', () {
     test('accepts IPv4, IPv6, bracketed IPv6, and hostnames while rejecting ports and injection', () {
-      expect(SshProxy.isValidHost('127.0.0.1'), isTrue);
-      expect(SshProxy.isValidHost('::1'), isTrue);
-      expect(SshProxy.isValidHost('[2001:db8::1]'), isTrue);
-      expect(SshProxy.isValidHost('proxy.example.com'), isTrue);
-      expect(SshProxy.isValidHost('foo:8080'), isFalse);
-      expect(SshProxy.isValidHost('[::1]:80'), isFalse);
-      expect(SshProxy.isValidHost('host/path'), isFalse);
-      expect(SshProxy.isValidHost('host\r\nX: 1'), isFalse);
+      expect(ProxyNode.isValidHost('127.0.0.1'), isTrue);
+      expect(ProxyNode.isValidHost('::1'), isTrue);
+      expect(ProxyNode.isValidHost('[2001:db8::1]'), isTrue);
+      expect(ProxyNode.isValidHost('proxy.example.com'), isTrue);
+      expect(ProxyNode.isValidHost('foo:8080'), isFalse);
+      expect(ProxyNode.isValidHost('[::1]:80'), isFalse);
+      expect(ProxyNode.isValidHost('host/path'), isFalse);
+      expect(ProxyNode.isValidHost('host\r\nX: 1'), isFalse);
     });
   });
 
@@ -578,10 +578,10 @@ void main() {
     });
 
     test('rejects CRLF/header injection in IPv6 zone and strips valid zone in HTTP CONNECT', () async {
-      expect(SshProxy.isValidHost('::1%\r\nX-Injected: 1\r\n'), isFalse);
-      expect(SshProxy.isValidHost('127.0.0.1%eth0'), isFalse);
-      expect(SshProxy.isValidHost('fe80::1%'), isFalse);
-      expect(SshProxy.isValidHost('fe80::1%en0'), isTrue);
+      expect(ProxyNode.isValidHost('::1%\r\nX-Injected: 1\r\n'), isFalse);
+      expect(ProxyNode.isValidHost('127.0.0.1%eth0'), isFalse);
+      expect(ProxyNode.isValidHost('fe80::1%'), isFalse);
+      expect(ProxyNode.isValidHost('fe80::1%en0'), isTrue);
 
       final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(server.close);
@@ -623,13 +623,13 @@ void main() {
     test(
       'SOCKS5 rejects partial credentials before dialing while allowing both absent',
       () async {
-        expect(SshProxy.isValidSocks5Auth(null, null), isTrue);
-        expect(SshProxy.isValidSocks5Auth('', ''), isTrue);
-        expect(SshProxy.isValidSocks5Auth('bob', null), isFalse);
-        expect(SshProxy.isValidSocks5Auth(null, 'secret'), isFalse);
-        expect(SshProxy.isValidSocks5Auth('a' * 256, 'secret'), isFalse);
-        expect(SshProxy.isValidSocks5Auth('bob', 'p' * 256), isFalse);
-        expect(SshProxy.isValidSocks5Auth('bob', 'secret'), isTrue);
+        expect(ProxyNode.isValidSocks5Auth(null, null), isTrue);
+        expect(ProxyNode.isValidSocks5Auth('', ''), isTrue);
+        expect(ProxyNode.isValidSocks5Auth('bob', null), isFalse);
+        expect(ProxyNode.isValidSocks5Auth(null, 'secret'), isFalse);
+        expect(ProxyNode.isValidSocks5Auth('a' * 256, 'secret'), isFalse);
+        expect(ProxyNode.isValidSocks5Auth('bob', 'p' * 256), isFalse);
+        expect(ProxyNode.isValidSocks5Auth('bob', 'secret'), isTrue);
 
         // Refused before the handshake: the proxy reads nothing.
         final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);

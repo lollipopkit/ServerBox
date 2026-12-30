@@ -8,10 +8,10 @@ import 'package:server_box/core/sync/backup_restore.dart';
 import 'package:server_box/core/sync/sync.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
 import 'package:server_box/data/res/misc.dart';
-import 'package:server_box/data/store/stores.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/sync_key.dart';
+import '../../helpers/test_db.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -29,15 +29,13 @@ void main() {
 
   setUp(() async {
     FlutterSecureStorage.setMockInitialValues({});
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await openTestDb(initStores: true);
   });
 
   tearDown(() async {
     SyncKeyring.resetForTest();
     SyncKeyring.init(label: 'ServerBox sync key');
-    await getIt.reset();
-    await SqliteDb.close();
+    await closeTestDb();
   });
 
   test('the synced backup is sealed to the key; an export to the password, as age -d opens it', () async {

@@ -689,9 +689,7 @@ class _TopologyCard extends StatelessWidget {
   static const _padX = 12.0;
   static const _padY = 16.0;
 
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+  _TopologyLayout _computeLayout() {
     final attempts = trace.attempts;
     final maxInterCols = attempts.fold<int>(
       0,
@@ -749,12 +747,13 @@ class _TopologyCard extends StatelessWidget {
     final lastRowBottom = rowYByAttempt.isEmpty
         ? _padY + _nodeHeight
         : rowYByAttempt.values.reduce(math.max) + _nodeHeight / 2;
-    final canvasHeight = math.max<double>(lastRowBottom, destCursorBottom) + _padY;
+    final canvasHeight =
+        math.max<double>(lastRowBottom, destCursorBottom) + _padY;
     final originY = canvasHeight / 2;
 
     final edges = <_TraceEdge>[];
-    final nodeWidgets = <Widget>[];
-    final routeBadges = <Widget>[];
+    final hops = <_TopologyHopLayout>[];
+    final badges = <_TopologyBadgeLayout>[];
     final joinX = destX - _destCurveGap;
     final badgeMaxWidth = _destGap - _destCurveGap - 8.0;
     final badgeCenterX = (destX - _destGap + joinX) / 2;
@@ -787,16 +786,12 @@ class _TopologyCard extends StatelessWidget {
         prevRight = nx + _nodeWidth;
         prevY = cy;
 
-        nodeWidgets.add(
-          _buildHopNode(
-            context,
-            scheme: scheme,
-            attemptIndex: aIdx,
-            hop: hop,
-            rect: Rect.fromLTWH(nx, ny, _nodeWidth, _nodeHeight),
-            isSelected: isSelected,
-          ),
-        );
+        hops.add((
+          attemptIndex: aIdx,
+          hop: hop,
+          rect: Rect.fromLTWH(nx, ny, _nodeWidth, _nodeHeight),
+          isSelected: isSelected,
+        ));
       }
 
       // Edge from Device or last intermediate hop into the converged target.
@@ -864,196 +859,233 @@ class _TopologyCard extends StatelessWidget {
       final badgeColor = badgeTargetHop != null
           ? _outcomeColor(badgeTargetHop.outcome)
           : termColor;
-      final badgeIsNotReached =
-          badgeTargetHop?.outcome == DialHopOutcome.notReached;
-      final badgeSelected =
-          aIdx == selectedAttemptIdx && badgeTargetPos == selectedHopPos;
-      final badgeBg = Color.alphaBlend(
-        badgeColor.withValues(alpha: badgeSelected ? 0.24 : 0.14),
-        scheme.surfaceContainerLowest,
-      );
-      final badgeBorder = badgeSelected ? scheme.primary : badgeColor;
 
-      routeBadges.add(
-        Positioned(
-          left: badgeCenterX - badgeMaxWidth / 2,
-          top: cy - 10,
-          width: badgeMaxWidth,
-          height: 20,
-          child: Center(
-            child: Semantics(
-              button: true,
-              selected: badgeSelected,
-              child: Material(
-                color: badgeBg,
-                borderRadius: BorderRadius.circular(10),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: () => onSelect(aIdx, badgeTargetPos),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: badgeBorder,
-                        width: badgeSelected ? 1.6 : 0.9,
-                      ),
-                    ),
-                    child: Text(
-                      badgeText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.w600,
-                        height: 1.1,
-                        fontFeatures: kTabularFigures,
-                        color: badgeIsNotReached
-                            ? scheme.onSurfaceVariant
-                            : badgeColor,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
+      badges.add((
+        attemptIndex: aIdx,
+        targetPos: badgeTargetPos,
+        rect: Rect.fromLTWH(
+          badgeCenterX - badgeMaxWidth / 2,
+          cy - 10,
+          badgeMaxWidth,
+          20,
         ),
-      );
+        text: badgeText,
+        color: badgeColor,
+        isNotReached: badgeTargetHop?.outcome == DialHopOutcome.notReached,
+        selected:
+            aIdx == selectedAttemptIdx && badgeTargetPos == selectedHopPos,
+      ));
     }
 
-    for (final entry in destGroups.entries) {
-      final kind = entry.key;
-      final indices = entry.value;
-      final rect = destRectByKind[kind]!;
-      final targetsSelected = indices.any((aIdx) {
-        final a = attempts[aIdx];
-        final termPos = a.hops.isNotEmpty ? a.hops.last.position : 0;
-        return aIdx == selectedAttemptIdx && termPos == selectedHopPos;
-      });
-      final anyOk = indices.any((aIdx) {
-        final a = attempts[aIdx];
-        return a.hops.isNotEmpty
-            ? a.hops.last.outcome == DialHopOutcome.ok
-            : a.succeeded;
-      });
-      final anyFail = indices.any((aIdx) {
-        final a = attempts[aIdx];
-        return a.hops.isNotEmpty
-            ? a.hops.last.outcome == DialHopOutcome.failed
-            : (!a.succeeded && !a.cancelled);
-      });
-      final borderColor = targetsSelected
-          ? scheme.primary
-          : anyOk
-          ? StatePalette.running
-          : anyFail
-          ? StatePalette.failed
-          : scheme.outlineVariant;
-      final iconColor = anyOk
-          ? StatePalette.running
-          : anyFail
-          ? StatePalette.failed
-          : StatePalette.idle;
+    final dests = <_TopologyDestLayout>[
+      for (final entry in destGroups.entries)
+        (
+          kind: entry.key,
+          indices: entry.value,
+          rect: destRectByKind[entry.key]!,
+        ),
+    ];
 
-      nodeWidgets.add(
-        Positioned(
-          key: ValueKey('trace-dest-${kind?.name ?? 'unknown'}'),
-          left: rect.left,
-          top: rect.top,
-          width: rect.width,
-          height: rect.height,
-          child: Semantics(
-            button: true,
-            selected: targetsSelected,
-            child: Material(
-              color: targetsSelected
-                  ? scheme.surfaceContainerHigh
-                  : scheme.surfaceContainerLowest,
+    return (
+      canvasWidth: canvasWidth,
+      canvasHeight: canvasHeight,
+      originY: originY,
+      edges: edges,
+      hops: hops,
+      badges: badges,
+      dests: dests,
+    );
+  }
+
+  Widget _buildRouteBadge(ColorScheme scheme, _TopologyBadgeLayout badge) {
+    final badgeBg = Color.alphaBlend(
+      badge.color.withValues(alpha: badge.selected ? 0.24 : 0.14),
+      scheme.surfaceContainerLowest,
+    );
+    final badgeBorder = badge.selected ? scheme.primary : badge.color;
+
+    return Positioned(
+      left: badge.rect.left,
+      top: badge.rect.top,
+      width: badge.rect.width,
+      height: badge.rect.height,
+      child: Center(
+        child: Semantics(
+          button: true,
+          selected: badge.selected,
+          child: Material(
+            color: badgeBg,
+            borderRadius: BorderRadius.circular(10),
+            child: InkWell(
               borderRadius: BorderRadius.circular(10),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: () {
-                  final pickAttempt = indices.contains(selectedAttemptIdx)
-                      ? selectedAttemptIdx
-                      : indices.firstWhere(
-                          (i) => attempts[i].succeeded,
-                          orElse: () => indices.firstWhere(
-                            (i) {
-                              final a = attempts[i];
-                              return a.hops.isNotEmpty
-                                  ? a.hops.last.outcome == DialHopOutcome.failed
-                                  : (!a.succeeded && !a.cancelled);
-                            },
-                            orElse: () => indices.first,
-                          ),
-                        );
-                  final a = attempts[pickAttempt];
-                  onSelect(
-                    pickAttempt,
-                    a.hops.isNotEmpty ? a.hops.last.position : 0,
-                  );
-                },
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: borderColor,
-                      width: targetsSelected ? 2 : 1.2,
-                    ),
+              onTap: () => onSelect(badge.attemptIndex, badge.targetPos),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: badgeBorder,
+                    width: badge.selected ? 1.6 : 0.9,
                   ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        kind == null ? Icons.help_outline : _kindIcon(kind),
-                        size: 15,
-                        color: iconColor,
-                      ),
-                      const SizedBox(width: 7),
-                      Expanded(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              serverName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                height: 1.15,
-                              ),
-                            ),
-                            const SizedBox(height: 1),
-                            Text(
-                              kind == null
-                                  ? l10n.traceNetUnknown
-                                  : _kindLabel(l10n, kind),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 9.5,
-                                height: 1.15,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                ),
+                child: Text(
+                  badge.text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 9,
+                    fontWeight: FontWeight.w600,
+                    height: 1.1,
+                    fontFeatures: kTabularFigures,
+                    color: badge.isNotReached
+                        ? scheme.onSurfaceVariant
+                        : badge.color,
                   ),
                 ),
               ),
             ),
           ),
         ),
-      );
-    }
+      ),
+    );
+  }
+
+  Widget _buildDestinationCard(
+    ColorScheme scheme,
+    _TopologyDestLayout dest,
+  ) {
+    final attempts = trace.attempts;
+    final kind = dest.kind;
+    final indices = dest.indices;
+    final rect = dest.rect;
+    final targetsSelected = indices.any((aIdx) {
+      final a = attempts[aIdx];
+      final termPos = a.hops.isNotEmpty ? a.hops.last.position : 0;
+      return aIdx == selectedAttemptIdx && termPos == selectedHopPos;
+    });
+    final anyOk = indices.any((aIdx) {
+      final a = attempts[aIdx];
+      return a.hops.isNotEmpty
+          ? a.hops.last.outcome == DialHopOutcome.ok
+          : a.succeeded;
+    });
+    final anyFail = indices.any((aIdx) {
+      final a = attempts[aIdx];
+      return a.hops.isNotEmpty
+          ? a.hops.last.outcome == DialHopOutcome.failed
+          : (!a.succeeded && !a.cancelled);
+    });
+    final borderColor = targetsSelected
+        ? scheme.primary
+        : anyOk
+        ? StatePalette.running
+        : anyFail
+        ? StatePalette.failed
+        : scheme.outlineVariant;
+    final iconColor = anyOk
+        ? StatePalette.running
+        : anyFail
+        ? StatePalette.failed
+        : StatePalette.idle;
+
+    return Positioned(
+      key: ValueKey('trace-dest-${kind?.name ?? 'unknown'}'),
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+      child: Semantics(
+        button: true,
+        selected: targetsSelected,
+        child: Material(
+          color: targetsSelected
+              ? scheme.surfaceContainerHigh
+              : scheme.surfaceContainerLowest,
+          borderRadius: BorderRadius.circular(10),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () {
+              final pickAttempt = indices.contains(selectedAttemptIdx)
+                  ? selectedAttemptIdx
+                  : indices.firstWhere(
+                      (i) => attempts[i].succeeded,
+                      orElse: () => indices.firstWhere(
+                        (i) {
+                          final a = attempts[i];
+                          return a.hops.isNotEmpty
+                              ? a.hops.last.outcome == DialHopOutcome.failed
+                              : (!a.succeeded && !a.cancelled);
+                        },
+                        orElse: () => indices.first,
+                      ),
+                    );
+              final a = attempts[pickAttempt];
+              onSelect(
+                pickAttempt,
+                a.hops.isNotEmpty ? a.hops.last.position : 0,
+              );
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: borderColor,
+                  width: targetsSelected ? 2 : 1.2,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    kind == null ? Icons.help_outline : _kindIcon(kind),
+                    size: 15,
+                    color: iconColor,
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          serverName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            height: 1.15,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          kind == null
+                              ? l10n.traceNetUnknown
+                              : _kindLabel(l10n, kind),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            height: 1.15,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final layout = _computeLayout();
 
     return _SectionCard(
       title: l10n.traceTopology,
@@ -1076,22 +1108,22 @@ class _TopologyCard extends StatelessWidget {
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: SizedBox(
-          width: canvasWidth,
-          height: canvasHeight,
+          width: layout.canvasWidth,
+          height: layout.canvasHeight,
           child: Stack(
             clipBehavior: Clip.none,
             children: [
               Positioned.fill(
                 child: CustomPaint(
                   painter: _TraceEdgePainter(
-                    edges: edges,
+                    edges: layout.edges,
                     dotColor: scheme.outline.withValues(alpha: 0.16),
                   ),
                 ),
               ),
               Positioned(
                 left: _padX,
-                top: originY - _originHeight / 2,
+                top: layout.originY - _originHeight / 2,
                 width: _originWidth,
                 height: _originHeight,
                 child: Container(
@@ -1127,8 +1159,19 @@ class _TopologyCard extends StatelessWidget {
                   ),
                 ),
               ),
-              ...routeBadges,
-              ...nodeWidgets,
+              for (final badge in layout.badges)
+                _buildRouteBadge(scheme, badge),
+              for (final hop in layout.hops)
+                _buildHopNode(
+                  context,
+                  scheme: scheme,
+                  attemptIndex: hop.attemptIndex,
+                  hop: hop.hop,
+                  rect: hop.rect,
+                  isSelected: hop.isSelected,
+                ),
+              for (final dest in layout.dests)
+                _buildDestinationCard(scheme, dest),
             ],
           ),
         ),
@@ -1265,6 +1308,39 @@ class _TopologyCard extends StatelessWidget {
     );
   }
 }
+
+typedef _TopologyHopLayout = ({
+  int attemptIndex,
+  DialHopTrace hop,
+  Rect rect,
+  bool isSelected,
+});
+
+typedef _TopologyBadgeLayout = ({
+  int attemptIndex,
+  int targetPos,
+  Rect rect,
+  String text,
+  Color color,
+  bool isNotReached,
+  bool selected,
+});
+
+typedef _TopologyDestLayout = ({
+  NodeKind? kind,
+  List<int> indices,
+  Rect rect,
+});
+
+typedef _TopologyLayout = ({
+  double canvasWidth,
+  double canvasHeight,
+  double originY,
+  List<_TraceEdge> edges,
+  List<_TopologyHopLayout> hops,
+  List<_TopologyBadgeLayout> badges,
+  List<_TopologyDestLayout> dests,
+});
 
 class _TraceEdge {
   const _TraceEdge({

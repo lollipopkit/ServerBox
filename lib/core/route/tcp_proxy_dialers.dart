@@ -1,12 +1,12 @@
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/dial_context.dart';
 import 'package:server_box/core/route/failures.dart';
-import 'package:server_box/core/route/route_transport.dart';
 import 'package:server_box/core/ssh/dial_hooks.dart';
 import 'package:server_box/core/ssh/direct_socket.dart';
 import 'package:server_box/core/ssh/proxy_socket.dart';
+import 'package:server_box/core/ssh/route_transport_socket.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/route_transport.dart';
 import 'package:server_box/data/model/route/node.dart';
-import 'package:server_box/data/model/server/ssh_proxy.dart';
 
 /// Direct TCP base dialer (when a node has `via == null`).
 final class DirectTcpDialer implements NodeDialer {
@@ -21,7 +21,7 @@ final class DirectTcpDialer implements NodeDialer {
     required DialCancel cancel,
   }) async {
     cancel.throwIfCancelled();
-    final host = SshProxy.stripBrackets(next.host);
+    final host = ProxyNode.stripBrackets(next.host);
     if (host.isEmpty || next.port < 1 || next.port > 65535) {
       throw RouteConfigurationException(
         'Invalid direct target ${next.host}:${next.port}',

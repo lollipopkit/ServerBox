@@ -27,7 +27,7 @@ extension _HomePageLifecycle on _HomePageState {
         } else {
           _releasePrivacyCover();
         }
-        unawaited(_restartServerRefreshCycle());
+        _restartServerRefreshCycle();
         unawaited(MethodChans.updateHomeWidget());
         unawaited(_androidSystem.onResumed());
         TermSessionManager.syncLiveActivity();
@@ -220,12 +220,11 @@ extension _HomePageLifecycle on _HomePageState {
   /// The generation prevents a refresh that finishes after pause, dispose or a
   /// newer restart from acting out of turn. Repeated restart requests share
   /// the notifier's global refresh queue, so in-flight dials are coalesced.
-  Future<void> _restartServerRefreshCycle() async {
+  void _restartServerRefreshCycle() {
     final cycle = ++_serverRefreshCycle;
     _notifier.stopAutoRefresh();
     if (!mounted || !_canRefreshServers) return;
-    await _notifier.startAutoRefresh();
-    if (!mounted || cycle != _serverRefreshCycle || !_canRefreshServers) return;
+    _notifier.startAutoRefresh();
     unawaited(
       _notifier
           .refresh(

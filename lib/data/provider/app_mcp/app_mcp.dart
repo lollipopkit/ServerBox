@@ -6,7 +6,7 @@ import 'dart:typed_data';
 
 import 'package:fl_lib/fl_lib.dart' show Paths;
 import 'package:fl_tty/fl_tty.dart' show LocalExec;
-import 'package:flutter/foundation.dart' show ValueNotifier;
+import 'package:flutter/foundation.dart' show ValueNotifier, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 import 'package:server_box/core/extension/context/locale.dart' show l10n;
@@ -254,6 +254,13 @@ Future<HttpServer> bindAppMcp(
   return server;
 }
 
+@visibleForTesting
+Future<void> handleAppMcpRequestForTest(
+  HttpRequest request,
+  File registryFile,
+  ProviderContainer container,
+) => _handle(request, registryFile, container);
+
 Future<void> _handle(
   HttpRequest request,
   File registryFile,
@@ -287,9 +294,12 @@ Future<void> _handle(
     }
     // A page in a browser is never a client of this listener.
     if (request.headers['origin'] != null) return await answer(403);
-    final authorization = request.headers.value(
-      HttpHeaders.authorizationHeader,
-    );
+    // Use list access so duplicate headers never throw HttpException -> 503.
+    final authHeaders = request.headers[HttpHeaders.authorizationHeader];
+    if (authHeaders == null || authHeaders.length != 1) {
+      return await answer(401);
+    }
+    final authorization = authHeaders.first;
     switch (ffi.appMcpAuthorized(
       text: await readMcpRegistryText(registryFile),
       authorization: authorization,
@@ -302,6 +312,21 @@ Future<void> _handle(
       case ffi.AppMcpAuth.unreadable:
         return await answer(503);
     }
+    final protocolVersions = request.headers['mcp-protocol-version'];
+    if (protocolVersions != null && protocolVersions.length > 1) {
+      return await answer(400);
+    }
+    final contentTypes = request.headers[HttpHeaders.contentTypeHeader];
+    if (contentTypes != null && contentTypes.length > 1) {
+      return await answer(400);
+    }
+    final protocolVersion =
+        protocolVersions == null || protocolVersions.isEmpty
+        ? null
+        : protocolVersions.first;
+    final contentType = contentTypes == null || contentTypes.isEmpty
+        ? null
+        : contentTypes.first;
 
     final body = BytesBuilder(copy: false);
     readingBody = true;
@@ -331,9 +356,9 @@ Future<void> _handle(
       request: ffi.AppMcpRequest(
         registry: await readMcpRegistryText(registryFile),
         authorization: authorization,
-        protocolVersion: request.headers.value('mcp-protocol-version'),
+        protocolVersion: protocolVersion,
         accept: request.headers[HttpHeaders.acceptHeader] ?? const [],
-        contentType: request.headers.value(HttpHeaders.contentTypeHeader),
+        contentType: contentType,
         body: body.takeBytes(),
         hosts: _hosts(container, servers),
         settingsSchema: jsonEncode(mcpPreferenceSchema(container)),
@@ -472,7 +497,7 @@ Future<ffi.AppMcpRan> _run(
     }
     final notifier = container.read(serverProvider(spi.id).notifier);
     final exec = run is ffi.AppMcpRun_Script
-        ? await notifier.ensureScriptExec(unattended: true)
+        ? await notifier.ensureUnattendedScriptExec()
         : await notifier.ensureUnattendedExec();
     // Again once connected: the server may have been edited or removed
     // while the connection was made.

@@ -8,11 +8,16 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/file/backend/monitor.dart';
+import 'package:server_box/data/file/file_transport_coordinator.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
+import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/store/server.dart';
 import 'package:server_box/data/store/stores.dart';
+
+export 'package:server_box/data/file/file_transport_coordinator.dart'
+    show StaleDestinationException;
 
 /// One entry about to be sent: its name, its kind, and where it would land.
 typedef OutgoingEntry = ({String name, bool isDir, String path});
@@ -20,16 +25,39 @@ typedef OutgoingEntry = ({String name, bool isDir, String path});
 /// What [settleTakenNames] answers.
 typedef SettledNames = ({Set<String> go, Map<String, FileEntry> replacing});
 
-/// The server a destination names was edited to point somewhere else after
-/// the ref was built: what is checked here and what the transfer would reach
-/// are no longer the same machine.
-final class StaleDestinationException implements Exception {
-  const StaleDestinationException(this.name);
+/// Prompts the user to confirm replacing already-taken entries.
+typedef ConfirmReplaceEntries =
+    Future<bool?> Function(List<(OutgoingEntry, FileEntry)> taken);
 
-  final String name;
+/// Reports a non-fatal conflict or transport error (defaults to `Toast.error`).
+typedef ConflictErrorReporter = void Function(String title, {String? body});
 
-  @override
-  String toString() => 'Destination changed: $name';
+/// Reads the live canonical Monitor route-chain signature for [nodeId] on
+/// [spi] after replacement approval (for TOCTOU verification).
+typedef MonitorRouteSignatureReader =
+    String? Function(Spi spi, String nodeId);
+
+/// Standard bottom sheet asking the user whether to replace [taken] entries.
+Future<bool?> confirmReplaceEntriesSheet(
+  BuildContext context,
+  List<(OutgoingEntry, FileEntry)> taken,
+) => context.showSheet<bool>(
+  title: libL10n.replace,
+  child: Text(
+    taken.map((e) => l10n.nameAlreadyExistsFmt(e.$1.name)).join('\n'),
+  ),
+  actions: Btnx.cancelRedOk,
+);
+
+String? _defaultReadMonitorRouteSignature(Spi targetSpi, String pinnedNodeId) {
+  final liveSpi = getIt.isRegistered<ServerStore>()
+      ? Stores.server.fetchOneRaw(targetSpi.id)
+      : targetSpi;
+  if (liveSpi == null) return null;
+  return RouteDialService.routeChainSignatureFor(
+    RouteDialService.snapshotGraph(liveSpi),
+    pinnedNodeId,
+  );
 }
 
 /// Whether [error] from `target.stat()` represents a transport/connection
@@ -38,23 +66,13 @@ final class StaleDestinationException implements Exception {
 bool isStatTransportFailure(Object error) {
   if (isTransportFailoverBlocked(error)) return false;
   if (isSftpTransportFailure(error)) return true;
+  if (isMonitorFileTransportFailure(error)) return true;
   return switch (error) {
     SocketException() ||
     TimeoutException() ||
     SSHError() ||
     SSHErr() ||
     ProcessException() => true,
-    MonitorHttpErr(:final type) => switch (type) {
-      MonitorHttpErrType.net ||
-      MonitorHttpErrType.loginFailed ||
-      MonitorHttpErrType.auth ||
-      MonitorHttpErrType.invalidResponse ||
-      MonitorHttpErrType.notGranted ||
-      MonitorHttpErrType.agentTooOld ||
-      MonitorHttpErrType.clientTooOld ||
-      MonitorHttpErrType.unknown => true,
-      _ => false,
-    },
     _ => false,
   };
 }
@@ -91,7 +109,29 @@ settleTakenNamesPinned(
   FileBackend target,
   List<OutgoingEntry> items, {
   bool rethrowTransportErrors = false,
+}) => settleTakenNamesPinnedWith(
+  target,
+  items,
+  isMounted: () => context.mounted,
+  confirmReplace: (taken) => confirmReplaceEntriesSheet(context, taken),
+  rethrowTransportErrors: rethrowTransportErrors,
+);
+
+/// Context-free core of [settleTakenNamesPinned], decoupling confirmation
+/// sheets, toasts, and live Monitor route-signature reads via callbacks.
+Future<({SettledNames? settled, String? pinnedNodeId, RouteGraph? pinnedGraph})>
+settleTakenNamesPinnedWith(
+  FileBackend target,
+  List<OutgoingEntry> items, {
+  required ConfirmReplaceEntries confirmReplace,
+  bool Function()? isMounted,
+  ConflictErrorReporter? onError,
+  MonitorRouteSignatureReader? readLiveMonitorRouteSignature,
+  bool rethrowTransportErrors = false,
 }) async {
+  final reportError = onError ?? Toast.error;
+  final readSignature =
+      readLiveMonitorRouteSignature ?? _defaultReadMonitorRouteSignature;
   final go = <String>{};
   final taken = <(OutgoingEntry, FileEntry)>[];
   String? pinnedNodeId;
@@ -111,23 +151,23 @@ settleTakenNamesPinned(
         if (existing == null) {
           go.add(item.path);
         } else if (existing.isDir != item.isDir) {
-          Toast.error(l10n.nameAlreadyExistsFmt(item.name));
+          reportError(l10n.nameAlreadyExistsFmt(item.name));
         } else {
           taken.add((item, existing));
         }
       } catch (e) {
         if (rethrowTransportErrors && isStatTransportFailure(e)) rethrow;
-        Toast.error(libL10n.fail, body: '$e');
+        reportError(libL10n.fail, body: '$e');
       }
     }
   }
 
-  if (target is MonitorFileBackend && items.isNotEmpty) {
+  if (items.isNotEmpty) {
     try {
       await target.runPinned(statAll);
     } catch (e) {
       if (rethrowTransportErrors && isStatTransportFailure(e)) rethrow;
-      Toast.error(libL10n.fail, body: '$e');
+      reportError(libL10n.fail, body: '$e');
     }
   } else {
     await statAll(target);
@@ -140,16 +180,10 @@ settleTakenNamesPinned(
       pinnedGraph: pinnedGraph,
     );
   }
-  if (!context.mounted) {
+  if (isMounted != null && !isMounted()) {
     return (settled: null, pinnedNodeId: pinnedNodeId, pinnedGraph: pinnedGraph);
   }
-  final replace = await context.showSheet<bool>(
-    title: libL10n.replace,
-    child: Text(
-      taken.map((e) => l10n.nameAlreadyExistsFmt(e.$1.name)).join('\n'),
-    ),
-    actions: Btnx.cancelRedOk,
-  );
+  final replace = await confirmReplace(taken);
   if (replace != true) {
     return (
       settled: (go: go, replacing: const <String, FileEntry>{}),
@@ -162,17 +196,9 @@ settleTakenNamesPinned(
   if (targetSpi != null &&
       pinnedNodeId != null &&
       pinnedRouteSignature != null) {
-    final liveSpi = getIt.isRegistered<ServerStore>()
-        ? Stores.server.fetchOneRaw(targetSpi.id)
-        : targetSpi;
-    final liveSig = liveSpi == null
-        ? null
-        : RouteDialService.routeChainSignatureFor(
-            RouteDialService.snapshotGraph(liveSpi),
-            pinnedNodeId!,
-          );
+    final liveSig = readSignature(targetSpi, pinnedNodeId!);
     if (liveSig != pinnedRouteSignature) {
-      Toast.error(
+      reportError(
         libL10n.fail,
         body: '${StaleDestinationException(targetSpi.name)}',
       );

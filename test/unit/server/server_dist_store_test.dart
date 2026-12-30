@@ -257,5 +257,25 @@ void main() {
       expect(events, 2);
       expect(store.get('a'), isNull);
     });
+
+    test('invalidate drops the cache and notifies watch listeners', () async {
+      store.put('a', Dist.debian);
+      expect(store.get('a'), Dist.debian);
+
+      var events = 0;
+      final sub = store.watch().listen((_) => events++);
+      addTearDown(sub.cancel);
+
+      SqliteDb.instance.execute(
+        "UPDATE server_dist SET dist = 'alpine' WHERE server_id = 'a';",
+      );
+      expect(store.get('a'), Dist.debian);
+
+      store.invalidate();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(events, 1);
+      expect(store.get('a'), Dist.alpine);
+    });
   });
 }

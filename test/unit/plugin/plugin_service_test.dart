@@ -11,26 +11,40 @@ import 'package:fl_lib/fl_lib.dart' show Err;
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:logging/logging.dart';
+import 'package:server_box/core/cloudflare/errors.dart';
+import 'package:server_box/core/local/device.dart';
 import 'package:server_box/core/monitor/http.dart';
 import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
 import 'package:server_box/core/plugin/plugin_dev_server.dart';
-import 'package:server_box/core/plugin/plugin_hooks.dart';
-import 'package:server_box/core/plugin/plugin_metrics.dart';
-import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/core/plugin/plugin_http_fetch.dart';
+import 'package:server_box/core/plugin/plugin_permissions.dart';
 import 'package:server_box/core/plugin/plugin_store.dart';
 import 'package:server_box/core/plugin/plugin_web_preview.dart';
+import 'package:server_box/core/ssh/noninteractive.dart';
+import 'package:server_box/core/tailscale/errors.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
-import 'package:server_box/data/provider/plugin/plugin_store.dart';
+import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/provider/app_container.dart';
+import 'package:server_box/data/provider/plugin/metrics.dart';
+import 'package:server_box/data/provider/plugin/plugin_capability_bridge.dart';
+import 'package:server_box/data/provider/plugin/plugin_hooks.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
+import 'package:server_box/data/provider/plugin/reactive_ui_store.dart';
+import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/agent/plugin_tools.dart';
 import 'package:server_box/view/page/plugin/error.dart';
 
 import '../../helpers/plugin_hooks.dart';
+import '../../helpers/route_fixture.dart';
 import '../../helpers/test_db.dart';
 
 final class _FakeCancelHandle implements PluginCancelHandle {
@@ -68,6 +82,10 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
 
   /// What every hook waits for, as one that takes its time.
   Completer<void>? hookGate;
+  Future<String> Function(
+    ffi.PluginInvokeRequest req,
+    FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall,
+  )? onInvoke;
   Future<String> Function(
     ffi.PluginInvokeRequest req,
     PluginCancelHandle cancel,
@@ -155,6 +173,8 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     ffi.PluginInvokeRequest req,
     FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall,
   ) async {
+    final cb = onInvoke;
+    if (cb != null) return cb(req, hostCall);
     await hostCall(
       ffi.PluginHostCall.storeSet(
         bucket: PluginStore.defaultBucket,
@@ -463,23 +483,23 @@ void main() {
     test('rejects invalid ids, invalid buckets/keys, and oversized payloads', () async {
       await expectLater(
         store.set('../escape', 'default', 'k', bytes('v')),
-        throwsArgumentError,
+        throwsA(isA<PluginInvalidArgumentException>()),
       );
       await expectLater(
         store.set('example.uptime', '', 'k', bytes('v')),
-        throwsArgumentError,
+        throwsA(isA<PluginInvalidArgumentException>()),
       );
       await expectLater(
         store.set('example.uptime', 'default', 'bad\nkey', bytes('v')),
-        throwsArgumentError,
+        throwsA(isA<PluginInvalidArgumentException>()),
       );
       await expectLater(
         store.set('example.uptime', 'default', 'bad\u0085key', bytes('v')),
-        throwsArgumentError,
+        throwsA(isA<PluginInvalidArgumentException>()),
       );
       await expectLater(
         store.set('example.uptime', 'default', 'k', bytes('v'), ttlSecs: -1),
-        throwsArgumentError,
+        throwsA(isA<PluginInvalidArgumentException>()),
       );
       await expectLater(
         store.set(
@@ -489,7 +509,7 @@ void main() {
           bytes('v'),
           ttlSecs: PluginStore.maxTtlSecs + 1,
         ),
-        throwsArgumentError,
+        throwsA(isA<PluginInvalidArgumentException>()),
       );
       await store.set('example.uptime', 'default', 'small', bytes('ok'));
       await expectLater(
@@ -527,6 +547,76 @@ void main() {
       final readAfter = store.get('example.race', 'default', 'k', scope: 'srv-a');
       await delFuture;
       expect(await readAfter, isNull);
+    });
+
+    test('deletePlugin waits for active scope barrier before deleting files', () async {
+      await store.set('example.p1', 'default', 'k', bytes('a'), scope: 'srv-a');
+      await store.set('example.p1', 'default', 'k', bytes('b'), scope: 'srv-b');
+
+      final barrierEntered = Completer<void>();
+      final releaseBarrier = Completer<void>();
+      var deleteReachedFiles = false;
+      store.debugBeforeDeletePluginFiles = (_) async {
+        deleteReachedFiles = true;
+      };
+
+      final scopeOp = store.runWithScopeBarrierForTest('srv-a', () async {
+        barrierEntered.complete();
+        await releaseBarrier.future;
+      });
+      await barrierEntered.future;
+
+      final delFuture = store.deletePlugin('example.p1');
+      await pumpEventQueue();
+      expect(
+        deleteReachedFiles,
+        isFalse,
+        reason: 'deletePlugin must drain active scope barriers first',
+      );
+
+      releaseBarrier.complete();
+      await Future.wait([scopeOp, delFuture]);
+      expect(deleteReachedFiles, isTrue);
+      expect(await store.get('example.p1', 'default', 'k', scope: 'srv-a'), isNull);
+      expect(await store.get('example.p1', 'default', 'k', scope: 'srv-b'), isNull);
+    });
+
+    test('scope barriers wait for active deletePlugin before running', () async {
+      await store.set('example.p1', 'default', 'k', bytes('v1'), scope: 'srv-a');
+      await store.set('example.p2', 'default', 'k', bytes('v2'), scope: 'srv-a');
+
+      final deleteEntered = Completer<void>();
+      final releaseDelete = Completer<void>();
+      store.debugBeforeDeletePluginFiles = (_) async {
+        if (!deleteEntered.isCompleted) deleteEntered.complete();
+        await releaseDelete.future;
+      };
+
+      final delFuture = store.deletePlugin('example.p1');
+      await deleteEntered.future;
+
+      var scopeActionRan = false;
+      final scopeOp = store.runWithScopeBarrierForTest('srv-a', () async {
+        scopeActionRan = true;
+      });
+      final renameOp = store.renameScope('srv-a', 'srv-b');
+      await pumpEventQueue();
+      expect(
+        scopeActionRan,
+        isFalse,
+        reason: '_withScopeBarriers must drain active deletePlugin barriers first',
+      );
+
+      releaseDelete.complete();
+      await Future.wait([delFuture, scopeOp, renameOp]);
+      expect(scopeActionRan, isTrue);
+      expect(await store.get('example.p1', 'default', 'k', scope: 'srv-a'), isNull);
+      expect(await store.get('example.p1', 'default', 'k', scope: 'srv-b'), isNull);
+      expect(await store.get('example.p2', 'default', 'k', scope: 'srv-a'), isNull);
+      expect(
+        decode(await store.get('example.p2', 'default', 'k', scope: 'srv-b')),
+        'v2',
+      );
     });
 
     test('propagates read I/O errors without caching empty state', () async {
@@ -758,7 +848,7 @@ void main() {
           timeoutSecs: 5,
         ),
       );
-      expect(badHttp, isA<ffi.PluginHostReply_InvalidArgument>());
+      expect(badHttp, isA<ffi.PluginHostReply_Unimplemented>());
 
       final fired = await svc.dispatchHook(
         container: container,
@@ -801,7 +891,7 @@ void main() {
       final svc = PluginService(ffiAdapter: _FakeFfiAdapter());
       await expectLater(
         svc.downloadFsba('file:///tmp/evil.fsba'),
-        throwsFormatException,
+        throwsA(isA<PluginHttpInvalidUrlException>()),
       );
 
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -852,15 +942,21 @@ void main() {
 
       await expectLater(
         svc.downloadFsba('$base/bad-scheme'),
-        throwsFormatException,
+        throwsA(isA<PluginHttpInvalidUrlException>()),
       );
       await expectLater(
         svc.downloadFsba('$base/missing'),
-        throwsFormatException,
+        throwsA(
+          isA<PluginHttpStatusException>().having(
+            (e) => e.statusCode,
+            'statusCode',
+            404,
+          ),
+        ),
       );
       await expectLater(
         svc.downloadFsba('https://user:pass@example.com/plugin.fsba'),
-        throwsFormatException,
+        throwsA(isA<PluginHttpInvalidUrlException>()),
       );
       await expectLater(
         svc.downloadFsba('$base/huge.fsba'),
@@ -1084,6 +1180,123 @@ void main() {
       expect(longName.length, lessThanOrEqualTo(64));
       expect(RegExp(r'^[a-zA-Z0-9_-]{1,64}$').hasMatch(longName), isTrue);
     });
+
+    test(
+      'rejects #local and configured local Spi up front when LocalDevice is not offered',
+      () async {
+        await openTestDb();
+        addTearDown(closeTestDb);
+        AppContainer.reset();
+        addTearDown(AppContainer.reset);
+
+        final tmp = await Directory.systemTemp.createTemp(
+          'sbm_plugin_agent_tool_test_',
+        );
+        addTearDown(() async {
+          if (await tmp.exists()) await tmp.delete(recursive: true);
+        });
+
+        final remoteSpi = seedSshServer(
+          id: 'srv-remote',
+          name: 'Remote',
+          host: '10.0.0.1',
+        );
+        final localSpi = seedLocalServer(id: 'srv-local', name: 'Local Box');
+        Stores.setting.agentLocalExec.put(false);
+        expect(LocalDevice.isOffered, isFalse);
+
+        final invokedTargets = <String?>[];
+        final fake = _FakeFfiAdapter()
+          ..onInvoke = (req, hostCall) async {
+            invokedTargets.add(req.targetId);
+            return '{"ok":true}';
+          };
+        final svc = PluginService(ffiAdapter: fake);
+        await svc.init(rootDir: tmp);
+        addTearDown(svc.dispose);
+
+        final container = ProviderContainer(
+          overrides: [
+            pluginServiceProvider.overrideWithValue(svc),
+            serversProvider.overrideWith(
+              () => _StaticServersNotifier({
+                remoteSpi.id: remoteSpi,
+                localSpi.id: localSpi,
+              }),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        addTearDown(AppContainer.bind(container));
+
+        final plugin = ffi.PluginInfo(
+          id: 'example.demo',
+          version: '1.0.0',
+          title: 'Demo',
+          description: null,
+          glyph: 'code',
+          tone: 'teal',
+          permissions: const ['status'],
+          execAllow: const [],
+          httpAllow: const [],
+          os: const [],
+          approvedPermissions: const ['status'],
+          pendingPermissions: const [],
+          signer: null,
+          wasmDigest: 'd',
+          generation: BigInt.one,
+          enabled: true,
+          isDev: false,
+          hasNativeUi: false,
+          hasServerCard: false,
+          hasProbes: false,
+          hasHooks: false,
+          subscribedHooks: const [],
+          hasWebUi: false,
+          hasDependencies: false,
+          methods: const [
+            ffi.PluginMethodInfo(
+              kind: ffi.PluginExportKind.api,
+              name: 'status',
+              params: [],
+            ),
+          ],
+          sourcePath: '/tmp/p',
+        );
+        final tool = PluginAgentTools.buildForPlugins([plugin]).single;
+        final ctx = ToolCtx('chat-1', LlmCancelToken());
+
+        // Both #local (even whitespace-padded) and a configured LocalNode server
+        // must be rejected before PluginService.invoke runs.
+        await expectLater(
+          tool.run(const {'server_id': LocalDevice.id}, ctx),
+          throwsA(isA<LlmException>()),
+        );
+        await expectLater(
+          tool.run(const {'server_id': ' ${LocalDevice.id} '}, ctx),
+          throwsA(isA<LlmException>()),
+        );
+        await expectLater(
+          tool.run(const {'server_id': 'srv-local'}, ctx),
+          throwsA(isA<LlmException>()),
+        );
+        expect(invokedTargets, isEmpty);
+
+        // Remote servers and unscoped calls remain allowed.
+        await tool.run(const {'server_id': 'srv-remote'}, ctx);
+        await tool.run(const {}, ctx);
+        expect(invokedTargets, ['srv-remote', null]);
+
+        // Once local execution is offered, both local targets reach the plugin.
+        Stores.setting.agentLocalExec.put(true);
+        if (LocalDevice.isOffered) {
+          invokedTargets.clear();
+          await tool.run(const {'server_id': LocalDevice.id}, ctx);
+          await tool.run(const {'server_id': 'srv-local'}, ctx);
+          expect(invokedTargets, [LocalDevice.id, 'srv-local']);
+        }
+      },
+    );
   });
 
   group('PluginDevServer', () {
@@ -1298,7 +1511,7 @@ void main() {
       );
       await expectLater(
         PluginCatalog.downloadAndVerify(svc, badEntry),
-        throwsFormatException,
+        throwsA(isA<PluginCatalogDigestMismatchException>()),
       );
     });
 
@@ -1327,7 +1540,10 @@ void main() {
           {'id': 'acme.bad', 'version': '1.0.0', 'hosts': ['cli']},
         ],
       }));
-      expect(() => PluginCatalog.parseBytes(invalidOnly, base), throwsFormatException);
+      expect(
+        () => PluginCatalog.parseBytes(invalidOnly, base),
+        throwsA(isA<PluginCatalogInvalidException>()),
+      );
 
       // Third-party catalog sources must not claim reserved `serverbox.*` IDs
       // or embed credentials in download URLs.
@@ -1458,7 +1674,7 @@ void main() {
       await Link('${pluginDir.path}/ui').create(outside.path);
       await expectLater(
         PluginWebPreviewServer.loadUiAssets(pluginDir.path),
-        throwsFormatException,
+        throwsA(isA<PluginWebPreviewBundleException>()),
       );
 
       // Valid .fsba archive loads ui/index.html cleanly.
@@ -1498,7 +1714,6 @@ void main() {
 
   group('PluginHookDispatcher', () {
     test('skips when pluginsProvider is uninitialized and throttles status hooks', () async {
-      final dispatcher = PluginHookDispatcher();
       final fake = _FakeFfiAdapter();
       final svc = PluginService(ffiAdapter: fake);
       final tmp = await Directory.systemTemp.createTemp('sbm_hook_test_');
@@ -1512,12 +1727,14 @@ void main() {
         overrides: [pluginServiceProvider.overrideWithValue(svc)],
       );
       addTearDown(cold.dispose);
-      await dispatcher.onServerRefreshed(
-        container: cold,
-        serverId: 'srv-1',
-        justConnected: true,
-        transport: 'ssh',
-      );
+      await cold
+          .read(pluginHookDispatcherProvider)
+          .onServerRefreshed(
+            container: cold,
+            serverId: 'srv-1',
+            justConnected: true,
+            transport: 'ssh',
+          );
       expect(fake.dispatchedHooks, isEmpty);
 
       // Warm container with an enabled plugin exporting hooks dispatches cleanly.
@@ -1540,6 +1757,7 @@ void main() {
       );
       addTearDown(warm.dispose);
       await warm.read(pluginsProvider.future);
+      final dispatcher = warm.read(pluginHookDispatcherProvider);
 
       await dispatcher.onServerRefreshed(
         container: warm,
@@ -1602,7 +1820,7 @@ void main() {
       addTearDown(container.dispose);
       await container.read(pluginsProvider.future);
       return (
-        dispatcher: PluginHookDispatcher(),
+        dispatcher: container.read(pluginHookDispatcherProvider),
         fake: fake,
         container: container,
       );
@@ -2991,6 +3209,587 @@ void main() {
       expect(slowExec.calls, 1);
     });
   });
+
+  group('PluginPermissions parity & server support', () {
+    test('mirrors Rust KNOWN_PERMISSIONS exactly', () {
+      final src = File('crates/sbm_app_runtime/src/package.rs').readAsStringSync();
+      final match = RegExp(
+        r'pub const KNOWN_PERMISSIONS:\s*&\[&str\]\s*=\s*&\[([^\]]+)\];',
+      ).firstMatch(src);
+      expect(match, isNotNull);
+      final rustPerms = [
+        for (final m in RegExp(r'"([^"]+)"').allMatches(match!.group(1)!))
+          m.group(1)!,
+      ];
+      expect(PluginPermissions.known, rustPerms);
+      expect(
+        PluginPermissions.highRisk,
+        const {PluginPermissions.root, PluginPermissions.process},
+      );
+      expect(
+        PluginPermissions.shellExec,
+        const {
+          PluginPermissions.process,
+          PluginPermissions.execArgv,
+          PluginPermissions.root,
+        },
+      );
+    });
+
+    test('PluginInfoX.supportsServer requires shell access for exec-argv, process, and root', () {
+      for (final perm in PluginPermissions.shellExec) {
+        final p = _stubPluginInfo(
+          id: 'acme.$perm',
+          version: '1.0.0',
+          permissions: [perm],
+          approvedPermissions: [perm],
+        );
+        expect(p.supportsServer(hasShellAccess: false), isFalse);
+        expect(p.supportsServer(hasShellAccess: true), isTrue);
+      }
+      final statusOnly = _stubPluginInfo(
+        id: 'acme.status',
+        version: '1.0.0',
+        permissions: const [PluginPermissions.status],
+        approvedPermissions: const [PluginPermissions.status],
+      );
+      expect(statusOnly.supportsServer(hasShellAccess: false), isTrue);
+    });
+  });
+
+  group('PluginService auto-init & locale contracts', () {
+    test('FFI entry points auto-initialize and resolve host locale while idle/probes stay cold', () async {
+      final tmp = await Directory.systemTemp.createTemp('sbm_auto_init_');
+      addTearDown(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+      final locales = <String>[];
+      final adapter = _RecordingContractFfiAdapter(locales);
+      final svc = PluginService(ffiAdapter: adapter, rootDir: tmp);
+      addTearDown(svc.dispose);
+
+      // Non-booting methods must not initialize the runtime.
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      expect(await svc.trimIdleInstances(), 0);
+      await svc.runScheduledSshProbes(
+        container: container,
+        serverId: 'srv-1',
+        targetOs: 'linux',
+        exec: _FakeIdentityExec(const []),
+      );
+      await svc.runScheduledLocalProbes(
+        container: container,
+        serverId: LocalDevice.id,
+        targetOs: 'linux',
+      );
+      expect(adapter.initCalls, 0);
+
+      // First FFI call auto-initializes once and resolves host locale.
+      await svc.list();
+      expect(adapter.initCalls, 1);
+      expect(locales.last, isNotEmpty);
+
+      // Subsequent FFI entry points reuse initialization and honor explicit locale.
+      await svc.list(locale: 'fr');
+      await svc.inspectFsba(const [1, 2, 3]);
+      await svc.inspectDevDir('/tmp/dev', locale: 'ja');
+      await svc.readAsset('acme.demo', 'assets/icon.svg');
+      await svc.installFsba(const [1, 2, 3], approvePermissions: true);
+      await svc.mountDevDir('/tmp/dev', approvePermissions: true, locale: 'de');
+      await svc.reload('acme.demo');
+      await svc.rollback('acme.demo', locale: 'es');
+      await svc.approvePermissions('acme.demo');
+      await svc.setEnabled('acme.demo', enabled: false, locale: 'ko');
+      await svc.invoke(
+        container: container,
+        pluginId: 'acme.demo',
+        kind: ffi.PluginExportKind.api,
+        method: 'ping',
+      );
+      await svc.dispatchHook(
+        container: container,
+        event: const ffi.PluginHookEvent.appForeground(),
+        locale: 'zh-CN',
+      );
+      expect(adapter.initCalls, 1);
+      expect(locales, containsAll(['fr', 'ja', 'de', 'es', 'ko', 'zh-CN']));
+      expect(adapter.lastInvokeLocale, isNotNull);
+      expect(adapter.lastInvokeLocale, isNotEmpty);
+    });
+  });
+
+  group('PluginCapabilityBridge error mapping & store exceptions', () {
+    test('mapExecException translates transport, auth, cancel, timeout, argument, and unknown errors', () {
+      final records = <LogRecord>[];
+      final logger = Logger.detached('BridgeMapTest')
+        ..onRecord.listen(records.add);
+
+      expect(
+        PluginCapabilityBridge.mapExecException(
+          const SshInteractionRequired(),
+        ),
+        isA<ffi.PluginHostReply_PermissionDenied>(),
+      );
+      expect(
+        PluginCapabilityBridge.mapExecException(
+          const ServerChangedConcurrently(),
+        ),
+        isA<ffi.PluginHostReply_Unavailable>(),
+      );
+      expect(
+        PluginCapabilityBridge.mapExecException(const DialCancelledException()),
+        const ffi.PluginHostReply.cancelled(),
+      );
+      expect(
+        PluginCapabilityBridge.mapExecException(const SshAuthCancelled()),
+        const ffi.PluginHostReply.cancelled(),
+      );
+      expect(
+        PluginCapabilityBridge.mapExecException(TimeoutException('slow')),
+        const ffi.PluginHostReply.deadlineExceeded(),
+      );
+      expect(
+        PluginCapabilityBridge.mapExecException(
+          ArgumentError('scriptTooLargeForStdinExec'),
+        ),
+        const ffi.PluginHostReply.invalidArgument(
+          detail: 'scriptTooLargeForStdinExec',
+        ),
+      );
+      expect(
+        PluginCapabilityBridge.mapExecException(
+          const MonitorHttpErr(type: MonitorHttpErrType.cancelled),
+        ),
+        const ffi.PluginHostReply.cancelled(),
+      );
+      for (final type in const [
+        MonitorHttpErrType.auth,
+        MonitorHttpErrType.loginFailed,
+        MonitorHttpErrType.forbidden,
+        MonitorHttpErrType.notGranted,
+      ]) {
+        expect(
+          PluginCapabilityBridge.mapExecException(MonitorHttpErr(type: type)),
+          isA<ffi.PluginHostReply_PermissionDenied>(),
+        );
+      }
+      expect(
+        PluginCapabilityBridge.mapExecException(
+          const MonitorHttpErr(type: MonitorHttpErrType.badRequest),
+        ),
+        isA<ffi.PluginHostReply_InvalidArgument>(),
+      );
+      expect(
+        PluginCapabilityBridge.mapExecException(
+          const MonitorHttpErr(type: MonitorHttpErrType.net),
+        ),
+        isA<ffi.PluginHostReply_Unavailable>(),
+      );
+      expect(
+        PluginCapabilityBridge.mapExecException(
+          const SSHErr(type: SSHErrType.connect),
+        ),
+        isA<ffi.PluginHostReply_Unavailable>(),
+      );
+      expect(
+        PluginCapabilityBridge.mapExecException(
+          const SocketException('refused'),
+        ),
+        isA<ffi.PluginHostReply_Unavailable>(),
+      );
+      expect(
+        PluginCapabilityBridge.mapExecException(
+          const TailscaleErr(
+            type: TailscaleErrType.unavailable,
+            message: 'offline',
+          ),
+        ),
+        isA<ffi.PluginHostReply_Unavailable>(),
+      );
+      expect(
+        PluginCapabilityBridge.mapExecException(
+          const CloudflareAccessErr(
+            type: CloudflareAccessErrType.loginRequired,
+            detail: 'expired',
+          ),
+        ),
+        isA<ffi.PluginHostReply_Unavailable>(),
+      );
+
+      final st = StackTrace.current;
+      final fallback = PluginCapabilityBridge.mapExecException(
+        StateError('boom'),
+        st,
+        logger,
+        'exec(test)',
+      );
+      expect(fallback, isA<ffi.PluginHostReply_Internal>());
+      expect(records, hasLength(1));
+      expect(records.single.level, Level.WARNING);
+      expect(records.single.stackTrace, st);
+    });
+
+    test('handleHostCall rejects invalid store arguments and returns unimplemented for HttpFetch', () async {
+      final tmp = await Directory.systemTemp.createTemp('sbm_bridge_store_');
+      addTearDown(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+      final svc = PluginService(ffiAdapter: _FakeFfiAdapter(), rootDir: tmp);
+      addTearDown(svc.dispose);
+      await svc.init(rootDir: tmp);
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final invalidStoreReply = await svc.handleHostCall(
+        container: container,
+        pluginId: 'acme.demo',
+        serverId: null,
+        call: const ffi.PluginHostCall.storeGet(bucket: '', key: 'k'),
+      );
+      expect(invalidStoreReply, isA<ffi.PluginHostReply_InvalidArgument>());
+
+      final invalidTtlReply = await svc.handleHostCall(
+        container: container,
+        pluginId: 'acme.demo',
+        serverId: null,
+        call: ffi.PluginHostCall.storeSet(
+          bucket: 'prefs',
+          key: 'k',
+          value: Uint8List.fromList([1]),
+          ttlSecs: -5,
+        ),
+      );
+      expect(invalidTtlReply, isA<ffi.PluginHostReply_InvalidArgument>());
+
+      final httpReply = await svc.handleHostCall(
+        container: container,
+        pluginId: 'acme.demo',
+        serverId: null,
+        call: const ffi.PluginHostCall.httpFetch(
+          method: 'GET',
+          url: 'https://example.com',
+          headers: [],
+          timeoutSecs: 5,
+        ),
+      );
+      expect(httpReply, isA<ffi.PluginHostReply_Unimplemented>());
+    });
+
+    test('PluginWebPreviewServer throws typed PluginWebPreviewSupersededException when superseded', () async {
+      final preview = PluginWebPreviewServer();
+      addTearDown(preview.stop);
+      final assets = {'index.html': Uint8List.fromList(utf8.encode('<h1>ok</h1>'))};
+      final first = preview.serveAssets(assets, owner: 'owner-a');
+      final second = preview.serveAssets(assets, owner: 'owner-b');
+      await expectLater(
+        first,
+        throwsA(isA<PluginWebPreviewSupersededException>()),
+      );
+      final uri = await second;
+      expect(uri.host, '127.0.0.1');
+    });
+
+    test('PluginHttpFetcher throws typed PluginHttpFetcherClosedException after close', () async {
+      final fetcher = PluginHttpFetcher();
+      fetcher.close();
+      await expectLater(
+        fetcher.downloadFsba('https://example.com/demo.fsba'),
+        throwsA(isA<PluginHttpFetcherClosedException>()),
+      );
+    });
+  });
+
+  group('PluginService UI spec LRU cache', () {
+    PluginUiSpec reactiveSpec(String tag) => PluginUiSpec(
+      initAction: 'load_$tag',
+      root: PluginUiText(text: tag),
+    );
+
+    test(
+      'caches reactive specs, skips non-reactive specs, enforces 24-entry LRU, and clears on reload/rollback/remove/dispose',
+      () async {
+        final adapter = _RecordingContractFfiAdapter([]);
+        final tmp = Directory.systemTemp.createTempSync('sbm-spec-cache-');
+        final svc = PluginService(ffiAdapter: adapter, rootDir: tmp);
+        addTearDown(() {
+          svc.dispose();
+          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        });
+
+        // Non-reactive spec (initAction == null) is never cached.
+        final staticSpec = PluginUiSpec(root: const PluginUiText(text: 'static'));
+        svc.cacheUiSpec(
+          pluginId: 'acme.static',
+          wasmDigest: 'd0',
+          generation: BigInt.one,
+          locale: 'en',
+          serverId: 's1',
+          approvedPermissions: const ['status'],
+          spec: staticSpec,
+        );
+        expect(
+          svc.readCachedUiSpec(
+            pluginId: 'acme.static',
+            wasmDigest: 'd0',
+            generation: BigInt.one,
+            locale: 'en',
+            serverId: 's1',
+            approvedPermissions: const ['status'],
+          ),
+          isNull,
+        );
+
+        // Fill 24 entries, touch entry #0 to promote it as MRU, then add #24.
+        for (var i = 0; i < 24; i++) {
+          svc.cacheUiSpec(
+            pluginId: 'acme.p$i',
+            wasmDigest: 'd$i',
+            generation: BigInt.one,
+            locale: 'en',
+            serverId: 's1',
+            approvedPermissions: const ['status'],
+            spec: reactiveSpec('p$i'),
+          );
+        }
+        expect(
+          svc.readCachedUiSpec(
+            pluginId: 'acme.p0',
+            wasmDigest: 'd0',
+            generation: BigInt.one,
+            locale: 'en',
+            serverId: 's1',
+            approvedPermissions: const ['status'],
+          ),
+          isNotNull,
+        );
+        svc.cacheUiSpec(
+          pluginId: 'acme.p24',
+          wasmDigest: 'd24',
+          generation: BigInt.one,
+          locale: 'en',
+          serverId: 's1',
+          approvedPermissions: const ['status'],
+          spec: reactiveSpec('p24'),
+        );
+
+        // Entry #0 survived due to LRU promotion; entry #1 was evicted.
+        expect(
+          svc.readCachedUiSpec(
+            pluginId: 'acme.p0',
+            wasmDigest: 'd0',
+            generation: BigInt.one,
+            locale: 'en',
+            serverId: 's1',
+            approvedPermissions: const ['status'],
+          ),
+          isNotNull,
+        );
+        expect(
+          svc.readCachedUiSpec(
+            pluginId: 'acme.p1',
+            wasmDigest: 'd1',
+            generation: BigInt.one,
+            locale: 'en',
+            serverId: 's1',
+            approvedPermissions: const ['status'],
+          ),
+          isNull,
+        );
+
+        // reload(), rollback(), and remove() each invalidate that plugin's spec.
+        await svc.reload('acme.p2');
+        expect(
+          svc.readCachedUiSpec(
+            pluginId: 'acme.p2',
+            wasmDigest: 'd2',
+            generation: BigInt.one,
+            locale: 'en',
+            serverId: 's1',
+            approvedPermissions: const ['status'],
+          ),
+          isNull,
+        );
+
+        await svc.rollback('acme.p3');
+        expect(
+          svc.readCachedUiSpec(
+            pluginId: 'acme.p3',
+            wasmDigest: 'd3',
+            generation: BigInt.one,
+            locale: 'en',
+            serverId: 's1',
+            approvedPermissions: const ['status'],
+          ),
+          isNull,
+        );
+
+        await svc.remove('acme.p4');
+        expect(
+          svc.readCachedUiSpec(
+            pluginId: 'acme.p4',
+            wasmDigest: 'd4',
+            generation: BigInt.one,
+            locale: 'en',
+            serverId: 's1',
+            approvedPermissions: const ['status'],
+          ),
+          isNull,
+        );
+
+        // Unrelated plugins stay cached until dispose() clears everything.
+        expect(
+          svc.readCachedUiSpec(
+            pluginId: 'acme.p5',
+            wasmDigest: 'd5',
+            generation: BigInt.one,
+            locale: 'en',
+            serverId: 's1',
+            approvedPermissions: const ['status'],
+          ),
+          isNotNull,
+        );
+        svc.dispose();
+        expect(
+          svc.readCachedUiSpec(
+            pluginId: 'acme.p5',
+            wasmDigest: 'd5',
+            generation: BigInt.one,
+            locale: 'en',
+            serverId: 's1',
+            approvedPermissions: const ['status'],
+          ),
+          isNull,
+        );
+      },
+    );
+  });
+}
+
+final class _RecordingContractFfiAdapter extends _FakeFfiAdapter {
+  final List<String> locales;
+  String? lastInvokeLocale;
+
+  _RecordingContractFfiAdapter(this.locales);
+
+  ffi.PluginInfo _dummy(String id) =>
+      _stubPluginInfo(id: id, version: '1.0.0');
+
+  @override
+  Future<List<ffi.PluginInfo>> list(String locale) async {
+    locales.add(locale);
+    return const [];
+  }
+
+  @override
+  Future<ffi.PluginPreview> inspectFsba(List<int> bytes, String locale) async {
+    locales.add(locale);
+    return const ffi.PluginPreview(
+      id: 'acme.demo',
+      version: '1.0.0',
+      title: 'Demo',
+      glyph: 'extension',
+      tone: 'teal',
+      permissions: [],
+      execAllow: [],
+      httpAllow: [],
+      os: [],
+      hasWebUi: false,
+    );
+  }
+
+  @override
+  Future<ffi.PluginPreview> inspectDevDir(String dir, String locale) =>
+      inspectFsba(const [], locale);
+
+  @override
+  Future<ffi.PluginAsset> readAsset(String pluginId, String path) async =>
+      ffi.PluginAsset(mime: 'image/svg+xml', bytes: Uint8List(0));
+
+  @override
+  Future<ffi.PluginInfo> installFsba(
+    List<int> bytes,
+    String locale, {
+    required bool approvePermissions,
+    List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
+    List<String>? preApprovedPermissions,
+    bool? initialEnabled,
+    ffi.PluginExpectedInstall? expectedState,
+  }) async {
+    locales.add(locale);
+    return _dummy('acme.demo');
+  }
+
+  @override
+  Future<ffi.PluginInfo> mountDevDir(
+    String dir,
+    String locale, {
+    required bool approvePermissions,
+    List<String>? reviewedPermissions,
+    List<String>? reviewedExecAllow,
+    List<String>? reviewedHttpAllow,
+  }) async {
+    locales.add(locale);
+    return _dummy('acme.demo');
+  }
+
+  @override
+  Future<ffi.PluginInfo> reload(String id, String locale) async {
+    locales.add(locale);
+    return _dummy(id);
+  }
+
+  @override
+  Future<ffi.PluginInfo> rollback(
+    String id,
+    String locale, {
+    String? expectedVersion,
+  }) async {
+    locales.add(locale);
+    return _dummy(id);
+  }
+
+  @override
+  Future<ffi.PluginInfo> approvePermissions(
+    String id,
+    String locale, {
+    List<String>? expectedPermissions,
+    List<String>? expectedExecAllow,
+    List<String>? expectedHttpAllow,
+  }) async {
+    locales.add(locale);
+    return _dummy(id);
+  }
+
+  @override
+  Future<void> setEnabled(String id, bool enabled, String locale) async {
+    locales.add(locale);
+  }
+
+  @override
+  Future<String> invoke(
+    ffi.PluginInvokeRequest req,
+    FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall,
+  ) async {
+    lastInvokeLocale = req.locale;
+    return '{}';
+  }
+
+  @override
+  Future<List<String>> dispatchHook(
+    ffi.PluginHookEvent event,
+    FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
+    hostCall, {
+    String? only,
+    String? targetId,
+    List<String>? excludedPlugins,
+    String? locale,
+  }) async {
+    if (locale != null) locales.add(locale);
+    return const [];
+  }
 }
 
 final class _FakeIdentityExec implements CommandExec {
@@ -3249,4 +4048,16 @@ final class _StubProbeMetricsBackend implements PluginMetricsBackend {
     _revs.remove(targetId);
     _byPlugin.remove(targetId);
   }
+}
+
+final class _StaticServersNotifier extends ServersNotifier {
+  _StaticServersNotifier(this._servers);
+
+  final Map<String, Spi> _servers;
+
+  @override
+  ServersState build() => ServersState(
+    servers: _servers,
+    serverOrder: _servers.keys.toList(),
+  );
 }

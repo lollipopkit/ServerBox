@@ -8,7 +8,7 @@ extension _RouteActions on _ServerEditPageState {
     if (!sshAgentSupported) return _simpleHiddenIdentityAgent;
     if (!_useAgent.value) return null;
     return _identityAgentCtrl.text.trim().selfNotEmptyOrNull ??
-        rc.SshCredential.authSock;
+        SshCredential.authSock;
   }
 
   Iterable<ShellCmdType> get _diskInfoCmdTypes => const [
@@ -215,7 +215,7 @@ extension _RouteActions on _ServerEditPageState {
     required RouteDraftState draft,
     required ({
       Map<String, Node> nodesById,
-      Map<String, rc.Credential> credsById,
+      Map<String, Credential> credsById,
     })
     merged,
     required Map<String, TailscaleAccount> tsAccounts,
@@ -289,7 +289,7 @@ extension _RouteActions on _ServerEditPageState {
     required RouteDraftState previousDraft,
     required Set<String> previousClearedPending,
     required Map<String, Node> storeNodes,
-    required Map<String, rc.Credential> storeCreds,
+    required Map<String, Credential> storeCreds,
     required String? keptLabel,
     required int droppedCount,
   }) {
@@ -313,7 +313,7 @@ extension _RouteActions on _ServerEditPageState {
         final clonedCred = result.draft.ownedCredentials.values
             .firstWhereOrNull(
               (c) =>
-                  (c is rc.SshCredential || c is rc.MonitorCredential) &&
+                  (c is SshCredential || c is MonitorCredential) &&
                   _credHasStoredPwd(c),
             );
         // Track cloned saved-password IDs before hydrating so protection
@@ -689,7 +689,7 @@ extension _RouteActions on _ServerEditPageState {
           } else if (overrideSshHost != null && rawSshHost.isEmpty) {
             _ipController.text = overrideSshHost;
           } else if (!hasSpecialSshSyntax) {
-            _ipController.text = SshProxy.stripBrackets(_ipController.text);
+            _ipController.text = ProxyNode.stripBrackets(_ipController.text);
           }
 
           final base = _materializeSimpleDraftLenient();
@@ -700,7 +700,7 @@ extension _RouteActions on _ServerEditPageState {
             ...draft.ownedNodes,
             ...base.ownedNodes,
           };
-          final ownedCreds = <String, rc.Credential>{
+          final ownedCreds = <String, Credential>{
             ...draft.ownedCredentials,
             ...base.ownedCredentials,
           };
@@ -740,7 +740,7 @@ extension _RouteActions on _ServerEditPageState {
               ownedNodes[resolvedTargetId!] = currentTarget.copyWith(
                 host:
                     overrideSshHost ??
-                    SshProxy.stripBrackets(currentTarget.host),
+                    ProxyNode.stripBrackets(currentTarget.host),
                 via: () => viaNodeId,
                 controlPath: () => null,
               );
@@ -931,7 +931,7 @@ extension _RouteActions on _ServerEditPageState {
           if (forMonitor) {
             _ensureMonitorUrlScheme();
           } else {
-            _ipController.text = SshProxy.stripBrackets(_ipController.text);
+            _ipController.text = ProxyNode.stripBrackets(_ipController.text);
           }
           _commitAdvancedDraft(_materializeSimpleDraftLenient());
           return;
@@ -953,7 +953,7 @@ extension _RouteActions on _ServerEditPageState {
         if (forMonitor) {
           _ensureMonitorUrlScheme();
         } else {
-          _ipController.text = SshProxy.stripBrackets(_ipController.text);
+          _ipController.text = ProxyNode.stripBrackets(_ipController.text);
         }
         final pendingTs = <String, TailscaleNode>{};
         final viaId = _stageTailscaleHop(
@@ -970,7 +970,7 @@ extension _RouteActions on _ServerEditPageState {
             ownedNodes[targetId] = current.copyWith(via: () => viaId);
           } else if (!forMonitor && current is SshNode) {
             ownedNodes[targetId] = current.copyWith(
-              host: SshProxy.stripBrackets(current.host),
+              host: ProxyNode.stripBrackets(current.host),
               via: () => viaId,
             );
           }
@@ -993,7 +993,7 @@ extension _RouteActions on _ServerEditPageState {
         _ipController.text = cleanHost;
         final base = _materializeSimpleDraftLenient();
         final ownedNodes = Map<String, Node>.from(base.ownedNodes);
-        final ownedCreds = Map<String, rc.Credential>.from(
+        final ownedCreds = Map<String, Credential>.from(
           base.ownedCredentials,
         );
         final routes = List<ServerRoute>.from(base.routes);
@@ -1046,9 +1046,9 @@ extension _RouteActions on _ServerEditPageState {
     }
   }
 
-  rc.SshCredential _buildSimpleSshCredential(String cid) {
+  SshCredential _buildSimpleSshCredential(String cid) {
     final user = _usernameController.text.trim().selfNotEmptyOrNull ?? 'root';
-    return rc.SshCredential(
+    return SshCredential(
       id: cid,
       ownerServerId: _serverId,
       user: user,
@@ -1069,7 +1069,7 @@ extension _RouteActions on _ServerEditPageState {
   /// half-typed fields, used when switching Simple -> Advanced.
   RouteDraftState _materializeSimpleDraftLenient() {
     final ownedNodes = <String, Node>{};
-    final ownedCreds = <String, rc.Credential>{};
+    final ownedCreds = <String, Credential>{};
     final routes = <ServerRoute>[];
 
     final isLocal = _local.value;
@@ -1123,7 +1123,7 @@ extension _RouteActions on _ServerEditPageState {
           }
           final cid = _simpleMonitorCredId ??= RouteDraftState.newId();
           final nid = _simpleMonitorNodeId ??= RouteDraftState.newId();
-          ownedCreds[cid] = rc.MonitorCredential(
+          ownedCreds[cid] = MonitorCredential(
             id: cid,
             ownerServerId: _serverId,
             pwd: _monitor.pwdCtrl.text.selfNotEmptyOrNull,
@@ -1156,7 +1156,7 @@ extension _RouteActions on _ServerEditPageState {
   void _hydrateSimpleFromDraft(
     RouteDraftState draft, {
     required Map<String, Node> allNodes,
-    required Map<String, rc.Credential> allCreds,
+    required Map<String, Credential> allCreds,
   }) {
     _local.value = false;
     _useSsh.value = false;
@@ -1189,7 +1189,7 @@ extension _RouteActions on _ServerEditPageState {
           _ipController.text = node.host;
           _portController.text = '${node.port}';
           final cred = allCreds[node.credentialId];
-          if (cred is rc.SshCredential) {
+          if (cred is SshCredential) {
             _usernameController.text = cred.user;
             _passwordController.text = cred.pwd ?? '';
             if (cred.pwd != null &&
@@ -1215,7 +1215,7 @@ extension _RouteActions on _ServerEditPageState {
             _useAgent.value = cred.identityAgent != null;
             _forwardAgent.value = cred.forwardAgent;
             _identityAgentCtrl.text = switch (cred.identityAgent) {
-              null || rc.SshCredential.authSock => '',
+              null || SshCredential.authSock => '',
               final agent => agent,
             };
           }
@@ -1228,9 +1228,9 @@ extension _RouteActions on _ServerEditPageState {
           final cred = allCreds[node.credentialId];
           _monitor.initFromNode(
             node,
-            cred is rc.MonitorCredential ? cred : null,
+            cred is MonitorCredential ? cred : null,
           );
-          if (cred is rc.MonitorCredential &&
+          if (cred is MonitorCredential &&
               cred.pwd != null &&
               cred.pwd!.isNotEmpty &&
               _persistedCredIdsWithPwd.contains(cred.id)) {

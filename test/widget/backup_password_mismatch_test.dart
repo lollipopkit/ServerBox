@@ -11,7 +11,6 @@ import 'package:server_box/core/sync/lkc_log.dart';
 import 'package:server_box/core/sync/remotes.dart';
 import 'package:server_box/core/sync/sync.dart';
 import 'package:server_box/data/store/schema.dart';
-import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/generated/l10n/l10n_en.dart';
 import 'package:server_box/view/page/backup.dart';
@@ -20,6 +19,7 @@ import 'package:server_box/view/widget/group_title.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/rust_lib_helper.dart';
+import '../helpers/test_db.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -34,8 +34,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await PrefStore.shared.init();
     FlutterSecureStorage.setMockInitialValues({});
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await openTestDb(initStores: true);
     SyncKeyring.resetForTest();
     SyncKeyring.init(label: 'ServerBox sync key');
     bakSync.lastFailure.value = null;
@@ -49,8 +48,7 @@ void main() {
     bakSync.lastFailure.value = null;
     fileLog.reset();
     lkcLog.reset();
-    await getIt.reset();
-    await SqliteDb.close();
+    await closeTestDb();
   });
 
   Future<void> pumpPage(

@@ -723,7 +723,7 @@ extension on _MonitorSettingsViewState {
       // and a first request that has to log in is what the second one waits
       // for anyway.
       final settings = await holder.run((c) => c.settings());
-      final push = await holder.run((c) => c.push());
+      final push = await holder.run((c) => c.pushChannels());
       if (!mounted || generation != _loadGeneration) return;
       _applyControllers(settings, push);
       _notifier.applyLoaded(settings: settings, push: push);

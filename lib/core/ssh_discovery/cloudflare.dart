@@ -71,17 +71,28 @@ final class CloudflareDiscovery implements SshDiscovery {
       String path, [
       Map<String, Object>? query,
     ]) async {
-      final res = await dio.get<Map<String, dynamic>>(
+      final res = await dio.get<Object?>(
         '$_api$path',
         queryParameters: query,
         options: Options(headers: headers, responseType: ResponseType.json),
       );
       final body = res.data;
-      if (body == null || body['success'] != true) {
-        final errors = (body?['errors'] as List?)
-            ?.cast<Map<String, dynamic>>()
-            .map((e) => e['message'])
-            .join('; ');
+      if (body is! Map<String, dynamic>) {
+        throw SshDiscoveryException(
+          'HTTP ${res.statusCode}',
+          tip: l10n.cloudflareApiTokenTip,
+        );
+      }
+      if (body['success'] != true) {
+        final rawErrors = body['errors'];
+        final errors = rawErrors is List
+            ? rawErrors
+                  .whereType<Map<String, dynamic>>()
+                  .map((e) => e['message'])
+                  .whereType<String>()
+                  .where((m) => m.isNotEmpty)
+                  .join('; ')
+            : null;
         throw SshDiscoveryException(
           errors?.selfNotEmptyOrNull ?? 'HTTP ${res.statusCode}',
           tip: l10n.cloudflareApiTokenTip,
@@ -98,9 +109,17 @@ final class CloudflareDiscovery implements SshDiscovery {
       final items = <Map<String, dynamic>>[];
       for (var page = 1; ; page++) {
         final body = await request(path, {...query, 'page': page, 'per_page': 50});
-        items.addAll((body['result'] as List).cast<Map<String, dynamic>>());
-        final info = body['result_info'] as Map<String, dynamic>?;
-        final pages = info?['total_pages'] as int? ?? 1;
+        final result = body['result'];
+        if (result is! List) {
+          throw SshDiscoveryException(
+            'Invalid Cloudflare API response',
+            tip: l10n.cloudflareApiTokenTip,
+          );
+        }
+        items.addAll(result.whereType<Map<String, dynamic>>());
+        final info = body['result_info'];
+        final rawPages = info is Map<String, dynamic> ? info['total_pages'] : null;
+        final pages = rawPages is num && rawPages.isFinite ? rawPages.toInt() : 1;
         if (page >= pages) break;
       }
       return items;
@@ -108,31 +127,37 @@ final class CloudflareDiscovery implements SshDiscovery {
 
     final accounts = await all('/accounts');
     final hosts = <DiscoveredSshHost>[];
+    final accountNames = <String>[];
     for (final account in accounts) {
-      final accountId = account['id'] as String;
+      final accountId = account['id'];
+      if (accountId is! String || accountId.isEmpty) continue;
+      if (account['name'] case final String name when name.isNotEmpty) {
+        accountNames.add(name);
+      }
       final tunnels = await all('/accounts/$accountId/cfd_tunnel', {
         'is_deleted': 'false',
       });
       final found = await Future.wait([
         for (final tunnel in tunnels)
-          request(
-            '/accounts/$accountId/cfd_tunnel/${tunnel['id']}/configurations',
-          ).then(
-            (body) => hostsOf(tunnel, body['result']),
-            // One tunnel whose configuration cannot be read is left out, not
-            // the account.
-            onError: (Object e, StackTrace s) {
-              Loggers.app.warning('Cloudflare tunnel configuration', e, s);
-              return const <DiscoveredSshHost>[];
-            },
-          ),
+          if (tunnel['id'] case final String tunnelId when tunnelId.isNotEmpty)
+            request(
+              '/accounts/$accountId/cfd_tunnel/$tunnelId/configurations',
+            ).then(
+              (body) => hostsOf(tunnel, body['result']),
+              // One tunnel whose configuration cannot be read is left out, not
+              // the account.
+              onError: (Object e, StackTrace s) {
+                Loggers.app.warning('Cloudflare tunnel configuration', e, s);
+                return const <DiscoveredSshHost>[];
+              },
+            ),
       ]);
       hosts.addAll(found.expand((e) => e));
     }
     hosts.sort((a, b) => a.host.compareTo(b.host));
     return (
       hosts: hosts,
-      scope: accounts.map((e) => e['name']).whereType<String>().join(', '),
+      scope: accountNames.join(', '),
     );
   }
 
@@ -146,17 +171,29 @@ final class CloudflareDiscovery implements SshDiscovery {
       {'config': final Map<String, dynamic> c} => c,
       _ => null,
     };
-    final ingress = (config?['ingress'] as List? ?? const [])
-        .cast<Map<String, dynamic>>();
+    final rawIngress = config?['ingress'];
+    final ingress = rawIngress is List
+        ? rawIngress.whereType<Map<String, dynamic>>()
+        : const Iterable<Map<String, dynamic>>.empty();
     final online = switch (tunnel['status']) {
       'healthy' || 'degraded' => true,
       'down' || 'inactive' => false,
       _ => null,
     };
+    final tunnelName = switch (tunnel['name']) {
+      final String name when name.isNotEmpty => name,
+      _ => null,
+    };
     final hosts = <DiscoveredSshHost>[];
     for (final rule in ingress) {
-      final service = rule['service'] as String? ?? '';
-      final hostname = rule['hostname'] as String? ?? '';
+      final service = switch (rule['service']) {
+        final String s => s,
+        _ => '',
+      };
+      final hostname = switch (rule['hostname']) {
+        final String h => h,
+        _ => '',
+      };
       if (!service.startsWith('ssh://')) continue;
       // A wildcard names no one machine to connect to.
       if (hostname.isEmpty || hostname.contains('*')) continue;
@@ -168,7 +205,7 @@ final class CloudflareDiscovery implements SshDiscovery {
             host: hostname,
             cloudflare: true,
           ),
-          detail: [?tunnel['name'] as String?, service].join(' · '),
+          detail: [?tunnelName, service].join(' · '),
           online: online,
         ),
       );

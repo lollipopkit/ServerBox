@@ -7,33 +7,36 @@ import 'package:get_it/get_it.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/local/device.dart';
-import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/core/plugin/plugin_permissions.dart';
+import 'package:server_box/core/plugin/plugin_web_preview.dart';
+import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/plugin/deps.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/page/plugin/error.dart';
+import 'package:server_box/view/page/plugin/plugin_deps_sheet.dart';
+import 'package:server_box/view/page/plugin/plugin_diagnostics_sheet.dart';
+import 'package:server_box/view/page/plugin/plugin_job_sheet.dart';
+import 'package:server_box/view/page/plugin/plugin_permission_sheet.dart';
+import 'package:server_box/view/page/plugin/plugin_reactive_view.dart';
+import 'package:server_box/view/page/routes.dart' show PluginRunArgs;
 import 'package:server_box/view/widget/actions_sink.dart';
-import 'package:server_box/view/widget/plugin_deps_sheet.dart';
-import 'package:server_box/view/widget/plugin_diagnostics_sheet.dart';
 import 'package:server_box/view/widget/plugin_glyph.dart';
-import 'package:server_box/view/widget/plugin_job_sheet.dart';
-import 'package:server_box/view/widget/plugin_permission_sheet.dart';
-import 'package:server_box/view/widget/plugin_reactive_view.dart';
 import 'package:server_box/view/widget/plugin_ui.dart';
 import 'package:server_box/view/widget/server_picker.dart';
 import 'package:server_box/view/widget/surface_widgets.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-final class PluginRunArgs {
-  final String pluginId;
-  final String? initialServerId;
+export 'package:server_box/view/page/routes.dart' show PluginRunArgs;
 
-  const PluginRunArgs(this.pluginId, {this.initialServerId});
-}
+part 'run_actions.dart';
+part 'run_api.dart';
+part 'run_deps.dart';
 
 class PluginRunPage extends ConsumerStatefulWidget {
   final PluginRunArgs? args;
@@ -80,47 +83,13 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
   (String, String, BigInt, String?, String?, String)? _depsReportKey;
   bool _openingDepsSheet = false;
 
-  // Cached reactive `PluginUiSpec`s scoped per `PluginService` (only specs with
-  // `initAction != null` so non-reactive specs embedding live data directly in
-  // `spec()` are never stale).
-  static final _specCaches =
-      Expando<
-        Map<(String, String, BigInt, String, String?, String), PluginUiSpec>
-      >('plugin_spec_cache');
-  static const _kSpecCacheLimit = 24;
-
-  static Map<(String, String, BigInt, String, String?, String), PluginUiSpec>
-  _specCacheFor(PluginService svc) => _specCaches[svc] ??= {};
-
-  static PluginUiSpec? _readCachedSpec(
-    PluginService svc,
-    (String, String, BigInt, String, String?, String) key,
-  ) {
-    final cache = _specCacheFor(svc);
-    final hit = cache.remove(key);
-    if (hit != null) cache[key] = hit;
-    return hit;
-  }
-
-  static void _writeCachedSpec(
-    PluginService svc,
-    (String, String, BigInt, String, String?, String) key,
-    PluginUiSpec spec,
-  ) {
-    final cache = _specCacheFor(svc);
-    cache.remove(key);
-    cache[key] = spec;
-    if (cache.length > _kSpecCacheLimit) {
-      cache.remove(cache.keys.first);
-    }
-  }
-
   // Latest embedded-bar action inputs so busyListenable updates republish to actionsSink.
   List<PluginUiHeaderAction> _sinkHeaderActions = const [];
   bool _sinkHasRefresh = false;
   bool _sinkHasPlugin = false;
   PluginUiFabSpec? _sinkPrimaryAction;
   Object? _lastSinkSignature;
+
   /// Actions last written into the sink, cleared on dispose if still shown.
   List<BarAction>? _appliedActions;
 
@@ -135,6 +104,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
   bool _openingPermissionSheet = false;
   bool _rollingBack = false;
   String? _usageRecordedPluginId;
+
+  void _setState(VoidCallback fn) => setState(fn);
 
   @override
   void initState() {
@@ -275,7 +246,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
                 ?.value
                 .byId(_pluginId);
             if (latest != null) {
-              _showPluginActionsSheet(latest);
+              unawaited(_showPluginActionsSheet(latest));
             }
           },
         ),
@@ -321,18 +292,22 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
 
   List<(String id, String label)> _targetChoices(ServersState servers) {
     final list = <(String, String)>[];
-    if (_offersLocalDevice) {
+    final offersLocal = _offersLocalDevice;
+    if (offersLocal) {
       list.add((LocalDevice.id, libL10n.local));
     }
     final seen = <String>{};
     for (final id in servers.serverOrder) {
       final spi = servers.servers[id];
-      if (spi != null && seen.add(id)) {
+      if (spi != null &&
+          (offersLocal || !SpiRouteQuery.isLocalServer(spi)) &&
+          seen.add(id)) {
         list.add((spi.id, spi.name));
       }
     }
     for (final spi in servers.servers.values) {
-      if (seen.add(spi.id)) {
+      if ((offersLocal || !SpiRouteQuery.isLocalServer(spi)) &&
+          seen.add(spi.id)) {
         list.add((spi.id, spi.name));
       }
     }
@@ -385,223 +360,21 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     };
   }
 
-  String? _currentTargetIdentity(String? serverId) =>
-      PluginService.targetIdentityForState(ref.read(serversProvider), serverId);
-
-  (String, String, BigInt, String?, String?, String) _depsIdentityKey(
-    ffi.PluginInfo plugin,
-    String? serverId,
-    String? targetIdentity,
-    String locale,
-  ) => (
-    plugin.id,
-    plugin.wasmDigest,
-    plugin.generation,
-    serverId,
-    targetIdentity,
-    locale,
-  );
-
-  PluginDepCheckReport? _matchingDepsReport(
-    ffi.PluginInfo plugin,
-    String? serverId,
-    String? targetIdentity,
-    String locale,
-  ) {
-    final key = _depsIdentityKey(plugin, serverId, targetIdentity, locale);
-    return _depsReportKey == key ? _depsReport : null;
-  }
-
-  Future<void> _loadDeps(
-    ffi.PluginInfo plugin, {
-    bool forceRefresh = false,
-  }) async {
-    if (!plugin.enabled || !plugin.hasDependencies) return;
-    final targetServerId = _serverId;
-    if (targetServerId == null || targetServerId.isEmpty) return;
-    final locale = Localizations.localeOf(context).toLanguageTag();
-    final targetIdentity = _currentTargetIdentity(targetServerId);
-    final key = _depsIdentityKey(
-      plugin,
-      targetServerId,
-      targetIdentity,
-      locale,
-    );
-    _attemptedDepsKey = key;
-    final reqSeq = ++_depsRequestSeq;
-    try {
-      final report = await ref
-          .read(pluginServiceProvider)
-          .checkDependencies(
-            container: ProviderScope.containerOf(context, listen: false),
-            pluginId: plugin.id,
-            serverId: targetServerId,
-            locale: locale,
-            forceRefresh: forceRefresh,
-          );
-      if (!mounted ||
-          reqSeq != _depsRequestSeq ||
-          _pluginId != plugin.id ||
-          _serverId != targetServerId ||
-          _currentTargetIdentity(targetServerId) != targetIdentity) {
-        return;
-      }
-      final live = ref.read(pluginsProvider).asData?.value.byId(plugin.id);
-      if (live == null ||
-          live.wasmDigest != plugin.wasmDigest ||
-          live.generation != plugin.generation) {
-        return;
-      }
-      setState(() {
-        _depsReport = report;
-        _depsReportKey = key;
-      });
-    } catch (_) {
-      // Non-fatal: dependency probing never blocks rendering the plugin UI.
-    }
-  }
-
-  Future<void> _openDepsSheet(
-    ffi.PluginInfo plugin, {
-    List<String> preselectTools = const [],
-  }) async {
-    if (_openingDepsSheet || !mounted) return;
-    final targetServerId = _serverId;
-    if (targetServerId == null || targetServerId.isEmpty) {
-      Toast.error(l10n.pluginServerUnavailable);
-      return;
-    }
-    _openingDepsSheet = true;
-    try {
-      final locale = Localizations.localeOf(context).toLanguageTag();
-      final targetIdentity = _currentTargetIdentity(targetServerId);
-      final key = _depsIdentityKey(
-        plugin,
-        targetServerId,
-        targetIdentity,
-        locale,
-      );
-      PluginDepCheckReport? report = _matchingDepsReport(
-        plugin,
-        targetServerId,
-        targetIdentity,
-        locale,
-      );
-      if (report == null) {
-        final reqSeq = ++_depsRequestSeq;
-        try {
-          report = await ref
-              .read(pluginServiceProvider)
-              .checkDependencies(
-                container: ProviderScope.containerOf(context, listen: false),
-                pluginId: plugin.id,
-                serverId: targetServerId,
-                locale: locale,
-                forceRefresh: true,
-                throwOnError: true,
-              );
-        } on ffi.PluginBridgeError catch (e) {
-          if (mounted) Toast.error(formatPluginBridgeError(e));
-          return;
-        } catch (e) {
-          if (mounted) Toast.error(e.toString());
-          return;
-        }
-        if (!mounted ||
-            reqSeq != _depsRequestSeq ||
-            _pluginId != plugin.id ||
-            _serverId != targetServerId ||
-            _currentTargetIdentity(targetServerId) != targetIdentity) {
-          return;
-        }
-        final live = ref.read(pluginsProvider).asData?.value.byId(plugin.id);
-        if (live == null ||
-            live.wasmDigest != plugin.wasmDigest ||
-            live.generation != plugin.generation) {
-          return;
-        }
-        if (report != null) {
-          setState(() {
-            _depsReport = report;
-            _depsReportKey = key;
-          });
-        }
-      }
-      if (!mounted ||
-          _pluginId != plugin.id ||
-          _serverId != targetServerId ||
-          _currentTargetIdentity(targetServerId) != targetIdentity) {
-        return;
-      }
-      if (report == null) {
-        Toast.show(l10n.pluginDepsAllInstalled);
-        return;
-      }
-      var refreshedAfterInstall = false;
-      void handleInstalled() {
-        if (refreshedAfterInstall || !mounted) return;
-        if (_pluginId != plugin.id || _serverId != targetServerId) return;
-        final live = ref.read(pluginsProvider).asData?.value.byId(plugin.id);
-        if (live == null || !live.enabled) return;
-        refreshedAfterInstall = true;
-        unawaited(_loadDeps(live, forceRefresh: true));
-        unawaited(_reactiveController.refresh());
-      }
-
-      void handleExecutionFinished() {
-        if (refreshedAfterInstall || !mounted) return;
-        if (_pluginId != plugin.id || _serverId != targetServerId) return;
-        final live = ref.read(pluginsProvider).asData?.value.byId(plugin.id);
-        if (live == null || !live.enabled) return;
-        // Re-probe after failed or cancelled attempts too, since a package
-        // manager may have partially installed packages before aborting.
-        unawaited(_loadDeps(live, forceRefresh: true));
-      }
-
-      final installed = await showPluginDepsSheet(
-        context,
-        pluginId: plugin.id,
-        pluginTitle: plugin.title,
-        serverId: targetServerId,
-        report: report,
-        expectedGeneration: plugin.generation,
-        expectedTargetIdentity: report.targetIdentity ?? targetIdentity,
-        preselectTools: preselectTools,
-        sudoPrompt: _sudoPrompt,
-        onInstalled: handleInstalled,
-        onExecutionFinished: handleExecutionFinished,
-      );
-      if (installed) {
-        handleInstalled();
-      }
-    } finally {
-      _openingDepsSheet = false;
-    }
-  }
-
-  Future<void> _handleRefreshWithDeps(ffi.PluginInfo plugin) async {
-    if (plugin.hasDependencies) {
-      unawaited(_loadDeps(plugin, forceRefresh: true));
-    }
-    await _reactiveController.refresh();
-  }
-
   Future<void> _renderUi(ffi.PluginInfo plugin) async {
     if (!plugin.enabled || !plugin.hasNativeUi) return;
     final reqSeq = ++_uiRequestSeq;
     final targetServerId = _serverId;
     final uiMethod = _findUiMethod(plugin, 'spec');
     final locale = Localizations.localeOf(context).toLanguageTag();
-    final cacheKey = (
-      plugin.id,
-      plugin.wasmDigest,
-      plugin.generation,
-      locale,
-      targetServerId,
-      plugin.approvedPermissions.join(','),
-    );
     final svc = ref.read(pluginServiceProvider);
-    final cached = _readCachedSpec(svc, cacheKey);
+    final cached = svc.readCachedUiSpec(
+      pluginId: plugin.id,
+      wasmDigest: plugin.wasmDigest,
+      generation: plugin.generation,
+      locale: locale,
+      serverId: targetServerId,
+      approvedPermissions: plugin.approvedPermissions,
+    );
     if (cached != null) {
       setState(() {
         _attemptedRenderKey = _renderKeyFor(plugin, targetServerId, locale);
@@ -646,9 +419,15 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         sudoPrompt: _sudoPrompt,
       );
       if (!mounted || reqSeq != _uiRequestSeq) return;
-      if (spec.initAction != null && spec.initAction!.isNotEmpty) {
-        _writeCachedSpec(svc, cacheKey, spec);
-      }
+      svc.cacheUiSpec(
+        pluginId: plugin.id,
+        wasmDigest: plugin.wasmDigest,
+        generation: plugin.generation,
+        locale: locale,
+        serverId: targetServerId,
+        approvedPermissions: plugin.approvedPermissions,
+        spec: spec,
+      );
       setState(() {
         _uiSpec = spec;
         _uiTreeServerId = targetServerId;
@@ -660,7 +439,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
     } on ffi.PluginBridgeError catch (e) {
       if (!mounted || reqSeq != _uiRequestSeq) return;
       setState(() {
-        if (codeChanged) {
+        if (codeChanged || e is ffi.PluginBridgeError_PermissionDenied) {
           _uiSpec = null;
           _uiTreeServerId = null;
           _uiTreePluginId = null;
@@ -712,577 +491,6 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
       locale: locale,
       // Suppress interactive sudo prompts on background poll ticks.
       sudoPrompt: isPoll ? null : _sudoPrompt,
-    );
-  }
-
-  Future<void> _approvePendingPermissions(ffi.PluginInfo plugin) async {
-    if (_openingPermissionSheet) return;
-    _openingPermissionSheet = true;
-    try {
-      final hasPending =
-          plugin.pendingPermissions.isNotEmpty && plugin.revoked == null;
-      final isBuiltIn =
-          plugin.signer == null &&
-          await ref.read(pluginServiceProvider).isVerifiedBundled(plugin);
-      if (!mounted) return;
-      final ok = await showPluginPermissionSheet(
-        context,
-        title: plugin.title,
-        id: plugin.id,
-        version: plugin.version,
-        permissions: plugin.permissions,
-        execAllow: plugin.execAllow,
-        httpAllow: plugin.httpAllow,
-        glyph: plugin.glyph,
-        tone: plugin.tone,
-        pluginGeneration: plugin.generation,
-        iconPath: plugin.icon,
-        signer: plugin.signer,
-        publisherKey: plugin.publisherKey,
-        isBuiltIn: isBuiltIn,
-        readOnly: !hasPending,
-      );
-      if (!ok || !hasPending || !mounted) return;
-      try {
-        await ref
-            .read(pluginsProvider.notifier)
-            .approvePermissions(
-              plugin.id,
-              expectedPermissions: plugin.permissions,
-              expectedExecAllow: plugin.execAllow,
-              expectedHttpAllow: plugin.httpAllow,
-            );
-        // Updated approvedPermissions changes `_renderKeyFor`, so build() triggers
-        // a single fresh `_renderUi` without duplicate concurrent invocations.
-      } on ffi.PluginBridgeError catch (e) {
-        Toast.error(formatPluginBridgeError(e));
-      } catch (e) {
-        Toast.error(e.toString());
-      }
-    } finally {
-      _openingPermissionSheet = false;
-    }
-  }
-
-  void _notifyApiSheet() {
-    if (mounted) _apiRevision.value++;
-  }
-
-  Future<void> _callApiMethod(
-    ffi.PluginInfo plugin,
-    ffi.PluginMethodInfo method,
-  ) async {
-    if (_calling || !plugin.enabled) return;
-    final targetPluginId = plugin.id;
-    final targetServerId = _serverId;
-    final apiSeq = ++_apiRequestSeq;
-    final locale = Localizations.localeOf(context).toLanguageTag();
-    final args = <String, Object?>{};
-    for (final param in method.params) {
-      final value = await context.showInputSheet(
-        title: '${method.name} · $param',
-        hint: param,
-      );
-      if (value == null ||
-          !mounted ||
-          apiSeq != _apiRequestSeq ||
-          _pluginId != targetPluginId ||
-          _serverId != targetServerId) {
-        return;
-      }
-      args[param] = value;
-    }
-    if (!mounted ||
-        _calling ||
-        apiSeq != _apiRequestSeq ||
-        _pluginId != targetPluginId ||
-        _serverId != targetServerId) {
-      return;
-    }
-    _callingApiSeq = apiSeq;
-    setState(() {
-      _calling = true;
-      _lastCallError = null;
-      _lastCallOutput = null;
-    });
-    _notifyApiSheet();
-    try {
-      final svc = ref.read(pluginServiceProvider);
-      final raw = await svc.invoke(
-        container: ProviderScope.containerOf(context, listen: false),
-        pluginId: targetPluginId,
-        kind: method.kind,
-        method: method.name,
-        args: args,
-        serverId: targetServerId,
-        locale: locale,
-        sudoPrompt: _sudoPrompt,
-      );
-      if (!mounted ||
-          apiSeq != _apiRequestSeq ||
-          _pluginId != targetPluginId ||
-          _serverId != targetServerId) {
-        return;
-      }
-      setState(() => _lastCallOutput = _prettyJson(raw));
-    } on ffi.PluginBridgeError catch (e) {
-      if (!mounted ||
-          apiSeq != _apiRequestSeq ||
-          _pluginId != targetPluginId ||
-          _serverId != targetServerId) {
-        return;
-      }
-      setState(() => _lastCallError = formatPluginBridgeError(e));
-    } catch (e) {
-      if (!mounted ||
-          apiSeq != _apiRequestSeq ||
-          _pluginId != targetPluginId ||
-          _serverId != targetServerId) {
-        return;
-      }
-      setState(() => _lastCallError = e.toString());
-    } finally {
-      if (mounted && apiSeq == _callingApiSeq) {
-        _callingApiSeq = null;
-        setState(() => _calling = false);
-        _notifyApiSheet();
-      }
-    }
-  }
-
-  String _prettyJson(String raw) {
-    try {
-      return const JsonEncoder.withIndent('  ').convert(jsonDecode(raw));
-    } catch (_) {
-      return raw;
-    }
-  }
-
-  Future<void> _openWebUi(ffi.PluginInfo plugin) async {
-    if (_openingWebUi) return;
-    _openingWebUi = true;
-    final preview = ref.read(pluginWebPreviewProvider);
-    try {
-      final uri = await preview.serve(plugin.sourcePath, owner: this);
-      final launched = await launchUrl(
-        uri,
-        mode: LaunchMode.externalApplication,
-      );
-      if (!launched) {
-        unawaited(preview.stop(owner: this));
-        if (mounted) Toast.error(l10n.cloudflareBrowserNotOpened);
-      }
-    } catch (e) {
-      unawaited(preview.stop(owner: this));
-      if (mounted) Toast.error(e.toString());
-    } finally {
-      _openingWebUi = false;
-    }
-  }
-
-  Future<void> _pickServer(ffi.PluginInfo plugin) async {
-    final pick = await pickServerOr<String>(
-      context,
-      title: libL10n.server,
-      selectedId: _serverId == LocalDevice.id ? null : _serverId,
-      extras: [
-        if (_offersLocalDevice)
-          ServerPickerExtra(
-            icon: Icons.computer_outlined,
-            title: libL10n.local,
-            value: LocalDevice.id,
-            selected: _serverId == LocalDevice.id,
-          ),
-      ],
-    );
-    final picked = switch (pick) {
-      PickedServer(:final spi) => spi.id,
-      PickedExtra(:final value) => value,
-      null => null,
-    };
-    if (picked == null || picked == _serverId || !mounted) return;
-    final pluginsData = ref.read(pluginsProvider).asData?.value;
-    final latest = pluginsData != null ? pluginsData.byId(_pluginId) : plugin;
-    if (latest == null) return;
-    final choices = _targetChoices(ref.read(serversProvider));
-    if (!choices.any((c) => c.$1 == picked)) return;
-    setState(() {
-      _serverId = picked;
-      _uiRequestSeq++;
-      _attemptedRenderKey = null;
-      _uiSpec = null;
-      _uiTreeServerId = null;
-      _uiTreePluginId = null;
-      _uiTreeWasmDigest = null;
-      _uiTreeGeneration = null;
-      _uiError = null;
-      _loadingUi = false;
-      _attemptedDepsKey = null;
-      _depsRequestSeq++;
-      _depsReport = null;
-      _depsReportKey = null;
-      _apiRequestSeq++;
-      _callingApiSeq = null;
-      _calling = false;
-      _lastCallOutput = null;
-      _lastCallError = null;
-    });
-    _notifyApiSheet();
-    if (latest.hasNativeUi && latest.enabled) await _renderUi(latest);
-  }
-
-  Future<void> _showApiConsoleSheet(ffi.PluginInfo initialPlugin) async {
-    final targetPluginId = initialPlugin.id;
-    await context.showSheet<void>(
-      title: '${initialPlugin.title} · API',
-      child: _apiRevision.listenVal(
-        (_) => Consumer(
-          builder: (ctx, sheetRef, _) {
-            final plugin = sheetRef.watch(
-              pluginsProvider.select(
-                (async) => async.asData?.value.byId(targetPluginId),
-              ),
-            );
-            final apiMethods =
-                plugin?.methods
-                    .where((m) => m.kind == ffi.PluginExportKind.api)
-                    .toList(growable: false) ??
-                const <ffi.PluginMethodInfo>[];
-            return SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 10,
-                children: [
-                  if (plugin == null || apiMethods.isEmpty)
-                    Text(libL10n.empty, style: UIs.text13Grey)
-                  else
-                    for (final m in apiMethods)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.play_arrow_rounded),
-                        title: Text(
-                          m.name,
-                          style: const TextStyle(fontFamily: 'monospace'),
-                        ),
-                        subtitle: m.params.isEmpty
-                            ? null
-                            : Text(m.params.join(', '), style: UIs.text12Grey),
-                        enabled: plugin.enabled && !_calling,
-                        onTap: () => _callApiMethod(plugin, m),
-                      ),
-                  if (_calling)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 8),
-                      child: Center(child: LoadingRing.small),
-                    ),
-                  if (_lastCallError case final err?)
-                    Text(
-                      err,
-                      style: TextStyle(color: Theme.of(ctx).colorScheme.error),
-                    ),
-                  if (_lastCallOutput case final out?)
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Theme.of(ctx).colorScheme.surfaceContainerHigh,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: SelectableText(
-                        out,
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            );
-          },
-        ),
-      ),
-      actions: Btnx.oks,
-    );
-  }
-
-  Future<void> _rollback(String id, {String? expectedVersion}) async {
-    if (_rollingBack) return;
-    setState(() => _rollingBack = true);
-    try {
-      final info = await ref
-          .read(pluginsProvider.notifier)
-          .rollback(id, expectedVersion: expectedVersion);
-      if (mounted) Toast.success('v${info.version}');
-    } on ffi.PluginBridgeError catch (e) {
-      Toast.error(formatPluginBridgeError(e));
-    } catch (e) {
-      Toast.error(e.toString());
-    } finally {
-      if (mounted) setState(() => _rollingBack = false);
-    }
-  }
-
-  Future<void> _showPluginActionsSheet(
-    ffi.PluginInfo plugin, {
-    List<PluginUiHeaderAction> overflowHeaderActions = const [],
-  }) async {
-    final apiCount = plugin.methods
-        .where((m) => m.kind == ffi.PluginExportKind.api)
-        .length;
-    final jobMethods = plugin.methods
-        .where((m) => m.kind == ffi.PluginExportKind.job)
-        .toList();
-    final choices = _targetChoices(ref.read(serversProvider));
-    final canSwitchServer =
-        widget.actionsSink != null &&
-        widget.args?.initialServerId == null &&
-        choices.length > 1;
-    final selectedLabel = canSwitchServer
-        ? choices
-              .firstWhere((e) => e.$1 == _serverId, orElse: () => choices.first)
-              .$2
-        : null;
-    final action = await showRowsSheet<String>(
-      context,
-      title: plugin.title,
-      rows: (sheetCtx) => [
-        for (var i = 0; i < overflowHeaderActions.length; i++)
-          ListTile(
-            leading: Icon(resolvePluginUiIcon(overflowHeaderActions[i].icon)),
-            title: Text(overflowHeaderActions[i].label),
-            onTap: () => sheetCtx.popSheet('hdr:$i'),
-          ),
-        if (canSwitchServer)
-          ListTile(
-            leading: const Icon(Icons.swap_horiz),
-            title: Text(libL10n.server),
-            trailing: Text(selectedLabel ?? '', style: UIs.text12Grey),
-            onTap: () => sheetCtx.popSheet('server'),
-          ),
-        if (plugin.hasDependencies)
-          ListTile(
-            leading: const Icon(Icons.inventory_2_outlined),
-            title: Text(l10n.pluginDeps),
-            trailing: () {
-              final locale = Localizations.localeOf(context).toLanguageTag();
-              final rep = _matchingDepsReport(
-                plugin,
-                _serverId,
-                _currentTargetIdentity(_serverId),
-                locale,
-              );
-              if (rep == null) return null;
-              final count = rep.actionableCount;
-              return Text(
-                count > 0 ? '$count' : l10n.pluginDepsInstalled,
-                style: UIs.text12Grey,
-              );
-            }(),
-            onTap: () => sheetCtx.popSheet('deps'),
-          ),
-        ListTile(
-          leading: const Icon(Icons.shield_outlined),
-          title: Text(l10n.pluginPermissions),
-          trailing: Text(
-            '${plugin.approvedPermissions.length}/${plugin.permissions.length}',
-            style: UIs.text12Grey,
-          ),
-          onTap: () => sheetCtx.popSheet('perms'),
-        ),
-        ListTile(
-          leading: const Icon(Icons.dns_outlined),
-          title: Text(l10n.pluginServerScope),
-          trailing: Text(
-            () {
-              final allowed = ref
-                  .read(pluginServiceProvider)
-                  .allowedServersFor(plugin.id);
-              return allowed == null
-                  ? l10n.pluginAllServers
-                  : '${allowed.length}';
-            }(),
-            style: UIs.text12Grey,
-          ),
-          onTap: () => sheetCtx.popSheet('scope'),
-        ),
-        ListTile(
-          leading: const Icon(Icons.analytics_outlined),
-          title: Text(l10n.pluginDiagnostics),
-          trailing: Text(
-            '${ref.read(pluginServiceProvider).diagnostics.callsFor(plugin.id).length}',
-            style: UIs.text12Grey,
-          ),
-          onTap: () => sheetCtx.popSheet('diag'),
-        ),
-        ListTile(
-          leading: const Icon(Icons.refresh),
-          title: Text(l10n.pluginReload),
-          trailing: Text(
-            'gen ${plugin.generation}',
-            style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-          ),
-          onTap: () => sheetCtx.popSheet('reload'),
-        ),
-        if (plugin.previousVersion case final version?)
-          ListTile(
-            leading: const Icon(Icons.history),
-            title: Text(l10n.pluginRollback(version)),
-            onTap: () => sheetCtx.popSheet('rollback'),
-          ),
-        if (apiCount > 0)
-          ListTile(
-            leading: const Icon(Icons.terminal_rounded),
-            title: const Text('API'),
-            trailing: Text('$apiCount', style: UIs.text12Grey),
-            onTap: () => sheetCtx.popSheet('api'),
-          ),
-        if (jobMethods.isNotEmpty)
-          ListTile(
-            leading: const Icon(Icons.play_circle_outline_rounded),
-            title: Text(l10n.pluginJobs),
-            trailing: Text('${jobMethods.length}', style: UIs.text12Grey),
-            onTap: () => sheetCtx.popSheet('jobs'),
-          ),
-        if (plugin.hasWebUi)
-          ListTile(
-            leading: const Icon(Icons.public),
-            title: Text('${libL10n.open} Web UI'),
-            onTap: () => sheetCtx.popSheet('web'),
-          ),
-        ListTile(
-          leading: Icon(
-            Icons.delete_outline,
-            color: Theme.of(sheetCtx).colorScheme.error,
-          ),
-          title: Text(
-            libL10n.delete,
-            style: TextStyle(color: Theme.of(sheetCtx).colorScheme.error),
-          ),
-          onTap: () => sheetCtx.popSheet('delete'),
-        ),
-      ],
-      actions: (_) => [Btn.cancel()],
-    );
-    if (!mounted || action == null) return;
-    if (action.startsWith('hdr:')) {
-      final idx = int.tryParse(action.substring(4));
-      if (idx != null && idx >= 0 && idx < overflowHeaderActions.length) {
-        await _reactiveController.dispatch(overflowHeaderActions[idx].action);
-      }
-      return;
-    }
-    switch (action) {
-      case 'server':
-        await _pickServer(plugin);
-      case 'deps':
-        await _openDepsSheet(plugin);
-      case 'perms':
-        await _approvePendingPermissions(plugin);
-      case 'scope':
-        await showPluginServerScopeSheet(
-          context,
-          plugin: plugin,
-          service: ref.read(pluginServiceProvider),
-          choices: _targetChoices(ref.read(serversProvider)),
-        );
-      case 'diag':
-        await showPluginDiagnosticsSheet(
-          context,
-          plugin: plugin,
-          service: ref.read(pluginServiceProvider),
-        );
-      case 'reload':
-        try {
-          final next = await ref
-              .read(pluginsProvider.notifier)
-              .reloadPlugin(plugin.id);
-          if (mounted) {
-            Toast.success('gen ${next.generation}');
-            // Bumped generation updates `_renderKeyFor`, triggering a single reload in build().
-          }
-        } on ffi.PluginBridgeError catch (e) {
-          Toast.error(formatPluginBridgeError(e));
-        } catch (e) {
-          Toast.error(e.toString());
-        }
-      case 'rollback':
-        await _rollback(plugin.id, expectedVersion: plugin.previousVersion);
-      case 'api':
-        await _showApiConsoleSheet(plugin);
-      case 'jobs':
-        await _showJobsSheet(plugin, jobMethods);
-      case 'web':
-        await _openWebUi(plugin);
-      case 'delete':
-        final ok = await context.showSheet<bool>(
-          title: libL10n.delete,
-          child: Text('${plugin.title} (${plugin.id})'),
-          actions: Btnx.cancelRedOk,
-        );
-        if (ok == true && mounted) {
-          try {
-            await ref.read(pluginsProvider.notifier).remove(plugin.id);
-            if (mounted && widget.actionsSink == null) {
-              Navigator.of(context).maybePop();
-            }
-          } on ffi.PluginBridgeError catch (e) {
-            Toast.error(formatPluginBridgeError(e));
-          } catch (e) {
-            Toast.error(e.toString());
-          }
-        }
-    }
-  }
-
-  Future<void> _showJobsSheet(
-    ffi.PluginInfo plugin,
-    List<ffi.PluginMethodInfo> jobs,
-  ) async {
-    if (!plugin.enabled || jobs.isEmpty || !mounted) return;
-    // Capture the active server before opening sheets so concurrent server-list
-    // updates can never silently redirect the job to a different host.
-    final targetServerId = _serverId;
-    final chosen = jobs.length == 1
-        ? jobs.first
-        : await showRowsSheet<ffi.PluginMethodInfo>(
-            context,
-            title: l10n.pluginJobs,
-            rows: (sheetCtx) => [
-              for (final m in jobs)
-                ListTile(
-                  leading: const Icon(Icons.play_arrow_rounded),
-                  title: Text(m.name),
-                  onTap: () => sheetCtx.popSheet(m),
-                ),
-            ],
-            actions: (_) => [Btn.cancel()],
-          );
-    if (chosen == null || !mounted) return;
-    final args = <String, Object?>{};
-    for (final param in chosen.params) {
-      final value = await context.showInputSheet(
-        title: '${chosen.name} · $param',
-        hint: param,
-      );
-      if (value == null || !mounted) return;
-      args[param] = value;
-    }
-    if (targetServerId != null) {
-      final choices = _targetChoices(ref.read(serversProvider));
-      if (!choices.any((c) => c.$1 == targetServerId)) {
-        Toast.error(l10n.pluginServerUnavailable);
-        return;
-      }
-    }
-    await showPluginJobSheet(
-      context,
-      pluginId: plugin.id,
-      method: chosen.name,
-      args: args,
-      title: chosen.name,
-      serverId: targetServerId,
-      sudoPrompt: _sudoPrompt,
     );
   }
 
@@ -1433,7 +641,7 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
             if (_attemptedRenderKey == desiredKey) _attemptedRenderKey = null;
             return;
           }
-          _renderUi(fresh);
+          unawaited(_renderUi(fresh));
         });
       }
     }
@@ -1699,7 +907,9 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
         serverId: _serverId,
         pluginId: plugin.id,
         pluginGeneration: plugin.generation,
-        allowNetwork: plugin.approvedPermissions.contains('network'),
+        allowNetwork: plugin.approvedPermissions.contains(
+          PluginPermissions.network,
+        ),
         httpAllow: plugin.httpAllow,
         controller: _reactiveController,
         scrollable: true,
@@ -1787,10 +997,8 @@ class _PluginRunPageState extends ConsumerState<PluginRunPage> {
                         await ref
                             .read(pluginsProvider.notifier)
                             .setEnabled(plugin.id, enabled: true);
-                      } on ffi.PluginBridgeError catch (e) {
-                        Toast.error(formatPluginBridgeError(e));
-                      } catch (e) {
-                        Toast.error(e.toString());
+                      } catch (e, s) {
+                        showPluginErrorToast(e, s, 'setEnabled');
                       }
                     },
                     child: Text(l10n.enable),

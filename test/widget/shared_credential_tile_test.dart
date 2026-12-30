@@ -10,7 +10,7 @@ import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
-import 'package:server_box/view/page/route/credentials_page.dart';
+import 'package:server_box/view/widget/shared_credential_tile.dart';
 
 import '../helpers/test_db.dart';
 
@@ -54,5 +54,44 @@ void main() {
     );
     await tester.pump();
     expect(find.text('abc.access'), findsOneWidget);
+  });
+
+  testWidgets('tapping add delegates credential creation via onCreate', (
+    tester,
+  ) async {
+    String? selected;
+    const created = CloudflareCredential(
+      id: 'tok-new',
+      name: 'CF Token',
+      clientId: 'new.access',
+      clientSecret: 'secret',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: const [...app_locale.appLocalizationsDelegates],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (context) {
+            app_locale.l10n = AppLocalizations.of(context)!;
+            context.setLibL10n();
+            return Scaffold(
+              body: SharedCredentialTile(
+                kind: CredentialKind.cloudflare,
+                credentials: const [],
+                selectedId: null,
+                required: true,
+                onChanged: (id) => selected = id,
+                onCreate: (_) async => created,
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.add));
+    await tester.pumpAndSettle();
+    expect(selected, 'tok-new');
   });
 }

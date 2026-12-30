@@ -110,10 +110,7 @@ final class _ViewerUiState {
 }
 
 final class _ViewerUiNotifier extends Notifier<_ViewerUiState> {
-  _ViewerUiNotifier(this._key);
-
-  // ignore: unused_field
-  final Object _key;
+  _ViewerUiNotifier(Object _);
 
   @override
   _ViewerUiState build() => const _ViewerUiState();
@@ -680,10 +677,10 @@ class _RemoteDesktopViewerState extends ConsumerState<RemoteDesktopViewer>
     ref.read(mods.notifier).release();
   }
 
-  Future<void> _closeSession(RemoteDesktopSessionView session) async {
+  void _closeSession(RemoteDesktopSessionView session) {
     final notifier = ref.read(remoteDesktopSessionsProvider.notifier);
     if (widget.fullScreen && mounted) Navigator.of(context).pop();
-    await notifier.close(session.id);
+    notifier.close(session.id);
   }
 
   Future<void> _toggleFullScreen() => toggleRemoteDesktopFullScreen(

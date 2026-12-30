@@ -39,10 +39,7 @@ const _newSnippet = #newSnippet;
 typedef _SnippetEditingSession = ({Object target, GlobalKey key});
 
 final class _SnippetEditingNotifier extends Notifier<_SnippetEditingSession?> {
-  _SnippetEditingNotifier(this._key);
-
-  // ignore: unused_field
-  final Object _key;
+  _SnippetEditingNotifier(Object _);
 
   @override
   _SnippetEditingSession? build() => null;
@@ -538,7 +535,7 @@ class _SnippetListPageState extends ConsumerState<SnippetListPage>
       actions: Btn.ok(red: true).toList,
     );
     if (confirmed != true || !mounted) return;
-    ref.read(snippetProvider.notifier).delete(snippet);
+    ref.read(snippetProvider.notifier).delete(snippet.id);
     _editingNotifier.clearIf(snippet.id);
   }
 

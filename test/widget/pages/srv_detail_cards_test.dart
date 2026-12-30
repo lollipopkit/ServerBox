@@ -36,36 +36,20 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('lists configurable cards and omits metric-row cards', (
+  testWidgets('lists all live ServerDetailCards and ignores legacy disabled names', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(600, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
+    Stores.setting.detailCardDisabled.put(['cpu', 'gpu', 'smart', 'battery']);
     await pumpPage(tester);
 
-    const expected = [
-      ServerDetailCards.about,
-      ServerDetailCards.sensor,
-      ServerDetailCards.pve,
-      ServerDetailCards.bmc,
-      ServerDetailCards.webApps,
-      ServerDetailCards.custom,
-    ];
-    for (final card in expected) {
+    for (final card in ServerDetailCards.values) {
       expect(find.text(card.toStr), findsOneWidget);
     }
-
-    expect(find.text(ServerDetailCards.cpu.toStr), findsNothing);
-    expect(find.text(ServerDetailCards.mem.toStr), findsNothing);
-    expect(find.text(ServerDetailCards.swap.toStr), findsNothing);
-    expect(find.text(ServerDetailCards.disk.toStr), findsNothing);
-    expect(find.text(ServerDetailCards.net.toStr), findsNothing);
-    expect(find.text(ServerDetailCards.temp.toStr), findsNothing);
-    expect(find.text(ServerDetailCards.smart.toStr), findsNothing);
-    expect(find.text(ServerDetailCards.gpu.toStr), findsNothing);
-    expect(find.text(ServerDetailCards.battery.toStr), findsNothing);
+    expect(find.byType(ListTile), findsNWidgets(ServerDetailCards.values.length));
   });
 
   testWidgets('reflects initially disabled cards and persists toggles', (

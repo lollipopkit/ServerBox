@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/monitor/http.dart';
-import 'package:server_box/core/route.dart';
 import 'package:server_box/data/file/chunked_file_reader.dart';
 import 'package:server_box/data/file/file_preview.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
@@ -52,6 +51,7 @@ import 'package:server_box/view/page/private_key/edit.dart';
 import 'package:server_box/view/page/private_key/generate.dart';
 import 'package:server_box/view/page/route/credentials_page.dart';
 import 'package:server_box/view/page/route/nodes_page.dart';
+import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/page/server/connection_stats.dart';
 import 'package:server_box/view/page/server/custom_cmds.dart';
 import 'package:server_box/view/page/server/detail/view.dart';
@@ -85,6 +85,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm_plus/core.dart';
 
 import '../helpers/fake_shell.dart';
+import '../helpers/pushed_page_routes.dart';
 import '../helpers/route_fixture.dart';
 import '../helpers/rust_lib_helper.dart';
 import '../helpers/test_db.dart';
@@ -336,20 +337,12 @@ void main() {
     },
   };
 
-  /// Pages a widget test cannot push, and why.
-  final excused = <String, String>{};
-
-  test('every route is checked here or excused', () {
-    final declared = <String>{
-      for (final file in Directory('lib').listSync(recursive: true))
-        if (file is File && file.path.endsWith('.dart'))
-          for (final m in RegExp(
-            r'static const route = AppRoute(?:NoArg|Arg)?(?:<[^>]*>)?\(\s*page: (\w+)\.new',
-          ).allMatches(file.readAsStringSync()))
-            m.group(1)!,
-    };
-    expect(declared, {...pages.keys, ...excused.keys});
-    expect(pages.keys.toSet().intersection(excused.keys.toSet()), isEmpty);
+  test('widget builders match checkedPushedPageRoutes', () {
+    expect(pages.keys.toSet(), checkedPushedPageRoutes);
+    expect(
+      pages.keys.toSet().intersection(excusedPushedPageRoutes.keys.toSet()),
+      isEmpty,
+    );
   });
 
   setUpAll(() async {
@@ -469,10 +462,11 @@ class _OfflineServer extends ServerNotifier {
       throw StateError('offline');
 
   @override
-  Future<CommandExec> ensureScriptExec({
-    VoidCallback? onSshDial,
-    bool unattended = false,
-  }) async =>
+  Future<CommandExec> ensureScriptExec({VoidCallback? onSshDial}) async =>
+      throw StateError('offline');
+
+  @override
+  Future<CommandExec> ensureUnattendedScriptExec() async =>
       throw StateError('offline');
 
   @override

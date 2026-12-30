@@ -1181,4 +1181,83 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'tapping route badge and converged destination card selects expected attempt and hop',
+    (tester) async {
+      final buffer = newBuffer();
+      buffer.record(
+        buildTrace(
+          succeeded: true,
+          mode: DialMode.race,
+          attempts: const [
+            DialAttemptTrace(
+              routeIndex: 0,
+              durationMs: 320,
+              succeeded: false,
+              failingHopPosition: 0,
+              failingStage: DialStage.transport,
+              failureClass: DialFailureClass.unreachable,
+              error: 'Direct route unreachable',
+              hops: [
+                DialHopTrace(
+                  position: 0,
+                  nodeId: 'n-direct',
+                  kind: NodeKind.ssh,
+                  outcome: DialHopOutcome.failed,
+                  transportMs: 320,
+                  failedStage: DialStage.transport,
+                  failureClass: DialFailureClass.unreachable,
+                  error: 'Direct route unreachable',
+                ),
+              ],
+            ),
+            DialAttemptTrace(
+              routeIndex: 1,
+              durationMs: 410,
+              succeeded: true,
+              hops: [
+                DialHopTrace(
+                  position: 0,
+                  nodeId: 'p-hop',
+                  kind: NodeKind.proxy,
+                  outcome: DialHopOutcome.ok,
+                  transportMs: 110,
+                ),
+                DialHopTrace(
+                  position: 1,
+                  nodeId: 'n-via',
+                  kind: NodeKind.ssh,
+                  outcome: DialHopOutcome.ok,
+                  transportMs: 200,
+                  authMs: 100,
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+
+      await pumpHost(tester, buffer: buffer);
+
+      // Default selection on a succeeded trace is the winning attempt (#2, hop 1).
+      expect(find.text('#2 · 2 SSH'), findsOneWidget);
+
+      // Tapping route #1's badge selects attempt 0's failing hop.
+      await tester.tap(find.text('#1 · 320ms'));
+      await tester.pumpAndSettle();
+      expect(find.text('Direct route unreachable'), findsOneWidget);
+
+      // Tapping the converged SSH destination card keeps the selected attempt's
+      // terminal hop when already within that destination group, and tapping
+      // after switching to the intermediate proxy hop returns to the terminal hop.
+      await tester.tap(find.text('#2.1 ${l10n.sshProxy}'));
+      await tester.pumpAndSettle();
+      expect(find.text('#2 · 1 ${l10n.sshProxy}'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('trace-dest-ssh')));
+      await tester.pumpAndSettle();
+      expect(find.text('#2 · 2 SSH'), findsOneWidget);
+    },
+  );
 }

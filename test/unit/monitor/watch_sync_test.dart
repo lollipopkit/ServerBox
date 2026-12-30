@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/service/scoped_token.dart';
@@ -12,6 +13,7 @@ import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_ids.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:watch_connectivity/watch_connectivity.dart';
 
 import '../../helpers/route_fixture.dart';
 import '../../helpers/test_db.dart';
@@ -1172,6 +1174,7 @@ void main() {
 
         // Keep the row present through the final attempt, as local cleanup may
         // outlast revocation.
+        final finishDeletion = sync.beginServerDeletion(doomed);
         sync.revokeServer(doomed);
 
         // Initial attempt + 2 retries = 3 total attempts, all using old Spi.
@@ -1183,7 +1186,7 @@ void main() {
         expect(seenPwds, ['old-password', 'old-password', 'old-password']);
         expect(sync.hasPendingRevokeFor(doomed.id), isFalse);
         Stores.server.deleteById(doomed.id);
-        sync.finishServerDeletion(doomed.id);
+        finishDeletion();
       },
     );
 
@@ -1263,10 +1266,11 @@ void main() {
       );
       addTearDown(sync.dispose);
 
+      final finishDeletion = sync.beginServerDeletion(doomed);
       sync.revokeServer(doomed);
       await revoked.future.timeout(const Duration(seconds: 1));
       Stores.server.deleteById(doomed.id);
-      sync.finishServerDeletion(doomed.id);
+      finishDeletion();
       await Future<void>.delayed(Duration.zero);
       await Future<void>.delayed(Duration.zero);
 
@@ -1968,5 +1972,583 @@ void main() {
       expect(row['fallbackAddr'], 'https://10.0.0.60:3770');
       expect(row['token'], 'tok-wan');
     });
+
+    test('beginServerDeletion snapshots owned credentials before cascade, prunes exclusions, and supports nested guards', () async {
+      final doomed = monitorSpi(
+        id: 'srv-cascade',
+        name: 'Cascade',
+        addr: 'https://10.0.0.70:3770',
+        pwd: 'owned-secret',
+      );
+      Stores.setting.watchExcludedServerIds.put([doomed.id, 'keep-other']);
+
+      final revoked = <(String, String?)>[];
+      final revokeDone = Completer<void>();
+      final sync = WatchSync.forTest(
+        now: () => now,
+        readContext: () async => null,
+        writeContext: (_) async {},
+        issueEndpointToken: (_, ep, _) async =>
+            tok('unexpected', endpoint: ep.endpoint),
+        revokeEndpointToken: (_, ep, clientId, _) async {
+          revoked.add((clientId, ep.pwd));
+          if (!revokeDone.isCompleted) revokeDone.complete();
+        },
+      );
+      addTearDown(sync.dispose);
+
+      // Ref-counted nested guards: snapshot captured before SQLite cascades
+      // owned nodes and credentials.
+      final finishOuter = sync.beginServerDeletion(doomed);
+      final finishInner = sync.beginServerDeletion(doomed);
+
+      // SQLite cascades owned MonitorNode + MonitorCredential now.
+      Stores.server.deleteById(doomed.id);
+      expect(SpiRouteQuery.directMonitorEndpointsOf(doomed), isEmpty);
+
+      // Post-commit revoke must still authenticate using the pre-delete snapshot.
+      sync.revokeServer(doomed);
+      await revokeDone.future.timeout(const Duration(seconds: 2));
+      expect(revoked, [
+        (
+          WatchSync.watchClientId(doomed.id, RouteIds.monitorNode(doomed.id)),
+          'owned-secret',
+        ),
+      ]);
+
+      // Releasing only the inner guard keeps exclusion intact until outer releases.
+      finishInner();
+      expect(
+        Stores.setting.watchExcludedServerIds.fetch(),
+        contains(doomed.id),
+      );
+
+      // Releasing the last guard prunes exclusion and settles slots; a second
+      // call is idempotent.
+      finishOuter();
+      finishOuter();
+      await pumpEventQueue();
+      expect(Stores.setting.watchExcludedServerIds.fetch(), ['keep-other']);
+      expect(sync.hasSlotFor(doomed.id), isFalse);
+    });
+
+    test('beginServerDeletion snapshots credentials and prunes exclusions when watch sync is disabled (non-iOS)', () async {
+      final doomed = monitorSpi(
+        id: 'srv-cascade-non-ios',
+        name: 'CascadeNonIos',
+        addr: 'https://10.0.0.73:3770',
+        pwd: 'owned-secret-non-ios',
+      );
+      Stores.setting.watchExcludedServerIds.put([doomed.id, 'keep-other']);
+
+      final revoked = <(String, String?)>[];
+      final revokeStarted = Completer<void>();
+      final releaseRevoke = Completer<void>();
+      var pushWrites = 0;
+      final sync = WatchSync.forTest(
+        enabled: false,
+        now: () => now,
+        readContext: () async => null,
+        writeContext: (_) async => pushWrites++,
+        issueEndpointToken: (_, _, _) async =>
+            fail('unexpected mint when watch sync is disabled'),
+        revokeEndpointToken: (_, ep, clientId, _) async {
+          revoked.add((clientId, ep.pwd));
+          if (!revokeStarted.isCompleted) revokeStarted.complete();
+          await releaseRevoke.future;
+        },
+      );
+      addTearDown(sync.dispose);
+
+      // Mirror `ServersNotifier._delServer`: capture snapshot, cascade delete,
+      // queue revoke, and release the deletion guard while HTTP DELETE is still
+      // in flight.
+      final finishDeletion = sync.beginServerDeletion(doomed);
+      Stores.server.deleteById(doomed.id);
+      expect(SpiRouteQuery.directMonitorEndpointsOf(doomed), isEmpty);
+
+      sync.revokeServer(doomed);
+      await revokeStarted.future.timeout(const Duration(seconds: 2));
+      finishDeletion();
+      expect(Stores.setting.watchExcludedServerIds.fetch(), ['keep-other']);
+
+      releaseRevoke.complete();
+      await pumpEventQueue();
+      expect(revoked, [
+        (
+          WatchSync.watchClientId(doomed.id, RouteIds.monitorNode(doomed.id)),
+          'owned-secret-non-ios',
+        ),
+      ]);
+      expect(sync.hasSlotFor(doomed.id), isFalse);
+      expect(pushWrites, 0);
+    });
+
+    test('disabled watch sync handles aborted deletion and post-teardown revoke completion cleanly', () async {
+      final kept = monitorSpi(
+        id: 'srv-abort-non-ios',
+        name: 'AbortNonIos',
+        addr: 'https://10.0.0.74:3770',
+        pwd: 'kept-secret',
+      );
+      final doomed = monitorSpi(
+        id: 'srv-teardown-non-ios',
+        name: 'TeardownNonIos',
+        addr: 'https://10.0.0.75:3770',
+        pwd: 'teardown-secret',
+      );
+      Stores.setting.watchExcludedServerIds.put([kept.id, doomed.id]);
+
+      final revoked = <String>[];
+      final revokeStarted = Completer<void>();
+      final releaseRevoke = Completer<void>();
+      var pushWrites = 0;
+      final sync = WatchSync.forTest(
+        enabled: false,
+        now: () => now,
+        readContext: () async => null,
+        writeContext: (_) async => pushWrites++,
+        issueEndpointToken: (_, _, _) async =>
+            fail('unexpected mint when watch sync is disabled'),
+        revokeEndpointToken: (_, _, clientId, _) async {
+          revoked.add(clientId);
+          if (!revokeStarted.isCompleted) revokeStarted.complete();
+          await releaseRevoke.future;
+        },
+      );
+      addTearDown(sync.dispose);
+
+      // Aborted deletion leaves exclusions, revokes, and slots untouched.
+      final finishAborted = sync.beginServerDeletion(kept);
+      finishAborted();
+      await pumpEventQueue();
+      expect(Stores.setting.watchExcludedServerIds.fetch(), [kept.id, doomed.id]);
+      expect(revoked, isEmpty);
+      expect(sync.hasSlotFor(kept.id), isFalse);
+      expect(pushWrites, 0);
+
+      // In-flight revoke completing after stores/DB tear down must not throw
+      // and must still evict the settled slot.
+      final finishTeardown = sync.beginServerDeletion(doomed);
+      Stores.server.deleteById(doomed.id);
+      sync.revokeServer(doomed);
+      await revokeStarted.future.timeout(const Duration(seconds: 2));
+      finishTeardown();
+
+      await closeTestDb();
+      releaseRevoke.complete();
+      await pumpEventQueue();
+      expect(revoked, [
+        WatchSync.watchClientId(doomed.id, RouteIds.monitorNode(doomed.id)),
+      ]);
+      expect(sync.hasSlotFor(doomed.id), isFalse);
+      expect(pushWrites, 0);
+    });
+
+    test('aborted beginServerDeletion leaves live credentials intact and re-pushes if a push was guarded', () async {
+      final spi = monitorSpi(
+        id: 'srv-watch-abort',
+        name: 'WatchAbort',
+        addr: 'https://10.0.0.71:3770',
+      );
+      final pushedIds = <List<String>>[];
+      final recovered = Completer<void>();
+      final revoked = <String>[];
+      final initialReady = Completer<void>();
+
+      final sync = WatchSync.forTest(
+        now: () => now,
+        readContext: () async => null,
+        writeContext: (p) async {
+          final ids = payloadServers(p).map((e) => e['id'] as String).toList();
+          pushedIds.add(ids);
+          if (ids.contains(spi.id) && !initialReady.isCompleted) {
+            initialReady.complete();
+          } else if (initialReady.isCompleted &&
+              pushedIds.length >= 3 &&
+              ids.contains(spi.id) &&
+              !recovered.isCompleted) {
+            recovered.complete();
+          }
+        },
+        issueEndpointToken: (_, ep, _) async =>
+            tok('live-tok', endpoint: ep.endpoint),
+        revokeEndpointToken: (_, _, clientId, _) async => revoked.add(clientId),
+      );
+      addTearDown(sync.dispose);
+
+      // Seed active token first.
+      await sync.push();
+      await initialReady.future.timeout(const Duration(seconds: 2));
+      expect(revoked, isEmpty);
+
+      // Guard server during an aborted deletion; a concurrent push omits it.
+      final finish = sync.beginServerDeletion(spi);
+      await sync.push();
+      expect(pushedIds.last, isEmpty);
+      expect(revoked, isEmpty);
+
+      // Aborted deletion releases guard without calling revokeServer -> must
+      // re-push the retained server and leave live token intact.
+      finish();
+      await recovered.future.timeout(const Duration(seconds: 2));
+      expect(pushedIds.last, [spi.id]);
+      expect(revoked, isEmpty);
+    });
+
+    test('corrupt pending-legacy and issued JSON in sync_state fail closed without crashing', () async {
+      monitorSpi(id: 'srv-corrupt', name: 'Corrupt', addr: 'https://10.0.0.72:3770');
+
+      // Seed corrupt JSON in both WatchSync sync_state keys.
+      Stores.server.db.execute(
+        'INSERT INTO sync_state (k, v) VALUES (?, ?) '
+        'ON CONFLICT (k) DO UPDATE SET v = excluded.v;',
+        ['local:watch_pending_legacy_revokes', '{not-valid-json'],
+      );
+      Stores.server.db.execute(
+        'INSERT INTO sync_state (k, v) VALUES (?, ?) '
+        'ON CONFLICT (k) DO UPDATE SET v = excluded.v;',
+        ['local:watch_issued_slots', '{not-a-list'],
+      );
+
+      final writes = <Map<String, dynamic>>[];
+      final legacyContext = <String, dynamic>{
+        'v': 3,
+        'ts': 1,
+        'servers': [
+          {
+            'id': 'srv-corrupt',
+            'name': 'Corrupt',
+            'addr': 'https://10.0.0.72:3770',
+            'token': 'legacy-corrupt-tok',
+            'expiresAt': inDays(60),
+          },
+        ],
+      };
+
+      final sync = WatchSync.forTest(
+        now: () => now,
+        readContext: () async => legacyContext,
+        writeContext: (p) async => writes.add(p),
+        issueEndpointToken: (_, ep, _) async =>
+            tok('fresh-tok', endpoint: ep.endpoint),
+        revokeEndpointToken: (_, _, _, _) async {},
+      );
+      addTearDown(sync.dispose);
+
+      // ACK returns false when pending-legacy journal JSON is corrupt so watch
+      // keeps retrying rather than losing legacy revocation state.
+      expect(
+        sync.handleWatchAck({
+          'action': 'ackContext',
+          'ts': 10,
+          'storedEndpoints': [
+            {
+              'serverId': 'srv-corrupt',
+              'nodeId': RouteIds.monitorNode('srv-corrupt'),
+            },
+          ],
+        }),
+        isFalse,
+      );
+
+      // Push may carry the legacy token itself (preserving it on the watch),
+      // but MUST refuse to overwrite watch context with the replacement token
+      // while the pending-legacy journal JSON is corrupt.
+      await sync.push();
+      await pumpEventQueue();
+      expect(
+        writes.expand(payloadServers).map((s) => s['token']),
+        isNot(contains('fresh-tok')),
+      );
+
+      // Unpaired push recovers gracefully from corrupt `watch_issued_slots`
+      // without throwing.
+      expect(() => sync.pushUnpaired(), returnsNormally);
+    });
+
+    test('early prior-context revoke does not bypass _contextSeeded on transient context read failure', () async {
+      Stores.credential.put(
+        const route.MonitorCredential(
+          id: 'mc-seed',
+          name: 'mc-seed',
+          pwd: 'secret',
+        ),
+      );
+      Stores.node.put(
+        MonitorNode(
+          id: 'mn-s1',
+          name: 'mn-s1',
+          url: Uri.parse('https://10.0.0.80:3770'),
+          credentialId: 'mc-seed',
+        ),
+      );
+      Stores.node.put(
+        MonitorNode(
+          id: 'mn-s2',
+          name: 'mn-s2',
+          url: Uri.parse('https://10.0.0.81:3770'),
+          credentialId: 'mc-seed',
+        ),
+      );
+      const spi = Spi(
+        id: 'srv-seed',
+        name: 'SeedGuard',
+        routes: [ServerRoute(nodeId: 'mn-s1'), ServerRoute(nodeId: 'mn-s2')],
+      );
+      Stores.server.put(spi);
+      final eps = SpiRouteQuery.directMonitorEndpointsOf(spi);
+
+      var failContextRead = false;
+      var readCount = 0;
+      final issuedNodes = <String>[];
+      final writes = <Map<String, dynamic>>[];
+
+      final context = <String, dynamic>{
+        'v': 3,
+        'ts': 1,
+        'servers': [
+          {
+            'id': 'srv-seed',
+            'name': 'SeedGuard',
+            'addr': 'https://10.0.0.80:3770',
+            'token': 'tok-s1-reusable',
+            'expiresAt': inDays(60),
+            'endpoints': [
+              {
+                'nodeId': 'mn-s1',
+                'addr': 'https://10.0.0.80:3770',
+                'token': 'tok-s1-reusable',
+                'expiresAt': inDays(60),
+              },
+            ],
+          },
+        ],
+      };
+
+      final sync = WatchSync.forTest(
+        now: () => now,
+        readContext: () async {
+          readCount++;
+          if (failContextRead) throw StateError('transient wc read failure');
+          // After the first read (from `_revokeLegacyEndpointFromPriorContext`),
+          // simulate a transient read failure before `_seedFromContext` runs.
+          if (readCount == 1) failContextRead = true;
+          return context;
+        },
+        writeContext: (p) async => writes.add(p),
+        issueEndpointToken: (_, ep, _) async {
+          issuedNodes.add(ep.nodeId);
+          return tok('new-${ep.nodeId}', endpoint: ep.endpoint);
+        },
+        revokeEndpointToken: (_, _, _, _) async {},
+      );
+      addTearDown(sync.dispose);
+
+      // 1. Early `revokeEndpoint` on unrelated node `mn-s2` reads prior context
+      //    once (setting `_priorLegacyDiscovered = true`), while subsequent
+      //    seeding reads fail transiently so `_contextSeeded` remains `false`.
+      sync.revokeEndpoint(spi, eps[1]);
+      await pumpEventQueue();
+      expect(readCount, greaterThanOrEqualTo(1));
+
+      // 2. Explicit `push()` during transient read failure must NOT mint
+      //    unrelated node `mn-s1` and must NOT overwrite watch context while
+      //    `_contextSeeded` is false, scheduling bounded discovery retry instead.
+      await sync.push();
+      await pumpEventQueue();
+      expect(writes, isEmpty);
+      expect(issuedNodes, isNot(contains('mn-s1')));
+      expect(sync.hasDiscoveryRetryScheduledForTest, isTrue);
+
+      // 3. Once context read recovers, `_seedFromContext` reuses `tok-s1-reusable`
+      //    for `mn-s1` without re-minting it and writes normally.
+      failContextRead = false;
+      await sync.push();
+      await pumpEventQueue();
+      expect(writes, isNotEmpty);
+      expect(issuedNodes, isNot(contains('mn-s1')));
+      final row = payloadServers(writes.first).single;
+      expect(row['token'], 'tok-s1-reusable');
+      expect(sync.hasDiscoveryRetryScheduledForTest, isFalse);
+    });
+
+    group('mid-setup disposal guards', () {
+      test('disposing before setup never constructs WatchConnectivity', () async {
+        var created = 0;
+        final sync = WatchSync.forTest(
+          createWatchConnectivity: () {
+            created++;
+            return _FakeWatchConnectivity();
+          },
+        );
+        sync.dispose();
+
+        expect(await sync.checkWatchPaired(), isFalse);
+        await sync.push();
+        expect(created, 0);
+      });
+
+      test('disposing while awaiting isSupported disposes WatchConnectivity once without attaching streams', () async {
+        final isSupportedCompleter = Completer<bool>();
+        final fakeWc = _FakeWatchConnectivity(
+          isSupportedFuture: isSupportedCompleter.future,
+        );
+        final sync = WatchSync.forTest(
+          createWatchConnectivity: () => fakeWc,
+        );
+        addTearDown(sync.dispose);
+
+        final pairedFuture = sync.checkWatchPaired();
+        await Future<void>.delayed(Duration.zero);
+
+        sync.dispose();
+        isSupportedCompleter.complete(true);
+        expect(await pairedFuture, isFalse);
+        await pumpEventQueue();
+
+        expect(fakeWc.disposeCount, 1);
+        expect(fakeWc.hasAnyStreamListener, isFalse);
+        expect(fakeWc.messageResponderSetCount, 0);
+      });
+
+      test('disposing while awaiting receivedApplicationContexts does not double-dispose or leak subscriptions', () async {
+        final contextsCompleter = Completer<List<Map<String, dynamic>>>();
+        final fakeWc = _FakeWatchConnectivity(
+          isSupportedFuture: Future.value(true),
+          receivedContextsFuture: contextsCompleter.future,
+        );
+        final sync = WatchSync.forTest(
+          createWatchConnectivity: () => fakeWc,
+        );
+        addTearDown(sync.dispose);
+
+        final pairedFuture = sync.checkWatchPaired();
+        await Future<void>.delayed(Duration.zero);
+        expect(fakeWc.messageStreamController.hasListener, isTrue);
+        expect(fakeWc.contextStreamController.hasListener, isTrue);
+
+        // Dispose while awaiting `receivedApplicationContexts`.
+        sync.dispose();
+        expect(fakeWc.disposeCount, 1);
+
+        // Complete pending contexts: must NOT double-dispose or attach the
+        // remaining 4 subscriptions.
+        contextsCompleter.complete([
+          {
+            'action': 'ackContext',
+            'ts': 1,
+            'storedEndpoints': [
+              {'serverId': 'a', 'nodeId': 'n1'},
+            ],
+          },
+        ]);
+        expect(await pairedFuture, isFalse);
+        await pumpEventQueue();
+
+        expect(fakeWc.disposeCount, 1);
+        expect(fakeWc.hasAnyStreamListener, isFalse);
+      });
+
+      test('checkWatchPaired queries underlying WatchConnectivity when setup succeeds', () async {
+        final fakeWc = _FakeWatchConnectivity(
+          isSupportedFuture: Future.value(true),
+          isPairedValue: true,
+        );
+        final sync = WatchSync.forTest(
+          createWatchConnectivity: () => fakeWc,
+        );
+        addTearDown(sync.dispose);
+
+        expect(await sync.checkWatchPaired(), isTrue);
+        expect(fakeWc.activationStreamController.hasListener, isTrue);
+        sync.dispose();
+        await pumpEventQueue();
+        expect(fakeWc.disposeCount, 1);
+        expect(fakeWc.hasAnyStreamListener, isFalse);
+      });
+    });
   });
+}
+
+final class _FakeWatchConnectivity implements WatchConnectivity {
+  _FakeWatchConnectivity({
+    Future<bool>? isSupportedFuture,
+    Future<List<Map<String, dynamic>>>? receivedContextsFuture,
+    this.isPairedValue = false,
+  }) : _isSupportedFuture = isSupportedFuture ?? Future.value(true),
+       _receivedContextsFuture =
+           receivedContextsFuture ?? Future.value(const []);
+
+  final Future<bool> _isSupportedFuture;
+  final Future<List<Map<String, dynamic>>> _receivedContextsFuture;
+  final bool isPairedValue;
+
+  final messageStreamController =
+      StreamController<Map<String, dynamic>>.broadcast();
+  final contextStreamController =
+      StreamController<Map<String, dynamic>>.broadcast();
+  final activationStreamController =
+      StreamController<Map<String, dynamic>>.broadcast();
+
+  int disposeCount = 0;
+  int messageResponderSetCount = 0;
+
+  bool get hasAnyStreamListener =>
+      messageStreamController.hasListener ||
+      contextStreamController.hasListener ||
+      activationStreamController.hasListener;
+
+  @override
+  MethodChannel get channel => const MethodChannel('fake_watch_connectivity');
+
+  @override
+  Stream<Map<String, dynamic>> get messageStream =>
+      messageStreamController.stream;
+
+  @override
+  Stream<Map<String, dynamic>> get contextStream =>
+      contextStreamController.stream;
+
+  @override
+  Stream<Map<String, dynamic>> get activationStream =>
+      activationStreamController.stream;
+
+  @override
+  Future<bool> get isSupported => _isSupportedFuture;
+
+  @override
+  Future<bool> get isPaired async => isPairedValue;
+
+  @override
+  Future<bool> get isReachable async => false;
+
+  @override
+  Future<Map<String, dynamic>> get applicationContext async => const {};
+
+  @override
+  Future<List<Map<String, dynamic>>> get receivedApplicationContexts =>
+      _receivedContextsFuture;
+
+  @override
+  set messageResponder(WatchMessageResponder? responder) {
+    messageResponderSetCount++;
+  }
+
+  @override
+  Future<void> sendMessage(Map<String, dynamic> message) async {}
+
+  @override
+  Future<void> startWatchApp() async {}
+
+  @override
+  Future<void> updateApplicationContext(Map<String, dynamic> context) async {}
+
+  @override
+  void dispose() {
+    disposeCount++;
+    unawaited(messageStreamController.close());
+    unawaited(contextStreamController.close());
+    unawaited(activationStreamController.close());
+  }
 }

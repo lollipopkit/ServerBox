@@ -176,10 +176,7 @@ final class _FileTabNotifier extends Notifier<_FileTabState> {
   }) {
     final ids = [...state.paneIds];
     final flex = {...state.paneFlex};
-    if (newPane && ids.length < maxSplitPanes) {
-      ids.add(tabId);
-      flex[tabId] = 1.0;
-    } else if (ids.isEmpty) {
+    if ((newPane && ids.length < maxSplitPanes) || ids.isEmpty) {
       ids.add(tabId);
       flex[tabId] = 1.0;
     } else if (split && activeId != null) {

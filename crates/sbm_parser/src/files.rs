@@ -678,7 +678,7 @@ case "$pdir" in
     done ;;
 esac
 drop=; uid=; user=
-if [ "${SUDO_UID:-}" = 0 ]; then drop=root
+if [ "${SUDO_UID:-}" = 0 ] || { [ -z "${SUDO_UID:-}" ] && [ -z "${SUDO_USER:-}" ] && [ -z "${DOAS_USER:-}" ] && [ "$(id -u)" = 0 ]; }; then drop=root
 else
   case "${SUDO_UID:-}" in ''|*[!0-9]*) ;; *) uid="$SUDO_UID" ;; esac
   user="${SUDO_USER:-${DOAS_USER:-}}"
@@ -747,6 +747,54 @@ if [ -L "$p" ]; then
   printf '%s: too many levels of symbolic links\n' "$p" >&2
   exit 1
 fi"#;
+
+/// Root-privileged atomic file write script (without any embedded sudo
+/// password) fed on `stdin` to `sh` / `sudo -n -- sh` / `sudo -S -- sh` via
+/// `PrivilegedExec`.
+///
+/// The base64 payload travels in a quoted heredoc on `stdin` (avoiding
+/// `MAX_ARG_STRLEN`), chases symlinks fail-closed (`FOLLOW_LINKS` +
+/// `INSTALL_PARENT`), copies into an exclusive `mktemp` sibling, restores
+/// owner before mode so set-ID bits survive `chown`, records `stat` on the
+/// exclusive temp file **before** `mv` (eliminating post-rename TOCTOU races),
+/// and prints the framed metadata record.
+pub fn root_atomic_write_script(path: &str, data: &str) -> String {
+    let clean_b64: String = data
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))
+        .collect();
+    let q = quote(&operand(path));
+    r#"set -e
+p=__PATH__
+__FOLLOW__
+__PARENT__
+tmp=$(mktemp "$p.XXXXXX")
+trap 'rm -f -- "$tmp"' EXIT HUP INT TERM
+base64 -d <<'__EOF__' > "$tmp"
+__DATA__
+__EOF__
+__ATTRS__
+meta=$(stat -c '%a %s %Y' "$tmp" 2>/dev/null || stat -f '%Mp%Lp %z %m' "$tmp" 2>/dev/null) || meta=
+__GUARD__
+__REPLACE__
+trap - EXIT HUP INT TERM
+if [ -n "$meta" ]; then
+  name=${p##*/}; [ -n "$name" ] || name=/
+  perm=${meta%% *}; rest=${meta#* }; size=${rest%% *}; mtime=${rest##* }
+  printf '%s%s\0%s\0f\0%s\0%s\0%s' '__OUT__' "$name" "$perm" "$size" "$mtime" '__OK__'
+fi"#
+        // The path last: a destination named `__OUT__` or `__DATA__` stays literal.
+        .replace("__FOLLOW__", FOLLOW_LINKS)
+        .replace("__PARENT__", INSTALL_PARENT)
+        .replace("__ATTRS__", INSTALL_ATTRS)
+        .replace("__GUARD__", INSTALL_COMMIT_GUARD)
+        .replace("__REPLACE__", INSTALL_REPLACE)
+        .replace("__OUT__", OUT_MARK)
+        .replace("__OK__", OK_MARK)
+        .replace("__EOF__", SUDO_HEREDOC_EOF)
+        .replace("__DATA__", &clean_b64)
+        .replace("__PATH__", &q)
+}
 
 /// Script fed on `stdin` to `cat | sh` (`SshExec.runSudo`), so the base64
 /// payload stays out of both the remote login shell's and `sudo`'s `argv`

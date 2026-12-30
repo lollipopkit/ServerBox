@@ -7,6 +7,7 @@ import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/file/backend/local.dart';
 import 'package:server_box/data/file/copy_tree.dart';
 import 'package:server_box/data/file/transfer.dart';
+import 'package:server_box/data/file/transfer_refs.dart';
 import 'package:server_box/data/file/transfer_status.dart';
 import 'package:server_box/data/file/transfer_worker.dart';
 import 'package:server_box/data/model/app/error.dart';
@@ -100,7 +101,7 @@ void main() {
     test('remote refs join root and trailing slashes without doubling', () async {
       await openTestDb();
       addTearDown(closeTestDb);
-      final monitor = MonitorFileRef.forServer(
+      final monitor = TransferRefs.monitorForServer(
         seedMonitorServer(
           name: 'agent',
           id: 'agent',
@@ -158,7 +159,7 @@ void main() {
       // The isolate exists because SSH's symmetric crypto is pure Dart. A
       // monitor agent is reached over HTTPS, whose crypto is native, so a
       // transfer through one has no reason to leave this isolate.
-      final monitor = MonitorFileRef.forServer(
+      final monitor = TransferRefs.monitorForServer(
         seedMonitorServer(
           name: 'agent',
           id: 'agent',
@@ -184,15 +185,15 @@ void main() {
     });
 
     test('remote references include the configured endpoint in identity', () {
-      final oldSsh = SshFileRef.forServer(
+      final oldSsh = TransferRefs.sshForServer(
         seedSshServer(name: 'srv', id: 'same', host: '10.0.0.1'),
         '/tmp/x',
       );
-      final newSsh = SshFileRef.forServer(
+      final newSsh = TransferRefs.sshForServer(
         seedSshServer(name: 'srv', id: 'same', host: '10.0.0.2'),
         '/tmp/x',
       );
-      final oldMonitor = MonitorFileRef.forServer(
+      final oldMonitor = TransferRefs.monitorForServer(
         seedMonitorServer(
           name: 'agent',
           id: 'same',
@@ -200,7 +201,7 @@ void main() {
         ),
         '/tmp/x',
       );
-      final newMonitor = MonitorFileRef.forServer(
+      final newMonitor = TransferRefs.monitorForServer(
         seedMonitorServer(
           name: 'agent',
           id: 'same',
@@ -214,20 +215,20 @@ void main() {
 
       // Same endpoint across separate snapshots preserves == and hashCode,
       // while changing credential/via changes identity.
-      final sameSsh = SshFileRef.forServer(
+      final sameSsh = TransferRefs.sshForServer(
         seedSshServer(name: 'srv', id: 'same', host: '10.0.0.2', user: 'root'),
         '/tmp/x',
       );
       expect(newSsh, equals(sameSsh));
       expect(newSsh.hashCode, equals(sameSsh.hashCode));
 
-      final diffUserSsh = SshFileRef.forServer(
+      final diffUserSsh = TransferRefs.sshForServer(
         seedSshServer(name: 'srv', id: 'same', host: '10.0.0.2', user: 'ops'),
         '/tmp/x',
       );
       expect(newSsh, isNot(diffUserSsh));
 
-      final diffCredMonitor = MonitorFileRef.forServer(
+      final diffCredMonitor = TransferRefs.monitorForServer(
         seedMonitorServer(
           name: 'agent',
           id: 'same',
@@ -241,7 +242,7 @@ void main() {
 
     test('anything with SSH at either end needs one', () {
       final spi = seedSshServer(name: 'srv', id: 'srv', host: '10.0.0.1');
-      final remote = SshFileRef.forServer(spi, '/tmp/x');
+      final remote = TransferRefs.sshForServer(spi, '/tmp/x');
 
       expect(
         FileTransfer(from: const LocalFileRef('/a/x'), to: remote).needsIsolate,
@@ -254,7 +255,7 @@ void main() {
       expect(
         FileTransfer(
           from: remote,
-          to: SshFileRef.forServer(
+          to: TransferRefs.sshForServer(
             seedSshServer(name: 'other', id: 'other', host: '10.0.0.2'),
             '/tmp/y',
           ),
@@ -357,10 +358,18 @@ void main() {
         },
       );
 
+      final prevOnMutated = LocalFileBackend.onMutated;
+      final stagingCleaned = Completer<void>();
+      LocalFileBackend.onMutated = (dir) {
+        if (!stagingCleaned.isCompleted) stagingCleaned.complete();
+        prevOnMutated?.call(dir);
+      };
+      addTearDown(() => LocalFileBackend.onMutated = prevOnMutated);
+
       final done = Completer<bool>();
       final status = FileTransferStatus(
         job: FileTransfer(
-          from: MonitorFileRef.forServer(monSpi, '/src.bin'),
+          from: TransferRefs.monitorForServer(monSpi, '/src.bin'),
           to: LocalFileRef('${tempDir.path}/dst.bin'),
         ),
         notifyListeners: () {},
@@ -387,15 +396,13 @@ void main() {
       expect(events, ['write-exit', 'source-close', 'dest-close']);
 
       // Fallback _discardStaging runs after _finalizeDispose and removes stagingFile.
-      for (var i = 0; i < 40 && await stagingFile.exists(); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await stagingCleaned.future.timeout(const Duration(seconds: 5));
       expect(await stagingFile.exists(), isFalse);
     });
 
     test('a folder never takes the single-file fast path', () {
       final job = FileTransfer(
-        from: SshFileRef.forServer(
+        from: TransferRefs.sshForServer(
           seedSshServer(name: 'srv', id: 'srv', host: '10.0.0.1'),
           '/var/log',
         ),
@@ -412,31 +419,49 @@ void main() {
       // The isolate is stopped by killing it; a copy running here has to be
       // asked. Without that, cancelling removed the row and left it running.
       await Directory('${tempDir.path}/src').create();
-      for (var i = 0; i < 40; i++) {
-        File(
-          '${tempDir.path}/src/f$i.bin',
-        ).writeAsBytesSync(List<int>.filled(64 * 1024, 7));
-      }
+      File(
+        '${tempDir.path}/src/f0.bin',
+      ).writeAsBytesSync(List<int>.filled(8192, 7));
+      File(
+        '${tempDir.path}/src/f1.bin',
+      ).writeAsBytesSync(List<int>.filled(8192, 9));
+
+      final moving = Completer<void>();
+      final resumeRead = Completer<void>();
+      final backend = _GatedReadLocalBackend(
+        firstChunkSize: 4096,
+        resumeRead: resumeRead.future,
+      );
 
       final done = Completer<bool>();
-      final status = FileTransferStatus(
+      late final FileTransferStatus status;
+      status = FileTransferStatus(
         job: FileTransfer(
           from: LocalFileRef('${tempDir.path}/src'),
           to: LocalFileRef('${tempDir.path}/dst'),
           isDir: true,
         ),
-        notifyListeners: () {},
+        autoStart: false,
+        notifyListeners: () {
+          if ((status.transferredBytes ?? 0) > 0 && !moving.isCompleted) {
+            moving.complete();
+          }
+        },
         completer: done,
+        backendFactory: (_) => backend,
       );
+      status.start();
 
-      // Once it is moving, pull the plug.
-      for (var i = 0; i < 200 && (status.transferredBytes ?? 0) == 0; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      // Once the first chunk has landed, pull the plug and unblock the stream
+      // so cancellation unwinds deterministically.
+      await moving.future.timeout(const Duration(seconds: 5));
       status.dispose();
       final atCancel = status.transferredBytes ?? 0;
+      expect(atCancel, greaterThan(0));
 
-      await Future<void>.delayed(const Duration(milliseconds: 300));
+      resumeRead.complete();
+      await status.settled.timeout(const Duration(seconds: 5));
+      await pumpEventQueue();
 
       expect(status.status, isNot(FileTransferStage.finished));
       expect(
@@ -456,23 +481,14 @@ void main() {
         isFalse,
         reason: 'the completer answers whether it finished',
       );
-      // Nothing half-written left under a final name — eventually. The
-      // completer answers at the cancel, and the staged file goes after it:
-      // `dispose` deletes it without waiting, and a copy caught mid-file
-      // removes its own at its next chunk. A fixed wait failed under a loaded
-      // full run, so this waits for the directory instead, and a file that is
-      // really left behind still fails it.
-      // A cancel that lands before the copy made `dst` leaves no directory,
-      // which is nothing left behind rather than an error.
-      Iterable<FileSystemEntity> left() {
-        final dst = Directory('${tempDir.path}/dst');
-        if (!dst.existsSync()) return const [];
-        return dst.listSync().where((e) => e.path.contains('sb-part'));
-      }
-      for (var i = 0; i < 100 && left().isNotEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      }
-      expect(left(), isEmpty);
+      // Nothing half-written left under a final or staging name once settled:
+      // `_runCopy`'s catch removes the staged directory before `_runHere`
+      // settles, and `dst` was never committed.
+      final left = Directory(tempDir.path)
+          .listSync()
+          .where((e) => e.path.contains('sb-part'));
+      expect(left, isEmpty);
+      expect(Directory('${tempDir.path}/dst').existsSync(), isFalse);
     });
 
     test('two transfers queued together get different ids', () async {
@@ -518,11 +534,9 @@ void main() {
         notifyListeners: () {},
       );
 
-      // Polled rather than awaited: a failure disposes without completing a
-      // completer nobody passed.
-      for (var i = 0; i < 100 && status.error == null; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      // Awaits `settled`: a failure disposes without completing a completer
+      // nobody passed.
+      await status.settled.timeout(const Duration(seconds: 5));
       expect(status.error, isNotNull);
       expect(File('${tempDir.path}/out').existsSync(), isFalse);
     });
@@ -544,7 +558,7 @@ void main() {
 
       final status = FileTransferStatus(
         job: FileTransfer(
-          from: SshFileRef.forServer(dualSpi, srcFile.path),
+          from: TransferRefs.sshForServer(dualSpi, srcFile.path),
           to: LocalFileRef(dstPath),
         ),
         completer: done,
@@ -557,8 +571,10 @@ void main() {
         backendFactory: (ref) => const LocalFileBackend(),
       );
 
-      status.onNotify(FileTransferStage.preparing);
-      status.onNotify(const SocketException('ssh unreachable'));
+      status.onNotify(const TransferStageEvent(FileTransferStage.preparing));
+      status.onNotify(
+        const TransferFailedEvent(SocketException('ssh unreachable')),
+      );
 
       expect(await done.future.timeout(const Duration(seconds: 5)), isTrue);
       expect(probed, 1);
@@ -580,7 +596,7 @@ void main() {
 
       final status = FileTransferStatus(
         job: FileTransfer(
-          from: SshFileRef.forServer(dualSpi, '/tmp/a'),
+          from: TransferRefs.sshForServer(dualSpi, '/tmp/a'),
           to: LocalFileRef('${tempDir.path}/out-hk'),
         ),
         completer: done,
@@ -592,9 +608,11 @@ void main() {
         },
       );
 
-      status.onNotify(FileTransferStage.preparing);
+      status.onNotify(const TransferStageEvent(FileTransferStage.preparing));
       status.onNotify(
-        SSHAuthAbortError('hostkey', SSHHostkeyError('mismatch')),
+        TransferFailedEvent(
+          SSHAuthAbortError('hostkey', SSHHostkeyError('mismatch')),
+        ),
       );
 
       expect(await done.future.timeout(const Duration(seconds: 5)), isFalse);
@@ -616,7 +634,7 @@ void main() {
 
       final status = FileTransferStatus(
         job: FileTransfer(
-          from: SshFileRef.forServer(dualSpi, '/tmp/b'),
+          from: TransferRefs.sshForServer(dualSpi, '/tmp/b'),
           to: LocalFileRef('${tempDir.path}/out-load'),
         ),
         completer: done,
@@ -628,9 +646,11 @@ void main() {
         },
       );
 
-      status.onNotify(FileTransferStage.preparing);
-      status.onNotify(FileTransferStage.loading);
-      status.onNotify(const SocketException('dropped mid-stream'));
+      status.onNotify(const TransferStageEvent(FileTransferStage.preparing));
+      status.onNotify(const TransferStageEvent(FileTransferStage.loading));
+      status.onNotify(
+        const TransferFailedEvent(SocketException('dropped mid-stream')),
+      );
 
       expect(await done.future.timeout(const Duration(seconds: 5)), isFalse);
       expect(probed, 0);
@@ -654,7 +674,7 @@ void main() {
 
       final status = FileTransferStatus(
         job: FileTransfer(
-          from: SshFileRef.forServer(dualSpi, srcFile.path),
+          from: TransferRefs.sshForServer(dualSpi, srcFile.path),
           to: LocalFileRef(dstPath),
         ),
         completer: done,
@@ -667,9 +687,13 @@ void main() {
         backendFactory: (ref) => const LocalFileBackend(),
       );
 
-      status.onNotify(FileTransferStage.preparing);
-      status.onNotify(FileTransferStage.connected);
-      status.onNotify(const SocketException('second endpoint unreachable'));
+      status.onNotify(const TransferStageEvent(FileTransferStage.preparing));
+      status.onNotify(const TransferStageEvent(FileTransferStage.connected));
+      status.onNotify(
+        const TransferFailedEvent(
+          SocketException('second endpoint unreachable'),
+        ),
+      );
 
       expect(await done.future.timeout(const Duration(seconds: 5)), isTrue);
       expect(probed, 1);
@@ -696,8 +720,8 @@ void main() {
 
       final status = FileTransferStatus(
         job: FileTransfer(
-          from: SshFileRef.forServer(dualSpi, '/tmp/src.bin'),
-          to: SshFileRef.forServer(sshOnlySpi, '/tmp/dst.bin'),
+          from: TransferRefs.sshForServer(dualSpi, '/tmp/src.bin'),
+          to: TransferRefs.sshForServer(sshOnlySpi, '/tmp/dst.bin'),
         ),
         completer: done,
         notifyListeners: () {},
@@ -709,8 +733,10 @@ void main() {
       );
       addTearDown(status.dispose);
 
-      status.onNotify(FileTransferStage.connected);
-      status.onNotify(const SocketException('source ssh unreachable'));
+      status.onNotify(const TransferStageEvent(FileTransferStage.connected));
+      status.onNotify(
+        const TransferFailedEvent(SocketException('source ssh unreachable')),
+      );
       await pumpEventQueue();
 
       expect(probed, 1);
@@ -738,7 +764,7 @@ void main() {
       final status = FileTransferStatus(
         job: FileTransfer(
           from: LocalFileRef(srcFile.path),
-          to: SshFileRef.forServer(dualDst, '/tmp/dst.txt'),
+          to: TransferRefs.sshForServer(dualDst, '/tmp/dst.txt'),
           replace: true,
         ),
         completer: done,
@@ -750,8 +776,12 @@ void main() {
         },
       );
 
-      status.onNotify(FileTransferStage.preparing);
-      status.onNotify(const SocketException('destination ssh unreachable'));
+      status.onNotify(const TransferStageEvent(FileTransferStage.preparing));
+      status.onNotify(
+        const TransferFailedEvent(
+          SocketException('destination ssh unreachable'),
+        ),
+      );
 
       expect(await done.future.timeout(const Duration(seconds: 5)), isFalse);
       expect(probed, 0);
@@ -773,7 +803,7 @@ void main() {
 
       final status = FileTransferStatus(
         job: FileTransfer(
-          from: SshFileRef.forServer(dualSpi, '/tmp/a'),
+          from: TransferRefs.sshForServer(dualSpi, '/tmp/a'),
           to: LocalFileRef('${tempDir.path}/out-locked'),
         ),
         completer: done,
@@ -786,7 +816,9 @@ void main() {
       );
 
       status.onNotify(
-        const SSHErr(type: SSHErrType.noPrivateKey, cause: SshAuthCancelled()),
+        const TransferFailedEvent(
+          SSHErr(type: SSHErrType.noPrivateKey, cause: SshAuthCancelled()),
+        ),
       );
 
       expect(await done.future.timeout(const Duration(seconds: 5)), isFalse);
@@ -812,8 +844,8 @@ void main() {
 
       final status = FileTransferStatus(
         job: FileTransfer(
-          from: SshFileRef.forServer(dualSrc, '/tmp/a'),
-          to: SshFileRef.forServer(sshOnlyDst, '/tmp/b'),
+          from: TransferRefs.sshForServer(dualSrc, '/tmp/a'),
+          to: TransferRefs.sshForServer(sshOnlyDst, '/tmp/b'),
         ),
         completer: done,
         notifyListeners: () {},
@@ -824,7 +856,7 @@ void main() {
         },
       );
 
-      status.onNotify(FileTransferStage.preparing);
+      status.onNotify(const TransferStageEvent(FileTransferStage.preparing));
       status.onNotify(
         const TransferDestinationFailure(
           SocketException('destination ssh unreachable'),
@@ -855,7 +887,7 @@ void main() {
         var probed = 0;
         final status = FileTransferStatus(
           job: FileTransfer(
-            from: SshFileRef.forServer(dualSpi, '/root/secret'),
+            from: TransferRefs.sshForServer(dualSpi, '/root/secret'),
             to: LocalFileRef('${tempDir.path}/out-denied'),
           ),
           completer: done,
@@ -866,9 +898,9 @@ void main() {
             return true;
           },
         );
-        status.onNotify(FileTransferStage.preparing);
-        status.onNotify(FileTransferStage.connected);
-        status.onNotify(err);
+        status.onNotify(const TransferStageEvent(FileTransferStage.preparing));
+        status.onNotify(const TransferStageEvent(FileTransferStage.connected));
+        status.onNotify(TransferFailedEvent(err));
 
         expect(await done.future.timeout(const Duration(seconds: 5)), isFalse);
         expect(probed, 0, reason: '$err must not trigger Monitor fallback');
@@ -906,7 +938,7 @@ void main() {
   });
 }
 
-final class _BlockingCancelBackend implements FileBackend {
+final class _BlockingCancelBackend extends FileBackend {
   _BlockingCancelBackend({
     this.statResult,
     this.onRead,
@@ -977,4 +1009,87 @@ final class _BlockingCancelBackend implements FileBackend {
   Future<void> close() async {
     if (onClose != null) await onClose!();
   }
+}
+
+/// Real [LocalFileBackend] whose first [read] yields [firstChunkSize] bytes
+/// and then pauses on [resumeRead] before emitting the rest.
+final class _GatedReadLocalBackend extends FileBackend {
+  _GatedReadLocalBackend({
+    required this.firstChunkSize,
+    required this.resumeRead,
+  });
+
+  final int firstChunkSize;
+  final Future<void> resumeRead;
+  final _inner = const LocalFileBackend();
+  var _gatedOnce = false;
+
+  @override
+  FileBackendTraits get traits => _inner.traits;
+
+  @override
+  Future<List<String>> reachableRoots() => _inner.reachableRoots();
+
+  @override
+  Future<List<FileEntry>> list(String path) => _inner.list(path);
+
+  @override
+  Future<FileEntry?> stat(String path, {bool followLinks = false}) =>
+      _inner.stat(path, followLinks: followLinks);
+
+  @override
+  Future<String> resolvePath(String path) => _inner.resolvePath(path);
+
+  @override
+  FileBackend withoutEscalation() => this;
+
+  @override
+  Future<void> mkdir(String path) => _inner.mkdir(path);
+
+  @override
+  Future<void> remove(String path, {bool recursive = false}) =>
+      _inner.remove(path, recursive: recursive);
+
+  @override
+  Future<void> rename(String from, String to, {bool replace = true}) =>
+      _inner.rename(from, to, replace: replace);
+
+  @override
+  Future<void> chmod(String path, int mode) => _inner.chmod(path, mode);
+
+  @override
+  Stream<List<int>> read(String path, {int offset = 0}) async* {
+    if (_gatedOnce) {
+      yield* _inner.read(path, offset: offset);
+      return;
+    }
+    _gatedOnce = true;
+    final bytes = await File(LocalFileBackend.nativePath(path)).readAsBytes();
+    final split = firstChunkSize.clamp(0, bytes.length);
+    yield bytes.sublist(0, split);
+    await resumeRead;
+    if (split < bytes.length) {
+      yield bytes.sublist(split);
+    }
+  }
+
+  @override
+  Future<void> write(
+    String path,
+    Stream<List<int>> Function() open, {
+    int? size,
+    void Function(String staging)? onStaging,
+    void Function(FileEntry entry)? onWrittenEntry,
+    bool replace = true,
+  }) => _inner.write(
+    path,
+    open,
+    size: size,
+    onStaging: onStaging,
+    onWrittenEntry: onWrittenEntry,
+    replace: replace,
+  );
+
+  @override
+  Future<void> close() => _inner.close();
 }

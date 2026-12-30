@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:server_box/data/admin/custom_cmd_manager.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/system.dart';
 import 'package:server_box/src/rust/api/script.dart' as ffi;
+import 'package:server_box/view/page/server/custom_cmd_manager.dart';
 
 import '../../helpers/rust_lib_helper.dart';
 

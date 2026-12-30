@@ -7,10 +7,10 @@ import 'package:server_box/data/provider/server/metric.dart';
 import 'package:server_box/data/provider/server/reading_fmt.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/chart_palette.dart';
-import 'package:server_box/view/page/server/card/style.dart';
-import 'package:server_box/view/page/server/chart.dart';
 import 'package:server_box/view/page/server/detail/detail_providers.dart';
 import 'package:server_box/view/page/server/detail/metric_model.dart';
+import 'package:server_box/view/widget/chart/metric_chart.dart';
+import 'package:server_box/view/widget/chart/mini_charts.dart';
 import 'package:server_box/view/widget/surface_widgets.dart';
 
 /// Compact top host identity strip surfacing live transport/latency, OS,

@@ -15,6 +15,7 @@ import 'package:server_box/data/store/sync_records.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/sync_key.dart';
+import '../../helpers/test_db.dart';
 
 /// A WebDAV or iCloud folder, in memory.
 final class _Folder implements SyncFiles {
@@ -82,13 +83,10 @@ Future<String?> _held() => const FlutterSecureStorage().read(key: 'syncIdentity.
 
 Future<String> _device() async {
   KvStore.onEdit = null;
-  await Future<void>.delayed(Duration.zero);
   if (SqliteDb.isOpen) {
-    await getIt.reset();
-    await SqliteDb.close();
+    await closeTestDb();
   }
-  SqliteDb.openInMemory();
-  await Stores.init();
+  await openTestDb(initStores: true);
   SyncRecorder.resetForTest();
   SyncedStores.install();
   ServerSyncRecords.install();
@@ -135,9 +133,7 @@ void main() {
 
   tearDown(() async {
     KvStore.onEdit = null;
-    await Future<void>.delayed(Duration.zero);
-    await getIt.reset();
-    await SqliteDb.close();
+    await closeTestDb();
   });
 
   const snippet = Snippet(id: 'sn1', name: 'uptime', script: 'uptime');

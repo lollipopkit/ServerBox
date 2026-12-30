@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/route/connection_result.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/connection_stat.dart';
 
@@ -52,7 +53,7 @@ void main() {
 
   test('ConnectionResult classifies passwordChangeRequired as authFailed', () {
     expect(
-      ConnectionResult.fromError(
+      classifyConnectionError(
         const SSHErr(
           type: SSHErrType.passwordChangeRequired,
           message: 'Password change required but no TTY available.',

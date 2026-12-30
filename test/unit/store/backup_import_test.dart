@@ -2,10 +2,20 @@ import 'dart:convert';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:server_box/data/model/app/bak/backup.dart';
+import 'package:server_box/core/sync/backup_kv_merge.dart';
+import 'package:server_box/core/sync/backup_restore.dart';
+import 'package:server_box/core/sync/category.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
 import 'package:server_box/data/model/app/bak/backup_reader.dart';
 import 'package:server_box/data/model/app/error.dart';
+import 'package:server_box/data/model/route/legacy_spi.dart';
+import 'package:server_box/data/model/server/pve_config.dart';
+import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/model/server/ssh_credential.dart';
+import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/view/page/backup/import_actions.dart';
+
+import '../../helpers/test_db.dart';
 
 void main() {
   const backup = BackupV2(
@@ -104,4 +114,95 @@ void main() {
       throwsA(isA<RemoteBackupPasswordMissing>()),
     );
   });
+
+  test('BackupReader returns a sealed BackupPayload union covering V2 and V1', () {
+    String describe(BackupPayload payload) => switch (payload) {
+      final BackupV2 v2 => 'v2:${v2.version}',
+      final BackupV1 v1 => 'v1:${v1.version}',
+    };
+
+    final (v2Payload, _) = BackupReader.fromJsonString(backup.toJsonString());
+    expect(describe(v2Payload), 'v2:${BackupV2.formatVer}');
+
+    final v1Json = jsonEncode({
+      'version': 1,
+      'date': '12:00',
+      'spis': [],
+      'snippets': [],
+      'keys': [],
+      'container': {},
+      'history': {},
+      'settings': {},
+    });
+    final (v1Payload, _) = BackupReader.fromJsonString(v1Json);
+    expect(describe(v1Payload), 'v1:1');
+  });
+
+  test(
+    'BackupImportActions.persistImportedServers invalidates PveStore only when PVE configs are written',
+    () async {
+      await openTestDb();
+      addTearDown(closeTestDb);
+
+      var pveEvents = 0;
+      final sub = Stores.pve.watch().listen((_) => pveEvents++);
+      addTearDown(sub.cancel);
+
+      BackupImportActions.persistImportedServers(const [
+        (
+          data: LegacySpiData(
+            base: Spi(id: 'imp-no-pve', name: 'no-pve'),
+            ssh: LegacySshCredential(ip: '10.0.0.1', port: 22, user: 'root'),
+          ),
+          pve: null,
+        ),
+      ]);
+      await Future<void>.delayed(Duration.zero);
+      expect(pveEvents, 0);
+
+      BackupImportActions.persistImportedServers(const [
+        (
+          data: LegacySpiData(
+            base: Spi(id: 'imp-with-pve', name: 'with-pve'),
+            ssh: LegacySshCredential(ip: '10.0.0.2', port: 22, user: 'root'),
+          ),
+          pve: PveConfig.example,
+        ),
+      ]);
+      await Future<void>.delayed(Duration.zero);
+      expect(pveEvents, 1);
+      expect(Stores.pve.fetch('imp-with-pve'), PveConfig.example);
+    },
+  );
+
+  test(
+    'BackupV2.lacksLocal tolerates non-string keys in generic KV store maps',
+    () async {
+      await openTestDb();
+      addTearDown(closeTestDb);
+
+      final kvNames = syncedKvStores.keys.toList();
+      expect(kvNames, isNotEmpty);
+      final malformedStores = BackupV2(
+        version: BackupV2.formatVer,
+        date: 123,
+        spis: const {},
+        snippets: const {},
+        keys: const {},
+        container: const {},
+        history: const {},
+        settings: const {},
+        stores: {
+          kvNames.first: <Object?, Object?>{1: 'bad-key', 'okKey': 'value'},
+          if (kvNames.length > 1) kvNames[1]: 'not-a-map',
+        },
+      );
+
+      final nonPluginCategories = {
+        for (final c in SyncCategory.values)
+          if (c != SyncCategory.plugins) c,
+      };
+      expect(malformedStores.lacksLocal(categories: nonPluginCategories), isA<bool>());
+    },
+  );
 }

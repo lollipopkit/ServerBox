@@ -2,12 +2,15 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/core/plugin/plugin_bundled.dart';
-import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/core/plugin/plugin_store.dart';
+import 'package:server_box/core/sync/category.dart';
+import 'package:server_box/core/sync/sync.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
@@ -566,6 +569,203 @@ void main() {
     expect(
       utf8.decode((await store.get('serverbox.demo', 'prefs', 'aliasOnly', scope: 'android-new'))!),
       'only-alias',
+    );
+  });
+
+  test('PluginBackup SyncKind registers under SyncCategory.plugins and handles winning HLC ops cleanly', () async {
+    await openTestDb();
+    addTearDown(closeTestDb);
+    final dir = await Directory.systemTemp.createTemp('plugin_sync_kind_');
+    addTearDown(() async {
+      PluginBackup.syncRootDirForTest = null;
+      await dir.delete(recursive: true);
+    });
+    PluginBackup.syncRootDirForTest = dir;
+    SyncRecorder.resetForTest();
+    installAppSyncRecords();
+
+    expect(SyncRecords.kinds[PluginBackup.syncCollection], same(PluginBackup.syncKind));
+    expect(SyncCategory.of(PluginBackup.syncCollection), SyncCategory.plugins);
+    expect(
+      await PluginBackup.readSyncRecord('unknown-id'),
+      same(SyncRecords.silent),
+    );
+
+    // Local device has a higher wall-clock pluginStateUpdatedAtMs and a newer KV entry.
+    Stores.setting.pluginStateUpdatedAtMs.put(5000);
+    Stores.setting.pluginAutoUpdate.put(true);
+    final localStore = PluginStore(dir, now: () => DateTime.fromMillisecondsSinceEpoch(9000));
+    await localStore.set(
+      'serverbox.gpu',
+      'prefs',
+      'localNewer',
+      Uint8List.fromList(utf8.encode('keep-me')),
+    );
+
+    // Incoming winning HLC op carries an older wall-clock updatedAtMs (3000)
+    // plus an older value for `localNewer` and a new key `remoteOnly`.
+    final winningHlc = syncTick(
+      device: BigInt.from(7),
+      last: '',
+      nowMs: BigInt.from(10000),
+    );
+    await PluginBackup.installSyncOps([
+      (
+        c: PluginBackup.syncCollection,
+        id: PluginBackup.syncRecordId,
+        h: winningHlc,
+        d: {
+          'schema': PluginBackup.schemaVersion,
+          'updatedAtMs': 3000,
+          'customCatalogUrls': ['https://hlc-win.example/index.json'],
+          'autoUpdate': false,
+          'cardPlacements': {'serverbox.gpu': 'card'},
+          'dismissed': ['serverbox.iperf'],
+          'store': {
+            'serverbox.gpu': {
+              'global': {
+                'prefs': {
+                  'localNewer': {
+                    'v': base64Encode(utf8.encode('stale')),
+                    'u': 2000,
+                  },
+                  'remoteOnly': {
+                    'v': base64Encode(utf8.encode('from-peer')),
+                    'u': 2500,
+                  },
+                },
+              },
+            },
+          },
+        },
+      ),
+    ]);
+
+    // Metadata from the HLC-winning op applies even when remoteAt <= localAt,
+    // while KV keeps per-key LWW (`localNewer` stays 'keep-me').
+    expect(Stores.setting.pluginAutoUpdate.fetch(), isFalse);
+    expect(Stores.setting.pluginCustomCatalogUrls.fetch(), [
+      'https://hlc-win.example/index.json',
+    ]);
+    expect(Stores.setting.pluginCardPlacements.fetch(), {
+      'serverbox.gpu': 'card',
+    });
+    final reloadedStore = PluginStore(dir);
+    expect(
+      utf8.decode((await reloadedStore.get('serverbox.gpu', 'prefs', 'localNewer'))!),
+      'keep-me',
+    );
+    expect(
+      utf8.decode((await reloadedStore.get('serverbox.gpu', 'prefs', 'remoteOnly'))!),
+      'from-peer',
+    );
+
+    // Because local kept a strictly newer KV key (`localNewer` @ 9000 > 2000),
+    // installSyncOps publishes one merged stamp so peers converge, and a
+    // subsequent stamp() does not emit another op.
+    final stampAfterMerge = SyncRecorder.stampsOf([
+      (PluginBackup.syncCollection, PluginBackup.syncRecordId),
+    ])[(PluginBackup.syncCollection, PluginBackup.syncRecordId)];
+    expect(stampAfterMerge, isNotNull);
+    expect(stampAfterMerge, isNot(winningHlc));
+    expect(stampAfterMerge!.compareTo(winningHlc), greaterThan(0));
+    PluginBackup.stamp();
+    final stampAfterNoop = SyncRecorder.stampsOf([
+      (PluginBackup.syncCollection, PluginBackup.syncRecordId),
+    ])[(PluginBackup.syncCollection, PluginBackup.syncRecordId)];
+    expect(stampAfterNoop, stampAfterMerge);
+
+    // When a peer receives that converged snapshot (no local-only or newer KV
+    // keys survive the merge), installSyncOps records the received HLC without
+    // echoing a new stamp back.
+    final convergedPayload = await PluginBackup.exportSnapshot(rootDir: dir);
+    final peerDir = await Directory.systemTemp.createTemp('plugin_sync_peer_');
+    addTearDown(() => peerDir.delete(recursive: true));
+    PluginBackup.syncRootDirForTest = peerDir;
+    final peerHlc = syncTick(
+      device: BigInt.from(8),
+      last: stampAfterMerge,
+      nowMs: BigInt.from(20000),
+    );
+    await PluginBackup.installSyncOps([
+      (
+        c: PluginBackup.syncCollection,
+        id: PluginBackup.syncRecordId,
+        h: peerHlc,
+        d: convergedPayload,
+      ),
+    ]);
+    final peerStamp = SyncRecorder.stampsOf([
+      (PluginBackup.syncCollection, PluginBackup.syncRecordId),
+    ])[(PluginBackup.syncCollection, PluginBackup.syncRecordId)];
+    expect(peerStamp, peerHlc);
+    PluginBackup.stamp();
+    expect(
+      SyncRecorder.stampsOf([
+        (PluginBackup.syncCollection, PluginBackup.syncRecordId),
+      ])[(PluginBackup.syncCollection, PluginBackup.syncRecordId)],
+      peerHlc,
+    );
+  });
+
+  test('syncAfterBackupRestore stamps forced restore of older archive and suppresses non-forced echo', () async {
+    await openTestDb();
+    addTearDown(closeTestDb);
+    SyncRecorder.resetForTest();
+    installAppSyncRecords();
+
+    // Non-forced merge records under SyncRecorder.applying without echoing.
+    Stores.setting.pluginStateUpdatedAtMs.put(4200);
+    PluginBackup.syncAfterBackupRestore(force: false);
+    final mergedStamp = SyncRecorder.stampsOf([
+      (PluginBackup.syncCollection, PluginBackup.syncRecordId),
+    ])[(PluginBackup.syncCollection, PluginBackup.syncRecordId)];
+    expect(mergedStamp, isNotNull);
+    PluginBackup.stamp();
+    expect(
+      SyncRecorder.stampsOf([
+        (PluginBackup.syncCollection, PluginBackup.syncRecordId),
+      ])[(PluginBackup.syncCollection, PluginBackup.syncRecordId)],
+      mergedStamp,
+    );
+
+    // Forced restore advances pluginStateUpdatedAtMs and stamps an outgoing op
+    // even when restoring an archive with an older timestamp.
+    final beforeTs = Stores.setting.pluginStateUpdatedAtMs.fetch();
+    PluginBackup.syncAfterBackupRestore(force: true);
+    expect(Stores.setting.pluginStateUpdatedAtMs.fetch(), greaterThan(beforeTs));
+    final forcedStamp = SyncRecorder.stampsOf([
+      (PluginBackup.syncCollection, PluginBackup.syncRecordId),
+    ])[(PluginBackup.syncCollection, PluginBackup.syncRecordId)];
+    expect(forcedStamp, isNotNull);
+    expect(forcedStamp, isNot(mergedStamp));
+  });
+
+  test('PluginBackupBinding exposes nullable rootDir/store before PluginService.init without StateError', () async {
+    final dir = await Directory.systemTemp.createTemp('plugin_backup_cold_');
+    addTearDown(() => dir.delete(recursive: true));
+
+    final svc = PluginService(ffiAdapter: _OneWithdrawn(), rootDir: dir);
+    addTearDown(svc.dispose);
+    final binding = svc.backupBinding;
+    expect(binding.rootDir(), isNull);
+    expect(binding.store(), isNull);
+
+    final store = PluginStore(dir);
+    await store.set(
+      'acme.notes',
+      'prefs',
+      'theme',
+      Uint8List.fromList(utf8.encode('dark')),
+    );
+
+    final snap = await PluginBackup.exportSnapshot(
+      rootDir: dir,
+      binding: binding,
+    );
+    expect(
+      ((snap['store']! as Map)['acme.notes']! as Map)['global'],
+      isNotNull,
     );
   });
 }

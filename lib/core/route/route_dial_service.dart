@@ -5,27 +5,25 @@ import 'dart:io';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
+import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/diag.dart';
 import 'package:server_box/core/monitor/http.dart';
 import 'package:server_box/core/route/connection.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/dial_trace.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/route/hop_pool.dart';
-import 'package:server_box/core/route/loopback_bridge.dart';
 import 'package:server_box/core/route/node_dialers.dart';
 import 'package:server_box/core/route/route_dialer.dart';
 import 'package:server_box/core/route/route_planner.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
-import 'package:server_box/core/ssh/auth.dart';
-import 'package:server_box/core/ssh/client.dart' show GenSSHClientStatus;
 import 'package:server_box/core/ssh/dial_hooks.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
-import 'package:server_box/data/file/prompt_queue.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/loopback_bridge.dart';
 import 'package:server_box/data/model/app/error.dart';
-import 'package:server_box/data/model/route/credential.dart' as route;
+import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/host_cert_authority.dart';
@@ -34,15 +32,10 @@ import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/res/default.dart';
-import 'package:server_box/data/store/cloudflare_token.dart';
-import 'package:server_box/data/store/credential.dart';
-import 'package:server_box/data/store/node.dart';
-import 'package:server_box/data/store/pending_ref.dart';
-import 'package:server_box/data/store/private_key.dart';
-import 'package:server_box/data/store/server.dart';
-import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/data/store/tailscale_account.dart';
+import 'package:sqlite3/sqlite3.dart' show Database;
+
+export 'package:server_box/core/route/dial_context.dart' show RouteDialOptions;
 
 /// Reference-counted lease on a route-dialed [MonitorHttpClient] shared across
 /// status polling, `ensureExec`, history seeding, and `ServerTcpDialer` so a
@@ -232,6 +225,8 @@ abstract final class RouteDialService {
 
   static Future<void> resetPoolsForTesting() {
     _monitorRefused.clear();
+    _digestMemo.clear();
+    _digestMemoDb = null;
     DialTraceBuffer.shared.clear();
     return Future.wait([
       _sharedRouteMonitorPool.closeAll(),
@@ -244,13 +239,15 @@ abstract final class RouteDialService {
   /// Monitor routes (and their full `via` / credential / Tailscale closures).
   ///
   /// Asked on every reuse of a polled Monitor source, so it is remembered per
-  /// server until the database changes (`total_changes()` on its one
-  /// connection) or [spi]'s routes do.
+  /// server until the database connection changes, the database is written
+  /// (`total_changes()`), or [spi]'s routes do.
   static String monitorConfigDigest(Spi spi) {
-    final changes = getIt.isRegistered<ServerStore>()
-        ? Stores.server.db.select('SELECT total_changes() AS c;').first['c']
-              as int
-        : null;
+    final db = Stores.isRegistered ? SqliteDb.instance : null;
+    if (!identical(db, _digestMemoDb)) {
+      _digestMemo.clear();
+      _digestMemoDb = db;
+    }
+    final changes = db != null ? Stores.totalChanges : null;
     final memo = _digestMemo[spi.id];
     if (changes != null &&
         memo != null &&
@@ -273,6 +270,7 @@ abstract final class RouteDialService {
     return digest;
   }
 
+  static Database? _digestMemoDb;
   static final _digestMemo =
       <
         String,
@@ -301,7 +299,7 @@ abstract final class RouteDialService {
 
   /// Diagnostic transport-hop label for [spi]'s leading enabled SSH route.
   static String diagViaForSpi(Spi spi) {
-    if (spi.routes.isNotEmpty && getIt.isRegistered<NodeStore>()) {
+    if (spi.routes.isNotEmpty && Stores.isRegistered) {
       for (final r in spi.routes) {
         if (!r.enabled) continue;
         final dest = Stores.node.fetchOne(r.nodeId);
@@ -359,31 +357,17 @@ abstract final class RouteDialService {
     String? preferNodeId,
     DialMode? mode,
     DialCancel? cancel,
-    Duration? timeout,
-    void Function(GenSSHClientStatus)? onStatus,
     Map<String, String>? privateKeysByKeyId,
     Map<String, TailscaleAccount>? tailscaleAccountsById,
-    String? tailscaleStateRoot,
-    SSHKeyboardInteractiveHandler? onKeyboardInteractive,
     Map<String, String>? knownHostFingerprints,
     List<HostCertAuthority>? hostCertAuthorities,
-    HostKeyPersistCallback? onHostKeyAccepted,
-    Future<bool> Function(HostKeyPromptInfo info)? onHostKeyPrompt,
-    NonInteractiveSsh? unattended,
-    bool? allowBrowserAuth,
-    bool? allowProxyCommandPrompt,
-    PromptQueue? promptQueue,
-    HopPool<SSHClient>? sshHopPool,
-    HopPool<MonitorHttpClient>? monitorHopPool,
-    NodeDialerRegistry? dialers,
+    RouteDialOptions options = const RouteDialOptions(),
     RouteDialer dialer = defaultDialer,
-    bool returnHostKeyMismatchDirectly = true,
   }) async {
     final via = diagViaForSpi(spi);
     if (Diag.enabled) {
       final primaryNode = SpiRouteQuery.primarySshNodeOf(spi);
-      final viaNode =
-          primaryNode?.via != null && getIt.isRegistered<NodeStore>()
+      final viaNode = primaryNode?.via != null && Stores.isRegistered
           ? Stores.node.fetchOne(primaryNode!.via!)
           : null;
       Diag.crumb(
@@ -399,13 +383,15 @@ abstract final class RouteDialService {
       );
     }
 
-    onStatus?.call(GenSSHClientStatus.socket);
-
     // When test dial hooks are active, isolate the hop pool per call unless
     // the caller supplied one so mock jump clients never bleed across tests.
-    final isolatedPool = sshHopPool == null && SshDialHooks.current != null
+    final isolatedPool =
+        options.sshHopPool == null && SshDialHooks.current != null
         ? HopPool<SSHClient>(idleTimeout: const Duration(seconds: 30))
         : null;
+    final effectiveOptions = options.copyWith(
+      sshHopPool: () => options.sshHopPool ?? isolatedPool ?? sharedSshHopPool,
+    );
 
     final effectiveMode = resolveDialMode(mode, spi.dialMode);
     try {
@@ -415,25 +401,12 @@ abstract final class RouteDialService {
         preferNodeId: preferNodeId,
         mode: effectiveMode,
         cancel: cancel,
-        timeout: timeout,
-        onStatus: onStatus,
         privateKeysByKeyId: privateKeysByKeyId,
         tailscaleAccountsById: tailscaleAccountsById,
-        tailscaleStateRoot: tailscaleStateRoot,
-        onKeyboardInteractive: onKeyboardInteractive,
         knownHostFingerprints: knownHostFingerprints,
         hostCertAuthorities: hostCertAuthorities,
-        onHostKeyAccepted: onHostKeyAccepted,
-        onHostKeyPrompt: onHostKeyPrompt,
-        unattended: unattended,
-        allowBrowserAuth: allowBrowserAuth,
-        allowProxyCommandPrompt: allowProxyCommandPrompt,
-        promptQueue: promptQueue,
-        sshHopPool: sshHopPool ?? isolatedPool ?? sharedSshHopPool,
-        monitorHopPool: monitorHopPool,
-        dialers: dialers,
+        options: effectiveOptions,
         dialer: dialer,
-        returnHostKeyMismatchDirectly: returnHostKeyMismatchDirectly,
       );
       final conn = result.connection as SshConnection;
       unawaited(
@@ -469,14 +442,6 @@ abstract final class RouteDialService {
     }
   }
 
-  /// Acquires a single-flight, reference-counted [RouteMonitorLease] for
-  /// [spi]'s Monitor routes (#2107):
-  /// - concurrent callers (status poll, `ensureExec`, history, `ServerTcpDialer`)
-  ///   share one dial and one login per agent;
-  /// - reads `/capabilities` once after dialing so `supportsStreamHalfClose`
-  ///   is populated before tunneling;
-  /// - callers call `lease.invalidate()` on transport errors to evict stale
-  ///   routes (e.g. LAN -> WAN failover).
   /// Canonical JSON signature of [nodeId]'s full route chain inside [graph]
   /// (destination, upstream hops, credentials, Tailscale accounts, and pending
   /// refs), or null if [nodeId] is absent or disabled in [graph].
@@ -645,7 +610,7 @@ abstract final class RouteDialService {
         }
       }
       final cred = planner.credentialsById[hop.credentialId];
-      if (cred is route.SshCredential) {
+      if (cred is SshCredential) {
         for (final ref in cred.keyRefsAt(hop.id)) {
           keyEntries[ref] = privateKeysByKeyId[ref] ?? '';
         }
@@ -659,6 +624,14 @@ abstract final class RouteDialService {
     });
   }
 
+  /// Acquires a single-flight, reference-counted [RouteMonitorLease] for
+  /// [spi]'s Monitor routes (#2107):
+  /// - concurrent callers (status poll, `ensureExec`, history, `ServerTcpDialer`)
+  ///   share one dial and one login per agent;
+  /// - reads `/capabilities` once after dialing so `supportsStreamHalfClose`
+  ///   is populated before tunneling;
+  /// - callers call `lease.invalidate()` on transport errors to evict stale
+  ///   routes (e.g. LAN -> WAN failover).
   static Future<RouteMonitorLease> acquireMonitor(
     Spi spi, {
     RouteGraph? graph,
@@ -668,17 +641,11 @@ abstract final class RouteDialService {
     Set<String>? allowedNodeIds,
     DialMode? mode,
     DialCancel? cancel,
-    Duration? timeout,
     Map<String, TailscaleAccount>? tailscaleAccountsById,
-    String? tailscaleStateRoot,
-    HopPool<SSHClient>? sshHopPool,
-    HopPool<MonitorHttpClient>? monitorHopPool,
-    NodeDialerRegistry? dialers,
+    RouteDialOptions options = const RouteDialOptions(),
     RouteDialer dialer = defaultDialer,
-    NonInteractiveSsh? unattended,
-    bool? allowProxyCommandPrompt,
   }) async {
-    final effectiveTimeout = resolveTimeout(timeout);
+    final effectiveTimeout = resolveTimeout(options.timeout);
     final Set<String>? effectiveAllowed = onlyNodeId != null
         ? (allowedNodeIds == null
             ? {onlyNodeId}
@@ -726,27 +693,27 @@ abstract final class RouteDialService {
         preloadedKeyMap == null && graph != null
         ? <String, String>{
             for (final e in graph.privateKeys.entries)
-              route.SshCredential.keyRefForId(e.key): e.value.key,
+              SshCredential.keyRefForId(e.key): e.value.key,
           }
         : null;
 
     final liveHostKeys = loadKnownHostFingerprints();
-    final liveStoredKeys = getIt.isRegistered<PrivateKeyStore>()
+    final liveStoredKeys = Stores.isRegistered
         ? <String, String>{
             for (final k in Stores.key.fetch())
-              route.SshCredential.keyRefForId(k.id): k.key,
+              SshCredential.keyRefForId(k.id): k.key,
           }
         : const <String, String>{};
     final effectiveHostKeys = graph?.knownHostFingerprints ?? liveHostKeys;
     final effectiveKeysForPool =
         preloadedKeyMap ?? capturedStoredKeyMap ?? liveStoredKeys;
-    final effectiveApproved = getIt.isRegistered<SettingStore>()
+    final effectiveApproved = Stores.isRegistered
         ? ProxyCommandTrust.loadAll()
         : (graph?.approvedProxyCommands ?? const <String, String>{});
     final effectiveAllowPrompt =
-        allowProxyCommandPrompt ?? (unattended == null);
+        options.allowProxyCommandPrompt ?? (options.unattended == null);
     final noProxyCommandPrompt =
-        unattended == null &&
+        options.unattended == null &&
         !effectiveAllowPrompt &&
         _monitorReachesUnapprovedCommandNode(
           effectiveSpi,
@@ -761,12 +728,12 @@ abstract final class RouteDialService {
       allowedNodeIds: effectiveAllowed,
       knownHostFingerprints: effectiveHostKeys,
       privateKeysByKeyId: effectiveKeysForPool,
-      unattended: unattended != null,
+      unattended: options.unattended != null,
       noProxyCommandPrompt: noProxyCommandPrompt,
     );
     final HopPoolKey key;
     if (graph != null || preloadedKeyMap != null) {
-      final liveSpi = getIt.isRegistered<ServerStore>()
+      final liveSpi = Stores.isRegistered
           ? Stores.server.fetchOne(effectiveSpi.id)
           : spi;
       final matchesLive =
@@ -808,7 +775,7 @@ abstract final class RouteDialService {
         final hostKeys = graph != null
             ? Map<String, String>.of(graph.knownHostFingerprints)
             : loadKnownHostFingerprints();
-        final allKeys = graph == null && getIt.isRegistered<PrivateKeyStore>()
+        final allKeys = graph == null && Stores.isRegistered
             ? {for (final k in Stores.key.fetch()) k.id: k}
             : const <String, PrivateKeyInfo>{};
         final dialSnapshot =
@@ -821,7 +788,7 @@ abstract final class RouteDialService {
               serverNamesById: serverNames,
               cloudflareTokenOf: _lookupCloudflareToken,
             );
-        final context = RouteDialContext(
+        final context = _buildContext(
           spi: effectiveSpi,
           nodesById: planner.nodesById,
           credentialsById: planner.credentialsById,
@@ -829,23 +796,12 @@ abstract final class RouteDialService {
           privateKeysByKeyId: preloadedKeyMap,
           storedPrivateKeysByKeyId: capturedStoredKeyMap,
           knownHostFingerprints: hostKeys,
-          approvedProxyCommands: Map<String, String>.of(
-            getIt.isRegistered<SettingStore>()
-                ? ProxyCommandTrust.loadAll()
-                : dialSnapshot.approvedProxyCommands,
-          ),
-          hostCertAuthorities: loadHostCertAuthorities(),
+          approvedProxyCommands: dialSnapshot.approvedProxyCommands,
           serverNamesById: serverNames,
           hookServersById: hookServers,
-          tailscaleStateRoot: tailscaleStateRoot,
-          timeout: effectiveTimeout,
-          unattended: unattended,
-          allowBrowserAuth: false,
-          allowProxyCommandPrompt: allowProxyCommandPrompt,
           cloudflareTokens: dialSnapshot.cloudflareTokens,
-          sshHopPool: sshHopPool,
-          monitorHopPool: monitorHopPool,
-          dialers: dialers,
+          options: options.copyWith(timeout: () => effectiveTimeout),
+          defaultAllowBrowserAuth: false,
         );
         final MonitorConnection conn;
         try {
@@ -864,13 +820,18 @@ abstract final class RouteDialService {
           // proxy) said so: what a Monitor caller knows as a network error.
           if (err is! MonitorHttpErr &&
               err is! ProxyCommandApprovalRequiredException &&
+              CloudflareAccessErr.loginRequiredIn(err) == null &&
               e.failures.every(
                 (f) =>
                     f.failureClass == DialFailureClass.unreachable ||
                     f.failureClass == DialFailureClass.unapprovedCommand,
               )) {
             Error.throwWithStackTrace(
-              MonitorHttpErr(type: MonitorHttpErrType.net, message: '$err'),
+              MonitorHttpErr(
+                type: MonitorHttpErrType.net,
+                message: '$err',
+                cause: err,
+              ),
               e.primaryStackTrace,
             );
           }
@@ -936,7 +897,7 @@ abstract final class RouteDialService {
       onlyNodeId: onlyNodeId,
       mode: mode,
       cancel: cancel,
-      timeout: timeout,
+      options: RouteDialOptions(timeout: timeout),
     );
     try {
       if (cancel?.isCancelled == true) throw const DialCancelledException();
@@ -1090,7 +1051,7 @@ abstract final class RouteDialService {
     final dialEpoch = pool.epoch;
     final cancel = DialCancel();
     final hostKeys = loadKnownHostFingerprints();
-    final allKeys = getIt.isRegistered<PrivateKeyStore>()
+    final allKeys = Stores.isRegistered
         ? {for (final k in Stores.key.fetch()) k.id: k}
         : const <String, PrivateKeyInfo>{};
     final dialSnapshot = planner.snapshot(
@@ -1105,23 +1066,20 @@ abstract final class RouteDialService {
     try {
       final res = await defaultDialer.dial(
         ahead,
-        context: RouteDialContext(
+        context: _buildContext(
           spi: effectiveSpi,
           nodesById: planner.nodesById,
           credentialsById: planner.credentialsById,
           tailscaleAccountsById: planner.tailscaleAccountsById,
           knownHostFingerprints: hostKeys,
-          approvedProxyCommands: Map<String, String>.of(
-            getIt.isRegistered<SettingStore>()
-                ? ProxyCommandTrust.loadAll()
-                : dialSnapshot.approvedProxyCommands,
-          ),
-          hostCertAuthorities: loadHostCertAuthorities(),
+          approvedProxyCommands: dialSnapshot.approvedProxyCommands,
           serverNamesById: serverNames,
           hookServersById: hookServers,
-          timeout: effectiveTimeout,
-          unattended: NonInteractiveSsh(),
           cloudflareTokens: dialSnapshot.cloudflareTokens,
+          options: RouteDialOptions(
+            timeout: effectiveTimeout,
+            unattended: NonInteractiveSsh(),
+          ),
         ),
         cancel: cancel,
       );
@@ -1225,10 +1183,10 @@ abstract final class RouteDialService {
         knownHostFingerprints ?? loadKnownHostFingerprints();
     final effectiveKeys =
         privateKeysByKeyId ??
-        (getIt.isRegistered<PrivateKeyStore>()
+        (Stores.isRegistered
             ? <String, String>{
                 for (final k in Stores.key.fetch())
-                  route.SshCredential.keyRefForId(k.id): k.key,
+                  SshCredential.keyRefForId(k.id): k.key,
               }
             : const <String, String>{});
     final sshTrustDigest = _monitorSshTrustAndKeyDigest(
@@ -1282,20 +1240,19 @@ abstract final class RouteDialService {
     required int port,
     required String viaNodeId,
     required Map<String, Node> nodesById,
-    required Map<String, route.Credential> credentialsById,
+    required Map<String, Credential> credentialsById,
     Map<String, TailscaleAccount>? tailscaleAccountsById,
-    Duration? timeout,
+    RouteDialOptions options = const RouteDialOptions(),
   }) async {
-    final effectiveTimeout = resolveTimeout(timeout);
+    final effectiveTimeout = resolveTimeout(options.timeout);
     final accounts = <String, TailscaleAccount>{...?tailscaleAccountsById};
-    if (getIt.isRegistered<TailscaleAccountStore>()) {
+    final hasStores = Stores.isRegistered;
+    if (hasStores) {
       for (final a in Stores.tailscaleAccount.fetch()) {
         accounts.putIfAbsent(a.id, () => a);
       }
     }
-    final allServers = getIt.isRegistered<ServerStore>()
-        ? Stores.server.fetch()
-        : const <Spi>[];
+    final allServers = hasStores ? Stores.server.fetch() : const <Spi>[];
     final serverNames = <String, String>{
       for (final s in allServers) s.id: s.name,
     };
@@ -1306,9 +1263,9 @@ abstract final class RouteDialService {
     // unresolved pending `via` or optional proxy `credential` reference in
     // `sync_state`, so certificate inspection never bypasses a pending hop or
     // dials an authenticated proxy without its pending credentials.
-    if (getIt.isRegistered<ServerStore>()) {
-      final pendingVias = PendingRefs.allNodeVias(Stores.server.db);
-      final pendingCreds = PendingRefs.allNodeCreds(Stores.server.db);
+    if (hasStores) {
+      final pendingVias = Stores.node.allPendingVias();
+      final pendingCreds = Stores.node.allPendingCreds();
       final seen = <String>{};
       String? cur = viaNodeId;
       while (cur != null) {
@@ -1330,38 +1287,31 @@ abstract final class RouteDialService {
         cur = nodesById[cur]?.via;
       }
     }
-    const probeId = '__cert_probe__';
-    final probeNode = MonitorNode(
-      id: probeId,
-      url: Uri(scheme: 'https', host: host, port: port),
-      credentialId: '',
-      via: viaNodeId,
-    );
-    final probeSpi = Spi(
-      id: probeId,
-      name: host,
-      routes: const [ServerRoute(nodeId: probeId)],
-    );
-    final context = RouteDialContext(
-      spi: probeSpi,
-      nodesById: {...nodesById, probeId: probeNode},
+    final ownerId = nodesById[viaNodeId]?.ownerServerId;
+    final contextSpi =
+        (ownerId != null ? hookServers[ownerId] : null) ??
+        Spi(
+          id: ownerId ?? viaNodeId,
+          name: (ownerId != null ? serverNames[ownerId] : null) ?? host,
+        );
+    final context = _buildContext(
+      spi: contextSpi,
+      nodesById: nodesById,
       credentialsById: credentialsById,
       tailscaleAccountsById: accounts,
-      knownHostFingerprints: loadKnownHostFingerprints(),
-      approvedProxyCommands: Map<String, String>.of(
-        ProxyCommandTrust.loadAll(),
-      ),
-      hostCertAuthorities: loadHostCertAuthorities(),
       serverNamesById: serverNames,
       hookServersById: hookServers,
-      timeout: effectiveTimeout,
-      allowBrowserAuth: false,
-      sshHopPool: sharedSshHopPool,
-      monitorHopPool: sharedMonitorHopPool,
+      options: options.copyWith(
+        timeout: () => effectiveTimeout,
+        sshHopPool: () => options.sshHopPool ?? sharedSshHopPool,
+        monitorHopPool: () => options.monitorHopPool ?? sharedMonitorHopPool,
+      ),
+      defaultAllowBrowserAuth: false,
     );
     final cancel = DialCancel();
-    final transport = await openTransportChainForNode(
-      probeNode,
+    final transport = await openTransportViaHop(
+      target: DialTarget(host: host, port: port, originalHost: host),
+      viaNodeId: viaNodeId,
       context: context,
       cancel: cancel,
     );
@@ -1382,7 +1332,7 @@ abstract final class RouteDialService {
   static DialMode resolveDialMode(DialMode? overrideMode, DialMode? spiMode) {
     if (overrideMode != null) return overrideMode;
     if (spiMode != null) return spiMode;
-    if (getIt.isRegistered<SettingStore>()) {
+    if (Stores.isRegistered) {
       try {
         return Stores.setting.dialMode.get();
       } catch (_) {}
@@ -1394,12 +1344,65 @@ abstract final class RouteDialService {
   /// positive), else [kConnectTimeout].
   static Duration resolveTimeout([Duration? overrideTimeout]) {
     if (overrideTimeout != null) return overrideTimeout;
-    if (getIt.isRegistered<SettingStore>()) {
+    if (Stores.isRegistered) {
       try {
         return connectTimeoutOf(Stores.setting.timeout.fetch());
       } catch (_) {}
     }
     return kConnectTimeout;
+  }
+
+  /// Builds a [RouteDialContext] with consistent trust, key, approval, and
+  /// option resolution across live store dials, probes, and isolate graphs.
+  static RouteDialContext _buildContext({
+    required Spi spi,
+    required Map<String, Node> nodesById,
+    required Map<String, Credential> credentialsById,
+    Map<String, TailscaleAccount> tailscaleAccountsById = const {},
+    Map<String, String>? privateKeysByKeyId,
+    Map<String, String>? storedPrivateKeysByKeyId,
+    Map<String, String>? knownHostFingerprints,
+    Map<String, String>? approvedProxyCommands,
+    List<HostCertAuthority>? hostCertAuthorities,
+    bool loadHostCertsFromStore = true,
+    Map<String, String> serverNamesById = const {},
+    Map<String, Spi> hookServersById = const {},
+    Map<String, String> cloudflareTokens = const {},
+    RouteDialOptions options = const RouteDialOptions(),
+    bool? defaultAllowBrowserAuth,
+  }) {
+    final effectiveHostKeys = knownHostFingerprints != null
+        ? Map<String, String>.of(knownHostFingerprints)
+        : loadKnownHostFingerprints();
+    final effectiveApproved = Map<String, String>.of(
+      Stores.isRegistered || approvedProxyCommands == null
+          ? ProxyCommandTrust.loadAll()
+          : approvedProxyCommands,
+    );
+    final effectiveCertAuthorities =
+        hostCertAuthorities ??
+        (loadHostCertsFromStore ? loadHostCertAuthorities() : const []);
+    final effectiveOptions = options.copyWith(
+      timeout: () => resolveTimeout(options.timeout),
+      allowBrowserAuth: defaultAllowBrowserAuth != null
+          ? () => options.allowBrowserAuth ?? defaultAllowBrowserAuth
+          : null,
+    );
+    return RouteDialContext(
+      spi: spi,
+      nodesById: nodesById,
+      credentialsById: credentialsById,
+      tailscaleAccountsById: tailscaleAccountsById,
+      privateKeysByKeyId: privateKeysByKeyId,
+      storedPrivateKeysByKeyId: storedPrivateKeysByKeyId,
+      knownHostFingerprints: effectiveHostKeys,
+      approvedProxyCommands: effectiveApproved,
+      hostCertAuthorities: effectiveCertAuthorities,
+      serverNamesById: serverNamesById,
+      hookServersById: hookServersById,
+      cloudflareTokens: cloudflareTokens,
+      options: effectiveOptions,
+    );
   }
 
   /// Dials [spi] through [RoutePlanner] + [RouteDialer] using the live stores
@@ -1411,24 +1414,11 @@ abstract final class RouteDialService {
     Spi spi, {
     Set<NodeKind>? allowed,
     String? preferNodeId,
-    Duration? timeout,
-    void Function(GenSSHClientStatus)? onStatus,
     Map<String, String>? privateKeysByKeyId,
     Map<String, TailscaleAccount>? tailscaleAccountsById,
-    String? tailscaleStateRoot,
-    SSHKeyboardInteractiveHandler? onKeyboardInteractive,
     Map<String, String>? knownHostFingerprints,
     List<HostCertAuthority>? hostCertAuthorities,
-    HostKeyPersistCallback? onHostKeyAccepted,
-    Future<bool> Function(HostKeyPromptInfo info)? onHostKeyPrompt,
-    NonInteractiveSsh? unattended,
-    bool? allowBrowserAuth,
-    bool? allowProxyCommandPrompt,
-    PromptQueue? promptQueue,
-    HopPool<SSHClient>? sshHopPool,
-    HopPool<MonitorHttpClient>? monitorHopPool,
-    NodeDialerRegistry? dialers,
-    bool returnHostKeyMismatchDirectly = true,
+    RouteDialOptions options = const RouteDialOptions(),
   }) {
     final (:effectiveSpi, :planner, :serverNames, :hookServers) =
         _prepareFromSpi(
@@ -1441,38 +1431,17 @@ abstract final class RouteDialService {
       preferNodeId: preferNodeId,
       allowed: allowed,
     );
-    final hostKeys = knownHostFingerprints != null
-        ? Map<String, String>.of(knownHostFingerprints)
-        : loadKnownHostFingerprints();
-    final certAuthorities = hostCertAuthorities ?? loadHostCertAuthorities();
-
-    final context = RouteDialContext(
+    final context = _buildContext(
       spi: effectiveSpi,
       nodesById: planner.nodesById,
       credentialsById: planner.credentialsById,
       tailscaleAccountsById: planner.tailscaleAccountsById,
       privateKeysByKeyId: privateKeysByKeyId,
-      knownHostFingerprints: hostKeys,
-      approvedProxyCommands: Map<String, String>.of(
-        ProxyCommandTrust.loadAll(),
-      ),
-      hostCertAuthorities: certAuthorities,
+      knownHostFingerprints: knownHostFingerprints,
+      hostCertAuthorities: hostCertAuthorities,
       serverNamesById: serverNames,
       hookServersById: hookServers,
-      tailscaleStateRoot: tailscaleStateRoot,
-      timeout: resolveTimeout(timeout),
-      onStatus: onStatus,
-      onKeyboardInteractive: onKeyboardInteractive,
-      onHostKeyAccepted: onHostKeyAccepted,
-      onHostKeyPrompt: onHostKeyPrompt,
-      unattended: unattended,
-      allowBrowserAuth: allowBrowserAuth,
-      allowProxyCommandPrompt: allowProxyCommandPrompt,
-      promptQueue: promptQueue,
-      sshHopPool: sshHopPool,
-      monitorHopPool: monitorHopPool,
-      dialers: dialers,
-      returnHostKeyMismatchDirectly: returnHostKeyMismatchDirectly,
+      options: options,
     );
 
     return (candidates: candidates, context: context);
@@ -1484,48 +1453,22 @@ abstract final class RouteDialService {
     String? preferNodeId,
     DialMode? mode,
     DialCancel? cancel,
-    Duration? timeout,
-    void Function(GenSSHClientStatus)? onStatus,
     Map<String, String>? privateKeysByKeyId,
     Map<String, TailscaleAccount>? tailscaleAccountsById,
-    String? tailscaleStateRoot,
-    SSHKeyboardInteractiveHandler? onKeyboardInteractive,
     Map<String, String>? knownHostFingerprints,
     List<HostCertAuthority>? hostCertAuthorities,
-    HostKeyPersistCallback? onHostKeyAccepted,
-    Future<bool> Function(HostKeyPromptInfo info)? onHostKeyPrompt,
-    NonInteractiveSsh? unattended,
-    bool? allowBrowserAuth,
-    bool? allowProxyCommandPrompt,
-    PromptQueue? promptQueue,
-    HopPool<SSHClient>? sshHopPool,
-    HopPool<MonitorHttpClient>? monitorHopPool,
-    NodeDialerRegistry? dialers,
+    RouteDialOptions options = const RouteDialOptions(),
     RouteDialer dialer = defaultDialer,
-    bool returnHostKeyMismatchDirectly = true,
   }) async {
     final (:candidates, :context) = _spiDial(
       spi,
       allowed: allowed,
       preferNodeId: preferNodeId,
-      timeout: timeout,
-      onStatus: onStatus,
       privateKeysByKeyId: privateKeysByKeyId,
       tailscaleAccountsById: tailscaleAccountsById,
-      tailscaleStateRoot: tailscaleStateRoot,
-      onKeyboardInteractive: onKeyboardInteractive,
       knownHostFingerprints: knownHostFingerprints,
       hostCertAuthorities: hostCertAuthorities,
-      onHostKeyAccepted: onHostKeyAccepted,
-      onHostKeyPrompt: onHostKeyPrompt,
-      unattended: unattended,
-      allowBrowserAuth: allowBrowserAuth,
-      allowProxyCommandPrompt: allowProxyCommandPrompt,
-      promptQueue: promptQueue,
-      sshHopPool: sshHopPool,
-      monitorHopPool: monitorHopPool,
-      dialers: dialers,
-      returnHostKeyMismatchDirectly: returnHostKeyMismatchDirectly,
+      options: options,
     );
     if (candidates.isEmpty) {
       final err = RouteConfigurationException(
@@ -1564,27 +1507,19 @@ abstract final class RouteDialService {
   static Future<SSHClient> buildSshClient(
     Spi spi, {
     String? preferNodeId,
-    Duration? timeout,
     Map<String, String>? privateKeysByKeyId,
     Map<String, String>? knownHostFingerprints,
     List<HostCertAuthority>? hostCertAuthorities,
-    SSHKeyboardInteractiveHandler? onKeyboardInteractive,
-    Future<bool> Function(HostKeyPromptInfo info)? onHostKeyPrompt,
-    HostKeyPersistCallback? onHostKeyAccepted,
-    NonInteractiveSsh? unattended,
+    RouteDialOptions options = const RouteDialOptions(),
   }) async {
     final (:candidates, :context) = _spiDial(
       spi,
       allowed: const {NodeKind.ssh},
       preferNodeId: preferNodeId,
-      timeout: timeout,
       privateKeysByKeyId: privateKeysByKeyId,
       knownHostFingerprints: knownHostFingerprints,
       hostCertAuthorities: hostCertAuthorities,
-      onKeyboardInteractive: onKeyboardInteractive,
-      onHostKeyPrompt: onHostKeyPrompt,
-      onHostKeyAccepted: onHostKeyAccepted,
-      unattended: unattended,
+      options: options,
     );
     // As a dial does: a pending route ahead fails closed, never skipped.
     final candidate = candidates.firstOrNull;
@@ -1623,7 +1558,7 @@ abstract final class RouteDialService {
           spi,
           tailscaleAccountsById: tailscaleAccountsById,
         );
-    final allKeys = getIt.isRegistered<PrivateKeyStore>()
+    final allKeys = Stores.isRegistered
         ? {for (final k in Stores.key.fetch()) k.id: k}
         : const <String, PrivateKeyInfo>{};
     return planner.snapshot(
@@ -1642,47 +1577,39 @@ abstract final class RouteDialService {
   /// captured, and a sign-in, expiry, or revoked approval since then changes
   /// what it is allowed to use.
   static RouteGraph withCurrentCloudflareTokens(RouteGraph graph) {
-    Map<String, String>? refreshedTokens;
-    if (getIt.isRegistered<CloudflareTokenStore>()) {
-      final tokens = <String, String>{};
-      for (final node in graph.nodes.values) {
-        if (node is! SshNode) continue;
-        final via = node.via == null ? null : graph.nodes[node.via!];
-        if (via is! CloudflareNode || via.credentialId != null) continue;
-        final target = via.effectiveHostname(node.host);
-        final norm = CloudflareNode.normalizeHostname(target);
-        if (norm.isEmpty || tokens.containsKey(norm)) continue;
-        if (_lookupCloudflareToken(target) case final token?) {
-          tokens[norm] = token;
-        }
+    if (!Stores.isRegistered) return graph;
+    final tokens = <String, String>{};
+    for (final node in graph.nodes.values) {
+      if (node is! SshNode) continue;
+      final via = node.via == null ? null : graph.nodes[node.via!];
+      if (via is! CloudflareNode || via.credentialId != null) continue;
+      final target = via.effectiveHostname(node.host);
+      final norm = CloudflareNode.normalizeHostname(target);
+      if (norm.isEmpty || tokens.containsKey(norm)) continue;
+      if (_lookupCloudflareToken(target) case final token?) {
+        tokens[norm] = token;
       }
-      refreshedTokens = Map.unmodifiable(tokens);
     }
 
     // Rebuild approvedProxyCommands from scratch against live SettingStore so
     // any approval revoked after the transfer was queued is purged immediately.
-    Map<String, String>? refreshedCmdApprovals;
-    if (getIt.isRegistered<SettingStore>()) {
-      final liveCmdApprovals = ProxyCommandTrust.loadAll();
-      final cmdApprovals = <String, String>{};
-      for (final node in graph.nodes.values) {
-        if (node is CommandNode) {
-          final d = liveCmdApprovals[node.id];
-          if (d != null) cmdApprovals[node.id] = d;
-        }
+    final liveCmdApprovals = ProxyCommandTrust.loadAll();
+    final cmdApprovals = <String, String>{};
+    for (final node in graph.nodes.values) {
+      if (node is CommandNode) {
+        final d = liveCmdApprovals[node.id];
+        if (d != null) cmdApprovals[node.id] = d;
       }
-      refreshedCmdApprovals = Map.unmodifiable(cmdApprovals);
     }
 
-    if (refreshedTokens == null && refreshedCmdApprovals == null) return graph;
     return graph.copyWith(
-      cloudflareTokens: refreshedTokens,
-      approvedProxyCommands: refreshedCmdApprovals,
+      cloudflareTokens: Map.unmodifiable(tokens),
+      approvedProxyCommands: Map.unmodifiable(cmdApprovals),
     );
   }
 
   static String? _lookupCloudflareToken(String host) {
-    if (!getIt.isRegistered<CloudflareTokenStore>()) return null;
+    if (!Stores.isRegistered) return null;
     return Stores.cloudflareToken.tokenForHost(host)?.appToken;
   }
 
@@ -1694,23 +1621,11 @@ abstract final class RouteDialService {
     String? preferNodeId,
     DialMode? mode,
     DialCancel? cancel,
-    Duration? timeout,
-    void Function(GenSSHClientStatus)? onStatus,
     Map<String, String>? privateKeysByKeyId,
-    String? tailscaleStateRoot,
-    SSHKeyboardInteractiveHandler? onKeyboardInteractive,
-    List<HostCertAuthority> hostCertAuthorities = const [],
-    HostKeyPersistCallback? onHostKeyAccepted,
-    Future<bool> Function(HostKeyPromptInfo info)? onHostKeyPrompt,
-    NonInteractiveSsh? unattended,
-    bool allowBrowserAuth = false,
-    PromptQueue? promptQueue,
-    HopPool<SSHClient>? sshHopPool,
-    HopPool<MonitorHttpClient>? monitorHopPool,
-    NodeDialerRegistry? dialers,
+    List<HostCertAuthority>? hostCertAuthorities,
+    RouteDialOptions options = const RouteDialOptions(),
     RouteDialer dialer = defaultDialer,
-    bool returnHostKeyMismatchDirectly = true,
-  }) {
+  }) async {
     final spi = Spi(
       id: graph.serverId,
       name: graph.serverName,
@@ -1751,39 +1666,23 @@ abstract final class RouteDialService {
         ? Map<String, String>.of(privateKeysByKeyId)
         : <String, String>{
             for (final e in graph.privateKeys.entries)
-              route.SshCredential.keyRefForId(e.key): e.value.key,
+              SshCredential.keyRefForId(e.key): e.value.key,
           };
 
-    final context = RouteDialContext(
+    final context = _buildContext(
       spi: spi,
       nodesById: graph.nodes,
       credentialsById: graph.credentials,
       tailscaleAccountsById: graph.tailscaleAccounts,
       privateKeysByKeyId: keyMap,
-      knownHostFingerprints: Map<String, String>.of(
-        graph.knownHostFingerprints,
-      ),
-      approvedProxyCommands: Map<String, String>.of(
-        getIt.isRegistered<SettingStore>()
-            ? ProxyCommandTrust.loadAll()
-            : graph.approvedProxyCommands,
-      ),
+      knownHostFingerprints: graph.knownHostFingerprints,
+      approvedProxyCommands: graph.approvedProxyCommands,
       hostCertAuthorities: hostCertAuthorities,
+      loadHostCertsFromStore: false,
       serverNamesById: {...graph.serverNames, graph.serverId: graph.serverName},
-      tailscaleStateRoot: tailscaleStateRoot,
-      timeout: resolveTimeout(timeout),
-      onStatus: onStatus,
-      onKeyboardInteractive: onKeyboardInteractive,
-      onHostKeyAccepted: onHostKeyAccepted,
-      onHostKeyPrompt: onHostKeyPrompt,
-      unattended: unattended,
-      allowBrowserAuth: allowBrowserAuth,
       cloudflareTokens: graph.cloudflareTokens,
-      promptQueue: promptQueue,
-      sshHopPool: sshHopPool,
-      monitorHopPool: monitorHopPool,
-      dialers: dialers,
-      returnHostKeyMismatchDirectly: returnHostKeyMismatchDirectly,
+      options: options,
+      defaultAllowBrowserAuth: false,
     );
 
     return dialer.dial(
@@ -1804,10 +1703,7 @@ abstract final class RouteDialService {
     Spi spi, {
     Map<String, TailscaleAccount>? tailscaleAccountsById,
   }) {
-    final hasStores =
-        getIt.isRegistered<ServerStore>() &&
-        getIt.isRegistered<NodeStore>() &&
-        getIt.isRegistered<CredentialStore>();
+    final hasStores = Stores.isRegistered;
 
     // Fast path: canonical route-backed Spi backed by live stores.
     if (spi.routes.isNotEmpty && hasStores) {
@@ -1852,7 +1748,7 @@ abstract final class RouteDialService {
     }
 
     final nodes = <String, Node>{};
-    final creds = <String, route.Credential>{};
+    final creds = <String, Credential>{};
     final accounts = <String, TailscaleAccount>{...?tailscaleAccountsById};
     final pendingVias = <String, String>{};
     final serverNames = <String, String>{spi.id: spi.name};
@@ -1865,34 +1761,27 @@ abstract final class RouteDialService {
       for (final c in Stores.credential.fetch()) {
         creds[c.id] = c;
       }
-      if (getIt.isRegistered<TailscaleAccountStore>()) {
-        for (final a in Stores.tailscaleAccount.fetch()) {
-          accounts.putIfAbsent(a.id, () => a);
-        }
+      for (final a in Stores.tailscaleAccount.fetch()) {
+        accounts.putIfAbsent(a.id, () => a);
       }
       for (final s in Stores.server.fetch()) {
         serverNames.putIfAbsent(s.id, () => s.name);
         hookServers.putIfAbsent(s.id, () => s);
       }
-      pendingVias.addAll(PendingRefs.allNodeVias(Stores.server.db));
+      pendingVias.addAll(Stores.node.allPendingVias());
     }
 
     final planner = RoutePlanner(
       nodesById: nodes,
       credentialsById: creds,
       tailscaleAccountsById: accounts,
-      heldNodeIds:
-          hasStores ? HeldRows.heldIds(Stores.server.db, 'node') : const {},
-      heldCredentialIds: hasStores
-          ? HeldRows.heldIds(Stores.server.db, 'credential')
-          : const {},
+      heldNodeIds: hasStores ? Stores.node.heldIds() : const {},
+      heldCredentialIds: hasStores ? Stores.credential.heldIds() : const {},
       heldTailscaleAccountIds: hasStores
-          ? HeldRows.heldIds(Stores.server.db, 'tailscale_account')
+          ? Stores.tailscaleAccount.heldIds()
           : const {},
       pendingNodeVias: pendingVias,
-      pendingNodeCreds: hasStores
-          ? PendingRefs.allNodeCreds(Stores.server.db)
-          : const {},
+      pendingNodeCreds: hasStores ? Stores.node.allPendingCreds() : const {},
     );
     return (
       effectiveSpi: spi,

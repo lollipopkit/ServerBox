@@ -5,18 +5,18 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/route/hop_pool.dart';
 import 'package:server_box/core/route/node_dialers.dart';
+import 'package:server_box/core/route/prompt_queue.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
-import 'package:server_box/core/route/route_transport.dart';
 import 'package:server_box/core/ssh/config.dart';
 import 'package:server_box/core/ssh/dial_hooks.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/route_transport.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
-import 'package:server_box/data/file/prompt_queue.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
@@ -163,11 +163,13 @@ void main() {
         spi: spi,
         nodesById: {cmdNode.id: cmdNode},
         credentialsById: const {},
-        unattended: unattended,
-        onProxyCommandPrompt: (_) async {
-          prompted = true;
-          return true;
-        },
+        options: RouteDialOptions(
+          unattended: unattended,
+          onProxyCommandPrompt: (_) async {
+            prompted = true;
+            return true;
+          },
+        ),
       );
 
       await expectLater(
@@ -196,11 +198,13 @@ void main() {
         spi: const Spi(id: 'srv-bg', name: 'bg-srv'),
         nodesById: {cmdNode.id: cmdNode},
         credentialsById: const {},
-        allowProxyCommandPrompt: false,
-        onProxyCommandPrompt: (_) async {
-          prompted = true;
-          return true;
-        },
+        options: RouteDialOptions(
+          allowProxyCommandPrompt: false,
+          onProxyCommandPrompt: (_) async {
+            prompted = true;
+            return true;
+          },
+        ),
       );
 
       await expectLater(
@@ -240,10 +244,12 @@ void main() {
         spi: spi,
         nodesById: {cmdNode.id: cmdNode},
         credentialsById: const {},
-        onProxyCommandPrompt: (info) async {
-          prompts.add(info);
-          return false;
-        },
+        options: RouteDialOptions(
+          onProxyCommandPrompt: (info) async {
+            prompts.add(info);
+            return false;
+          },
+        ),
       );
       await expectLater(
         const CommandNodeDialer().open(
@@ -277,10 +283,12 @@ void main() {
         spi: spi,
         nodesById: {cmdNode.id: cmdNode},
         credentialsById: const {},
-        onProxyCommandPrompt: (info) async {
-          prompts.add(info);
-          return true;
-        },
+        options: RouteDialOptions(
+          onProxyCommandPrompt: (info) async {
+            prompts.add(info);
+            return true;
+          },
+        ),
       );
       final hooks = _RecordingDialHooks();
       final prevHooks = SshDialHooks.current;
@@ -364,7 +372,7 @@ Host serverbox-proxycommand-poc
         (
           data: LegacySpiData(
             base: const Spi(id: 'bulk-1', name: 'bulk-poc'),
-            ssh: const SshCredential(
+            ssh: const LegacySshCredential(
               ip: '127.0.0.1',
               port: 22,
               user: 'demo',
@@ -386,7 +394,7 @@ Host serverbox-proxycommand-poc
         (
           data: LegacySpiData(
             base: const Spi(id: 'bulk-2', name: 'bulk-optin'),
-            ssh: const SshCredential(
+            ssh: const LegacySshCredential(
               ip: '127.0.0.1',
               port: 22,
               user: 'demo',
@@ -591,13 +599,13 @@ Host serverbox-proxycommand-poc
         spi: const Spi(id: 's1', name: 's1'),
         nodesById: nodes,
         credentialsById: creds,
-        allowProxyCommandPrompt: false,
+        options: const RouteDialOptions(allowProxyCommandPrompt: false),
       );
       final fgCtx = RouteDialContext(
         spi: const Spi(id: 's1', name: 's1'),
         nodesById: nodes,
         credentialsById: creds,
-        allowProxyCommandPrompt: true,
+        options: const RouteDialOptions(allowProxyCommandPrompt: true),
       );
 
       expect(bgCtx.declinesProxyCommandPromptFor(sshHop), isTrue);
@@ -701,8 +709,10 @@ Host serverbox-proxycommand-poc
 
       final bgFuture = RouteDialService.acquireMonitor(
         spi,
-        allowProxyCommandPrompt: false,
-        dialers: dialers,
+        options: RouteDialOptions(
+          allowProxyCommandPrompt: false,
+          dialers: dialers,
+        ),
       );
       await bgStarted.future;
 
@@ -711,8 +721,10 @@ Host serverbox-proxycommand-poc
       await expectLater(
         RouteDialService.acquireMonitor(
           spi,
-          allowProxyCommandPrompt: true,
-          dialers: dialers,
+          options: RouteDialOptions(
+            allowProxyCommandPrompt: true,
+            dialers: dialers,
+          ),
         ),
         throwsA(isA<ProxyCommandRejectedException>()),
       );
@@ -803,14 +815,20 @@ Host serverbox-proxycommand-poc
         // What failed is the way that was tried: polling goes on, where an
         // approval nobody gave would end it.
         await expectLater(
-          RouteDialService.dialSsh(spi, allowProxyCommandPrompt: false),
+          RouteDialService.dialSsh(
+            spi,
+            options: const RouteDialOptions(allowProxyCommandPrompt: false),
+          ),
           throwsA(isNot(isA<SshInteractionRequired>())),
         );
         expect(hooks.opened, ['']);
         hooks.opened.clear();
         final unattended = NonInteractiveSsh();
         await expectLater(
-          RouteDialService.dialSsh(spi, unattended: unattended),
+          RouteDialService.dialSsh(
+            spi,
+            options: RouteDialOptions(unattended: unattended),
+          ),
           throwsA(isNot(isA<SshInteractionRequired>())),
         );
         expect(hooks.opened, ['']);
@@ -822,7 +840,10 @@ Host serverbox-proxycommand-poc
         expect(parked(), isTrue);
         expect(refreshed, isEmpty);
         await expectLater(
-          RouteDialService.dialSsh(spi, allowProxyCommandPrompt: false),
+          RouteDialService.dialSsh(
+            spi,
+            options: const RouteDialOptions(allowProxyCommandPrompt: false),
+          ),
           throwsA(isA<ProxyCommandApprovalRequiredException>()),
         );
         expect(hooks.opened, isEmpty);
@@ -1178,11 +1199,13 @@ Host serverbox-proxycommand-poc
         spi: const Spi(id: 'srv-q', name: 'queued-srv'),
         nodesById: {cmdNode.id: cmdNode},
         credentialsById: const {},
-        promptQueue: queue,
-        onProxyCommandPrompt: (_) async {
-          secondPromptShown = true;
-          return true;
-        },
+        options: RouteDialOptions(
+          promptQueue: queue,
+          onProxyCommandPrompt: (_) async {
+            secondPromptShown = true;
+            return true;
+          },
+        ),
       );
       final cancel = DialCancel();
       final openFuture = const CommandNodeDialer().open(
@@ -1301,7 +1324,7 @@ Host serverbox-proxycommand-poc
         RouteDialService.acquireMonitor(
           spi,
           graph: retainedGraph,
-          allowProxyCommandPrompt: false,
+          options: const RouteDialOptions(allowProxyCommandPrompt: false),
         ),
         throwsA(isA<ProxyCommandApprovalRequiredException>()),
       );

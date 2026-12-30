@@ -46,7 +46,7 @@ final class UptimerProvider extends $NotifierProvider<Uptimer, UptimerState> {
   }
 }
 
-String _$uptimerHash() => r'5f091b5c3317b5de27c9c8b34626379231153810';
+String _$uptimerHash() => r'1fcdd303b5438a32ec48955aa77d5f40b523cb25';
 
 /// Manages the signed-in LK Cloud user's Uptimer monitors, periodic polling,
 /// and CRUD mutations.

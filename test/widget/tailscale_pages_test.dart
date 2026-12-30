@@ -432,6 +432,52 @@ void main() {
       findsNothing,
     );
   });
+
+  testWidgets(
+    'TailscaleAccountsListPage preserves offstage draft across wide/narrow transitions and guards narrow reopen',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(AdaptivePanes.kSplitWidth, 800);
+      addTearDown(tester.view.reset);
+
+      const acc = TailscaleAccount(
+        id: 'ts-draft-1',
+        name: 'personal',
+        controlUrl: 'https://hs.example.com',
+      );
+      Stores.tailscaleAccount.put(acc);
+
+      await tester.pumpWidget(wrap(const TailscaleAccountsListPage()));
+      await tester.pumpAndSettle();
+
+      final nameField = textFieldFor(libL10n.name);
+      expect(nameField, findsOneWidget);
+      await tester.enterText(nameField, 'personal-edited');
+      await tester.pump();
+
+      // Shrink below AdaptivePanes.kSplitWidth -> narrow list, draft stays offstage.
+      tester.view.physicalSize = const Size(AdaptivePanes.kSplitWidth - 1, 800);
+      await tester.pump();
+      expect(nameField, findsNothing);
+
+      // Tapping the same account in narrow mode asks before replacing draft.
+      await tester.tap(find.text('personal').first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text(app_locale.l10n.discardUnsaved), findsOneWidget);
+      await tester.tap(find.text(libL10n.cancel));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Widening back restores the unsaved draft.
+      tester.view.physicalSize = const Size(AdaptivePanes.kSplitWidth, 800);
+      await tester.pump();
+      expect(
+        tester.widget<TextField>(nameField).controller?.text,
+        'personal-edited',
+      );
+    },
+  );
 }
 
 ts_ffi.TailscaleStatusItem _testParseStatus(String raw) {

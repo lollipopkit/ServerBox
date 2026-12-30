@@ -178,7 +178,7 @@ final class VirtHostsProvider
   }
 }
 
-String _$virtHostsHash() => r'b0510fde851465760c88ef795579cb1b6d8c9b99';
+String _$virtHostsHash() => r'0b5fc819a299c9e5ae1f3d403230dccd8626607b';
 
 /// Which servers are virtualization hosts.
 ///
@@ -318,7 +318,7 @@ final class VirtHostNotifierProvider
   }
 }
 
-String _$virtHostNotifierHash() => r'81790c6f7d8cfff3ec23dced0f5ee7bb619b555d';
+String _$virtHostNotifierHash() => r'43e958f68399bc2a71bc662c8266118663a9da3a';
 
 /// One virtualization host: its backend, periodic refresh, actions in flight
 /// and the answers the user gives (TOTP, certificate, sudo password).

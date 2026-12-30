@@ -122,7 +122,7 @@ extension on _ServerDetailPageState {
                   srv.status,
                   isLocal: SpiRouteQuery.isLocalServer(srv.spi),
                 ),
-                hasShellAccess: ServerCapabilities.ofSpi(
+                hasShellAccess: SpiCapabilities.ofSpi(
                   srv.spi,
                   granted: srv.agentAccess,
                 ).shell,

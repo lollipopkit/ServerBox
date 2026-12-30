@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/cloudflare/errors.dart';
+import 'package:server_box/core/tailscale/errors.dart';
 import 'package:server_box/data/file/backend/sftp_escalation.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/file/file_issue.dart';
@@ -94,6 +96,7 @@ void main() {
       classifyFileError(const MonitorHttpErr(type: MonitorHttpErrType.notFound)),
       FileIssue.notFound,
     );
+    // Without a typed cause, MonitorHttpErr(net) does not parse message text.
     expect(
       classifyFileError(
         const MonitorHttpErr(
@@ -101,8 +104,114 @@ void main() {
           message: 'Connection timed out',
         ),
       ),
+      FileIssue.unknown,
+    );
+    // Non-English localized timeout messages still classify as timeout via cause.
+    expect(
+      classifyFileError(
+        MonitorHttpErr(
+          type: MonitorHttpErrType.net,
+          message: '超时',
+          cause: TimeoutException('Monitor upload stalled'),
+        ),
+      ),
       FileIssue.timeout,
     );
+    expect(
+      classifyFileError(
+        MonitorHttpErr(
+          type: MonitorHttpErrType.net,
+          message: 'タイムアウト',
+          cause: DioException(
+            requestOptions: RequestOptions(path: '/api/v1/fs/list'),
+            type: DioExceptionType.receiveTimeout,
+          ),
+        ),
+      ),
+      FileIssue.timeout,
+    );
+    expect(
+      classifyFileError(
+        const MonitorHttpErr(
+          type: MonitorHttpErrType.net,
+          message: '连接超时',
+          cause: SocketException(
+            '连接失败',
+            osError: OSError('操作超时', 60),
+          ),
+        ),
+      ),
+      FileIssue.timeout,
+    );
+  });
+
+  test('transport exceptions never misclassify spoofed refusal or absence text', () {
+    for (final error in <Object>[
+      const SocketException('Permission denied'),
+      const SocketException('No such file'),
+      const HttpException('Permission denied'),
+      const HttpException('No such file'),
+      const HandshakeException('Permission denied'),
+      const HandshakeException('No such file'),
+      const WebSocketException('Permission denied'),
+      const WebSocketException('No such file'),
+      const MonitorHttpErr(
+        type: MonitorHttpErrType.net,
+        message: 'Permission denied',
+      ),
+      const MonitorHttpErr(
+        type: MonitorHttpErrType.net,
+        message: 'No such file',
+      ),
+      const MonitorHttpErr(
+        type: MonitorHttpErrType.net,
+        message: 'Permission denied',
+        cause: SocketException('Permission denied'),
+      ),
+      const MonitorHttpErr(
+        type: MonitorHttpErrType.net,
+        message: 'No such file',
+        cause: HttpException('No such file'),
+      ),
+      const MonitorHttpErr(
+        type: MonitorHttpErrType.net,
+        message: 'Permission denied',
+        cause: HandshakeException('Permission denied'),
+      ),
+      const MonitorHttpErr(
+        type: MonitorHttpErrType.net,
+        message: 'Permission denied',
+        cause: WebSocketException('Permission denied'),
+      ),
+      MonitorHttpErr(
+        type: MonitorHttpErrType.net,
+        message: 'Permission denied',
+        cause: Exception('Permission denied'),
+      ),
+      const TailscaleErr(
+        type: TailscaleErrType.dialFailed,
+        message: 'Permission denied',
+      ),
+      const CloudflareAccessErr(
+        type: CloudflareAccessErrType.denied,
+        detail: 'Permission denied',
+      ),
+    ]) {
+      expect(classifyFileError(error), FileIssue.unknown, reason: '$error');
+      expect(isPermissionDenied(error), isFalse, reason: '$error');
+    }
+
+    // Typed socket/overlay timeouts still classify as timeout independent of locale.
+    for (final error in <Object>[
+      const SocketException('Connection timed out'),
+      const SocketException('failed', osError: OSError('操作超时', 60)),
+      const SocketException('failed', osError: OSError('连接超时', 110)),
+      const SocketException('failed', osError: OSError('超时', 10060)),
+      const TailscaleErr(type: TailscaleErrType.timeout, message: '超时'),
+      const CloudflareAccessErr(type: CloudflareAccessErrType.loginTimeout),
+    ]) {
+      expect(classifyFileError(error), FileIssue.timeout, reason: '$error');
+    }
   });
 
   test('a wrapped SFTP failure reads as its cause', () {

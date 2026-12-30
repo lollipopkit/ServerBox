@@ -13,10 +13,10 @@ import 'package:server_box/core/monitor/http_overview.dart';
 import 'package:server_box/core/monitor/http_plugin.dart';
 import 'package:server_box/core/monitor/http_transport.dart';
 import 'package:server_box/core/monitor/monitor_login_devices.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/failures.dart';
-import 'package:server_box/core/route/loopback_bridge.dart';
-import 'package:server_box/core/route/route_transport.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/loopback_bridge.dart';
+import 'package:server_box/core/transport/route_transport.dart';
 import 'package:server_box/core/utils/cert_fingerprint.dart';
 import 'package:server_box/core/utils/late_value.dart';
 import 'package:server_box/core/utils/secure_endpoint.dart';
@@ -343,6 +343,7 @@ class MonitorHttpClient extends MonitorHttpTransport
     return MonitorHttpErr(
       type: changed ? MonitorHttpErrType.certChanged : MonitorHttpErrType.certUnconfirmed,
       message: info.prettyFingerprint,
+      cause: cause,
       cert: info,
       previousFingerprint: changed ? pin : null,
       nodeId: node.id,
@@ -782,7 +783,7 @@ class MonitorHttpClient extends MonitorHttpTransport
             type: MonitorHttpErrType.cancelled,
           ),
           final DioException e => _toMonitorHttpErr(e),
-          _ => e,
+          _ => _transportErr(e) ?? e,
         }, s),
       ),
     );
@@ -897,6 +898,10 @@ class MonitorHttpClient extends MonitorHttpTransport
         throw MonitorHttpErr(
           type: MonitorHttpErrType.net,
           message: libL10n.timedOut,
+          cause: TimeoutException(
+            'Monitor upload stalled',
+            effectiveIdleTimeout,
+          ),
         );
       }
       rethrow;
@@ -971,10 +976,11 @@ class MonitorHttpClient extends MonitorHttpTransport
             );
           case 404:
             throw MonitorHttpErr(
-              type: MonitorHttpErrType.unknown,
+              type: MonitorHttpErrType.agentTooOld,
               message:
                   'This Monitor has no command endpoint. It is older '
                   'than this app expects; update the Monitor.\n$e',
+              cause: e,
             );
           default:
             rethrow;
@@ -1149,6 +1155,7 @@ class MonitorHttpClient extends MonitorHttpTransport
         );
       }
 
+      final effectiveTimeout = timeout ?? const Duration(seconds: 15);
       final WebSocket socket;
       final client = _httpClient();
       var connected = false;
@@ -1166,25 +1173,34 @@ class MonitorHttpClient extends MonitorHttpTransport
             // certificate.
             customClient: client,
           ).timeoutDisposing(
-            timeout ?? const Duration(seconds: 15),
+            effectiveTimeout,
             // Upgraded just past the limit: closed, or it holds a session the
             // agent keeps for it.
             dispose: (stale) => stale.close(),
             onTimeout: () => throw MonitorHttpErr(
               type: MonitorHttpErrType.net,
               message: 'Timed out opening the monitor $purpose',
+              cause: TimeoutException(
+                'Timed out opening the monitor $purpose',
+                effectiveTimeout,
+              ),
             ),
           );
         connected = true;
       } on WebSocketException catch (e) {
-        throw MonitorHttpErr(type: MonitorHttpErrType.net, message: '$e');
+        throw MonitorHttpErr(
+          type: MonitorHttpErrType.net,
+          message: '$e',
+          cause: e,
+        );
       } on MonitorHttpErr {
         rethrow;
       } on NodeDialFailure {
         // A hop's own failure, typed, for the route layer to act on.
         rethrow;
       } catch (e) {
-        throw _transportErr(e) ?? e;
+        if (_transportErr(e) case final err?) throw err;
+        rethrow;
       } finally {
         client.close(force: !connected);
       }
@@ -1221,6 +1237,7 @@ class MonitorHttpClient extends MonitorHttpTransport
     HttpException() => MonitorHttpErr(
       type: MonitorHttpErrType.net,
       message: '$cause',
+      cause: cause,
     ),
     _ => null,
   };
@@ -1233,7 +1250,11 @@ class MonitorHttpClient extends MonitorHttpTransport
     // A hop of the route ([transportOpener]) that stopped carrying a
     // connection this client already signed in over.
     if (e.error case NodeDialFailure(:final error)) {
-      return MonitorHttpErr(type: MonitorHttpErrType.net, message: '$error');
+      return MonitorHttpErr(
+        type: MonitorHttpErrType.net,
+        message: '$error',
+        cause: error,
+      );
     }
     if (e.type == DioExceptionType.connectionError ||
         e.type == DioExceptionType.connectionTimeout ||
@@ -1248,6 +1269,7 @@ class MonitorHttpClient extends MonitorHttpTransport
           DioException(type: DioExceptionType.connectionError) => libL10n.fail,
           _ => libL10n.timedOut,
         },
+        cause: e,
       );
     }
     final status = e.response?.statusCode;
@@ -1268,7 +1290,11 @@ class MonitorHttpClient extends MonitorHttpTransport
     }
     // Every endpoint maps a refusal the same way.
     return accessErr(status, data) ??
-        MonitorHttpErr(type: MonitorHttpErrType.unknown, message: message);
+        MonitorHttpErr(
+          type: MonitorHttpErrType.unknown,
+          message: message,
+          cause: e,
+        );
   }
 }
 

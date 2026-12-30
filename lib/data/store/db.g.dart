@@ -2035,6 +2035,10 @@ class ServerRow extends DataClass implements Insertable<ServerRow> {
   final String? wolIp;
   final String? wolPwd;
   final String? preferTempDev;
+
+  /// Historical `DEFAULT 1` is kept so upgraded databases stay DDL-identical to
+  /// fresh ones (`m052_server_routes_test`); [ServerStore.put] always writes an
+  /// explicit value and `m057` fixes legacy default rows.
   final bool tempIsCelsius;
   final String? logoUrl;
   final String? netDev;

@@ -253,7 +253,10 @@ final class LkcThemeBlobs implements ThemeBlobStore {
 /// so the closure carries the bytes alone.
 Future<List<String>> _blobsNamedIn(Uint8List plain) => Isolate.run(() {
   final (backup, _) = BackupReader.fromBytes(plain);
-  return backup is BackupV2 ? LkcThemeBlobs.namedBy(backup).toList() : const <String>[];
+  return switch (backup) {
+    final BackupV2 v2 => LkcThemeBlobs.namedBy(v2).toList(),
+    BackupV1() => const <String>[],
+  };
 });
 
 /// Thrown when a theme blob referenced by a backup is no longer present on LK Cloud.

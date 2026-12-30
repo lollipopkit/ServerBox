@@ -189,10 +189,7 @@ final _virtConsoleUiProvider = NotifierProvider.autoDispose
     );
 
 final class _VirtConsoleUiNotifier extends Notifier<_VirtConsoleUiState> {
-  _VirtConsoleUiNotifier(this._key);
-
-  // ignore: unused_field
-  final Object _key;
+  _VirtConsoleUiNotifier(Object _);
 
   @override
   _VirtConsoleUiState build() => const _VirtConsoleUiState();
@@ -663,8 +660,7 @@ class _VirtConsolesState extends ConsumerState<_VirtConsoles> {
     );
     if (password == null || password.isEmpty || !mounted) return;
     // A new opener, not a reconnect of the old one: that one has no password.
-    await _sessions.close(_vncId);
-    if (!mounted) return;
+    _sessions.close(_vncId);
     _openVnc(password: password);
   }
 

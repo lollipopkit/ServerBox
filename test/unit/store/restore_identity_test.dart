@@ -7,7 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/plugin/plugin_store.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/sync/backup_restore.dart';
-import 'package:server_box/data/model/app/bak/backup.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
 import 'package:server_box/data/model/app/menu/server_func.dart';
 import 'package:server_box/data/model/container/type.dart';
@@ -26,6 +25,7 @@ import 'package:server_box/data/store/store_reload.dart';
 import 'package:server_box/data/store/stores.dart';
 
 import '../../helpers/route_fixture.dart';
+import '../../helpers/test_db.dart';
 
 /// Who a restored record *is*, and what a restore is allowed to overwrite.
 ///
@@ -44,15 +44,9 @@ void main() {
 
   tearDownAll(() async => tempDir.delete(recursive: true));
 
-  setUp(() async {
-    SqliteDb.openInMemory();
-    await Stores.init();
-  });
+  setUp(() => openTestDb(initStores: true));
 
-  tearDown(() async {
-    await getIt.reset();
-    await SqliteDb.close();
-  });
+  tearDown(closeTestDb);
 
   Map<String, dynamic> encoded(Spi spi) =>
       json.decode(
@@ -196,7 +190,7 @@ void main() {
       const backupKey = PrivateKeyInfo(id: 'mykey', name: 'mykey', key: 'PEM');
       const spi = LegacySpiData(
         base: Spi(id: 'srv-1', name: 'web'),
-        ssh: SshCredential(ip: '10.0.0.1', keyId: 'mykey'),
+        ssh: LegacySshCredential(ip: '10.0.0.1', keyId: 'mykey'),
       );
 
       final backup = BackupV1(
@@ -229,7 +223,7 @@ void main() {
       Stores.pve.put(spi.id, const PveConfig(addr: 'https://h:8006'));
       const legacy = LegacySpiData(
         base: Spi(id: 'srv-1', name: 'pve'),
-        ssh: SshCredential(ip: '10.0.0.1'),
+        ssh: LegacySshCredential(ip: '10.0.0.1'),
       );
       final record = json.decode(json.encode(legacy.toJson())) as Map;
       // What that build kept inside `custom`; not read any more.
@@ -634,7 +628,7 @@ void main() {
           'remote-1': {
             ...const LegacySpiData(
               base: Spi(id: 'remote-1', name: 'recent-vps'),
-              ssh: SshCredential(ip: '10.0.0.9'),
+              ssh: LegacySshCredential(ip: '10.0.0.9'),
             ).toJson(),
             'id': null,
           },
@@ -670,7 +664,7 @@ void main() {
         spis: {
           'remote-1': const LegacySpiData(
             base: Spi(id: 'remote-1', name: 'recent-vps'),
-            ssh: SshCredential(ip: '10.0.0.9'),
+            ssh: LegacySshCredential(ip: '10.0.0.9'),
           ).toJson(),
         },
         snippets: const {},
@@ -706,11 +700,11 @@ void main() {
         spis: const [
           LegacySpiData(
             base: Spi(id: 'remote-1', name: 'recent-vps'),
-            ssh: SshCredential(ip: '10.0.0.9'),
+            ssh: LegacySshCredential(ip: '10.0.0.9'),
           ),
           LegacySpiData(
             base: Spi(id: 'srv-1', name: 'old-1'),
-            ssh: SshCredential(ip: '10.0.0.1'),
+            ssh: LegacySshCredential(ip: '10.0.0.1'),
           ),
         ],
         snippets: const [

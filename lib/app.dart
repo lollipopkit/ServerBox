@@ -22,11 +22,14 @@ import 'package:server_box/data/res/season.dart';
 import 'package:server_box/data/res/terminal.dart';
 import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/agent/screen.dart';
 import 'package:server_box/view/page/file/local.dart';
 import 'package:server_box/view/page/file/server_file.dart';
 import 'package:server_box/view/page/home.dart';
+import 'package:server_box/view/page/plugin/run.dart';
+import 'package:server_box/view/page/route/credentials_page.dart';
 import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/page/server/edit/edit.dart';
 import 'package:server_box/view/page/server/full_screen.dart';
@@ -37,7 +40,9 @@ import 'package:server_box/view/page/ssh/page/page.dart';
 import 'package:server_box/view/page/ssh/widget/session_keep_alive_notice.dart';
 import 'package:server_box/view/widget/column_inset.dart';
 import 'package:server_box/view/widget/diagnostics_level_picker.dart';
+import 'package:server_box/view/widget/grant_permission_sheet.dart';
 import 'package:server_box/view/widget/linux_renderer_warmup.dart';
+import 'package:server_box/view/widget/shared_credential_tile.dart';
 import 'package:server_box/view/widget/snow/view.dart';
 import 'package:server_box/view/widget/ssh_discovery/view.dart';
 import 'package:server_box/view/widget/surface_widgets.dart';
@@ -54,6 +59,22 @@ void installAppRoutes() {
     openServerFiles: (context, args) => ServerFilePage.route.go(context, args),
     openServerEdit: (context, args) =>
         ServerEditPage.route.go(context, args: args),
+    openPluginRun: (context, args) =>
+        PluginRunPage.route.go(context, args: args),
+  );
+  SharedCredentialTile.openCreate = (context, kind, {target}) =>
+      SharedCredentialEditPage.route.go(
+        context,
+        args: SharedCredentialEditArgs(initialKind: kind, lockKind: true),
+        target: target,
+      );
+  grantPermissionOpenTerminal = (context, spi, initCmd) => AppRoutes.openSsh(
+    context,
+    SshPageArgs(
+      source: ServerSource(spi),
+      initCmd: initCmd,
+      notFromTab: true,
+    ),
   );
 }
 

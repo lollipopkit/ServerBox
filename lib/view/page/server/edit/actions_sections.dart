@@ -143,7 +143,7 @@ extension _SectionActions on _ServerEditPageState {
           label: libL10n.pwd,
           icon: Icons.password,
           suggestion: false,
-          onSubmitted: (_) async => await _saveSudoPassword(controller.text),
+          onSubmitted: (_) => _saveSudoPassword(controller.text),
         ),
       ),
       actions: [
@@ -159,13 +159,13 @@ extension _SectionActions on _ServerEditPageState {
         Btn.cancel(onTap: context.popSheet),
         Btn.text(
           text: libL10n.save,
-          onTap: () async => await _saveSudoPassword(controller.text),
+          onTap: () => _saveSudoPassword(controller.text),
         ),
       ],
     );
   }
 
-  Future<void> _saveSudoPassword(String value) async {
+  void _saveSudoPassword(String value) {
     if (value.isEmpty) {
       Toast.show(libL10n.empty);
       return;
@@ -267,11 +267,11 @@ extension _SectionActions on _ServerEditPageState {
     }
   }
 
-  bool _credHasStoredPwd(rc.Credential c) => switch (c) {
-    rc.SshCredential(:final pwd) => pwd != null && pwd.isNotEmpty,
-    rc.MonitorCredential(:final pwd) => pwd != null && pwd.isNotEmpty,
-    rc.ProxyCredential(:final pwd) => pwd != null && pwd.isNotEmpty,
-    rc.CloudflareCredential() => true,
+  bool _credHasStoredPwd(Credential c) => switch (c) {
+    SshCredential(:final pwd) => pwd != null && pwd.isNotEmpty,
+    MonitorCredential(:final pwd) => pwd != null && pwd.isNotEmpty,
+    ProxyCredential(:final pwd) => pwd != null && pwd.isNotEmpty,
+    CloudflareCredential() => true,
   };
 
   void _initWithSpi(Spi spi) {
@@ -285,7 +285,7 @@ extension _SectionActions on _ServerEditPageState {
       allCreds: allCreds,
     );
     if (spi.routes.isNotEmpty) {
-      _initialOwnedCredentials = Map<String, rc.Credential>.of(
+      _initialOwnedCredentials = Map<String, Credential>.of(
         storedDraft.ownedCredentials,
       );
       _initialOwnedNodes = Map<String, Node>.of(storedDraft.ownedNodes);

@@ -69,7 +69,7 @@ final class MonitorOverviewNotifierProvider
 }
 
 String _$monitorOverviewNotifierHash() =>
-    r'd3e075d56573e5fcc22366fcb2e3a43eaa83a08c';
+    r'54f5477f847177b9de05c01b5bea0663d066a2bf';
 
 /// One server's `monitor` agent for the Monitor tab: its firing rules and
 /// notifications, polled while something shows them, and the audit log and

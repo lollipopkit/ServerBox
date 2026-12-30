@@ -15,7 +15,7 @@ part 'ssh_credential.g.dart';
 ///
 /// TODO: remove with `LegacySpiData`.
 @JsonSerializable(includeIfNull: false)
-final class SshCredential {
+final class LegacySshCredential {
   final String ip;
   final int port;
   final String user;
@@ -126,7 +126,7 @@ final class SshCredential {
   )
   final MoshPrediction moshPrediction;
 
-  const SshCredential({
+  const LegacySshCredential({
     required this.ip,
     this.port = 22,
     this.user = 'root',
@@ -154,7 +154,7 @@ final class SshCredential {
 
   /// Lifts pre-v1.0.1538 single-value `keyPath`/`jumpId` JSON keys into
   /// `identityFiles`/`jumpIds` when the list fields have no usable entries.
-  factory SshCredential.fromJson(Map<String, dynamic> json) {
+  factory LegacySshCredential.fromJson(Map<String, dynamic> json) {
     final legacyKeyPath = json['keyPath'];
     final legacyJumpId = json['jumpId'];
     final rawFiles = json['identityFiles'];
@@ -167,8 +167,8 @@ final class SshCredential {
         !_hasUsableString(rawJumps) &&
         legacyJumpId is String &&
         legacyJumpId.isNotEmpty;
-    if (!liftFiles && !liftJumps) return _$SshCredentialFromJson(json);
-    return _$SshCredentialFromJson({
+    if (!liftFiles && !liftJumps) return _$LegacySshCredentialFromJson(json);
+    return _$LegacySshCredentialFromJson({
       ...json,
       if (liftFiles) 'identityFiles': [legacyKeyPath],
       if (liftJumps) 'jumpIds': [legacyJumpId],
@@ -181,7 +181,7 @@ final class SshCredential {
   /// Mirrors `pubKeyId` from [resolvedKeyIds] for older readers (see [keyId]).
   Map<String, dynamic> toJson() {
     final ids = resolvedKeyIds;
-    final json = _$SshCredentialToJson(this);
+    final json = _$LegacySshCredentialToJson(this);
     if (ids.isEmpty) {
       json.remove('keyIds');
     } else {
@@ -240,7 +240,7 @@ final class SshCredential {
   bool get hasTailcat =>
       tailcatAddress != null && tailcatAddress!.trim().isNotEmpty;
 
-  SshCredential copyWith({
+  LegacySshCredential copyWith({
     String? ip,
     int? port,
     String? user,
@@ -273,7 +273,7 @@ final class SshCredential {
     final nextKeyId = (keyIds != null || keyId != null)
         ? nextKeyIds?.firstOrNull
         : this.keyId;
-    return SshCredential(
+    return LegacySshCredential(
       ip: ip ?? this.ip,
       port: port ?? this.port,
       user: user ?? this.user,
@@ -314,7 +314,7 @@ final class SshCredential {
   }
 
   /// Whether [other] connects the same way: the fields a session is made with.
-  bool _sameConnection(SshCredential? other) {
+  bool _sameConnection(LegacySshCredential? other) {
     return other != null &&
         ip == other.ip &&
         port == other.port &&
@@ -341,7 +341,7 @@ final class SshCredential {
 
   @override
   bool operator ==(Object other) {
-    return other is SshCredential &&
+    return other is LegacySshCredential &&
         _sameConnection(other) &&
         alterUrl == other.alterUrl &&
         // Not in [_sameConnection], which answers "must this reconnect": the same

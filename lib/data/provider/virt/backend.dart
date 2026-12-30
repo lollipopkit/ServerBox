@@ -273,7 +273,7 @@ abstract interface class VirtBackupBackend {
   /// Asks the host what it makes of [schedule] — PVE's own parser, through
   /// the call its job editor's "Simulate" button makes — and returns a
   /// [VirtScheduleCheck] carrying the host's refusal in
-  /// [VirtScheduleCheck.refusal] (null when accepted) and upcoming runs in
+  /// [VirtScheduleCheck.error] (null when accepted) and upcoming runs in
   /// [VirtScheduleCheck.next]. Only where `VirtCapabilities.backupJobs`.
   Future<VirtScheduleCheck> checkSchedule(String schedule);
 

@@ -29,16 +29,10 @@ enum ServerSortField {
 
   /// The field a stored value names.
   ///
-  /// Stored by name; the `Enum.index` this used to be is still read, because a
-  /// device on an older build syncs the setting in that shape. An index means
-  /// whatever this build's [values] order says, which is exactly the problem
-  /// with keeping one.
+  /// Stored by name; unknown or non-string values fall back to [manual].
   static ServerSortField fromStored(Object? stored) => switch (stored) {
     final String name =>
       values.firstWhereOrNull((field) => field.name == name) ?? manual,
-    // TODO(migration): remove 5 releases after v1.0.1856, once no device syncs
-    // the index.
-    final int index when index >= 0 && index < values.length => values[index],
     _ => manual,
   };
 

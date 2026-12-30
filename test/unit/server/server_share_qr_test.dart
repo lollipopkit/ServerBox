@@ -56,8 +56,8 @@ ServerShare _share({int keys = 0}) {
   return ServerShare(
     version: ServerShare.formatVer,
     spi: fx.spi,
-    credentials: [for (final c in fx.credentials) c.toJson()],
-    nodes: [for (final n in fx.nodes) n.toJson()],
+    credentials: fx.credentials,
+    nodes: fx.nodes,
     keys: bundledKeys,
   );
 }

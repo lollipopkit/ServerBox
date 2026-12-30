@@ -7,6 +7,7 @@ import 'package:server_box/data/model/bmc/bmc_credential.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/server/dist.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/provider/app_container.dart';
@@ -17,6 +18,7 @@ import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/snippet.dart';
 import 'package:server_box/data/provider/store_reload.dart';
+import 'package:server_box/data/store/store_hooks.dart';
 import 'package:server_box/data/store/store_invalidation.dart';
 import 'package:server_box/data/store/store_reload.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -133,7 +135,7 @@ void main() {
     // Simulate a sync-applied private_key delete that cascades credential_key
     // without touching the credential table directly.
     Stores.key.db.execute("DELETE FROM private_key WHERE id = 'k-del';");
-    StoreInvalidation.after(keys: true, fromSync: true);
+    StoreInvalidation.after(const {InvalidatedStore.keys}, fromSync: true);
 
     final refreshed = container
         .read(routeCredentialsProvider)
@@ -148,10 +150,13 @@ void main() {
     expect(container.read(serversProvider).serverOrder, ['srv-a', 'srv-b']);
     final revBefore = container.read(serversProvider).routeRevision;
 
-    // Direct store update + StoreInvalidation(serverOrder: true) updates live state
+    // Direct store update + StoreInvalidation(serverOrder) updates live state
     // without incrementing routeRevision.
     Stores.setting.serverOrder.put(['srv-b', 'srv-a']);
-    StoreInvalidation.after(serverOrder: true, fromSync: true);
+    StoreInvalidation.after(
+      const {InvalidatedStore.serverOrder},
+      fromSync: true,
+    );
     await Future<void>.delayed(Duration.zero);
     expect(container.read(serversProvider).serverOrder, ['srv-b', 'srv-a']);
     expect(container.read(serversProvider).routeRevision, revBefore);
@@ -190,7 +195,10 @@ void main() {
     );
     final tsBefore = Stores.setting.lastUpdateTs?['serverOrder'];
 
-    StoreInvalidation.after(serverOrder: true, fromSync: true);
+    StoreInvalidation.after(
+      const {InvalidatedStore.serverOrder},
+      fromSync: true,
+    );
     await Future<void>.delayed(Duration.zero);
 
     // In-memory state only exposes servers present locally, while stored
@@ -201,7 +209,10 @@ void main() {
 
     // Once `srv-new` arrives in a subsequent sync batch, it lands at the front.
     seedSshServer(id: 'srv-new', name: 'New', host: '10.0.0.2');
-    StoreInvalidation.after(servers: true, fromSync: true);
+    StoreInvalidation.after(
+      const {InvalidatedStore.servers},
+      fromSync: true,
+    );
     await Future<void>.delayed(Duration.zero);
     expect(container.read(serversProvider).serverOrder, ['srv-new', 'srv-a']);
     expect(Stores.setting.lastUpdateTs?['serverOrder'], tsBefore);
@@ -216,7 +227,10 @@ void main() {
 
     // `server/srv-new` arrives first before `kv:setting/serverOrder`.
     seedSshServer(id: 'srv-new', name: 'New', host: '10.0.0.2');
-    StoreInvalidation.after(servers: true, fromSync: true);
+    StoreInvalidation.after(
+      const {InvalidatedStore.servers},
+      fromSync: true,
+    );
     await Future<void>.delayed(Duration.zero);
 
     expect(container.read(serversProvider).serverOrder, ['srv-a', 'srv-new']);
@@ -238,5 +252,80 @@ void main() {
     ]);
     expect(Stores.setting.snippetOrder.fetch(), ['missing-yet', 'alpha']);
     expect(Stores.setting.lastUpdateTs?['snippetOrder'], tsBefore);
+  });
+
+  test('InvalidatedStore distinguishes routeCredentials from bmcCredentials and forwards StoreBeforeSnapshot', () {
+    // Prime both credential providers while empty.
+    expect(container.read(routeCredentialsProvider), isEmpty);
+    expect(container.read(bmcCredentialProvider).creds, isEmpty);
+
+    // Seed both tables directly behind caches.
+    Stores.credential.put(
+      const route.ProxyCredential(id: 'rc-1', name: 'RouteCred', user: 'u'),
+    );
+    Stores.bmcCredential.put(
+      const BmcCredential(id: 'bc-1', name: 'BmcCred', user: 'admin'),
+    );
+
+    // Invalidating only routeCredentials must reload routeCredentialsProvider
+    // without reloading bmcCredentialProvider.
+    StoreInvalidation.after(
+      const {InvalidatedStore.routeCredentials},
+      fromSync: true,
+    );
+    expect(container.read(routeCredentialsProvider).map((c) => c.id), ['rc-1']);
+    expect(container.read(bmcCredentialProvider).creds, isEmpty);
+
+    // Invalidating bmcCredentials reloads bmcCredentialProvider independently.
+    StoreInvalidation.after(
+      const {InvalidatedStore.bmcCredentials},
+      fromSync: true,
+    );
+    expect(container.read(bmcCredentialProvider).creds.map((c) => c.id), [
+      'bc-1',
+    ]);
+
+    // StoreBeforeSnapshot keys flow through to StoreHooks.onKeysInvalidated.
+    Iterable<String>? seenBefore;
+    Iterable<String>? seenAfter;
+    final prevKeysHook = StoreHooks.onKeysInvalidated;
+    StoreHooks.onKeysInvalidated = ({keysBefore, keysAfter}) {
+      seenBefore = keysBefore;
+      seenAfter = keysAfter;
+    };
+    addTearDown(() => StoreHooks.onKeysInvalidated = prevKeysHook);
+
+    Stores.key.put(
+      const PrivateKeyInfo(id: 'k-after', name: 'After', key: 'PEM-AFTER'),
+    );
+    StoreInvalidation.after(
+      const {InvalidatedStore.keys},
+      before: const StoreBeforeSnapshot(keys: ['PEM-BEFORE']),
+      fromSync: true,
+    );
+    expect(seenBefore, ['PEM-BEFORE']);
+    expect(seenAfter?.toList(), ['PEM-AFTER']);
+  });
+
+  test('StoreInvalidation.after(servers) invalidates ServerDistStore cache and notifies listeners', () async {
+    seedSshServer(id: 'srv-dist', name: 'DistSrv', host: '10.0.0.5');
+    Stores.serverDist.put('srv-dist', Dist.debian);
+    expect(Stores.serverDist.get('srv-dist'), Dist.debian);
+
+    var distEvents = 0;
+    final sub = Stores.serverDist.watch().listen((_) => distEvents++);
+    addTearDown(sub.cancel);
+
+    SqliteDb.instance.execute(
+      "UPDATE server_dist SET dist = 'ubuntu' WHERE server_id = 'srv-dist';",
+    );
+    // Cached until invalidated.
+    expect(Stores.serverDist.get('srv-dist'), Dist.debian);
+
+    StoreInvalidation.after(const {InvalidatedStore.servers}, fromSync: true);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(distEvents, 1);
+    expect(Stores.serverDist.get('srv-dist'), Dist.ubuntu);
   });
 }

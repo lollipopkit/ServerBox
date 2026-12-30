@@ -72,7 +72,7 @@ void main() {
       });
     });
 
-    test('converts the sort field', () {
+    test('converts the sort field (including out-of-range fallback)', () {
       store.set(
         EnumNamesMigration.sortKey,
         ServerSortField.status.index,
@@ -82,6 +82,16 @@ void main() {
       EnumNamesMigration().applySync();
 
       expect(store.get<Object>(EnumNamesMigration.sortKey), 'status');
+
+      store.set(
+        EnumNamesMigration.sortKey,
+        99,
+        updateLastUpdateTsOnSet: false,
+      );
+
+      EnumNamesMigration().applySync();
+
+      expect(store.get<Object>(EnumNamesMigration.sortKey), 'manual');
     });
 
     test('an index no case answers to is dropped, not shifted', () {
@@ -192,11 +202,11 @@ void main() {
       expect(ServerFuncBtn.byStored(-1), isNull);
     });
 
-    test('the sort field falls back rather than throwing', () {
+    test('the sort field reads names only and falls back to manual on ints/unknowns', () {
       expect(ServerSortField.fromStored('status'), ServerSortField.status);
       expect(
         ServerSortField.fromStored(ServerSortField.name.index),
-        ServerSortField.name,
+        ServerSortField.manual,
       );
       expect(ServerSortField.fromStored('gone'), ServerSortField.manual);
       expect(ServerSortField.fromStored(null), ServerSortField.manual);

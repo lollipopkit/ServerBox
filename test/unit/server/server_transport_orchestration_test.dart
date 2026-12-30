@@ -11,11 +11,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/monitor/exec.dart';
 import 'package:server_box/core/monitor/monitor_login_devices.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/exec.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart';
@@ -39,6 +39,7 @@ import 'package:server_box/view/page/server/detail/info_card.dart';
 import '../../helpers/fake_agent_health.dart';
 import '../../helpers/route_fixture.dart';
 import '../../helpers/rust_lib_helper.dart';
+import '../../helpers/test_db.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -59,15 +60,13 @@ void main() {
     addTearDown(() => HttpOverrides.global = prevHttp);
     MonitorLoginDevices.store = MemoryDeviceTokenStore();
     MonitorLoginDevices.resetForTest();
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await openTestDb(initStores: true);
     TryLimiter.clear();
   });
 
   tearDown(() async {
     await RouteDialService.resetPoolsForTesting();
-    await getIt.reset();
-    await SqliteDb.close();
+    await closeTestDb();
   });
 
   group('ServerNotifier _ensureExec failover', () {

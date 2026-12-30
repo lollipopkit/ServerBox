@@ -6,8 +6,8 @@ import 'dart:typed_data';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/core/monitor/http.dart';
 import 'package:server_box/core/monitor/ws_frames.dart';
-import 'package:server_box/core/route/route_transport.dart';
 import 'package:server_box/core/ssh/local_tunnel.dart';
+import 'package:server_box/core/transport/route_transport.dart';
 import 'package:server_box/data/model/app/error.dart';
 
 /// A TCP connection carried by a `monitor` agent's relay.
@@ -45,6 +45,14 @@ class MonitorTunnelChannel implements SshTunnelChannel {
   final _ready = Completer<void>();
   final _done = Completer<void>();
   final _closed = Completer<void>();
+  late final Completer<void> _sinkDone = Completer<void>()..future.ignore();
+  late final _DirectSink _sink = _DirectSink(
+    _write,
+    _addStream,
+    _closeSink,
+    _sinkDone.future,
+  );
+  Future<void>? _sinkCloseFuture;
 
   StreamSubscription<dynamic>? _socketSub;
   Completer<void>? _outDrain;
@@ -175,9 +183,13 @@ class MonitorTunnelChannel implements SshTunnelChannel {
         timeout,
         onTimeout: () {
           channel.close();
-          throw const MonitorHttpErr(
+          throw MonitorHttpErr(
             type: MonitorHttpErrType.net,
             message: 'The Monitor did not open the connection in time',
+            cause: TimeoutException(
+              'The Monitor did not open the connection in time',
+              timeout,
+            ),
           );
         },
       );
@@ -239,7 +251,54 @@ class MonitorTunnelChannel implements SshTunnelChannel {
   /// and the shell's habit of queueing a paste would only make a stalled link
   /// hold stale input.
   @override
-  StreamSink<List<int>> get sink => _DirectSink(_write, _addStream);
+  StreamSink<List<int>> get sink => _sink;
+
+  Future<void> _closeSink() {
+    _sinkCloseFuture ??= _doCloseSink()..ignore();
+    return _sinkDone.future;
+  }
+
+  Future<void> _doCloseSink() async {
+    try {
+      if (_finished) {
+        final err = _failureError;
+        if (err != null) {
+          if (!_sinkDone.isCompleted) {
+            _sinkDone.completeError(err, _failureStack ?? StackTrace.current);
+          }
+          return;
+        }
+        if (!_sinkDone.isCompleted) _sinkDone.complete();
+        return;
+      }
+      if (halfClose) {
+        await closeWrite();
+      } else {
+        // Legacy relays without `stream_half_close` cannot signal write-side
+        // EOF without killing inbound replies: drain outbound frames without
+        // closing the WebSocket so the remote response still arrives.
+        final out = _out;
+        if (out != null && !out.isClosed) {
+          await out.close();
+        }
+        try {
+          await _bound;
+        } catch (_) {}
+        if (_finished) {
+          final err = _failureError;
+          if (err != null) {
+            if (!_sinkDone.isCompleted) {
+              _sinkDone.completeError(err, _failureStack ?? StackTrace.current);
+            }
+            return;
+          }
+        }
+      }
+      if (!_sinkDone.isCompleted) _sinkDone.complete();
+    } catch (e, s) {
+      if (!_sinkDone.isCompleted) _sinkDone.completeError(e, s);
+    }
+  }
 
   /// Ends it at once — nothing more is read or written — and waits a little
   /// for the socket to close behind it, not for a stalled link to drain.
@@ -328,6 +387,13 @@ class MonitorTunnelChannel implements SshTunnelChannel {
     }
     if (!_done.isCompleted) {
       _done.complete();
+    }
+    if (!_sinkDone.isCompleted) {
+      if (error != null) {
+        _sinkDone.completeError(error, stackTrace ?? StackTrace.current);
+      } else {
+        _sinkDone.complete();
+      }
     }
   }
 
@@ -448,7 +514,9 @@ class MonitorTunnelChannel implements SshTunnelChannel {
       }
       return;
     }
-    if (_closeWriteFuture != null || data.isEmpty) return;
+    if (_closeWriteFuture != null || _sinkCloseFuture != null || data.isEmpty) {
+      return;
+    }
     final out = _outgoing();
     if (out.isClosed) return;
     monitorWsFrames(data).forEach(out.add);
@@ -501,10 +569,14 @@ class MonitorTunnelChannel implements SshTunnelChannel {
 /// buffer for: a websocket frame either goes or the connection has failed, and
 /// pretending otherwise would make the failure arrive late.
 class _DirectSink implements StreamSink<List<int>> {
-  _DirectSink(this._write, this._addStream);
+  _DirectSink(this._write, this._addStream, this._close, this.done);
 
   final void Function(List<int>) _write;
   final Future<void> Function(Stream<List<int>>) _addStream;
+  final Future<void> Function() _close;
+
+  @override
+  final Future<void> done;
 
   @override
   void add(List<int> event) => _write(event);
@@ -518,10 +590,7 @@ class _DirectSink implements StreamSink<List<int>> {
   Future<void> addStream(Stream<List<int>> stream) => _addStream(stream);
 
   @override
-  Future<void> close() async {}
-
-  @override
-  Future<void> get done => Future<void>.value();
+  Future<void> close() => _close();
 }
 
 /// Adapts [MonitorTunnelChannel] into a [RouteTransport] with accurate

@@ -24,11 +24,17 @@ class SnippetNotifier extends _$SnippetNotifier {
   @override
   SnippetState build() {
     final subscription = Stores.snippet.watch().listen((_) => reload());
-    ref.onDispose(subscription.cancel);
+    final orderListenable = Stores.setting.snippetOrder.listenable();
+    orderListenable.addListener(reload);
+    ref.onDispose(() {
+      subscription.cancel();
+      orderListenable.removeListener(reload);
+    });
     return _load();
   }
 
   void reload() {
+    if (!ref.mounted) return;
     Stores.snippet.dropCache();
     final newState = _load();
     if (newState == state) return;
@@ -103,11 +109,11 @@ class SnippetNotifier extends _$SnippetNotifier {
     reload();
   }
 
-  void delete(Snippet snippet) {
-    final next = entityDelete(
+  void delete(String id) {
+    final next = entityDeleteById(
       Stores.snippet,
       state.snippets,
-      snippet,
+      id,
       (e) => e.id,
     );
     state = state.copyWith(snippets: next, tags: _computeTags(next));

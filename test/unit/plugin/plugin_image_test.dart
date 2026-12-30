@@ -4,21 +4,22 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
 import 'package:server_box/core/plugin/plugin_http_policy.dart';
-import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/core/utils/blake3.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
-import 'package:server_box/data/provider/plugin/plugin_store.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
+import 'package:server_box/data/provider/plugin/reactive_ui_store.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
+import 'package:server_box/view/page/plugin/plugin_reactive_view.dart';
 import 'package:server_box/view/widget/plugin_glyph.dart';
 import 'package:server_box/view/widget/plugin_image.dart';
-import 'package:server_box/view/widget/plugin_reactive_view.dart';
 import 'package:server_box/view/widget/plugin_ui.dart';
 
 final class _PassthroughHttpOverrides extends HttpOverrides {}
@@ -26,6 +27,9 @@ final class _PassthroughHttpOverrides extends HttpOverrides {}
 final class _FakeAssetFfiAdapter implements PluginFfiAdapter {
   final Future<ffi.PluginAsset> Function(String pluginId, String path) onReadAsset;
   _FakeAssetFfiAdapter(this.onReadAsset);
+
+  @override
+  Future<void> init(String rootDir) async {}
 
   @override
   Future<ffi.PluginAsset> readAsset(String pluginId, String path) =>
@@ -54,6 +58,15 @@ final _tinyPng = Uint8List.fromList(<int>[
 ]);
 
 void main() {
+  late Directory docDir;
+  setUpAll(() {
+    docDir = Directory.systemTemp.createTempSync('sbm-plugin-image-');
+    Paths.doc = docDir.path;
+  });
+  tearDownAll(() {
+    if (docDir.existsSync()) docDir.deleteSync(recursive: true);
+  });
+
   tearDown(() {
     PluginImageCache.remoteFetcherOverride = null;
     PluginImageCache.clear();

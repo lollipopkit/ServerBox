@@ -82,7 +82,7 @@ void main() {
         ])[0],
       );
     }
-    final remoteSsh = SshCredential(
+    final remoteSsh = LegacySshCredential(
       ip: '127.0.0.1',
       port: port,
       user: 'fixture',

@@ -17,10 +17,7 @@ enum RemoteDesktopStickyMod { ctrl, alt, meta }
 
 final class RemoteDesktopKeybarModNotifier
     extends Notifier<Map<RemoteDesktopStickyMod, ModifierLatch>> {
-  RemoteDesktopKeybarModNotifier(this._scopeKey);
-
-  // ignore: unused_field
-  final Object _scopeKey;
+  RemoteDesktopKeybarModNotifier(Object _);
 
   final _taps = ModifierTaps();
 

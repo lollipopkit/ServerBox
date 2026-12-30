@@ -25,7 +25,7 @@ import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/server/card/overview.dart';
-import 'package:server_box/view/page/server/card/style.dart';
+import 'package:server_box/view/widget/chart/mini_charts.dart';
 
 import '../helpers/route_fixture.dart';
 import '../helpers/test_db.dart';

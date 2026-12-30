@@ -2,8 +2,6 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/store/credential.dart';
 import 'package:server_box/data/store/entity_store.dart';
-import 'package:server_box/data/store/locator.dart';
-import 'package:server_box/data/store/server.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 /// Private keys, as rows in `private_key`.
@@ -12,7 +10,13 @@ import 'package:sqlite3/sqlite3.dart';
 /// value until the tables landed, which is why renaming a key detached every
 /// server pointing at it — `Spi.ssh.keyId` held the name.
 class PrivateKeyStore extends EntityStore<PrivateKeyInfo> {
-  PrivateKeyStore();
+  PrivateKeyStore({
+    this._credentials,
+    this._onServerChanged,
+  });
+
+  final CredentialStore? _credentials;
+  final void Function()? _onServerChanged;
 
   @override
   String get table => 'private_key';
@@ -83,9 +87,7 @@ class PrivateKeyStore extends EntityStore<PrivateKeyInfo> {
     final credIds = <String>{};
     final sharedCredIds = <String>{};
     final servers = <String>{};
-    final credStore = getIt.isRegistered<CredentialStore>()
-        ? getIt<CredentialStore>()
-        : null;
+    final credStore = _credentials;
     for (final row in rows) {
       final cid = row['id'] as String;
       credIds.add(cid);
@@ -126,12 +128,8 @@ class PrivateKeyStore extends EntityStore<PrivateKeyInfo> {
         credSync.stamp(cid, at: at);
       }
     });
-    if (getIt.isRegistered<CredentialStore>()) {
-      getIt<CredentialStore>().invalidate();
-    }
-    if (getIt.isRegistered<ServerStore>()) {
-      getIt<ServerStore>().invalidate();
-    }
+    _credentials?.invalidate();
+    _onServerChanged?.call();
     if (notify) invalidate();
   }
 }

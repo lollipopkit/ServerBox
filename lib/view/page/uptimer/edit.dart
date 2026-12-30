@@ -401,7 +401,7 @@ final class _UptimerEditPageState extends ConsumerState<UptimerEditPage> {
         _notifier.startLoadingConfig();
       }
       try {
-        final cfg = await notifier.ensureConfig(id, rethrowOnError: true);
+        final cfg = await notifier.ensureConfig(id);
         if (!mounted) return;
         if (cfg != null) {
           final minInterval =
@@ -417,7 +417,7 @@ final class _UptimerEditPageState extends ConsumerState<UptimerEditPage> {
         _notifier.setLoadError(e);
       }
     } else {
-      unawaited(notifier.loadConfigs());
+      unawaited(notifier.loadConfigs().then<void>((_) {}, onError: (_, _) {}));
     }
   }
 

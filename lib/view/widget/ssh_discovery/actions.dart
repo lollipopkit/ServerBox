@@ -341,6 +341,10 @@ extension _Actions on _SshDiscoveryViewState {
         autoRefresh: autoRefresh,
       );
       return true;
+    } on SshDiscoveryRouteException catch (e, s) {
+      Loggers.app.warning('Add a discovered server', e, s);
+      Toast.error(libL10n.fail, body: l10n.routeErrMissingNode);
+      return false;
     } catch (e, s) {
       Loggers.app.warning('Add a discovered server', e, s);
       Toast.error(libL10n.fail, body: '$e');
@@ -385,12 +389,11 @@ discoveredServer(
 }) => data.toServer(
   jumpNodeIds: (jumpId) =>
       resolvedJumpNodes?[jumpId] ??
-      (getIt.isRegistered<ServerStore>()
+      (Stores.isRegistered
           ? Stores.server.dialableSshNodeIdsOf(jumpId)
           : const []),
-  tailscaleAccountName: (id) => getIt.isRegistered<TailscaleAccountStore>()
-      ? Stores.tailscaleAccount.fetchOne(id)?.name
-      : null,
+  tailscaleAccountName: (id) =>
+      Stores.isRegistered ? Stores.tailscaleAccount.fetchOne(id)?.name : null,
 );
 
 /// The selection keys whose host key and account are a server's already
@@ -409,9 +412,9 @@ discoveredServer(
 }) {
   final known = <String>{};
   final byMachine = <String, List<String>>{};
-  final hasNodeStore = nodesById == null && getIt.isRegistered<NodeStore>();
-  final hasCredStore =
-      credentialsById == null && getIt.isRegistered<CredentialStore>();
+  final hasStores = Stores.isRegistered;
+  final hasNodeStore = nodesById == null && hasStores;
+  final hasCredStore = credentialsById == null && hasStores;
 
   Node? lookupNode(String id) =>
       nodesById != null ? nodesById[id] : Stores.node.fetchOne(id);
@@ -426,7 +429,7 @@ discoveredServer(
     if (node.via != null) return false;
     if (nodesById == null &&
         hasNodeStore &&
-        PendingRefs.nodeViaOf(Stores.node.db, node.id) != null) {
+        Stores.node.pendingViaOf(node.id) != null) {
       return false;
     }
     if (user == null) return true;

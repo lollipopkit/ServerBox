@@ -339,64 +339,20 @@ abstract final class TerminalFont {
 
   /// Whether [a] and [b] refer to the same file on disk (handling
   /// case-insensitive filesystems such as APFS and symlinks).
-  static Future<bool> isSameFile(String a, String b) async {
-    if (a.isEmpty || b.isEmpty) return false;
-    try {
-      return await FileSystemEntity.identical(a, b);
-    } on FileSystemException {
-      return false;
-    } on ArgumentError {
-      return false;
-    }
-  }
+  static Future<bool> isSameFile(String a, String b) =>
+      PickedFiles.isSameFile(a, b);
 
   /// Whether [path] sits directly inside the managed font directory ([dir], or
   /// [Paths.font] by default).
-  ///
-  /// Rejects relative paths, `..` traversal segments, and symlink escapes when
-  /// the paths exist on disk.
-  static bool isManaged(String path, {String? dir}) {
-    if (path.isEmpty || !p.isAbsolute(path)) return false;
-    if (p.split(path).contains('..')) return false;
-    final targetDir = dir ?? Paths.font;
-    final parentPath = p.dirname(path);
-    final normalizedDir = p.normalize(p.absolute(targetDir));
-    if (!p.equals(p.normalize(p.absolute(parentPath)), normalizedDir)) {
-      // Allow alias differences such as /var vs /private/var when both exist.
-      try {
-        final resolvedParent = Directory(parentPath).resolveSymbolicLinksSync();
-        final resolvedTarget = Directory(targetDir).resolveSymbolicLinksSync();
-        return p.equals(resolvedParent, resolvedTarget);
-      } on FileSystemException {
-        return false;
-      }
-    }
-    try {
-      if (Directory(parentPath).existsSync() &&
-          Directory(targetDir).existsSync()) {
-        final resolvedParent = Directory(parentPath).resolveSymbolicLinksSync();
-        final resolvedTarget = Directory(targetDir).resolveSymbolicLinksSync();
-        if (!p.equals(resolvedParent, resolvedTarget)) return false;
-      }
-      final file = File(path);
-      if (FileSystemEntity.typeSync(path, followLinks: false) ==
-          FileSystemEntityType.link) {
-        final resolvedParent = p.dirname(file.resolveSymbolicLinksSync());
-        final resolvedTarget = Directory(targetDir).resolveSymbolicLinksSync();
-        if (!p.equals(resolvedParent, resolvedTarget)) return false;
-      }
-    } on FileSystemException {
-      return false;
-    }
-    return true;
-  }
+  static bool isManaged(String path, {String? dir}) =>
+      PickedFiles.isManaged(path, dir: dir);
 
   /// Whether [path] is a managed terminal font that may be deleted on replace
   /// or clear.
   ///
   /// Excludes `app_ui_*` files owned by [AppFont], which share [Paths.font].
   static bool canDeleteManaged(String path, {String? dir}) =>
-      isManaged(path, dir: dir) && !p.basename(path).startsWith('app_ui_');
+      PickedFiles.canDeleteManaged(path, dir: dir);
 
   /// Computes the managed destination path for [sourcePath] inside [targetDir].
   static String _destPathFor(String sourcePath, String targetDir) {

@@ -25,7 +25,7 @@ class ServerDistStore {
   ///
   /// Cached whole rather than queried per row: the callers are list builders
   /// drawing one row per server, and a query each would be one statement per
-  /// frame per row. Dropped by [_invalidate] on every write.
+  /// frame per row. Dropped by [invalidate] on every write.
   Map<String, Dist> get _cache => _cached ??= _readAll();
   Map<String, Dist>? _cached;
 
@@ -42,7 +42,8 @@ class ServerDistStore {
     return out;
   }
 
-  void _invalidate() {
+  /// Drops the in-memory cache and notifies [watch] listeners.
+  void invalidate() {
     _cached = null;
     if (!_changes.isClosed) _changes.add(null);
   }
@@ -68,7 +69,7 @@ class ServerDistStore {
       'dist = excluded.dist, updated_at = excluded.updated_at;',
       [serverId, dist.name, DateTimeX.timestamp],
     );
-    _invalidate();
+    invalidate();
   }
 
   /// Forgets one server's reading.
@@ -83,7 +84,7 @@ class ServerDistStore {
   void remove(String serverId) {
     if (!_cache.containsKey(serverId)) return;
     _db.execute('DELETE FROM $_table WHERE server_id = ?;', [serverId]);
-    _invalidate();
+    invalidate();
   }
 
   /// Every reading, for a caller drawing a whole list at once.

@@ -136,7 +136,7 @@ class MonitorOverviewNotifier extends _$MonitorOverviewNotifier {
         spi,
         preferNodeId: ref.mounted ? ref.read(serverProvider(serverId)).activeRouteNodeId : null,
         cancel: cancel,
-        allowProxyCommandPrompt: false,
+        options: const RouteDialOptions(allowProxyCommandPrompt: false),
       ),
     );
     // A disposed notifier answers nothing more: what was asked before it went
@@ -173,7 +173,7 @@ class MonitorOverviewNotifier extends _$MonitorOverviewNotifier {
         (client) async {
           final alerts = _features.contains(MonitorFeature.alerts) ? await client.alerts() : null;
           final notices = _features.contains(MonitorFeature.desk) ? await client.notices() : null;
-          final update = _features.contains(MonitorFeature.update) ? await client.update() : null;
+          final update = _features.contains(MonitorFeature.update) ? await client.updateStatus() : null;
           return (alerts: alerts, notices: notices, update: update);
         },
         onLease: (lease) {

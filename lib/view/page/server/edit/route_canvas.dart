@@ -12,14 +12,13 @@ import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/tailscale_account.dart';
-import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/route/node_kind_ui.dart';
 import 'package:server_box/view/page/route/nodes_page.dart'
     show SharedNodeEditArgs, SharedNodeEditPage;
+import 'package:server_box/view/page/route/route_draft.dart';
 import 'package:server_box/view/page/server/edit/route_batch_apply.dart';
 import 'package:server_box/view/page/server/edit/route_canvas_layout.dart';
-import 'package:server_box/view/page/server/edit/route_draft.dart';
 import 'package:server_box/view/page/server/edit/route_guidance.dart';
 import 'package:server_box/view/page/server/edit/route_item_sheets.dart'
     show
@@ -185,7 +184,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
     );
 
     final pendingVias = Map<String, String>.from(
-      PendingRefs.allNodeVias(Stores.node.db),
+      Stores.node.allPendingVias(),
     );
     for (final entry in workingDraft.ownedNodes.entries) {
       if (entry.value.via != null ||
@@ -193,7 +192,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
         pendingVias.remove(entry.key);
       }
     }
-    final pendingCreds = PendingRefs.allNodeCreds(Stores.node.db);
+    final pendingCreds = Stores.node.allPendingCreds();
 
     final layout = RouteCanvasLayout.compute(
       serverId: widget.serverId,
@@ -1627,7 +1626,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
     final pendingVia =
         (node.via == null &&
             !workingDraft.clearedPendingViaNodeIds.contains(node.id))
-        ? PendingRefs.nodeViaOf(Stores.node.db, node.id)
+        ? Stores.node.pendingViaOf(node.id)
         : null;
     final effectiveCurrentVia = node.via ?? pendingVia;
 

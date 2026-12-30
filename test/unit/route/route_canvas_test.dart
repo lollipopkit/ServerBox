@@ -4,9 +4,9 @@ import 'package:server_box/data/model/route/credential.dart' as rc;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
+import 'package:server_box/view/page/route/route_draft.dart';
 import 'package:server_box/view/page/server/edit/route_batch_apply.dart';
 import 'package:server_box/view/page/server/edit/route_canvas_layout.dart';
-import 'package:server_box/view/page/server/edit/route_draft.dart';
 
 void main() {
   group('RouteCanvasLayout', () {
@@ -1580,6 +1580,203 @@ void main() {
         expect(clonedDest.alias, 'dst-alias');
         expect(clonedHopAlias.alias, 'bastion-explicit');
         expect(clonedHopPlain.alias, 'source-template');
+      },
+    );
+
+    test(
+      'replace mode reuses SSH and Monitor destination IDs preferring exact via match while append allocates fresh IDs',
+      () {
+        const bastionA = SshNode(
+          id: 'bastion-a',
+          name: 'Bastion A',
+          host: '198.51.100.1',
+          port: 22,
+          credentialId: 'c-bastion',
+        );
+        const bastionB = SshNode(
+          id: 'bastion-b',
+          name: 'Bastion B',
+          host: '198.51.100.2',
+          port: 22,
+          credentialId: 'c-bastion',
+        );
+        const bastionCred = rc.SshCredential(
+          id: 'c-bastion',
+          name: 'BastionCred',
+          user: 'jump',
+        );
+
+        // Source template: SSH via Bastion B, SSH direct, Monitor via Bastion A, Monitor direct.
+        const srcSshCred = rc.SshCredential(
+          id: 'c-src-ssh',
+          ownerServerId: 'src',
+          user: 'root',
+        );
+        const srcMonCred = rc.MonitorCredential(
+          id: 'c-src-mon',
+          ownerServerId: 'src',
+          pwd: 'src',
+        );
+        const srcSshViaB = SshNode(
+          id: 'n-src-ssh-b',
+          ownerServerId: 'src',
+          host: '10.0.0.1',
+          port: 22,
+          credentialId: 'c-src-ssh',
+          via: 'bastion-b',
+        );
+        const srcSshDirect = SshNode(
+          id: 'n-src-ssh-d',
+          ownerServerId: 'src',
+          host: '10.0.0.1',
+          port: 22,
+          credentialId: 'c-src-ssh',
+        );
+        final srcMonViaA = MonitorNode(
+          id: 'n-src-mon-a',
+          ownerServerId: 'src',
+          url: Uri.parse('https://10.0.0.1:3770'),
+          credentialId: 'c-src-mon',
+          via: 'bastion-a',
+        );
+        final srcMonDirect = MonitorNode(
+          id: 'n-src-mon-d',
+          ownerServerId: 'src',
+          url: Uri.parse('https://10.0.0.1:3770'),
+          credentialId: 'c-src-mon',
+        );
+        final draft = RouteDraftState(
+          routes: const [
+            ServerRoute(nodeId: 'n-src-ssh-b'),
+            ServerRoute(nodeId: 'n-src-ssh-d'),
+            ServerRoute(nodeId: 'n-src-mon-a'),
+            ServerRoute(nodeId: 'n-src-mon-d'),
+          ],
+          ownedNodes: {
+            'n-src-ssh-b': srcSshViaB,
+            'n-src-ssh-d': srcSshDirect,
+            'n-src-mon-a': srcMonViaA,
+            'n-src-mon-d': srcMonDirect,
+          },
+          ownedCredentials: const {
+            'c-src-ssh': srcSshCred,
+            'c-src-mon': srcMonCred,
+          },
+        );
+
+        // Target already has direct SSH (`dst-ssh-direct`), SSH via Bastion B (`dst-ssh-b`),
+        // and Monitor via Bastion B (`dst-mon-b` — no exact Bastion A match, so falls back once).
+        const dstSshCred = rc.SshCredential(
+          id: 'c-dst-ssh',
+          ownerServerId: 'dst',
+          user: 'ops',
+        );
+        const dstMonCred = rc.MonitorCredential(
+          id: 'c-dst-mon',
+          ownerServerId: 'dst',
+          pwd: 'dst',
+        );
+        const dstSshDirect = SshNode(
+          id: 'dst-ssh-direct',
+          ownerServerId: 'dst',
+          host: '10.0.0.9',
+          port: 22,
+          credentialId: 'c-dst-ssh',
+        );
+        const dstSshViaB = SshNode(
+          id: 'dst-ssh-b',
+          ownerServerId: 'dst',
+          host: '10.0.0.9',
+          port: 22,
+          credentialId: 'c-dst-ssh',
+          via: 'bastion-b',
+        );
+        final dstMonViaB = MonitorNode(
+          id: 'dst-mon-b',
+          ownerServerId: 'dst',
+          url: Uri.parse('https://10.0.0.9:3770'),
+          credentialId: 'c-dst-mon',
+          via: 'bastion-b',
+        );
+        const dst = Spi(
+          id: 'dst',
+          name: 'dst',
+          routes: [
+            ServerRoute(nodeId: 'dst-ssh-direct'),
+            ServerRoute(nodeId: 'dst-ssh-b'),
+            ServerRoute(nodeId: 'dst-mon-b'),
+          ],
+        );
+
+        final storeNodes = <String, Node>{
+          'bastion-a': bastionA,
+          'bastion-b': bastionB,
+          'dst-ssh-direct': dstSshDirect,
+          'dst-ssh-b': dstSshViaB,
+          'dst-mon-b': dstMonViaB,
+        };
+        final storeCreds = <String, rc.Credential>{
+          'c-bastion': bastionCred,
+          'c-dst-ssh': dstSshCred,
+          'c-dst-mon': dstMonCred,
+        };
+        final basePlanner = RoutePlanner(
+          nodesById: storeNodes,
+          credentialsById: storeCreds,
+          tailscaleAccountsById: const {},
+        );
+
+        var seq = 0;
+        final replacePlan = buildRouteBatchPlans(
+          sourceServerId: 'src',
+          sourceDraft: draft,
+          targetServers: const [dst],
+          storeNodes: storeNodes,
+          storeCreds: storeCreds,
+          basePlanner: basePlanner,
+          mode: RouteBatchApplyMode.replace,
+          preserveTargetEndpoints: true,
+          idGenerator: () => 'fresh-${++seq}',
+        ).single;
+
+        expect(replacePlan.canApply, isTrue);
+        final rRoutes = replacePlan.nextSpi!.routes;
+        expect(rRoutes, hasLength(4));
+        // Exact `via` matches reused their exact IDs rather than swapping.
+        expect(rRoutes[0].nodeId, 'dst-ssh-b');
+        expect(rRoutes[1].nodeId, 'dst-ssh-direct');
+        // First Monitor route reused `dst-mon-b` via fallback; second got a fresh ID.
+        expect(rRoutes[2].nodeId, 'dst-mon-b');
+        expect(rRoutes[3].nodeId, startsWith('fresh-'));
+        expect(
+          replacePlan.clearedPendingViaNodeIds,
+          containsAll(['dst-ssh-b', 'dst-ssh-direct', 'dst-mon-b']),
+        );
+
+        // Append mode never reuses existing IDs and deduplicates identical routes.
+        final appendPlan = buildRouteBatchPlans(
+          sourceServerId: 'src',
+          sourceDraft: draft,
+          targetServers: const [dst],
+          storeNodes: storeNodes,
+          storeCreds: storeCreds,
+          basePlanner: basePlanner,
+          mode: RouteBatchApplyMode.append,
+          preserveTargetEndpoints: true,
+          idGenerator: () => 'app-${++seq}',
+        ).single;
+
+        expect(appendPlan.canApply, isTrue);
+        // Existing 3 kept + 2 non-duplicate Monitor routes appended (both SSH routes deduped).
+        expect(appendPlan.nextSpi!.routes, hasLength(5));
+        expect(
+          appendPlan.nextSpi!.routes.take(3).map((r) => r.nodeId),
+          ['dst-ssh-direct', 'dst-ssh-b', 'dst-mon-b'],
+        );
+        expect(
+          appendPlan.nextSpi!.routes.skip(3).every((r) => r.nodeId.startsWith('app-')),
+          isTrue,
+        );
       },
     );
   });

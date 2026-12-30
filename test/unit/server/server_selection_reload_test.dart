@@ -4,6 +4,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/selection.dart';
@@ -11,6 +12,7 @@ import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/store/stores.dart';
 
 import '../../helpers/route_fixture.dart';
+import '../../helpers/test_db.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -24,15 +26,9 @@ void main() {
 
   tearDownAll(() async => tempDir.delete(recursive: true));
 
-  setUp(() async {
-    SqliteDb.openInMemory();
-    await Stores.init();
-  });
+  setUp(() => openTestDb(initStores: true));
 
-  tearDown(() async {
-    await getIt.reset();
-    await SqliteDb.close();
-  });
+  tearDown(closeTestDb);
 
   test('reload clears a selection whose server no longer exists', () async {
     final server = seedSshServer(
@@ -54,12 +50,14 @@ void main() {
   test(
     'reload updates an existing child provider without reconnecting',
     () async {
+      Stores.key.put(
+        const PrivateKeyInfo(id: 'deleted-key', name: 'deleted-key', key: 'KEY'),
+      );
       final original = seedSshServer(
         id: 'updated-server',
         name: 'before',
         host: '10.0.0.1',
         keyId: 'deleted-key',
-        strict: false,
       );
       final container = ProviderContainer();
       addTearDown(container.dispose);

@@ -7,6 +7,42 @@ import 'package:server_box/core/utils/blake3.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
+/// Typed failures produced while fetching, parsing, or verifying a plugin
+/// catalog or archive download.
+sealed class PluginCatalogException implements Exception {
+  const PluginCatalogException();
+}
+
+/// The catalog index payload was missing, malformed, or contained no valid entries.
+final class PluginCatalogInvalidException extends PluginCatalogException {
+  final String detail;
+
+  const PluginCatalogInvalidException(this.detail);
+
+  @override
+  String toString() => detail;
+}
+
+/// Downloaded archive bytes did not match the catalog entry's integrity digest.
+final class PluginCatalogDigestMismatchException
+    extends PluginCatalogException {
+  final String pluginId;
+  final String algorithm;
+  final String expected;
+  final String actual;
+
+  const PluginCatalogDigestMismatchException({
+    required this.pluginId,
+    required this.algorithm,
+    required this.expected,
+    required this.actual,
+  });
+
+  @override
+  String toString() =>
+      '$algorithm mismatch for $pluginId: expected $expected, got $actual';
+}
+
 /// A host's release as `minHostVersion` and `maxHostVersion` name it:
 /// `major.minor.patch` in plain numbers and nothing else, as Rust reads it
 /// (`sbm_app_runtime::package::HostVersion`).
@@ -622,7 +658,7 @@ final class PluginCatalog {
       throw ArgumentError.notNull('onRevocations');
     }
     if (catalogUrls.isEmpty) {
-      throw const FormatException('No catalog URLs provided');
+      throw const PluginCatalogInvalidException('No catalog URLs provided');
     }
     final perMirrorTimeout = catalogUrls.length > 1
         ? const Duration(seconds: 12)
@@ -737,8 +773,11 @@ final class PluginCatalog {
     if (expectedBlake3 != null && expectedBlake3.isNotEmpty) {
       final actual = blake3HexDart(bytes).toLowerCase();
       if (actual != expectedBlake3) {
-        throw FormatException(
-          'BLAKE3 mismatch for ${entry.id}: expected $expectedBlake3, got $actual',
+        throw PluginCatalogDigestMismatchException(
+          pluginId: entry.id,
+          algorithm: 'BLAKE3',
+          expected: expectedBlake3,
+          actual: actual,
         );
       }
     }
@@ -747,8 +786,11 @@ final class PluginCatalog {
     if (expectedSha != null && expectedSha.isNotEmpty) {
       final actual = crypto.sha256.convert(bytes).toString().toLowerCase();
       if (actual != expectedSha) {
-        throw FormatException(
-          'SHA-256 mismatch for ${entry.id}: expected $expectedSha, got $actual',
+        throw PluginCatalogDigestMismatchException(
+          pluginId: entry.id,
+          algorithm: 'SHA-256',
+          expected: expectedSha,
+          actual: actual,
         );
       }
     }
@@ -777,12 +819,19 @@ final class PluginCatalog {
     String? sourceUrl,
     bool isOfficial = false,
   }) {
-    final decoded = jsonDecode(utf8.decode(bytes));
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(utf8.decode(bytes));
+    } on FormatException catch (e) {
+      throw PluginCatalogInvalidException(e.message);
+    }
     final rawList = switch (decoded) {
       {'apps': final List<Object?> items} => items,
       {'plugins': final List<Object?> items} => items,
       final List<Object?> items => items,
-      _ => throw const FormatException('Invalid catalog JSON shape'),
+      _ => throw const PluginCatalogInvalidException(
+        'Invalid catalog JSON shape',
+      ),
     };
     final out = <PluginCatalogEntry>[];
     final seen = <String>{};
@@ -810,7 +859,9 @@ final class PluginCatalog {
       }
     }
     if (rawList.isNotEmpty && validSeen == 0) {
-      throw const FormatException('Catalog contains no valid plugin entries');
+      throw const PluginCatalogInvalidException(
+        'Catalog contains no valid plugin entries',
+      );
     }
     return out;
   }

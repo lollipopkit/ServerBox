@@ -1015,28 +1015,11 @@ final class _LinuxLaunchTile extends StatelessWidget {
   }
 }
 
-final class _ServerTileRevealNotifier extends Notifier<bool> {
-  _ServerTileRevealNotifier(this._serverId);
-
-  // ignore: unused_field
-  final String _serverId;
-
-  @override
-  bool build() => false;
-
-  void toggle() => state = !state;
-}
-
-final _serverTileRevealProvider = NotifierProvider.autoDispose
-    .family<_ServerTileRevealNotifier, bool, String>(
-      _ServerTileRevealNotifier.new,
-    );
-
 /// Server row inside the phone launchpad's Servers card.
 ///
 /// Remote server addresses remain hidden at rest for screenshot privacy, and
 /// can be revealed on pointer hover or via the row's accessible details menu.
-final class _ServerLaunchTile extends ConsumerWidget {
+final class _ServerLaunchTile extends ConsumerStatefulWidget {
   const _ServerLaunchTile({
     super.key,
     required this.spi,
@@ -1052,28 +1035,42 @@ final class _ServerLaunchTile extends ConsumerWidget {
   final VoidCallback onJumpLive;
   final VoidCallback onEdit;
 
-  List<ContextMenuAction> _menuActions(WidgetRef ref, bool revealAddress) => [
-    if (!SpiRouteQuery.isLocalServer(spi))
+  @override
+  ConsumerState<_ServerLaunchTile> createState() => _ServerLaunchTileState();
+}
+
+final class _ServerLaunchTileState extends ConsumerState<_ServerLaunchTile> {
+  bool _revealAddress = false;
+
+  @override
+  void didUpdateWidget(covariant _ServerLaunchTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.spi.id != oldWidget.spi.id) {
+      _revealAddress = false;
+    }
+  }
+
+  List<ContextMenuAction> _menuActions() => [
+    if (!SpiRouteQuery.isLocalServer(widget.spi))
       ContextMenuAction(
-        icon: revealAddress
+        icon: _revealAddress
             ? Icons.visibility_off_outlined
             : Icons.visibility_outlined,
         text: libL10n.host,
-        onTap: () =>
-            ref.read(_serverTileRevealProvider(spi.id).notifier).toggle(),
+        onTap: () => setState(() => _revealAddress = !_revealAddress),
       ),
     ContextMenuAction(
       icon: Icons.edit_outlined,
       text: libL10n.edit,
-      onTap: onEdit,
+      onTap: widget.onEdit,
     ),
   ];
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    final spi = widget.spi;
     final scheme = Theme.of(context).colorScheme;
     final muted = scheme.onSurfaceVariant;
-    final revealAddress = ref.watch(_serverTileRevealProvider(spi.id));
     final proto = _spiProtocol(
       spi,
       effectiveTransport: ref.watchPresentEffectiveTransport(spi.id),
@@ -1083,7 +1080,7 @@ final class _ServerLaunchTile extends ConsumerWidget {
     return Hover(
       builder: (hovered) {
         final showAddr =
-            SpiRouteQuery.isLocalServer(spi) || hovered || revealAddress;
+            SpiRouteQuery.isLocalServer(spi) || hovered || _revealAddress;
         return ListTile(
           contentPadding: const EdgeInsets.fromLTRB(13, 0, 4, 0),
           leading: SideRowMark(
@@ -1118,15 +1115,15 @@ final class _ServerLaunchTile extends ConsumerWidget {
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (liveCount > 0)
+              if (widget.liveCount > 0)
                 _LiveCountPill(
-                  count: liveCount,
-                  onTap: onJumpLive,
+                  count: widget.liveCount,
+                  onTap: widget.onJumpLive,
                   mobileTarget: true,
                 ),
               ContextMenuButton(
                 tooltip: libL10n.more,
-                actions: () => _menuActions(ref, revealAddress),
+                actions: _menuActions,
                 child: Padding(
                   padding: const EdgeInsets.all(8),
                   child: Icon(Icons.more_vert, size: 18, color: muted),
@@ -1134,16 +1131,16 @@ final class _ServerLaunchTile extends ConsumerWidget {
               ),
             ],
           ),
-          onTap: onTap,
+          onTap: widget.onTap,
           onLongPress: () => showContextMenu(
             context,
-            _menuActions(ref, revealAddress),
+            _menuActions(),
             title: spi.name,
           ),
         ).onSecondary(
           (pos) => showContextMenu(
             context,
-            _menuActions(ref, revealAddress),
+            _menuActions(),
             at: pos,
           ),
         );

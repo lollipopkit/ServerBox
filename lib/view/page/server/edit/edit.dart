@@ -12,7 +12,6 @@ import 'package:server_box/core/cloudflare/manager.dart';
 import 'package:server_box/core/diag.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/local/server.dart';
-import 'package:server_box/core/route.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/agent.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
@@ -29,8 +28,7 @@ import 'package:server_box/data/model/app/feature.dart';
 import 'package:server_box/data/model/app/scripts/cmd_types.dart';
 import 'package:server_box/data/model/bmc/bmc_cfg.dart';
 import 'package:server_box/data/model/bmc/bmc_credential.dart';
-import 'package:server_box/data/model/route/credential.dart' as rc;
-
+import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/route/route_ids.dart';
@@ -39,7 +37,6 @@ import 'package:server_box/data/model/server/geo.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/model/server/ssh_proxy.dart' show SshProxy;
 import 'package:server_box/data/model/server/system.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/model/server/wol_cfg.dart';
@@ -57,17 +54,18 @@ import 'package:server_box/src/rust/api/cloudflare.dart';
 import 'package:server_box/view/page/bmc/common.dart';
 import 'package:server_box/view/page/bmc/credential/edit.dart';
 import 'package:server_box/view/page/bmc/edit.dart';
+import 'package:server_box/view/page/edit_args.dart';
 import 'package:server_box/view/page/private_key/edit.dart';
 import 'package:server_box/view/page/route/node_kind_ui.dart' show nodeKindIcon;
+import 'package:server_box/view/page/route/route_draft.dart';
+import 'package:server_box/view/page/route/tailcat_qr.dart' as tailcat_qr;
+import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/page/server/custom_cmds.dart';
-import 'package:server_box/view/page/server/edit/edit_args.dart';
 import 'package:server_box/view/page/server/edit/host_route_hint.dart';
-import 'package:server_box/view/page/server/edit/route_draft.dart';
 import 'package:server_box/view/page/server/edit/route_editor.dart';
 import 'package:server_box/view/page/server/edit/route_guidance.dart';
 import 'package:server_box/view/page/server/edit/route_switch_sheet.dart';
 import 'package:server_box/view/page/server/edit/sections.dart';
-import 'package:server_box/view/page/server/edit/tailcat_qr.dart' as tailcat_qr;
 import 'package:server_box/view/widget/cert_sheet.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
 import 'package:server_box/view/widget/group_title.dart';
@@ -76,7 +74,7 @@ import 'package:server_box/view/widget/route_delete_confirm.dart';
 import 'package:server_box/view/widget/ssh_discovery/view.dart';
 import 'package:server_box/view/widget/tag_manager_sheet.dart';
 
-export 'package:server_box/view/page/server/edit/edit_args.dart'
+export 'package:server_box/view/page/edit_args.dart'
     show ServerDraft, ServerEditArgs, ServerEditSection;
 
 part 'actions_discovery.dart';
@@ -254,7 +252,7 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
   final _storedSecrets = <TextEditingController>{};
   final _persistedCredIdsWithPwd = <String>{};
   final _clearedPendingViaNodeIds = <String>{};
-  Map<String, rc.Credential>? _initialOwnedCredentials;
+  Map<String, Credential>? _initialOwnedCredentials;
   Map<String, Node>? _initialOwnedNodes;
   bool _sudoPasswordDirty = false;
   final _saving = ValueNotifier<bool>(false);
@@ -353,7 +351,7 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
           ),
         },
         ownedCredentials: {
-          credId: rc.SshCredential(
+          credId: SshCredential(
             id: credId,
             ownerServerId: _serverId,
             user: 'root',

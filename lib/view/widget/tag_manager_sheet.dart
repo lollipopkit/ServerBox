@@ -268,32 +268,11 @@ Future<void> _showTagDeleteSheet(
   required TagEntry entry,
   required int count,
 }) {
-  final stateKey = Object();
   return showResizableSheet<void>(
     context,
     restLimit: SheetScaffold.restLimit,
-    builder: (_) => _TagDeleteSheet(
-      stateKey: stateKey,
-      scope: scope,
-      entry: entry,
-      count: count,
-    ),
+    builder: (_) => _TagDeleteSheet(scope: scope, entry: entry, count: count),
   );
-}
-
-final _tagSheetBusyProvider = NotifierProvider.autoDispose
-    .family<_TagSheetBusyNotifier, bool, Object>(_TagSheetBusyNotifier.new);
-
-final class _TagSheetBusyNotifier extends Notifier<bool> {
-  _TagSheetBusyNotifier(Object _);
-
-  @override
-  bool build() => false;
-
-  void set(bool value) {
-    if (!ref.mounted) return;
-    state = value;
-  }
 }
 
 final _singleTagCurrentProvider = NotifierProvider.autoDispose
@@ -568,10 +547,10 @@ final class _TagFormSheet extends ConsumerStatefulWidget {
 }
 
 final class _TagFormSheetState extends ConsumerState<_TagFormSheet> {
-  final _stateKey = Object();
   late final TextEditingController _ctrl = TextEditingController(
     text: widget.renameFrom ?? '',
   );
+  bool _busy = false;
 
   bool get _isRename => widget.renameFrom != null;
 
@@ -601,8 +580,7 @@ final class _TagFormSheetState extends ConsumerState<_TagFormSheet> {
 
   Future<void> _submit() async {
     final registry = ref.read(tagRegistryProvider(widget.scope));
-    final busy = ref.read(_tagSheetBusyProvider(_stateKey));
-    if (!_canSubmit(registry, busy)) return;
+    if (!_canSubmit(registry, _busy)) return;
     final value = sanitizeTagName(_ctrl.text);
     final notifier = ref.read(tagRegistryProvider(widget.scope).notifier);
 
@@ -613,8 +591,7 @@ final class _TagFormSheetState extends ConsumerState<_TagFormSheet> {
       return;
     }
 
-    final busyNotifier = ref.read(_tagSheetBusyProvider(_stateKey).notifier);
-    busyNotifier.set(true);
+    setState(() => _busy = true);
     try {
       final ok = await notifier.renameTag(widget.renameFrom!, value);
       if (ok && mounted) {
@@ -625,14 +602,14 @@ final class _TagFormSheetState extends ConsumerState<_TagFormSheet> {
         context.showErrSheet(e, s);
       }
     } finally {
-      if (mounted) busyNotifier.set(false);
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final registry = ref.watch(tagRegistryProvider(widget.scope));
-    final busy = ref.watch(_tagSheetBusyProvider(_stateKey));
+    final busy = _busy;
 
     return _ctrl.listenVal((_) {
       final error = _validationError(registry);
@@ -667,63 +644,71 @@ final class _TagFormSheetState extends ConsumerState<_TagFormSheet> {
   }
 }
 
-final class _TagDeleteSheet extends ConsumerWidget {
+final class _TagDeleteSheet extends ConsumerStatefulWidget {
   const _TagDeleteSheet({
-    required this.stateKey,
     required this.scope,
     required this.entry,
     required this.count,
   });
 
-  final Object stateKey;
   final TagScope scope;
   final TagEntry entry;
   final int count;
 
-  void _hideInstead(BuildContext context, WidgetRef ref) {
-    ref.read(tagRegistryProvider(scope).notifier).setEnabled(entry.name, false);
-    Toast.show(l10n.tagHiddenToast(entry.name));
+  @override
+  ConsumerState<_TagDeleteSheet> createState() => _TagDeleteSheetState();
+}
+
+final class _TagDeleteSheetState extends ConsumerState<_TagDeleteSheet> {
+  bool _busy = false;
+
+  void _hideInstead() {
+    ref
+        .read(tagRegistryProvider(widget.scope).notifier)
+        .setEnabled(widget.entry.name, false);
+    Toast.show(l10n.tagHiddenToast(widget.entry.name));
     context.popSheet();
   }
 
-  Future<void> _confirmDelete(BuildContext context, WidgetRef ref) async {
-    if (ref.read(_tagSheetBusyProvider(stateKey))) return;
-    final busyNotifier = ref.read(_tagSheetBusyProvider(stateKey).notifier);
-    busyNotifier.set(true);
+  Future<void> _confirmDelete() async {
+    if (_busy) return;
+    setState(() => _busy = true);
     try {
-      await ref.read(tagRegistryProvider(scope).notifier).deleteTag(entry.name);
-      if (context.mounted) context.popSheet();
+      await ref
+          .read(tagRegistryProvider(widget.scope).notifier)
+          .deleteTag(widget.entry.name);
+      if (mounted) context.popSheet();
     } catch (e, s) {
-      if (context.mounted) context.showErrSheet(e, s);
+      if (mounted) context.showErrSheet(e, s);
     } finally {
-      if (context.mounted) busyNotifier.set(false);
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final busy = ref.watch(_tagSheetBusyProvider(stateKey));
-    final message = count > 0
-        ? l10n.tagDeleteInUseTip(entry.name, count)
-        : entry.enabled
-        ? l10n.tagDeleteUnusedTip(entry.name)
-        : l10n.tagDeleteHiddenTip(entry.name);
+  Widget build(BuildContext context) {
+    final busy = _busy;
+    final message = widget.count > 0
+        ? l10n.tagDeleteInUseTip(widget.entry.name, widget.count)
+        : widget.entry.enabled
+        ? l10n.tagDeleteUnusedTip(widget.entry.name)
+        : l10n.tagDeleteHiddenTip(widget.entry.name);
 
     return PopScope(
       canPop: !busy,
       child: SheetScaffold(
-        title: Text('${libL10n.delete} #${entry.name}'),
+        title: Text('${libL10n.delete} #${widget.entry.name}'),
         actions: [
           Btn.cancel(onTap: busy ? null : context.popSheet),
-          if (entry.enabled)
+          if (widget.entry.enabled)
             Btn.text(
               text: l10n.tagHideInstead,
-              onTap: busy ? null : () => _hideInstead(context, ref),
+              onTap: busy ? null : _hideInstead,
             ),
           Btn.text(
             text: libL10n.delete,
             textStyle: UIs.textRed,
-            onTap: busy ? null : () => unawaited(_confirmDelete(context, ref)),
+            onTap: busy ? null : () => unawaited(_confirmDelete()),
           ),
         ],
         child: Text(message),

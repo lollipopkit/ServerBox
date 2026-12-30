@@ -67,7 +67,7 @@ final class WebAppsNotifierProvider
   }
 }
 
-String _$webAppsNotifierHash() => r'2c3cdececa937ca19d5cbd9d253bf3732783be0b';
+String _$webAppsNotifierHash() => r'2ec5c0ac406d20d229c5ba6606130d1e5ff91137';
 
 /// The web apps a server's `monitor` agent deployed (its `stacks` feature)
 /// and the apps installed on its desk (`desk`), read while something shows

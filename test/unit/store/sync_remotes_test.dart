@@ -9,6 +9,8 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/store/sync_recorder.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../helpers/test_db.dart';
+
 String? _stampOf(String id) => SqliteDb.instance
     .select('SELECT hlc FROM sync_record WHERE c = ? AND id = ?;', ['kv:${Stores.syncRemote.name}', id])
     .firstOrNull?['hlc'] as String?;
@@ -26,16 +28,14 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await PrefStore.shared.init();
     FlutterSecureStorage.setMockInitialValues({});
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await openTestDb(initStores: true);
     SyncRecorder.resetForTest();
     SyncedStores.install();
   });
 
   tearDown(() async {
     await SyncRemotes.reset();
-    await getIt.reset();
-    await SqliteDb.close();
+    await closeTestDb();
   });
 
   test('synced with the secrets', () {

@@ -1,0 +1,169 @@
+import 'dart:async';
+
+import 'package:dartssh2/dartssh2.dart';
+import 'package:server_box/core/route/node_dialers.dart';
+import 'package:server_box/core/route/route_dial_service.dart';
+import 'package:server_box/core/ssh/algorithms.dart';
+import 'package:server_box/core/ssh/host_keys.dart';
+import 'package:server_box/core/ssh/proxy_command_trust.dart';
+import 'package:server_box/core/ssh/route_transport_socket.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/route_transport.dart';
+import 'package:server_box/data/model/route/credential.dart';
+import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/model/server/tailscale_account.dart';
+import 'package:server_box/data/res/default.dart';
+import 'package:server_box/data/store/stores.dart';
+
+/// The host key [node]'s server presents, read in the handshake and refused
+/// before anything is sent to sign in. Null when it does not answer within
+/// [timeout], connecting included, or a hop of [node]'s `via` chain is
+/// missing: a probe never goes around a hop.
+///
+/// [node] and its hops are dialed as the route layer dials them, the hops
+/// read from [nodesById] (the stores when null). Proposes what a connection
+/// to [node] would, with [prefer] first when given: a server whose key was
+/// remembered under that type negotiates it again.
+Future<HostKeyId?> probeHostKey(
+  SshNode node, {
+  String? prefer,
+  Map<String, Node>? nodesById,
+  Map<String, Credential>? credentialsById,
+  Map<String, TailscaleAccount>? tailscaleAccountsById,
+  Duration? timeout,
+}) async {
+  if (node.host.trim().isEmpty) return null;
+  final hasStores = Stores.isRegistered;
+  final nodes = <String, Node>{
+    ...?nodesById ??
+        (hasStores ? {for (final n in Stores.node.fetch()) n.id: n} : null),
+    node.id: node,
+  };
+  final slowStart = _chainOf(node, nodes).any(
+    (n) => n is TailscaleNode || n is TailcatNode || n is CloudflareNode,
+  );
+  final resolved = RouteDialService.resolveTimeout(timeout);
+  final effectiveTimeout =
+      timeout == null && slowStart && resolved < kConnectTimeout
+      ? kConnectTimeout
+      : resolved;
+  final credentials =
+      credentialsById ??
+      (hasStores
+          ? {for (final c in Stores.credential.fetch()) c.id: c}
+          : const <String, Credential>{});
+  final accounts =
+      tailscaleAccountsById ??
+      (hasStores
+          ? {for (final a in Stores.tailscaleAccount.fetch()) a.id: a}
+          : const <String, TailscaleAccount>{});
+  // A hop whose `via` or credential is still pending in `sync_state` would
+  // be dialed around: refused, as a missing hop is.
+  if (nodesById == null && hasStores) {
+    final pendingVias = Stores.node.allPendingVias();
+    final pendingCreds = Stores.node.allPendingCreds();
+    if (_chainOf(node, nodes).any(
+      (n) => pendingVias.containsKey(n.id) || pendingCreds.containsKey(n.id),
+    )) {
+      return null;
+    }
+  }
+  final cred = credentials[node.credentialId];
+  // Fallback for `%n` on nodes without an explicit `SshNode.alias`: their
+  // owning server's name.
+  final serverNames = hasStores
+      ? {for (final s in Stores.server.fetch()) s.id: s.name}
+      : const <String, String>{};
+  final owner = node.ownerServerId;
+  final context = RouteDialContext(
+    spi: Spi(
+      id: owner ?? node.id,
+      name: (owner == null ? null : serverNames[owner]) ?? node.name ?? node.host,
+    ),
+    serverNamesById: serverNames,
+    nodesById: nodes,
+    credentialsById: credentials,
+    tailscaleAccountsById: accounts,
+    // A bastion on the way is trusted as it is for a dial, and never asked
+    // about: a probe has nobody to ask.
+    knownHostFingerprints: loadKnownHostFingerprints(),
+    approvedProxyCommands: Map<String, String>.of(
+      ProxyCommandTrust.loadAll(),
+    ),
+    hostCertAuthorities: loadHostCertAuthorities(),
+    options: RouteDialOptions(
+      onHostKeyPrompt: (_) async => false,
+      allowBrowserAuth: false,
+      allowProxyCommandPrompt: false,
+      onProxyCommandPrompt: (_) async => false,
+      timeout: effectiveTimeout,
+    ),
+  );
+  final cancel = DialCancel();
+  RouteTransport? transport;
+  SSHClient? client;
+  final found = Completer<HostKeyId?>();
+  Future<void> run() async {
+    final opened = await openTransportChainForNode(
+      node,
+      context: context,
+      cancel: cancel,
+    );
+    // Too late: the caller has given up, and `finally` has run.
+    if (found.isCompleted) {
+      opened.destroy();
+      return;
+    }
+    transport = opened;
+    client = SSHClient(
+      RouteTransportSshSocket(opened, label: 'Probe(${node.id})'),
+      username: cred is SshCredential ? cred.user : 'root',
+      algorithms: SshAlgorithms.of(node, pinnedKeyTypes: {?prefer}),
+      onVerifyHostKey: (type, fingerprint) {
+        if (!found.isCompleted) {
+          found.complete((
+            type: type,
+            fingerprint: fingerprintToOpenSsh(fingerprint),
+          ));
+        }
+        return false;
+      },
+    );
+    await client!.done;
+  }
+
+  final timer = Timer(effectiveTimeout, () {
+    if (!found.isCompleted) found.complete(null);
+  });
+  try {
+    unawaited(
+      run().then(
+        (_) {
+          if (!found.isCompleted) found.complete(null);
+        },
+        onError: (Object _) {
+          // Refused, unreachable, a hop missing or not SSH: nothing to tell
+          // them apart by.
+          if (!found.isCompleted) found.complete(null);
+        },
+      ),
+    );
+    return await found.future;
+  } finally {
+    timer.cancel();
+    cancel.cancel();
+    client?.close();
+    transport?.destroy();
+  }
+}
+
+/// [node] and the hops its `via` names in [nodes], nearest first.
+Iterable<Node> _chainOf(Node node, Map<String, Node> nodes) sync* {
+  final seen = <String>{};
+  Node? cur = node;
+  while (cur != null && seen.add(cur.id)) {
+    yield cur;
+    cur = cur.via == null ? null : nodes[cur.via!];
+  }
+}

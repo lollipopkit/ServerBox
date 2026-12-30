@@ -14,7 +14,6 @@ import 'package:server_box/core/sync/backup_v1_restore.dart';
 import 'package:server_box/core/sync/category.dart';
 import 'package:server_box/core/sync/lkc.dart';
 import 'package:server_box/data/file/backend/local.dart';
-import 'package:server_box/data/model/app/bak/backup.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
@@ -32,19 +31,16 @@ import 'package:server_box/data/store/sync_records.dart';
 export 'package:server_box/core/sync/backup_v1_restore.dart'
     show BackupV1Restore;
 
-/// Adapts a decoded [BackupV2] or [BackupV1] DTO to fl_lib's [Mergeable].
+/// Adapts a decoded [BackupPayload] DTO to fl_lib's [Mergeable].
 final class MergeableBackup implements Mergeable {
   const MergeableBackup(this.payload);
 
-  final Object payload;
+  final BackupPayload payload;
 
   @override
   Future<void> merge({bool force = false}) => switch (payload) {
     final BackupV2 v2 => v2.merge(force: force),
     final BackupV1 v1 => v1.merge(force: force),
-    _ => throw UnsupportedError(
-      'Unsupported backup payload: ${payload.runtimeType}',
-    ),
   };
 }
 
@@ -105,7 +101,7 @@ abstract final class BackupArchive {
       encodeBackupArchive,
       (
         jsonTree: BackupV2.toJsonValue(bak.toJson()),
-        compress: BackupV2.compressBackups,
+        compress: true,
       ),
     );
     final Uint8List bytes = switch (seal) {
@@ -239,7 +235,10 @@ extension BackupV2Restore on BackupV2 {
 
   Map<String, Object?> _storeRows(String name) => switch (stores[name]) {
     final Map<String, Object?> rows => rows,
-    final Map<Object?, Object?> rows => rows.cast<String, Object?>(),
+    final Map<Object?, Object?> rows => {
+      for (final entry in rows.entries)
+        if (entry.key case final String k) k: entry.value,
+    },
     _ => const {},
   };
 
@@ -263,12 +262,14 @@ extension BackupV2Restore on BackupV2 {
     // commit the whole restore as one unit so a later failure cannot leave the
     // earlier stores visible without it.
     final restored = planRestoredServerGraph(this, force: force);
-    final keysBefore = [for (final k in Stores.key.fetch()) k.key];
-    final tailscaleAccountsBefore = Stores.tailscaleAccount.fetch();
-    final credentialsBefore = Stores.credential.fetch();
-    final nodesBefore = Stores.node.fetch();
-    final pendingNodeViasBefore = PendingRefs.allNodeVias(Stores.node.db);
-    final pendingNodeCredsBefore = PendingRefs.allNodeCreds(Stores.node.db);
+    final before = StoreBeforeSnapshot(
+      keys: [for (final k in Stores.key.fetch()) k.key],
+      tailscaleAccounts: Stores.tailscaleAccount.fetch(),
+      credentials: Stores.credential.fetch(),
+      nodes: Stores.node.fetch(),
+      pendingNodeVias: Stores.node.allPendingVias(),
+      pendingNodeCreds: Stores.node.allPendingCreds(),
+    );
     // A restore the user started ([force]) is their change, and syncs out; a
     // sync's merge is another device's, stamped as no device's
     // (`SyncRecorder.applying`).
@@ -331,24 +332,22 @@ extension BackupV2Restore on BackupV2 {
     // transaction commits, so a failed restore leaves every store as it was.
     // The themes installed before it stay installed, selected by nothing.
     StoreInvalidation.after(
-      servers: changed.servers,
-      serverOrder: changed.settings.contains(Stores.setting.serverOrder.key),
-      credentials: changed.credentials,
-      nodes: changed.nodes,
-      keys: changed.keys,
-      tailscale: changed.tailscale,
-      creds: changed.creds,
-      bmcTargets: changed.bmcTargets,
-      snippets: changed.snippets,
-      forwards: changed.forwards,
-      remoteDesktops: changed.remoteDesktops,
-      containers: changed.container,
-      keysBefore: keysBefore,
-      tailscaleAccountsBefore: tailscaleAccountsBefore,
-      credentialsBefore: credentialsBefore,
-      nodesBefore: nodesBefore,
-      pendingNodeViasBefore: pendingNodeViasBefore,
-      pendingNodeCredsBefore: pendingNodeCredsBefore,
+      {
+        if (changed.servers) InvalidatedStore.servers,
+        if (changed.settings.contains(Stores.setting.serverOrder.key))
+          InvalidatedStore.serverOrder,
+        if (changed.credentials) InvalidatedStore.routeCredentials,
+        if (changed.nodes) InvalidatedStore.nodes,
+        if (changed.keys) InvalidatedStore.keys,
+        if (changed.tailscale) InvalidatedStore.tailscaleAccounts,
+        if (changed.creds) InvalidatedStore.bmcCredentials,
+        if (changed.bmcTargets) InvalidatedStore.bmcTargets,
+        if (changed.snippets) InvalidatedStore.snippets,
+        if (changed.forwards) InvalidatedStore.portForwards,
+        if (changed.remoteDesktops) InvalidatedStore.remoteDesktops,
+        if (changed.container) InvalidatedStore.containers,
+      },
+      before: before,
       fromSync: !force,
     );
     Stores.history.notifyKeys(changed.history);
@@ -368,6 +367,7 @@ extension BackupV2Restore on BackupV2 {
         force: force,
         serverIds: restored.serverIds,
       );
+      PluginBackup.syncAfterBackupRestore(force: force);
     }
 
     backupV2Logger.info('Merge completed');

@@ -1,25 +1,8 @@
 import 'package:fl_lib/fl_lib.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/app_navigator.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/store/stores.dart';
-
-final _adHocSshKeyIdProvider = NotifierProvider.autoDispose
-    .family<_AdHocSshKeyIdNotifier, String?, Object>(
-      _AdHocSshKeyIdNotifier.new,
-    );
-
-final class _AdHocSshKeyIdNotifier extends Notifier<String?> {
-  _AdHocSshKeyIdNotifier(this.key);
-
-  final Object key;
-
-  @override
-  String? build() => null;
-
-  void set(String? value) => state = value;
-}
 
 /// How to authenticate to a host the Agent wants to reach.
 ///
@@ -67,18 +50,17 @@ Future<AdHocSshCredential?> promptAdHocSshCredential({
   final controller = TextEditingController();
   // The stored key in use, or null for the password. Not offered at all when
   // there are no keys, so the common case stays one field.
-  final stateKey = Object();
+  final selectedKeyId = ValueNotifier<String?>(null);
 
   // Disposed with the field, not when the dialog answers. See [DisposeWith].
   return await ctx.showSheet<AdHocSshCredential>(
     title: ctx.l10n.agentSshConnectTitle,
     dismissible: false,
     child: DisposeWith(
-      notifiers: [controller],
-      child: Consumer(
-        builder: (context, ref, _) {
-          final keyId = ref.watch(_adHocSshKeyIdProvider(stateKey));
-          return Column(
+      notifiers: [controller, selectedKeyId],
+      child: selectedKeyId.listenVal(
+        (keyId) => Builder(
+          builder: (context) => Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -99,9 +81,7 @@ Future<AdHocSshCredential?> promptAdHocSshCredential({
                       : keys.firstWhere((key) => key.id == id).name,
                   onChanged: (value) {
                     if (!context.mounted) return;
-                    ref
-                        .read(_adHocSshKeyIdProvider(stateKey).notifier)
-                        .set(value);
+                    selectedKeyId.value = value;
                   },
                 ),
               if (keyId == null)
@@ -114,24 +94,22 @@ Future<AdHocSshCredential?> promptAdHocSshCredential({
                       context.popSheet(AdHocSshCredential.password(value)),
                 ),
             ],
-          );
-        },
+          ),
+        ),
       ),
     ),
     actionsBuilder: (dialogContext) => [
       Btn.cancel(),
-      Consumer(
-        builder: (_, ref, _) => Btn.text(
-          text: libL10n.ok,
-          onTap: () {
-            final keyId = ref.read(_adHocSshKeyIdProvider(stateKey));
-            dialogContext.pop(
-              keyId == null
-                  ? AdHocSshCredential.password(controller.text)
-                  : AdHocSshCredential.privateKey(keyId),
-            );
-          },
-        ),
+      Btn.text(
+        text: libL10n.ok,
+        onTap: () {
+          final keyId = selectedKeyId.value;
+          dialogContext.pop(
+            keyId == null
+                ? AdHocSshCredential.password(controller.text)
+                : AdHocSshCredential.privateKey(keyId),
+          );
+        },
       ),
     ],
   );

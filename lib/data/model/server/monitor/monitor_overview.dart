@@ -6,7 +6,9 @@ library;
 DateTime? _time(Object? raw) => raw is String ? DateTime.tryParse(raw)?.toLocal() : null;
 
 DateTime? _unix(Object? raw) =>
-    raw is num ? DateTime.fromMillisecondsSinceEpoch(raw.toInt() * 1000) : null;
+    raw is num && raw.isFinite ? DateTime.fromMillisecondsSinceEpoch(raw.toInt() * 1000) : null;
+
+int? _int(Object? raw) => raw is num && raw.isFinite ? raw.toInt() : null;
 
 String _str(Object? raw) => raw is String ? raw : '';
 
@@ -80,7 +82,10 @@ class MonitorUpdate {
     install: MonitorInstall.parse(json['install']),
     command: _opt(json['command']),
     needsPassword: json['needs_password'] == true,
-    run: json['run'] is Map<String, dynamic> ? MonitorUpdateRun.fromJson(json['run'] as Map<String, dynamic>) : null,
+    run: switch (json['run']) {
+      final Map<String, dynamic> m => MonitorUpdateRun.fromJson(m),
+      _ => null,
+    },
   );
 }
 
@@ -111,8 +116,11 @@ class MonitorUpdateRun {
   factory MonitorUpdateRun.fromJson(Map<String, dynamic> json) => MonitorUpdateRun(
     state: MonitorUpdateRunState.parse(json['state']),
     startedAt: _time(json['started_at']),
-    exit: json['exit'] is num ? (json['exit'] as num).toInt() : null,
-    lines: [for (final line in json['lines'] is List ? json['lines'] as List : const []) if (line is String) line],
+    exit: _int(json['exit']),
+    lines: switch (json['lines']) {
+      final List<Object?> raw => raw.whereType<String>().toList(),
+      _ => const [],
+    },
   );
 }
 
@@ -197,14 +205,17 @@ class MonitorNotice {
   final bool read;
 
   factory MonitorNotice.fromJson(Map<String, dynamic> json) => MonitorNotice(
-    id: (json['id'] as num?)?.toInt() ?? 0,
+    id: _int(json['id']) ?? 0,
     createdAt: _time(json['created_at']),
     level: _str(json['level']),
     source: _str(json['source']),
     subject: _str(json['subject']),
     body: _str(json['body']),
     kind: _opt(json['kind']),
-    params: json['params'] is Map<String, dynamic> ? json['params'] as Map<String, dynamic> : const {},
+    params: switch (json['params']) {
+      final Map<String, dynamic> m => m,
+      _ => const {},
+    },
     read: json['read'] == true,
   );
 
@@ -226,7 +237,10 @@ class MonitorNotice {
     _ => '',
   };
 
-  List<String> paramList(String key) => [...?(params[key] as List?)?.whereType<String>()];
+  List<String> paramList(String key) => switch (params[key]) {
+    final List<Object?> raw => raw.whereType<String>().toList(),
+    _ => const [],
+  };
 }
 
 class MonitorNotices {
@@ -238,7 +252,7 @@ class MonitorNotices {
 
   factory MonitorNotices.fromJson(Map<String, dynamic> json) => MonitorNotices(
     notices: [for (final row in _rows(json['notifications'])) MonitorNotice.fromJson(row)],
-    unread: (json['unread'] as num?)?.toInt() ?? 0,
+    unread: _int(json['unread']) ?? 0,
   );
 }
 
@@ -275,7 +289,7 @@ class MonitorAuditEntry {
   final String? detail;
 
   factory MonitorAuditEntry.fromJson(Map<String, dynamic> json) => MonitorAuditEntry(
-    id: (json['id'] as num?)?.toInt() ?? 0,
+    id: _int(json['id']) ?? 0,
     at: _time(json['timestamp']),
     kind: _str(json['kind']),
     action: _str(json['action']),
@@ -319,7 +333,7 @@ class MonitorAuditPage {
 
   factory MonitorAuditPage.fromJson(Map<String, dynamic> json) => MonitorAuditPage(
     entries: [for (final row in _rows(json['entries'])) MonitorAuditEntry.fromJson(row)],
-    next: (json['next'] as num?)?.toInt(),
+    next: _int(json['next']),
   );
 }
 
@@ -411,7 +425,7 @@ class MonitorLoginDevice {
   final DateTime? lastUsed;
 
   factory MonitorLoginDevice.fromJson(Map<String, dynamic> json) => MonitorLoginDevice(
-    id: (json['id'] as num?)?.toInt() ?? 0,
+    id: _int(json['id']) ?? 0,
     label: _str(json['label']),
     lastIp: _opt(json['last_ip']),
     createdAt: _unix(json['created_at']),

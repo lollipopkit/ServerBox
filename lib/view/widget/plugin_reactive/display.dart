@@ -5,12 +5,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
-import 'package:server_box/data/provider/plugin/plugin_store.dart';
+import 'package:server_box/data/provider/plugin/reactive_ui_store.dart';
 import 'package:server_box/view/widget/plugin_charts.dart';
 import 'package:server_box/view/widget/plugin_image.dart';
+import 'package:server_box/view/widget/plugin_reactive/primitives.dart';
 import 'package:server_box/view/widget/plugin_reactive/scopes.dart';
-import 'package:server_box/view/widget/plugin_ui.dart';
-import 'package:server_box/view/widget/progress_line.dart';
 import 'package:server_box/view/widget/surface_widgets.dart';
 
 final class BoundEmpty extends ConsumerWidget {
@@ -289,19 +288,13 @@ final class BoundText extends ConsumerWidget {
                   ?.toString() ??
               node.text)
         : node.text;
-    final base = switch (node.style) {
-      'title' => Theme.of(context).textTheme.titleMedium,
-      'headline' => Theme.of(context).textTheme.titleLarge,
-      'caption' => UIs.text12Grey,
-      _ => Theme.of(context).textTheme.bodyMedium,
-    };
     return Text(
       text,
-      style: (base ?? const TextStyle()).copyWith(
-        fontFamily: node.monospace ? 'monospace' : null,
-        color: node.tone == null
-            ? null
-            : resolvePluginUiTone(context, node.tone),
+      style: pluginUiTextStyle(
+        context,
+        style: node.style,
+        monospace: node.monospace,
+        tone: node.tone,
       ),
     );
   }
@@ -343,15 +336,7 @@ final class BoundProgress extends ConsumerWidget {
         ? ref.watch(pluginValueProvider((sessionId, node.valueKey!))).value
         : node.value;
     final value = safeRatio(raw);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      spacing: 4,
-      children: [
-        if (node.label != null) Text(node.label!, style: UIs.text12Grey),
-        ProgressLine(value: value),
-      ],
-    );
+    return PluginUiProgressWidget(value: value, label: node.label);
   }
 }
 

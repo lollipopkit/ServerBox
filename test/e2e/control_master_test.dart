@@ -60,8 +60,10 @@ void main() {
       final client = (await RouteDialService.dialSsh(
         target,
         knownHostFingerprints: const {},
-        onHostKeyPrompt: (_) async => true,
-        onHostKeyAccepted: (_, _) {},
+        options: RouteDialOptions(
+          onHostKeyPrompt: (_) async => true,
+          onHostKeyAccepted: (_, _) {},
+        ),
       )).client;
       try {
         return utf8.decode(await client.run('hostname')).trim();

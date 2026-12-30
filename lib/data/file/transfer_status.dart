@@ -5,16 +5,17 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart'
     show listEquals, mapEquals, visibleForTesting;
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/service/in_flight_work.dart';
 import 'package:server_box/core/tailscale/manager.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/file/backend/local.dart';
 import 'package:server_box/data/file/backend/monitor.dart';
 import 'package:server_box/data/file/copy_tree.dart';
 import 'package:server_box/data/file/transfer.dart';
+import 'package:server_box/data/file/transfer_refs.dart';
 import 'package:server_box/data/file/transfer_worker.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
@@ -382,7 +383,7 @@ class FileTransferStatus {
     } catch (e, s) {
       if (_disposed || _cancelled) return;
       Loggers.app.warning('Failed to initialize the transfer worker', e, s);
-      onNotify(e);
+      onNotify(TransferFailedEvent(e));
     }
   }
 
@@ -419,7 +420,7 @@ class FileTransferStatus {
     Object? error;
     _inlineIoActive = true;
     try {
-      onNotify(FileTransferStage.preparing);
+      onNotify(const TransferStageEvent(FileTransferStage.preparing));
       final watch = Stopwatch()..start();
       Future<void> executeCopy(
         FileBackend copySource,
@@ -438,8 +439,8 @@ class FileTransferStatus {
         );
         if (active.move) plan.requireWhole();
         onNotify(TransferLeftOut(plan.skipped));
-        onNotify(plan.totalBytes);
-        onNotify(FileTransferStage.loading);
+        onNotify(TransferSizeEvent(plan.totalBytes));
+        onNotify(const TransferStageEvent(FileTransferStage.loading));
 
         final total = plan.totalBytes;
         await runCopy(
@@ -458,11 +459,13 @@ class FileTransferStatus {
           approved: active.approved,
           cancelled: () => _cancelled,
           onProgress: (transferred) => onNotify(
-            FileTransferProgress(
-              percent: total == 0
-                  ? 0
-                  : (transferred / total * 100).clamp(0, 100).toDouble(),
-              transferredBytes: transferred,
+            TransferProgressEvent(
+              FileTransferProgress(
+                percent: total == 0
+                    ? 0
+                    : (transferred / total * 100).clamp(0, 100).toDouble(),
+                transferredBytes: transferred,
+              ),
             ),
           ),
         );
@@ -477,19 +480,15 @@ class FileTransferStatus {
         }
       }
 
-      // Pin a Monitor source before snapshotting/planning so move verification,
-      // planning, reading, and post-move removal stay on the exact same agent.
-      if (source is MonitorFileBackend) {
-        final sameBackend = identical(source, dest);
-        await source.runPinned(
-          (pinnedSource) => executeCopy(
-            pinnedSource,
-            sameBackend ? pinnedSource : dest,
-          ),
-        );
-      } else {
-        await executeCopy(source, dest);
-      }
+      // Pin the source before snapshotting/planning so move verification,
+      // planning, reading, and post-move removal stay on the exact same lease.
+      final sameBackend = identical(source, dest);
+      await source.runPinned(
+        (pinnedSource) => executeCopy(
+          pinnedSource,
+          sameBackend ? pinnedSource : dest,
+        ),
+      );
 
       spentTime = watch.elapsed;
     } on CopyCancelled {
@@ -517,11 +516,11 @@ class FileTransferStatus {
       return;
     }
     if (error != null) {
-      onNotify(error);
+      onNotify(TransferFailedEvent(error));
     }
     if (spentTime != null) {
-      onNotify(spentTime);
-      onNotify(FileTransferStage.finished);
+      onNotify(TransferSpentTimeEvent(spentTime));
+      onNotify(const TransferStageEvent(FileTransferStage.finished));
     }
   }
 
@@ -586,25 +585,25 @@ class FileTransferStatus {
     return (ok: caps.access.ok, nodeId: nodeId, graph: graph);
   }
 
-  bool _canFallbackToMonitor(dynamic event) {
-    if (worker == null || _fellBackToMonitor || _cancelled || event is! Object) {
+  bool _canFallbackToMonitor(Object err) {
+    if (worker == null || _fellBackToMonitor || _cancelled) {
       return false;
     }
-    if (isTransportFailoverBlocked(event)) return false;
-    if (event is FileSystemException) return false;
-    if (event is SftpError && !isSftpTransportFailure(event)) return false;
+    if (isTransportFailoverBlocked(err)) return false;
+    if (err is FileSystemException) return false;
+    if (err is SftpError && !isSftpTransportFailure(err)) return false;
     if (status == null || status == FileTransferStage.preparing) return true;
     // Once `connected` has been emitted, local I/O checks and remote open/stat
     // calls also run before `loading`. Restrict fallback here to genuine
     // transport/connection errors so path-level SFTP rejections or local file
     // errors do not silently switch transports.
     if (status == FileTransferStage.connected) {
-      return event is SocketException ||
-          event is TimeoutException ||
-          event is SSHError ||
-          event is SSHErr ||
-          event is MonitorHttpErr ||
-          isSftpTransportFailure(event);
+      return err is SocketException ||
+          err is TimeoutException ||
+          err is SSHError ||
+          err is SSHErr ||
+          err is MonitorHttpErr ||
+          isSftpTransportFailure(err);
     }
     return false;
   }
@@ -618,7 +617,7 @@ class FileTransferStatus {
         SpiRouteQuery.hasEnabledKind(from.spi, NodeKind.monitor);
   }
 
-  Future<void> _fallbackToMonitor(dynamic originalError) async {
+  Future<void> _fallbackToMonitor(Object originalError) async {
     worker?.dispose();
     worker = null;
 
@@ -646,13 +645,13 @@ class FileTransferStatus {
     final MonitorFileRef monitorSource;
     try {
       monitorSource = (probed.nodeId != null && probed.graph != null)
-          ? MonitorFileRef.fromGraph(
+          ? TransferRefs.monitorFromGraph(
               from.spi,
               from.path,
               routeGraph: probed.graph!,
               pinnedNodeId: probed.nodeId,
             )
-          : MonitorFileRef.forServer(
+          : TransferRefs.monitorForServer(
               from.spi,
               from.path,
               pinnedNodeId: probed.nodeId,
@@ -685,10 +684,10 @@ class FileTransferStatus {
     }
   }
 
-  void _failTransfer(dynamic event) {
+  void _failTransfer(Object err) {
     if (_disposed) return;
     _committing = false;
-    error = event is Exception ? event : Exception('transfer event: $event');
+    error = err is Exception ? err : Exception('transfer event: $err');
     Loggers.app.warning(error);
     notifyListeners();
     dispose();
@@ -698,7 +697,7 @@ class FileTransferStatus {
   Timer? _trailingProgressTimer;
   static const _progressNotifyInterval = Duration(milliseconds: 100);
 
-  void onNotify(dynamic event) {
+  void onNotify(TransferEvent event) {
     // Nothing after the end. Killing a worker does not recall the messages it
     // already sent, so a cancelled transfer could still be handed a progress
     // update or a stage — and would publish it, moving a row that is no longer
@@ -708,13 +707,13 @@ class FileTransferStatus {
     var shouldDispose = false;
     var shouldNotify = true;
     switch (event) {
-      case final FileTransferStage val:
-        status = val;
+      case TransferStageEvent(:final stage):
+        status = stage;
         if (status == FileTransferStage.finished) {
           _committing = false;
           dispose();
         }
-      case final FileTransferProgress val:
+      case TransferProgressEvent(progress: final val):
         progress = val.percent;
         transferredBytes = val.transferredBytes;
         _initSpeedSampleIfNeeded(val.transferredBytes);
@@ -740,32 +739,32 @@ class FileTransferStatus {
             },
           );
         }
-      case final int val:
+      case TransferSizeEvent(size: final val):
         size = val;
-      case final Duration d:
+      case TransferSpentTimeEvent(spentTime: final d):
         spentTime = d;
-      case final TransferStaging val:
+      case TransferStaging(:final path):
         // An empty path means "renamed into place, nothing left to clean up".
-        if (val.path.isEmpty) {
+        if (path.isEmpty) {
           stagingPath = null;
           committedToDestination = true;
         } else {
-          stagingPath = val.path;
+          stagingPath = path;
         }
-      case final TransferLeftOut val:
-        leftOut = val.paths;
-      case final TransferDestinationFailure val:
-        _failTransfer(val.error);
+      case TransferLeftOut(:final paths):
+        leftOut = paths;
+      case TransferDestinationFailure(:final error):
+        _failTransfer(error);
         return;
-      default:
-        if (_canFallbackToMonitor(event) && _hasMonitorFallbackCandidate()) {
+      case TransferFailedEvent(error: final err):
+        if (_canFallbackToMonitor(err) && _hasMonitorFallbackCandidate()) {
           _fellBackToMonitor = true;
-          unawaited(_fallbackToMonitor(event));
+          unawaited(_fallbackToMonitor(err));
           return;
         }
         // Whatever it was, the copy is over: nothing is left to wait for.
         _committing = false;
-        error = event is Exception ? event : Exception('transfer event: $event');
+        error = err is Exception ? err : Exception('transfer event: $err');
         Loggers.app.warning(error);
         shouldDispose = true;
     }

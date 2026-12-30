@@ -2,11 +2,11 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/route.dart';
 import 'package:server_box/data/model/app/feature.dart';
 import 'package:server_box/data/model/server/remote_desktop.dart';
 import 'package:server_box/data/provider/remote_desktop.dart';
 import 'package:server_box/view/page/remote_desktop/profile_edit.dart';
+import 'package:server_box/view/page/routes.dart';
 
 /// What the pane is on when it is on a profile being added.
 const _newProfile = #newRemoteDesktopProfile;
@@ -346,7 +346,7 @@ extension _Actions on RemoteDesktopProfilesPage {
     // is not to be used then. Both providers are kept alive.
     final sessions = ref.read(remoteDesktopSessionsProvider.notifier);
     final profiles = ref.read(remoteDesktopProfilesProvider(args.spi.id).notifier);
-    await sessions.closeForProfile(profile.id);
-    profiles.delete(profile);
+    sessions.closeForProfile(profile.id);
+    profiles.delete(profile.id);
   }
 }

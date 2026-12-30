@@ -1,10 +1,10 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/route/server_capabilities.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/app/menu/server_func.dart';
 import 'package:server_box/data/model/route/node.dart';
-import 'package:server_box/data/model/server/capabilities.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/workspace/workspace.dart';
@@ -60,7 +60,7 @@ extension WorkspaceViewX on WorkspaceView {
     String? targetOs,
   }) {
     if (pluginId case final pid?) {
-      final hasShell = ServerCapabilities.ofSpi(spi, granted: granted).shell;
+      final hasShell = SpiCapabilities.ofSpi(spi, granted: granted).shell;
       if (!hasShell) {
         final agentOnly = !SpiRouteQuery.hasEnabledKind(spi, NodeKind.ssh);
         if (agentOnly &&
