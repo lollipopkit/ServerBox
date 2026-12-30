@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:server_box/core/utils/secure_endpoint.dart';
 import 'package:server_box/core/utils/tailnet.dart'
-    show isTailnetHost, isTailnetPeerHost;
+    show couldBeTailnetPeer, isTailnetPeerHost;
 import 'package:server_box/data/model/route/credential.dart';
 
 /// Kind discriminator stored in `node.kind`.
@@ -316,23 +316,17 @@ final class MonitorNode extends Node {
   @override
   NodeKind get kind => NodeKind.monitor;
 
-  /// Whether [url] is refused for being plaintext, and turning
-  /// [allowInsecure] on is what would let it through.
-  bool get needsInsecureOptIn => plaintextNeedsOptIn(
-    url,
-    allowInsecure: allowInsecure,
-  );
-
-  /// [needsInsecureOptIn] for this node when [firstHop] is its `via`.
+  /// [plaintextNeedsOptIn] for this node when [firstHop] is its `via`.
   ///
   /// A `TailscaleNode` first hop is the App's own userspace tailnet, but the
   /// route layer only keeps plaintext inside WireGuard when the destination is
   /// one of that account's peers ([tailscalePeerHostsByAccountId]); any other
   /// address falls back to the host network, so it still needs the opt-in.
   ///
-  /// An account missing from the map means its peers are not known yet, which
-  /// answers `false`: a cold start must not call a legitimate peer route
-  /// insecure. The dial layer proves the peer before any byte leaves.
+  /// An account missing from the map means its peers are not known yet: a
+  /// destination that could still be one needs no opt-in, while an address
+  /// outside Tailscale's space is not a peer and does. The dial layer proves
+  /// the peer before any byte leaves.
   bool needsInsecureOptInVia(
     Node? firstHop, {
     Map<String, Set<String>>? tailscalePeerHostsByAccountId,
@@ -469,9 +463,10 @@ PlaintextOptIn plaintextOptIn(
   if (hop is! TailscaleNode) return PlaintextOptIn.needed;
   final peers = tailscalePeerHostsByAccountId?[hop.accountId];
   if (peers == null) {
-    // Without a snapshot, only a tailnet-looking address could still be a
-    // peer; a LAN or public address demonstrably is not.
-    return isTailnetHost(url.host)
+    // Without a snapshot, a name could still be a MagicDNS peer on a custom
+    // control server; only an address outside Tailscale's space proves it is
+    // not one.
+    return couldBeTailnetPeer(url.host)
         ? PlaintextOptIn.unknown
         : PlaintextOptIn.needed;
   }

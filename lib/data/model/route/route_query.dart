@@ -209,11 +209,6 @@ abstract final class RouteQuery {
       if (node is MonitorNode) node,
   ];
 
-  static ({String addr, bool isPrimary})? insecureMonitorEndpointOf(
-    Spi spi,
-    Map<String, Node> nodesById,
-  ) => insecureMonitorEndpointWith(spi, (id) => nodesById[id]);
-
   static ({String addr, bool isPrimary})? insecureMonitorEndpointWith(
     Spi spi,
     RouteNodeLookup nodeOf, {

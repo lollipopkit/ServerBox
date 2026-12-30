@@ -411,6 +411,53 @@ void main() {
       );
       expect(calls, [true]);
     });
+
+    /// The opener is not what callers see: a real dial runs
+    /// [MonitorHttpClient.probeHealth], whose Dio error must come back out as
+    /// the same [NodeDialFailure], not as a generic network error.
+    test('a refused peer stays a configuration error through probeHealth',
+        () async {
+      install(_FakeTsEngine(failWith: TailscaleErrType.notPeer));
+      final client = buildMonitorClientForNode(
+        nodeAt('http://100.64.0.11:3770'),
+        context: context(),
+      );
+      addTearDown(client.dispose);
+      await expectLater(
+        client.probeHealth(),
+        throwsA(
+          isA<NodeDialFailure>()
+              .having(
+                (e) => e.failureClass,
+                'class',
+                DialFailureClass.configuration,
+              )
+              .having((e) => e.nodeId, 'nodeId', 'mon'),
+        ),
+      );
+    });
+
+    test('a dial that left the tailnet stays retryable through probeHealth',
+        () async {
+      install(_FakeTsEngine(failWith: TailscaleErrType.leftTailnet));
+      final client = buildMonitorClientForNode(
+        nodeAt('http://100.64.0.11:3770'),
+        context: context(),
+      );
+      addTearDown(client.dispose);
+      await expectLater(
+        client.probeHealth(),
+        throwsA(
+          isA<NodeDialFailure>()
+              .having(
+                (e) => e.failureClass,
+                'class',
+                DialFailureClass.unreachable,
+              )
+              .having((e) => e.error, 'error', isA<SSHErr>()),
+        ),
+      );
+    });
   });
 
   test('no endpoint is an argument error', () {

@@ -82,6 +82,32 @@ void main() {
     });
   });
 
+  group('couldBeTailnetPeer', () {
+    test('only an address outside the tailnet space rules a peer out', () {
+      for (final host in [
+        '100.64.0.10',
+        '[fd7a:115c:a1e0::10]',
+        'box.tail1234.ts.net',
+        // A custom control server may use any domain for MagicDNS.
+        'box.corp.internal',
+        // Decorated spellings are names, which may resolve to a peer.
+        '100.64.0.10.',
+        'fd7a:115c:a1e0::10%en0',
+      ]) {
+        expect(couldBeTailnetPeer(host), isTrue, reason: host);
+      }
+      for (final host in [
+        '10.0.0.1',
+        '[fd07::1]',
+        '127.0.0.1',
+        '100.63.255.255',
+        '100.128.0.1',
+      ]) {
+        expect(couldBeTailnetPeer(host), isFalse, reason: host);
+      }
+    });
+  });
+
   group('isTailnetPeerHost', () {
     const peers = {
       '100.64.0.10',

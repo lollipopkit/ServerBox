@@ -39,6 +39,15 @@ bool isTailnetHost(String rawHost) {
       bytes[5] == 0xe0;
 }
 
+/// Whether [rawHost] could still be one of an account's peers before a status
+/// snapshot names them.
+///
+/// A peer is a tailnet IP or, while MagicDNS is on, a peer's name — and a
+/// custom control server may name peers outside `ts.net`, so any name could be
+/// one. Only an IP literal outside Tailscale's space proves it cannot.
+bool couldBeTailnetPeer(String rawHost) =>
+    isTailnetHost(rawHost) || _ipBytes(rawHost) == null;
+
 /// Whether [rawHost] is one of [peerHosts], a tailnet account's peer addresses.
 ///
 /// [peerHosts] holds the tailnet IPs of the account's peers and, while MagicDNS

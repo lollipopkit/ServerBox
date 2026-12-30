@@ -4,11 +4,13 @@ import 'package:server_box/data/model/route/node.dart';
 import '../../helpers/route_fixture.dart';
 
 void main() {
-  group('needsInsecureOptIn', () {
+  group('plaintextNeedsOptIn', () {
+    bool needsOptIn(String url) => plaintextNeedsOptIn(Uri.parse(url));
+
     test('plaintext away from loopback needs the opt-in', () {
-      expect(monitorNodeAt('http://10.0.0.1:3770').needsInsecureOptIn, isTrue);
+      expect(needsOptIn('http://10.0.0.1:3770'), isTrue);
       // The address the app actually reaches an OrbStack VM on.
-      expect(monitorNodeAt('http://[fd07::1]:3770').needsInsecureOptIn, isTrue);
+      expect(needsOptIn('http://[fd07::1]:3770'), isTrue);
       // Looking like a tailnet address is not proof of a tailnet link.
       for (final url in [
         'http://100.64.0.10:3770',
@@ -19,7 +21,7 @@ void main() {
         'http://100.128.0.1:3770',
         'http://ts.net:3770',
       ]) {
-        expect(monitorNodeAt(url).needsInsecureOptIn, isTrue, reason: url);
+        expect(needsOptIn(url), isTrue, reason: url);
       }
     });
 
@@ -30,7 +32,7 @@ void main() {
         monitorNodeAt('http://127.0.0.1:3770'),
         monitorNodeAt('http://10.0.0.1:3770', allowInsecure: true),
       ]) {
-        expect(node.needsInsecureOptIn, isFalse, reason: '${node.url}');
+        expect(needsOptIn(node.url.toString()), isFalse, reason: '${node.url}');
       }
     });
 
@@ -47,7 +49,7 @@ void main() {
         'http://box.tail1234.ts.net:3770',
       ]) {
         final node = monitorNodeAt(url, via: hop.id);
-        expect(node.needsInsecureOptIn, isTrue, reason: url);
+        expect(needsOptIn(node.url.toString()), isTrue, reason: url);
         expect(
           node.needsInsecureOptInVia(
             hop,
@@ -92,6 +94,15 @@ void main() {
         plaintextOptIn(Uri.parse('http://10.0.0.1:3770'), firstHop: hop),
         PlaintextOptIn.needed,
       );
+      // A custom control server names its peers outside `ts.net`; with no
+      // snapshot such a name may still be a peer, so it raises no warning.
+      expect(
+        plaintextOptIn(
+          Uri.parse('http://box.corp.internal:3770'),
+          firstHop: hop,
+        ),
+        PlaintextOptIn.unknown,
+      );
     });
 
     test('a decorated IP literal is a name, not a peer', () {
@@ -126,7 +137,7 @@ void main() {
 
     test('an address no opt-in lets through is not offered one', () {
       for (final url in ['ftp://10.0.0.1:3770', 'http:///api', 'file:///tmp/x']) {
-        expect(monitorNodeAt(url).needsInsecureOptIn, isFalse, reason: url);
+        expect(needsOptIn(url), isFalse, reason: url);
       }
     });
 
@@ -137,7 +148,7 @@ void main() {
       );
       final after = before.copyWith(allowInsecure: true);
 
-      expect(after.needsInsecureOptIn, isFalse);
+      expect(needsOptIn(after.url.toString()), isFalse);
       expect(after.url, before.url);
       expect(after.certSha256, before.certSha256);
       // A changed node is what reconnects after the one-tap fix.
