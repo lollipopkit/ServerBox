@@ -302,13 +302,12 @@ class LinuxDocumentsPolicyTest {
     }
 
     @Test
-    fun renameViaStagingHandlesSuccessRollbackAndStrandedFailure() {
+    fun renameViaStagingNeverReplacesConcurrentWriterAndReportsStrandedOnConflict() {
         val dir = File("/tmp/sb-rename-test")
         val source = File(dir, "notes.txt")
         val target = File(dir, "Notes.txt")
 
-        // Happy path: stops on first free staging candidate (skips busy-1, picks free-2).
-        val probed = mutableListOf<String>()
+        // Happy path: retries colliding staging candidate atomically (no pre-check TOCTOU).
         val ops = mutableListOf<Pair<String, String>>()
         val names = ArrayDeque(listOf(".sb-rename-busy", ".sb-rename-free", ".sb-rename-unused"))
         var stranded: File? = null
@@ -316,25 +315,62 @@ class LinuxDocumentsPolicyTest {
             source = source,
             target = target,
             parentDir = dir,
-            exists = { path ->
-                probed.add(File(path).name)
-                path.endsWith(".sb-rename-busy")
-            },
-            rename = { from, to ->
+            renameNoReplace = { from, to ->
                 ops.add(from.name to to.name)
-                true
+                if (to.name == ".sb-rename-busy") {
+                    LinuxDocumentsPolicy.RenameResult.ALREADY_EXISTS
+                } else {
+                    LinuxDocumentsPolicy.RenameResult.OK
+                }
             },
             nextStagingName = { names.removeFirst() },
             onStranded = { stranded = it },
         )
-        assertEquals(listOf(".sb-rename-busy", ".sb-rename-free"), probed)
         assertEquals(
-            listOf("notes.txt" to ".sb-rename-free", ".sb-rename-free" to "Notes.txt"),
+            listOf(
+                "notes.txt" to ".sb-rename-busy",
+                "notes.txt" to ".sb-rename-free",
+                ".sb-rename-free" to "Notes.txt",
+            ),
             ops,
         )
         assertNull(stranded)
 
-        // Step 2 fails and rollback succeeds: restores original name and does not trigger onStranded.
+        // Concurrent write lands in the staging window on a case-insensitive FS:
+        // both commit (to Notes.txt) and rollback (to notes.txt) see ALREADY_EXISTS
+        // and refuse to replace it, leaving the original file preserved at staging.
+        val raceOps = mutableListOf<Pair<String, String>>()
+        var raceStranded: File? = null
+        val raceErr = runCatching {
+            LinuxDocumentsPolicy.renameViaStaging(
+                source = source,
+                target = target,
+                parentDir = dir,
+                renameNoReplace = { from, to ->
+                    raceOps.add(from.name to to.name)
+                    if (from.name == "notes.txt") {
+                        LinuxDocumentsPolicy.RenameResult.OK
+                    } else {
+                        LinuxDocumentsPolicy.RenameResult.ALREADY_EXISTS
+                    }
+                },
+                nextStagingName = { ".sb-rename-preserved" },
+                onStranded = { raceStranded = it },
+            )
+        }.exceptionOrNull()
+        assertTrue(raceErr is IllegalStateException)
+        assertEquals(
+            listOf(
+                "notes.txt" to ".sb-rename-preserved",
+                ".sb-rename-preserved" to "Notes.txt",
+                ".sb-rename-preserved" to "notes.txt",
+            ),
+            raceOps,
+        )
+        assertEquals(".sb-rename-preserved", raceStranded?.name)
+        assertTrue(raceErr!!.message!!.contains(".sb-rename-preserved"))
+
+        // Commit fails with non-conflict error while source is still free: rollback restores cleanly.
         val rollbackOps = mutableListOf<Pair<String, String>>()
         var rollbackStranded: File? = null
         val rollbackErr = runCatching {
@@ -342,10 +378,13 @@ class LinuxDocumentsPolicyTest {
                 source = source,
                 target = target,
                 parentDir = dir,
-                exists = { false },
-                rename = { from, to ->
+                renameNoReplace = { from, to ->
                     rollbackOps.add(from.name to to.name)
-                    to.name != "Notes.txt"
+                    if (to.name == "Notes.txt") {
+                        LinuxDocumentsPolicy.RenameResult.FAILED
+                    } else {
+                        LinuxDocumentsPolicy.RenameResult.OK
+                    }
                 },
                 nextStagingName = { ".sb-rename-stage" },
                 onStranded = { rollbackStranded = it },
@@ -363,21 +402,68 @@ class LinuxDocumentsPolicyTest {
         assertNull(rollbackStranded)
         assertFalse(rollbackErr!!.message!!.contains("rollback failed"))
 
-        // Step 2 and rollback both fail: notifies onStranded and reports staging filename.
-        var strandedFile: File? = null
-        val strandedErr = runCatching {
+        // Commit hits ALREADY_EXISTS while source becomes free before rollback:
+        // rollback restores cleanly and reports destination conflict without stranding.
+        var conflictRollbackStranded: File? = null
+        val conflictRollbackErr = runCatching {
             LinuxDocumentsPolicy.renameViaStaging(
                 source = source,
                 target = target,
                 parentDir = dir,
-                exists = { false },
-                rename = { from, _ -> from.name == "notes.txt" },
-                nextStagingName = { ".sb-rename-keepme" },
-                onStranded = { strandedFile = it },
+                renameNoReplace = { _, to ->
+                    if (to.name == "Notes.txt") {
+                        LinuxDocumentsPolicy.RenameResult.ALREADY_EXISTS
+                    } else {
+                        LinuxDocumentsPolicy.RenameResult.OK
+                    }
+                },
+                nextStagingName = { ".sb-rename-stage" },
+                onStranded = { conflictRollbackStranded = it },
             )
         }.exceptionOrNull()
-        assertTrue(strandedErr is IllegalStateException)
-        assertEquals(".sb-rename-keepme", strandedFile?.name)
-        assertTrue(strandedErr!!.message!!.contains(".sb-rename-keepme"))
+        assertTrue(conflictRollbackErr is IllegalStateException)
+        assertEquals("Notes.txt already exists", conflictRollbackErr!!.message)
+        assertNull(conflictRollbackStranded)
+
+        // Staging candidates exhausted: throws allocation failure without stranding.
+        var attempts = 0
+        var exhaustedStranded: File? = null
+        val exhaustedErr = runCatching {
+            LinuxDocumentsPolicy.renameViaStaging(
+                source = source,
+                target = target,
+                parentDir = dir,
+                renameNoReplace = { _, _ ->
+                    attempts++
+                    LinuxDocumentsPolicy.RenameResult.ALREADY_EXISTS
+                },
+                nextStagingName = { ".sb-rename-taken-$attempts" },
+                onStranded = { exhaustedStranded = it },
+            )
+        }.exceptionOrNull()
+        assertTrue(exhaustedErr is IllegalStateException)
+        assertEquals(64, attempts)
+        assertEquals("Could not allocate temporary rename target", exhaustedErr!!.message)
+        assertNull(exhaustedStranded)
+
+        // Staging move fails outright: aborts immediately (1 attempt) without stranding.
+        var stageFailAttempts = 0
+        var stageFailStranded: File? = null
+        val stageFailErr = runCatching {
+            LinuxDocumentsPolicy.renameViaStaging(
+                source = source,
+                target = target,
+                parentDir = dir,
+                renameNoReplace = { _, _ ->
+                    stageFailAttempts++
+                    LinuxDocumentsPolicy.RenameResult.FAILED
+                },
+                nextStagingName = { ".sb-rename-stage" },
+                onStranded = { stageFailStranded = it },
+            )
+        }.exceptionOrNull()
+        assertTrue(stageFailErr is IllegalStateException)
+        assertEquals(1, stageFailAttempts)
+        assertNull(stageFailStranded)
     }
 }

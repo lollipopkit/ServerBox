@@ -185,39 +185,51 @@ internal object LinuxDocumentsPolicy {
     fun nextCandidateName(base: String, attempt: Int): String =
         if (attempt == 0) base else IncomingFiles.numberedName(base, attempt, IncomingFiles.MAX_NAME_BYTES)
 
+    enum class RenameResult {
+        OK,
+        ALREADY_EXISTS,
+        FAILED,
+    }
+
     /**
      * Two-step rename through a sibling staging name for case-only renames on
-     * case-insensitive filesystems. If the second rename and rollback both
-     * fail, [onStranded] is invoked with the staging file before throwing so
-     * callers can refresh observers and log the recovery filename.
+     * case-insensitive filesystems. Every move (staging, commit, rollback) uses
+     * [renameNoReplace] so a concurrent writer creating either spelling during
+     * staging is never overwritten. If commit fails and rollback cannot restore
+     * [source] without replacing an entry, the file remains staged and
+     * [onStranded] is invoked before throwing.
      */
     fun renameViaStaging(
         source: File,
         target: File,
         parentDir: File,
-        exists: (String) -> Boolean,
-        rename: (File, File) -> Boolean = { from, to -> from.renameTo(to) },
+        renameNoReplace: (File, File) -> RenameResult,
         nextStagingName: () -> String = { ".sb-rename-${UUID.randomUUID().toString().replace("-", "")}" },
         onStranded: (File) -> Unit = {},
     ) {
-        var staging: File? = null
+        var temp: File? = null
         for (attempt in 0 until MAX_STAGING_ATTEMPTS) {
             val candidate = File(parentDir, nextStagingName())
-            if (!exists(candidate.path)) {
-                staging = candidate
-                break
+            when (renameNoReplace(source, candidate)) {
+                RenameResult.OK -> {
+                    temp = candidate
+                    break
+                }
+                RenameResult.ALREADY_EXISTS -> continue
+                RenameResult.FAILED -> throw IllegalStateException("Could not rename to ${target.name}")
             }
         }
-        val temp = staging ?: throw IllegalStateException("Could not allocate temporary rename target")
-        if (!rename(source, temp)) {
-            throw IllegalStateException("Could not rename to ${target.name}")
-        }
-        if (!rename(temp, target)) {
-            if (!rename(temp, source)) {
-                onStranded(temp)
+        val staged = temp ?: throw IllegalStateException("Could not allocate temporary rename target")
+        val commitResult = renameNoReplace(staged, target)
+        if (commitResult != RenameResult.OK) {
+            if (renameNoReplace(staged, source) != RenameResult.OK) {
+                onStranded(staged)
                 throw IllegalStateException(
-                    "Could not rename to ${target.name}; rollback failed, file remains at ${temp.name}",
+                    "Could not rename to ${target.name}; rollback failed, file remains at ${staged.name}",
                 )
+            }
+            if (commitResult == RenameResult.ALREADY_EXISTS) {
+                throw IllegalStateException("${target.name} already exists")
             }
             throw IllegalStateException("Could not rename to ${target.name}")
         }
@@ -629,18 +641,46 @@ class LinuxDocumentsProvider : DocumentsProvider() {
                 source = file,
                 target = target,
                 parentDir = parentDir,
-                exists = ::exists,
+                renameNoReplace = ::renameNoReplace,
                 onStranded = { stranded ->
                     Log.e(TAG, "Case-only rename rollback failed for ${doc.encoded}; file remains at ${stranded.name}")
                     runCatching { notifyChildren(parent) }
                 },
             )
-        } else if (!file.renameTo(target)) {
-            throw IllegalStateException("Could not rename to $name")
+        } else {
+            when (renameNoReplace(file, target)) {
+                LinuxDocumentsPolicy.RenameResult.OK -> Unit
+                LinuxDocumentsPolicy.RenameResult.ALREADY_EXISTS ->
+                    throw IllegalStateException("$name already exists")
+                LinuxDocumentsPolicy.RenameResult.FAILED ->
+                    throw IllegalStateException("Could not rename to $name")
+            }
         }
         notifyChildren(parent)
         return@synchronized parent.child(name).encoded
     }
+
+    private fun renameNoReplace(from: File, to: File): LinuxDocumentsPolicy.RenameResult =
+        when (NativeFs.renameNoReplace(from.path, to.path)) {
+            NativeFs.RENAME_OK -> LinuxDocumentsPolicy.RenameResult.OK
+            NativeFs.RENAME_ALREADY_EXISTS -> LinuxDocumentsPolicy.RenameResult.ALREADY_EXISTS
+            NativeFs.RENAME_FAILED -> LinuxDocumentsPolicy.RenameResult.FAILED
+            null -> {
+                try {
+                    Os.lstat(to.path)
+                    LinuxDocumentsPolicy.RenameResult.ALREADY_EXISTS
+                } catch (e: ErrnoException) {
+                    if (e.errno != OsConstants.ENOENT) {
+                        LinuxDocumentsPolicy.RenameResult.FAILED
+                    } else if (from.renameTo(to)) {
+                        LinuxDocumentsPolicy.RenameResult.OK
+                    } else {
+                        LinuxDocumentsPolicy.RenameResult.FAILED
+                    }
+                }
+            }
+            else -> LinuxDocumentsPolicy.RenameResult.FAILED
+        }
 
     // --- Helpers ---
 
