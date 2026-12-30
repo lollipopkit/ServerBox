@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/data/store/local_vault_service.dart';
@@ -27,6 +28,7 @@ class _LocalVaultLockGateState extends State<LocalVaultLockGate>
   Timer? _idleTimer;
   DateTime? _lastActivityAt;
   bool _wasLocked = false;
+  bool _focusSyncScheduled = false;
   TextEditingController? _trackedController;
 
   @override
@@ -39,7 +41,7 @@ class _LocalVaultLockGateState extends State<LocalVaultLockGate>
     LocalVault.status.addListener(_onVaultStatusChanged);
     LocalVaultService.autoLock.addListener(_syncTimer);
     _wasLocked = _isMode1ALocked(LocalVault.status.value);
-    _syncFocusedController();
+    _scheduleFocusSync();
     _syncTimer();
   }
 
@@ -56,7 +58,24 @@ class _LocalVaultLockGateState extends State<LocalVaultLockGate>
     super.dispose();
   }
 
+  void _scheduleFocusSync() {
+    if (_focusSyncScheduled) return;
+    _focusSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _focusSyncScheduled = false;
+      if (mounted) _syncFocusedController();
+    });
+  }
+
   void _syncFocusedController() {
+    // During a frame build (e.g. swapping a keyed MaterialApp on locale
+    // change), the previous primaryFocus context may be deactivated until
+    // `finalizeTree()` finishes; defer lookup until post-frame.
+    if (WidgetsBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      _scheduleFocusSync();
+      return;
+    }
     final ctx = FocusManager.instance.primaryFocus?.context;
     EditableTextState? editable;
     if (ctx != null && ctx.mounted) {
