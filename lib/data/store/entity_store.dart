@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/data/store/pending_ref.dart';
-import 'package:server_box/data/store/server_dependents.dart';
 import 'package:server_box/data/store/store_tx.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -211,6 +210,100 @@ abstract class EntityStore<T extends Object> {
   }
 
   List<String> keys() => (_cache ??= readAll()).map(idOf).toList();
+
+  /// Whether any row with [id] exists directly in [table] (including `held = 1`
+  /// rows hidden from [fetch] and bypassing the in-memory cache).
+  bool hasRawId(String id) => db
+      .select('SELECT 1 FROM $table WHERE $idColumn = ? LIMIT 1;', [id])
+      .isNotEmpty;
+
+  /// Every primary-key ID currently present in [table] (including `held = 1`
+  /// rows), read directly from SQLite.
+  Set<String> allRawIds() => {
+    for (final row in db.select('SELECT $idColumn AS id FROM $table;'))
+      row['id'] as String,
+  };
+
+  /// Whether [id] is currently stored as a `held = 1` row in [table].
+  bool isHeld(String id) {
+    if (!hasHeldColumn) return false;
+    return db
+        .select(
+          'SELECT 1 FROM $table WHERE $idColumn = ? AND held = 1 LIMIT 1;',
+          [id],
+        )
+        .isNotEmpty;
+  }
+
+  /// All IDs in [table] currently marked `held = 1` (or inheriting held state
+  /// from a held owner server).
+  Set<String> heldIds() =>
+      hasHeldColumn ? HeldRows.heldIds(db, table) : const {};
+
+  /// Whether [id] currently has a deferred pending sync record in `sync_state`.
+  bool hasPendingRecord(String id) => PendingRefs.hasPendingRecord(db, table, id);
+
+  /// Generates a fresh ID that collides neither with [exclude], nor any raw
+  /// row in [table] (including held rows), nor optionally any deferred pending
+  /// record in `sync_state`.
+  String generateFreshId({
+    Set<String> exclude = const {},
+    bool checkPending = false,
+  }) {
+    while (true) {
+      final candidate = ShortId.generate();
+      if (exclude.contains(candidate)) continue;
+      if (checkPending && hasPendingRecord(candidate)) continue;
+      if (!hasRawId(candidate)) return candidate;
+    }
+  }
+
+  /// Whether writing an owned record of [expectedKind] under [id] for
+  /// [ownerServerId] would collide with an unrelated, shared, held, mismatched-
+  /// kind, or pending sync row in [table].
+  ///
+  /// Only valid for tables carrying `kind`, `owner_server_id`, and `held`
+  /// (`node` and `credential`).
+  bool hasOwnedRowCollision(
+    String id, {
+    required String ownerServerId,
+    required String expectedKind,
+  }) {
+    if (hasPendingRecord(id)) return true;
+    final row = db
+        .select(
+          'SELECT t.kind, t.owner_server_id, t.held, s.held AS server_held '
+          'FROM $table t '
+          'LEFT JOIN server s ON s.id = t.owner_server_id '
+          'WHERE t.id = ? LIMIT 1;',
+          [id],
+        )
+        .firstOrNull;
+    if (row == null) return false;
+    return row['owner_server_id'] != ownerServerId ||
+        (row['held'] as int? ?? 0) == 1 ||
+        (row['server_held'] as int? ?? 0) == 1 ||
+        row['kind'] != expectedKind;
+  }
+
+  /// Deletes or marks `held` the row for [id] during a snapshot [merge]
+  /// deletion.
+  ///
+  /// Subclasses with dependent tables or post-commit cleanup (`ServerStore`,
+  /// `NodeStore`) override this hook instead of branching on [table] inside
+  /// [merge]. Always runs inside [merge]'s open transaction; the caller still
+  /// clears generic pending record/link state and writes the tombstone.
+  void deleteRowForMerge(
+    String id, {
+    required int? at,
+    required bool force,
+  }) {
+    if (hasHeldColumn && HeldRows.isReferenced(db, table, id)) {
+      HeldRows.markHeld(db, table, id);
+    } else {
+      db.execute('DELETE FROM $table WHERE $idColumn = ?;', [id]);
+    }
+  }
 
   /// Writes [item], as one transaction with its child rows.
   void put(T item) {
@@ -428,51 +521,7 @@ abstract class EntityStore<T extends Object> {
           // Only a record the backup knew about and no longer holds is a
           // delete; one it never had a timestamp for says nothing.
           if (!known || bakTs == null) continue;
-          final willBeHeld =
-              hasHeldColumn && HeldRows.isReferenced(db, table, id);
-          if (table == 'server') {
-            ServerDependents.of(db, id).recordDeletion(
-              at: at,
-              keepNewerBmc: !force,
-              recordOwned: !willBeHeld,
-              stampHostKeys: force,
-            );
-          }
-          if (willBeHeld) {
-            HeldRows.markHeld(db, table, id);
-          } else {
-            String? deletedNodeKind;
-            String? deletedNodeUrl;
-            if (table == 'node') {
-              final row = db
-                  .select(
-                    'SELECT kind, url FROM node WHERE id = ? LIMIT 1;',
-                    [id],
-                  )
-                  .firstOrNull;
-              deletedNodeKind = row?['kind'] as String?;
-              deletedNodeUrl = row?['url'] as String?;
-            }
-            db.execute('DELETE FROM $table WHERE $idColumn = ?;', [id]);
-            if (table == 'server') {
-              PendingRefs.clearForServer(db, id);
-            } else if (table == 'node') {
-              PendingRefs.clearForNode(db, id);
-              if (deletedNodeKind == 'ssh') {
-                afterStoreCommit(() {
-                  ServerDependents.forgetHostKeysIfGone(id, stamp: force);
-                });
-              } else if (deletedNodeKind == 'monitor') {
-                final url = deletedNodeUrl;
-                afterStoreCommit(() {
-                  ServerDependents.dropMonitorDevicesIfGone(
-                    id,
-                    oldEndpoint: url,
-                  );
-                });
-              }
-            }
-          }
+          deleteRowForMerge(id, at: at, force: force);
           PendingRefs.clearForRecord(db, table, id);
           synced.tombstone(id, at: at);
           appliedIds?.add(id);

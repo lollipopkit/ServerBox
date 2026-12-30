@@ -5,10 +5,10 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/store/stores.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/route_fixture.dart';
+import '../../helpers/test_db.dart';
 
 /// Which password the terminal's sudo key types: the one typed this session,
 /// the one saved with the server, the SSH login's.
@@ -27,8 +27,7 @@ void main() {
 
   setUp(() async {
     FlutterSecureStorage.setMockInitialValues({});
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await openTestDb(initStores: true);
     spi = seedSshServer(
       name: 'lkd',
       id: 's',
@@ -40,10 +39,7 @@ void main() {
     SudoPassword.forget('s');
   });
 
-  tearDown(() async {
-    await getIt.reset();
-    await SqliteDb.close();
-  });
+  tearDown(closeTestDb);
 
   test('typed, then saved, then the login', () async {
     expect(await SudoPassword.resolveForTerminal(spi), 'login');

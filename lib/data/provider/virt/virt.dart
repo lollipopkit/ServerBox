@@ -508,7 +508,7 @@ class VirtHostNotifier extends _$VirtHostNotifier {
   /// See [VirtHostState.endpoint]. Counts across rebuilds, so a rebuild onto
   /// the same kind still reads as a change.
   int _endpoint = 0;
-  bool _refreshing = false;
+  int? _refreshingGeneration;
 
   /// A requested refresh arrived while one was running: run once more after
   /// it, since what was asked for (the state after an action) may be newer
@@ -534,6 +534,12 @@ class VirtHostNotifier extends _$VirtHostNotifier {
   VirtHostState build(String serverId) {
     _generation++;
     _endpoint++;
+    _again = false;
+    final staleAgainDone = _againDone;
+    _againDone = null;
+    if (staleAgainDone != null && !staleAgainDone.isCompleted) {
+      staleAgainDone.complete();
+    }
     final spi = ref.watch(
       serversProvider.select((s) => s.servers[serverId]),
     );
@@ -654,7 +660,8 @@ class VirtHostNotifier extends _$VirtHostNotifier {
   Future<void> refresh({bool auto = false}) async {
     if (!ref.mounted) return;
     if (auto && !isAppForeground()) return;
-    if (_refreshing) {
+    final gen = _generation;
+    if (_refreshingGeneration == gen) {
       if (auto) return;
       _again = true;
       return (_againDone ??= Completer<void>()).future;
@@ -662,13 +669,13 @@ class VirtHostNotifier extends _$VirtHostNotifier {
     if (auto && _needsUserInput(state.error)) return;
     final backend = _backendOrNull;
     if (backend == null) return;
-    _refreshing = true;
+    _refreshingGeneration = gen;
     if (!auto) state = state.copyWith(loading: true);
     try {
       final snapshot = auto
           ? await backend.loadUnattended()
           : await backend.load();
-      if (!ref.mounted || !identical(backend, _backendOrNull)) return;
+      if (!_current(gen) || !identical(backend, _backendOrNull)) return;
       state = state.copyWith(
         data: snapshot,
         error: null,
@@ -677,25 +684,33 @@ class VirtHostNotifier extends _$VirtHostNotifier {
         updatedAt: DateTime.now(),
       );
     } on VirtErr catch (e) {
-      if (!ref.mounted || !identical(backend, _backendOrNull)) return;
+      if (!_current(gen) || !identical(backend, _backendOrNull)) return;
       state = state.copyWith(error: e, loading: false);
     } catch (e, s) {
       Loggers.app.warning('Virtualization refresh failed', e, s);
-      if (!ref.mounted || !identical(backend, _backendOrNull)) return;
+      if (!_current(gen) || !identical(backend, _backendOrNull)) return;
       state = state.copyWith(
         error: VirtErr(type: VirtErrType.unknown, message: '$e', cause: e),
         loading: false,
       );
     } finally {
-      _refreshing = false;
-      final done = _againDone;
-      _againDone = null;
-      if (_again && ref.mounted) {
-        _again = false;
-        unawaited(refresh().whenComplete(() => done?.complete()));
-      } else {
-        _again = false;
-        done?.complete();
+      if (_refreshingGeneration == gen) {
+        _refreshingGeneration = null;
+      }
+      if (gen == _generation) {
+        final done = _againDone;
+        _againDone = null;
+        if (_again && ref.mounted) {
+          _again = false;
+          unawaited(
+            refresh().whenComplete(() {
+              if (done != null && !done.isCompleted) done.complete();
+            }),
+          );
+        } else {
+          _again = false;
+          if (done != null && !done.isCompleted) done.complete();
+        }
       }
     }
   }
@@ -1044,12 +1059,11 @@ class VirtHostNotifier extends _$VirtHostNotifier {
 
   /// Clones [guestId] and loads the host again, so the copy is in
   /// [VirtHostState.data] when its id is returned. Throws [VirtErr].
-  Future<String> clone(String guestId, VirtCloneRequest request) =>
-      _copyOp(guestId, VirtCopyOp.clone, (guest) async {
-        final id = await _backend.clone(guest, request);
-        if (ref.mounted) await refresh();
-        return id;
-      });
+  Future<String> clone(String guestId, VirtCloneRequest request) => _copyOp(
+    guestId,
+    VirtCopyOp.clone,
+    (guest) => _backend.clone(guest, request),
+  );
 
   /// Turns [guestId] into a template, then refreshes: the guest reads as one
   /// from the next listing on. One operation per guest, as the others.
@@ -1314,6 +1328,7 @@ class VirtHostNotifier extends _$VirtHostNotifier {
     VirtHistoryWindow window = VirtHistoryWindow.hour,
   }) async {
     final stored = await _backend.history(_guest(guestId), window: window);
+    if (!ref.mounted) return const [];
     return stored ?? state.samples[guestId] ?? const [];
   }
 

@@ -1,12 +1,12 @@
 import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
-import 'package:server_box/data/model/route/credential.dart' as route;
+import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_ids.dart';
 import 'package:server_box/data/model/server/monitor/monitor_http_credential.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/model/server/ssh_credential.dart' as legacy;
+import 'package:server_box/data/model/server/ssh_credential.dart';
 import 'package:server_box/data/model/server/ssh_proxy.dart';
 
 /// Unresolved `node.via` reference recorded during a lift when the referenced
@@ -36,7 +36,7 @@ final class LiftedServer {
   });
 
   final Spi spi;
-  final List<route.Credential> credentials;
+  final List<Credential> credentials;
   final List<Node> nodes;
   final List<TailscaleNode> sharedTailscaleNodes;
   final List<PendingViaRef> pendingViaRefs;
@@ -45,7 +45,7 @@ final class LiftedServer {
   final bool droppedMalformedAlterUrl;
 
   /// The SSH nodes a server going through this one as a jump goes via.
-  List<String> get dialableSshNodeIds => LegacySpi.dialableSshNodeIds([
+  List<String> get dialableSshNodeIds => ServerRoute.dialableSshNodeIds([
     for (final r in spi.routes)
       if (ownSshNodeIds.contains(r.nodeId)) r,
   ]);
@@ -70,7 +70,7 @@ final class LegacySpiData {
   });
 
   final Spi base;
-  final legacy.SshCredential? ssh;
+  final LegacySshCredential? ssh;
   final MonitorHttpCredential? monitorHttp;
   final bool sshEnabled;
   final bool monitorEnabled;
@@ -86,7 +86,7 @@ final class LegacySpiData {
 
   LegacySpiData copyWith({
     Spi? base,
-    legacy.SshCredential? Function()? ssh,
+    LegacySshCredential? Function()? ssh,
     MonitorHttpCredential? Function()? monitorHttp,
     bool? sshEnabled,
     bool? monitorEnabled,
@@ -114,7 +114,7 @@ final class LegacySpiData {
     return LegacySpiData(
       base: Spi.fromJson(normalized),
       ssh: rawSsh is Map
-          ? legacy.SshCredential.fromJson(Map<String, dynamic>.from(rawSsh))
+          ? LegacySshCredential.fromJson(Map<String, dynamic>.from(rawSsh))
           : null,
       monitorHttp: rawMon is Map
           ? MonitorHttpCredential.fromJson(Map<String, dynamic>.from(rawMon))
@@ -193,19 +193,6 @@ final class LegacySpiData {
 abstract final class LegacySpi {
   static final _digitsOnly = RegExp(r'^\d+$');
 
-  /// What v52 dials to reach a jump server, from its SSH routes in order: the
-  /// enabled ones, or the first when none is (v52 dialled a jump whatever its
-  /// own switch said).
-  static List<String> dialableSshNodeIds(Iterable<ServerRoute> sshRoutes) {
-    final enabled = [
-      for (final r in sshRoutes)
-        if (r.enabled) r.nodeId,
-    ];
-    if (enabled.isNotEmpty) return enabled;
-    final first = sshRoutes.firstOrNull;
-    return first == null ? const [] : [first.nodeId];
-  }
-
   /// Strictly parses a legacy `user@host:port` [alterUrl].
   ///
   /// Returns `null` on malformed inputs such as `ops@[::1` (unclosed IPv6
@@ -233,7 +220,7 @@ abstract final class LegacySpi {
       final rest = hostPort.substring(closeIdx + 1);
       if (!rest.startsWith(':')) return null;
       portStr = rest.substring(1);
-      if (!host.contains(':') || !SshProxy.isValidHost(host)) return null;
+      if (!host.contains(':') || !ProxyNode.isValidHost(host)) return null;
     } else {
       if (hostPort.contains('[') || hostPort.contains(']')) return null;
       final colonIdx = hostPort.lastIndexOf(':');
@@ -245,7 +232,7 @@ abstract final class LegacySpi {
       if (host.contains(':') && InternetAddress.tryParse(host)?.type != InternetAddressType.IPv6) {
         return null;
       }
-      if (!SshProxy.isValidHost(host)) return null;
+      if (!ProxyNode.isValidHost(host)) return null;
     }
 
     if (!_digitsOnly.hasMatch(portStr)) return null;
@@ -265,13 +252,13 @@ abstract final class LegacySpi {
   }
 
   /// Lifts a legacy [SshProxy] row into a shared [ProxyNode] and (when it has
-  /// authentication) a shared [route.ProxyCredential].
-  static ({ProxyNode node, route.ProxyCredential? credential}) liftProxy(
+  /// authentication) a shared [ProxyCredential].
+  static ({ProxyNode node, ProxyCredential? credential}) liftProxy(
     SshProxy proxy,
   ) {
-    final route.ProxyCredential? cred;
+    final ProxyCredential? cred;
     if (proxy.hasAuth) {
-      cred = route.ProxyCredential(
+      cred = ProxyCredential(
         id: RouteIds.proxyCredential(proxy.id),
         name: proxy.name,
         user: proxy.user,
@@ -316,7 +303,7 @@ abstract final class LegacySpi {
     String? pendingMonitorTailscaleId,
   }) {
     final serverId = data.base.id;
-    final credentials = <route.Credential>[];
+    final credentials = <Credential>[];
     final nodes = <Node>[];
     final sharedTailscaleNodes = <TailscaleNode>[];
     final sharedTsAdded = <String>{};
@@ -380,7 +367,7 @@ abstract final class LegacySpi {
 
       final sshRouteEnabled = !data.local && data.sshEnabled;
       final primaryCredId = RouteIds.sshCredential(serverId);
-      final primaryCred = route.SshCredential(
+      final primaryCred = SshCredential(
         id: primaryCredId,
         ownerServerId: serverId,
         user: ssh.user,
@@ -406,10 +393,10 @@ abstract final class LegacySpi {
       }
 
       var altCredId = primaryCredId;
-      route.SshCredential? altCred;
+      SshCredential? altCred;
       if (parsedAlter != null && parsedAlter.user != ssh.user) {
         altCredId = RouteIds.sshCredentialAlt(serverId);
-        altCred = route.SshCredential(
+        altCred = SshCredential(
           id: altCredId,
           ownerServerId: serverId,
           user: parsedAlter.user,
@@ -686,7 +673,7 @@ abstract final class LegacySpi {
         final monitorRouteEnabled = !data.local && data.monitorEnabled;
         final monCredId = RouteIds.monitorCredential(serverId);
         credentials.add(
-          route.MonitorCredential(
+          MonitorCredential(
             id: monCredId,
             ownerServerId: serverId,
             pwd: monitor.pwd,
@@ -795,30 +782,4 @@ abstract final class LegacySpi {
       droppedMalformedAlterUrl: droppedMalformedAlterUrl,
     );
   }
-}
-
-/// Checks whether a host literal or IP address falls in Tailscale's address
-/// space (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`, or `*.ts.net`).
-bool isTailnetHost(String rawHost) {
-  var host = SshProxy.stripBrackets(rawHost).toLowerCase();
-  if (host.endsWith('.')) host = host.substring(0, host.length - 1);
-  if (host.isEmpty) return false;
-  if (host == 'ts.net' || host.endsWith('.ts.net')) return true;
-  final addr = InternetAddress.tryParse(host.split('%').first);
-  if (addr == null) return false;
-  final bytes = addr.rawAddress;
-  if (addr.type == InternetAddressType.IPv4 && bytes.length == 4) {
-    // 100.64.0.0/10 -> first octet 100, top 2 bits of second octet == 01 (64..127)
-    return bytes[0] == 100 && (bytes[1] & 0xC0) == 64;
-  }
-  if (addr.type == InternetAddressType.IPv6 && bytes.length == 16) {
-    // fd7a:115c:a1e0::/48
-    return bytes[0] == 0xfd &&
-        bytes[1] == 0x7a &&
-        bytes[2] == 0x11 &&
-        bytes[3] == 0x5c &&
-        bytes[4] == 0xa1 &&
-        bytes[5] == 0xe0;
-  }
-  return false;
 }

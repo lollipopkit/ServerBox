@@ -73,10 +73,10 @@ class BmcCredentialNotifier extends _$BmcCredentialNotifier {
   ///
   /// The key action stays as the backstop for a row written by anything that
   /// does not come through here.
-  void delete(BmcCredential cred) {
+  void delete(String id) {
     final affected = Stores.bmcTarget
         .fetch()
-        .where((target) => target.credId == cred.id)
+        .where((target) => target.credId == id)
         .toList();
 
     for (final target in affected) {
@@ -87,10 +87,10 @@ class BmcCredentialNotifier extends _$BmcCredentialNotifier {
     }
 
     state = state.copyWith(
-      creds: entityDelete(
+      creds: entityDeleteById(
         Stores.bmcCredential,
         state.creds,
-        cred,
+        id,
         (e) => e.id,
       ),
     );

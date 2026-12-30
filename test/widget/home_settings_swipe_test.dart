@@ -7,11 +7,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/data/provider/app/session_requests.dart';
-import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/home.dart';
 import 'package:server_box/view/page/setting/entry.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../helpers/test_db.dart';
 
 /// Every navigator on screen and off, by identity: one mounted again is a
 /// different state.
@@ -30,14 +31,10 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await PrefStore.shared.init();
     FlutterSecureStorage.setMockInitialValues({});
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await openTestDb(initStores: true);
   });
 
-  tearDown(() async {
-    await getIt.reset();
-    await SqliteDb.close();
-  });
+  tearDown(closeTestDb);
 
   /// The home on a phone, or at [size]; its settings [open]ed.
   Future<ProviderContainer> pumpHome(WidgetTester tester, {Size size = const Size(390, 844)}) async {

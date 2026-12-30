@@ -6,10 +6,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
-import 'package:server_box/data/provider/plugin/plugin_store.dart';
-import 'package:server_box/view/page/server/card/style.dart' show MiniProgressBar;
+import 'package:server_box/data/provider/plugin/reactive_ui_store.dart';
+import 'package:server_box/view/widget/chart/mini_charts.dart'
+    show MiniProgressBar;
+import 'package:server_box/view/widget/plugin_reactive/primitives.dart';
 import 'package:server_box/view/widget/plugin_reactive/scopes.dart';
-import 'package:server_box/view/widget/plugin_ui.dart';
 import 'package:server_box/view/widget/surface_widgets.dart';
 
 /// Virtualized, sortable, responsive DataTable backed by Riverpod derived rows.

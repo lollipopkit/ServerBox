@@ -29,23 +29,9 @@ class MonitorAppsView extends ConsumerStatefulWidget {
   ConsumerState<MonitorAppsView> createState() => _MonitorAppsViewState();
 }
 
-final _monitorAppsUpdatesOnlyProvider = NotifierProvider.autoDispose
-    .family<_MonitorAppsUpdatesOnlyNotifier, bool, Object>(
-      _MonitorAppsUpdatesOnlyNotifier.new,
-    );
-
-final class _MonitorAppsUpdatesOnlyNotifier extends Notifier<bool> {
-  _MonitorAppsUpdatesOnlyNotifier(Object _);
-
-  @override
-  bool build() => false;
-
-  void toggle() => state = !state;
-}
-
 class _MonitorAppsViewState extends ConsumerState<MonitorAppsView> {
   final _search = InlineSearchController();
-  final _stateKey = Object();
+  bool _updatesOnly = false;
 
   @override
   void dispose() {
@@ -59,7 +45,7 @@ class _MonitorAppsViewState extends ConsumerState<MonitorAppsView> {
 
   @override
   Widget build(BuildContext context) {
-    final updatesOnly = ref.watch(_monitorAppsUpdatesOnlyProvider(_stateKey));
+    final updatesOnly = _updatesOnly;
     final servers = [
       for (final spi in widget.servers)
         if (ref.watch(webAppsProvider(spi.id)) case final state when state.offered) (spi: spi, state: state),
@@ -74,7 +60,7 @@ class _MonitorAppsViewState extends ConsumerState<MonitorAppsView> {
               icon: Icons.system_update_alt,
               label: l10n.monitorUpdatesOnly,
               color: updatesOnly ? scheme.primary : null,
-              onTap: () => ref.read(_monitorAppsUpdatesOnlyProvider(_stateKey).notifier).toggle(),
+              onTap: () => setState(() => _updatesOnly = !_updatesOnly),
             ),
             BarAction(
               icon: Icons.refresh,

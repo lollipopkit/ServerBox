@@ -13,7 +13,7 @@ extension _SaveActions on _ServerEditPageState {
     }
 
     final ownedNodes = <String, Node>{};
-    final ownedCreds = <String, rc.Credential>{};
+    final ownedCreds = <String, Credential>{};
     final routes = <ServerRoute>[];
 
     if (local) {
@@ -24,7 +24,7 @@ extension _SaveActions on _ServerEditPageState {
 
     SshNode? builtSshNode;
     TailcatNode? builtParkedTailcatNode;
-    rc.SshCredential? builtSshCred;
+    SshCredential? builtSshCred;
     final hasParkedSsh = !useSsh && _ipController.text.trim().isNotEmpty;
     if (useSsh || hasParkedSsh) {
       final selectedKeyIds = _useKeyAuth.value ? _keyIds.value : const <String>[];
@@ -84,7 +84,7 @@ extension _SaveActions on _ServerEditPageState {
         final cid = _simpleSshCredId ??= RouteDraftState.newId();
         final nid = _simpleSshNodeId ??= RouteDraftState.newId();
         final user = _usernameController.text.trim().selfNotEmptyOrNull ?? 'root';
-        builtSshCred = rc.SshCredential(
+        builtSshCred = SshCredential(
           id: cid,
           ownerServerId: _serverId,
           user: user,
@@ -119,7 +119,7 @@ extension _SaveActions on _ServerEditPageState {
     }
 
     MonitorNode? builtMonitorNode;
-    rc.MonitorCredential? builtMonitorCred;
+    MonitorCredential? builtMonitorCred;
     final hasParkedMonitor =
         !useMonitor && _monitor.addrCtrl.text.trim().isNotEmpty;
     if (useMonitor || hasParkedMonitor) {
@@ -137,7 +137,7 @@ extension _SaveActions on _ServerEditPageState {
           uri.host.isNotEmpty) {
         final cid = _simpleMonitorCredId ??= RouteDraftState.newId();
         final nid = _simpleMonitorNodeId ??= RouteDraftState.newId();
-        builtMonitorCred = rc.MonitorCredential(
+        builtMonitorCred = MonitorCredential(
           id: cid,
           ownerServerId: _serverId,
           pwd: _monitor.pwdCtrl.text.selfNotEmptyOrNull,
@@ -227,7 +227,7 @@ extension _SaveActions on _ServerEditPageState {
         if (viaNode is! TailcatNode) {
           final host = n.host.trim();
           if (host.isEmpty ||
-              !SshProxy.isValidHost(SshProxy.stripBrackets(host))) {
+              !ProxyNode.isValidHost(ProxyNode.stripBrackets(host))) {
             Toast.show(l10n.invalidHostFormat);
             return;
           }
@@ -479,7 +479,7 @@ extension _SaveActions on _ServerEditPageState {
 
   Future<bool> _persist(
     Spi nextSpi, {
-    required List<rc.Credential> ownedCredentials,
+    required List<Credential> ownedCredentials,
     required List<Node> ownedNodes,
     Map<String, TailscaleNode> pendingTailscaleNodes = const {},
     Set<String> clearedPendingViaNodeIds = const {},
@@ -557,7 +557,7 @@ extension _SaveActions on _ServerEditPageState {
   void _reportSaved({
     required RouteDraftState pruned,
     required Map<String, Node> mergedNodes,
-    required rc.SshCredential? primarySshCred,
+    required SshCredential? primarySshCred,
     required GeoCoord? geo,
     required PveConfig? pve,
     required BmcCfg? bmc,

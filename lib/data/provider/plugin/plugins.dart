@@ -8,13 +8,14 @@ import 'package:server_box/core/local/device.dart';
 import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_dev_server.dart';
-import 'package:server_box/core/plugin/plugin_hooks.dart';
 import 'package:server_box/core/plugin/plugin_image_cache.dart';
-import 'package:server_box/core/plugin/plugin_metrics.dart';
-import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/core/plugin/plugin_permissions.dart';
 import 'package:server_box/core/plugin/plugin_web_preview.dart';
 import 'package:server_box/data/model/server/transport.dart';
 import 'package:server_box/data/provider/app_container.dart';
+import 'package:server_box/data/provider/plugin/metrics.dart';
+import 'package:server_box/data/provider/plugin/plugin_hooks.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/store/setting.dart';
@@ -90,8 +91,6 @@ void clearPluginTracking(String pluginId) {
   }
 }
 
-bool _pluginBridgesRegistered = false;
-
 void _bindServerLifecycleToPlugins(Ref ref, ServerLifecycle lifecycle) {
   final disposers = <void Function()>[
     lifecycle.onServersChanged(({required added, required removed}) {
@@ -124,9 +123,15 @@ void _bindServerLifecycleToPlugins(Ref ref, ServerLifecycle lifecycle) {
     }),
     lifecycle.onServerRouteChanged((serverId, {required clearFocus}) {
       if (!ref.mounted) return;
+      try {
+        ref.read(pluginMetricsRevisionsProvider.notifier).removeTarget(serverId);
+      } catch (e, s) {
+        Loggers.app.warning('Clear plugin metrics for server $serverId', e, s);
+      }
+      final pluginSvc = ref.read(pluginServiceProvider);
+      pluginSvc.invalidateUiSpecCache(serverId: serverId);
       unawaited(
-        ref
-            .read(pluginServiceProvider)
+        pluginSvc
             .removeProbeTarget(serverId, clearFocus: clearFocus)
             .catchError(
               (Object e, StackTrace s) => Loggers.app.warning(
@@ -139,6 +144,11 @@ void _bindServerLifecycleToPlugins(Ref ref, ServerLifecycle lifecycle) {
     }),
     lifecycle.onServerDeleted((id) {
       if (!ref.mounted) return;
+      try {
+        ref.read(pluginMetricsRevisionsProvider.notifier).removeTarget(id);
+      } catch (e, s) {
+        Loggers.app.warning('Clear plugin metrics for server $id', e, s);
+      }
       unawaited(
         ref.read(pluginHookDispatcherProvider).onServersChanged(
           container: ref.container,
@@ -146,6 +156,7 @@ void _bindServerLifecycleToPlugins(Ref ref, ServerLifecycle lifecycle) {
         ),
       );
       final pluginSvc = ref.read(pluginServiceProvider);
+      pluginSvc.invalidateUiSpecCache(serverId: id);
       try {
         pluginSvc.removeAllowedServer(id);
       } catch (e, s) {
@@ -229,7 +240,10 @@ void _bindServerLifecycleToPlugins(Ref ref, ServerLifecycle lifecycle) {
         ref.read(pluginHookDispatcherProvider).onServerClosed(
           container: ref.container,
           serverId: serverId,
-          reason: reason,
+          reason: switch (reason) {
+            ServerCloseReason.closed => ffi.PluginDisconnectReason.closed,
+            ServerCloseReason.edited => ffi.PluginDisconnectReason.edited,
+          },
         ),
       );
     }),
@@ -249,14 +263,35 @@ void _bindServerLifecycleToPlugins(Ref ref, ServerLifecycle lifecycle) {
   });
 }
 
-/// Installs the process-wide plugin host bridges ([PluginHookDispatcher],
-/// [PluginBackup], and [ServerLifecycle] plugin binder) deterministically at
-/// startup so early sync/restore/server lifecycle events are never dropped
-/// before plugin providers are first read.
+/// Installs the process-wide plugin host bridges ([PluginBackup] and
+/// [ServerLifecycle] plugin binder) deterministically at startup so early
+/// sync/restore/server lifecycle events are never dropped before plugin
+/// providers are first read.
 void installPluginBridges() {
-  if (_pluginBridgesRegistered) return;
-  _pluginBridgesRegistered = true;
-  PluginHookDispatcher.registerHostBridge(
+  PluginBackup.setOnPluginDisabling((pluginId) async {
+    final container = AppContainer.maybeContainer;
+    if (container == null) return;
+    try {
+      await container
+          .read(pluginHookDispatcherProvider)
+          .onPluginDisabling(container: container, pluginId: pluginId);
+    } on StateError {
+      // Container was disposed before the last-call hook ran.
+    }
+  });
+  ServerLifecycle.registerBinder(_bindServerLifecycleToPlugins);
+}
+
+/// Singleton [PluginService] exposed via Riverpod so tests can override it.
+final pluginServiceProvider = Provider<PluginService>((ref) {
+  final svc = PluginService();
+  ref.onDispose(svc.dispose);
+  return svc;
+});
+
+/// Container-scoped lifecycle hook dispatcher tied to the host container.
+final pluginHookDispatcherProvider = Provider<PluginHookDispatcher>((ref) {
+  final dispatcher = PluginHookDispatcher(
     readPlugins: (container) {
       try {
         if (!container.read(pluginsProvider.exists)) return const [];
@@ -288,35 +323,26 @@ void installPluginBridges() {
           only: only,
           excludedPlugins: excludedPlugins,
         ),
-    dispatcherOf: (container) => container.read(pluginHookDispatcherProvider),
   );
-  PluginBackup.setOnPluginDisabling((pluginId) async {
-    final container = AppContainer.maybeContainer;
-    if (container == null) return;
-    try {
-      await container
-          .read(pluginHookDispatcherProvider)
-          .onPluginDisabling(container: container, pluginId: pluginId);
-    } on StateError {
-      // Container was disposed before the last-call hook ran.
-    }
-  });
-  ServerLifecycle.registerBinder(_bindServerLifecycleToPlugins);
-}
-
-/// Singleton [PluginService] exposed via Riverpod so tests can override it.
-final pluginServiceProvider = Provider<PluginService>((ref) {
-  final svc = PluginService();
-  ref.onDispose(svc.dispose);
-  return svc;
-});
-
-/// Container-scoped lifecycle hook dispatcher tied to the host container.
-final pluginHookDispatcherProvider = Provider<PluginHookDispatcher>((ref) {
-  final dispatcher = PluginHookDispatcher();
   ref.onDispose(dispatcher.dispose);
   return dispatcher;
 });
+
+/// Tells the plugins of [event] from code that holds no `ref`. Nothing where
+/// the app's providers are not up.
+void tellPlugins(ffi.PluginHookEvent event) {
+  final container = AppContainer.maybeContainer;
+  if (container == null) return;
+  try {
+    unawaited(
+      container
+          .read(pluginHookDispatcherProvider)
+          .tell(container: container, event: event),
+    );
+  } on StateError {
+    // Container was disposed before the event could be dispatched.
+  }
+}
 
 /// Ephemeral LAN/loopback dev hot-reload server for mobile plugin iteration.
 final pluginDevServerProvider = Provider<PluginDevServer>((ref) {
@@ -562,13 +588,13 @@ extension PluginInfoX on ffi.PluginInfo {
   }
 
   /// Whether this plugin supports [targetOs] (when declared in manifest `os`)
-  /// and the server's shell capability (when it requires `process` or `root`).
+  /// and the server's shell capability (when it requires `process`, `exec-argv`,
+  /// or `root`).
   bool supportsServer({
     String? targetOs,
     required bool hasShellAccess,
   }) {
-    final needsShell =
-        permissions.contains('process') || permissions.contains('root');
+    final needsShell = PluginPermissions.requiresShellExec(permissions);
     if (needsShell && !hasShellAccess) return false;
     if (targetOs == null || targetOs.isEmpty) return true;
     return pluginOsMatches(os, targetOs);
@@ -820,6 +846,8 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
               }
             case ffi.PluginWatchEvent_Removed(:final id):
               PluginImageCache.evictPlugin(id);
+              svc.invalidateUiSpecCache(pluginId: id);
+              svc.invalidateDependenciesCache(pluginId: id);
               clearPluginTracking(id);
               if (_disposed) break;
               ref
@@ -829,13 +857,16 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
             case ffi.PluginWatchEvent_Installed(:final id) ||
                 ffi.PluginWatchEvent_Reloaded(:final id):
               PluginImageCache.evictPlugin(id);
+              svc.invalidateUiSpecCache(pluginId: id);
+              svc.invalidateDependenciesCache(pluginId: id);
               if (_disposed) break;
               ref
                   .read(pluginMetricsRevisionsProvider.notifier)
                   .syncAllFromBackend();
               await _reloadList(svc, clearReloadError: true);
-            case ffi.PluginWatchEvent_PermissionsChanged() ||
-                ffi.PluginWatchEvent_Toggled():
+            case ffi.PluginWatchEvent_PermissionsChanged(:final id) ||
+                ffi.PluginWatchEvent_Toggled(:final id):
+              svc.invalidateUiSpecCache(pluginId: id);
               if (_disposed) break;
               ref
                   .read(pluginMetricsRevisionsProvider.notifier)

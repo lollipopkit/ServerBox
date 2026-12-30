@@ -5,11 +5,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/cloudflare/manager.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/data/model/route/credential.dart' as rc;
 import 'package:server_box/data/store/cloudflare_token.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/page/route/credentials_page.dart';
+import 'package:server_box/view/widget/shared_credential_tile.dart';
 
 /// Hostname, sign-in method and session of a `CloudflareNode`: a browser
 /// sign-in, or a shared [rc.CloudflareCredential] (service token).

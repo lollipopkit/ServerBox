@@ -11,6 +11,7 @@ import 'package:server_box/data/model/server/system.dart';
 import 'package:server_box/data/provider/ai/adhoc_ssh.dart';
 import 'package:server_box/data/provider/ai/agent_scope.dart';
 import 'package:server_box/data/provider/ai/global_agent_tools.dart';
+import 'package:server_box/data/provider/ai/tool_helpers.dart' as tool_helpers;
 import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/metric.dart';
@@ -18,7 +19,6 @@ import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/view/agent/app_tools.dart';
 import 'package:server_box/view/agent/plugin_tools.dart';
-import 'package:server_box/view/agent/tool_helpers.dart' as tool_helpers;
 import 'package:server_box/view/agent/tool_preview.dart';
 
 part 'tools_server.dart';

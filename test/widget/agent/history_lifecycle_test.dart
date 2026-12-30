@@ -14,7 +14,6 @@ import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/ai/agent_scope.dart';
 import 'package:server_box/data/provider/ai/remote_agent.dart';
-import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/status.dart';
@@ -33,7 +32,7 @@ class _PagingAgent {
 
   final HttpServer _server;
   int count = 0;
-  int maxPerPage = RemoteAgentTasks.pageSize;
+  int maxPerPage = RemoteAgentTasksNotifier.pageSize;
   int openEvents = 0;
   final List<Map<String, String>> flowReads = [];
 
@@ -139,16 +138,13 @@ void main() {
     HttpOverrides.global = _RealHttp();
     await openTestDb();
     AgentChats.reset();
-    RemoteAgentTasks.reset();
     AgentHistorySource.shown.value = null;
     _servers.clear();
   });
 
   tearDown(() async {
-    RemoteAgentTasks.reset();
     AgentHistorySource.shown.value = null;
     AgentChats.reset();
-    AppContainer.reset();
     _servers.clear();
     HttpOverrides.global = prevHttpOverrides;
     await closeTestDb();
@@ -341,11 +337,7 @@ void main() {
           serverProvider.overrideWith2((_) => _FakeServer()),
         ],
       );
-      final unbind = AppContainer.bind(container);
-      addTearDown(() {
-        unbind();
-        container.dispose();
-      });
+      addTearDown(container.dispose);
 
       Future<void> waitUntil(bool Function() condition) async {
         for (var i = 0; i < 60 && !condition(); i++) {
@@ -356,19 +348,20 @@ void main() {
         }
       }
 
-      // Start app-wide: follows RemoteAgentTasks.
+      // Start app-wide: watches remoteAgentTasksProvider.
       await tester.pumpWidget(buildApp(container: container, scope: null));
       await waitUntil(() => agent.openEvents == 1);
+      final remote = container.read(remoteAgentTasksProvider);
       expect(
         agent.openEvents,
         1,
         reason:
-            'servers=${RemoteAgentTasks.servers()}, errors=${RemoteAgentTasks.errors.value}, '
-            'tasks=${RemoteAgentTasks.tasks.value}, loading=${RemoteAgentTasks.loading.value}',
+            'servers=${remote.servers}, errors=${remote.errors}, '
+            'tasks=${remote.tasks}, loading=${remote.loading}',
       );
       final wideListenable = panelListenable(tester);
 
-      // Switch in-place to terminal scope: unfollows remote and re-primes.
+      // Switch in-place to terminal scope: drops remote watch and re-primes.
       await tester.pumpWidget(
         buildApp(container: container, scope: AgentScope.terminal('srv-a')),
       );
@@ -377,22 +370,21 @@ void main() {
       await waitUntil(() => agent.openEvents == 0);
       expect(agent.openEvents, 0);
 
-      // Switch back to app-wide: follows again.
+      // Switch back to app-wide: subscribes again.
       await tester.pumpWidget(buildApp(container: container, scope: null));
       await waitUntil(() => agent.openEvents == 1);
       expect(agent.openEvents, 1);
 
-      // Disposing unfollows cleanly.
+      // Disposing unsubscribes cleanly.
       await tester.pumpWidget(const SizedBox.shrink());
       await waitUntil(() => agent.openEvents == 0);
       expect(agent.openEvents, 0);
-      RemoteAgentTasks.reset();
       await tester.pump(const Duration(seconds: 15));
     },
   );
 
   testWidgets(
-    'long remote list waits for vertical scroll to bottom before calling RemoteAgentTasks.loadMore',
+    'long remote list waits for vertical scroll to bottom before calling loadMore',
     (tester) async {
       tester.view.physicalSize = const Size(360, 400);
       tester.view.devicePixelRatio = 1.0;
@@ -400,7 +392,7 @@ void main() {
 
       final agent = await tester.runAsync(_PagingAgent.start);
       addTearDown(() => tester.runAsync(agent!.close));
-      agent!.count = RemoteAgentTasks.pageSize + 10;
+      agent!.count = RemoteAgentTasksNotifier.pageSize + 10;
 
       _servers['srv-a'] = seedMonitorServer(
         id: 'srv-a',
@@ -415,11 +407,7 @@ void main() {
           serverProvider.overrideWith2((_) => _FakeServer()),
         ],
       );
-      final unbind = AppContainer.bind(container);
-      addTearDown(() {
-        unbind();
-        container.dispose();
-      });
+      addTearDown(container.dispose);
 
       Future<void> waitUntil(bool Function() condition) async {
         for (var i = 0; i < 80 && !condition(); i++) {
@@ -432,8 +420,8 @@ void main() {
 
       await tester.pumpWidget(buildApp(container: container, scope: null));
       await waitUntil(
-        () => (RemoteAgentTasks.tasks.value['srv-a']?.length ?? 0) ==
-            RemoteAgentTasks.pageSize,
+        () => (container.read(remoteAgentTasksProvider).tasks['srv-a']?.length ?? 0) ==
+            RemoteAgentTasksNotifier.pageSize,
       );
       await tester.pump();
 
@@ -442,7 +430,7 @@ void main() {
         agent.flowReads.where((q) => q.containsKey('before')),
         isEmpty,
       );
-      expect(RemoteAgentTasks.more.value.containsKey('srv-a'), isTrue);
+      expect(container.read(remoteAgentTasksProvider).more.containsKey('srv-a'), isTrue);
 
       // Unrelated parent rebuilds and horizontal notifications never trigger loadMore.
       await tester.pumpWidget(
@@ -478,16 +466,15 @@ void main() {
       await tester.pump();
 
       await waitUntil(
-        () => (RemoteAgentTasks.tasks.value['srv-a']?.length ?? 0) ==
-            RemoteAgentTasks.pageSize + 10,
+        () => (container.read(remoteAgentTasksProvider).tasks['srv-a']?.length ?? 0) ==
+            RemoteAgentTasksNotifier.pageSize + 10,
       );
       expect(
         agent.flowReads.where((q) => q.containsKey('before')),
         hasLength(1),
       );
-      expect(RemoteAgentTasks.more.value.containsKey('srv-a'), isFalse);
+      expect(container.read(remoteAgentTasksProvider).more.containsKey('srv-a'), isFalse);
 
-      RemoteAgentTasks.reset();
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 15));
     },
@@ -519,11 +506,7 @@ void main() {
           serverProvider.overrideWith2((_) => _FakeServer()),
         ],
       );
-      final unbind = AppContainer.bind(container);
-      addTearDown(() {
-        unbind();
-        container.dispose();
-      });
+      addTearDown(container.dispose);
 
       Future<void> waitUntil(bool Function() condition) async {
         for (var i = 0; i < 100 && !condition(); i++) {
@@ -536,7 +519,7 @@ void main() {
 
       await tester.pumpWidget(buildApp(container: container, scope: null));
       await waitUntil(
-        () => (RemoteAgentTasks.tasks.value['srv-a']?.length ?? 0) == 6,
+        () => (container.read(remoteAgentTasksProvider).tasks['srv-a']?.length ?? 0) == 6,
       );
       await tester.pump();
 
@@ -544,11 +527,10 @@ void main() {
         agent.flowReads.where((q) => q.containsKey('before')),
         hasLength(2),
       );
-      expect(RemoteAgentTasks.more.value, isEmpty);
+      expect(container.read(remoteAgentTasksProvider).more, isEmpty);
       expect(find.text('remote task 0'), findsOneWidget);
       expect(find.text('remote task 5'), findsOneWidget);
 
-      RemoteAgentTasks.reset();
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 15));
     },

@@ -1,9 +1,10 @@
 import 'dart:convert';
 
 import 'package:fl_lib/fl_lib.dart';
-import 'package:server_box/data/model/app/bak/backup.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
 import 'package:server_box/data/store/schema.dart';
+
+export 'package:server_box/data/model/app/bak/backup2.dart' show BackupPayload;
 
 abstract final class BackupReader {
   /// Full backups and encrypted envelopes use the restore flow, including keys.
@@ -22,7 +23,7 @@ abstract final class BackupReader {
   /// A file from a *newer* build is not a fallback case: the v1 reader would
   /// happily decode part of it and drop the rest. That signal is rethrown so
   /// callers can report it instead of restoring a mangled copy.
-  static (Object, String) fromBytes(List<int> plain) {
+  static (BackupPayload, String) fromBytes(List<int> plain) {
     try {
       final bak = BackupV2.fromPlainBytes(plain);
       return (bak, DateTime.fromMillisecondsSinceEpoch(bak.date).hms());
@@ -50,7 +51,7 @@ abstract final class BackupReader {
   }
 
   /// [fromBytes] for text that is not encrypted.
-  static (Object, String) fromJsonString(String json) =>
+  static (BackupPayload, String) fromJsonString(String json) =>
       fromBytes(utf8.encode(json));
 
   static String? _text(List<int> bytes) {

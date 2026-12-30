@@ -41,7 +41,7 @@ final class VirtualKeyboardProvider
   }
 }
 
-String _$virtualKeyboardHash() => r'6e803c628128d1881b33ff147b7c091c33283297';
+String _$virtualKeyboardHash() => r'9bf17bb6fc19d5fde4f38a393b99c610897ad05e';
 
 abstract class _$VirtualKeyboard extends $Notifier<VirtKeyState> {
   VirtKeyState build();

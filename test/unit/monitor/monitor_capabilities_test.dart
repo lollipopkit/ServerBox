@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/route/route_planner.dart';
+import 'package:server_box/core/route/server_capabilities.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/app/menu/server_func.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
@@ -21,7 +22,7 @@ void main() {
 
     test('a monitor server answers with what its agent granted', () {
       final spi = seedMonitorServer(name: 'test', id: 'b', url: monitorUrl);
-      final caps = ServerCapabilities.ofSpi(spi);
+      final caps = SpiCapabilities.ofSpi(spi);
       expect(caps, isA<MonitorHttpCapabilities>());
       expect(caps.shell, isFalse);
       expect(caps.terminal, isFalse);
@@ -29,7 +30,7 @@ void main() {
 
     test('an agent that grants access opens a terminal and runs commands', () {
       final spi = seedMonitorServer(name: 'test', id: 'd', url: monitorUrl);
-      final caps = ServerCapabilities.ofSpi(
+      final caps = SpiCapabilities.ofSpi(
         spi,
         granted: MonitorAccess.granted,
       );
@@ -58,7 +59,7 @@ void main() {
       ).validate(f.spi);
       expect(validation.isValid, isTrue);
 
-      final caps = ServerCapabilities.ofSpi(f.spi);
+      final caps = SpiCapabilities.ofSpi(f.spi);
       // SSH's, which the agent alone cannot offer.
       expect(caps.byteStream, isTrue);
       // The agent's, which SSH alone cannot offer.
@@ -119,7 +120,7 @@ void main() {
 
     test('a plain SSH server is unchanged', () {
       final spi = seedSshServer(name: 'test', id: 'c', host: '10.0.0.1');
-      final caps = ServerCapabilities.ofSpi(spi);
+      final caps = SpiCapabilities.ofSpi(spi);
       expect(caps.shell, isTrue);
       expect(caps.persistentSession, isTrue);
       expect(caps.storedHistory, isFalse);
@@ -234,7 +235,7 @@ void main() {
     );
 
     test('the agent leading still falls back to SSH when the agent refuses', () {
-      final caps = ServerCapabilities.forwardsOf(
+      final caps = SpiCapabilities.forwardsOf(
         both(monitorFirst: true),
         granted: MonitorAccess.none,
       );
@@ -243,7 +244,7 @@ void main() {
     });
 
     test('SSH leading, answers with both', () {
-      final caps = ServerCapabilities.forwardsOf(
+      final caps = SpiCapabilities.forwardsOf(
         both(monitorFirst: false),
         granted: MonitorAccess.none,
       );

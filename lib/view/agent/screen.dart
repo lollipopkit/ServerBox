@@ -1,6 +1,5 @@
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' show ChatMeta;
 import 'package:flutter/widgets.dart';
-import 'package:server_box/core/route.dart';
 import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/workspace/workspace.dart';
@@ -11,6 +10,7 @@ import 'package:server_box/data/provider/server/selection.dart';
 import 'package:server_box/data/provider/workspace.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/view/page/file/args.dart';
+import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/page/ssh/page/args.dart';
 
 /// What the user has on screen, said to the Agent before their next message

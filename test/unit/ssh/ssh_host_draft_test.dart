@@ -62,7 +62,11 @@ void main() {
     );
     expect(
       () => draft.toServer(jumpNodeIds: noJumps, tailscaleAccountName: noAccount),
-      throwsStateError,
+      throwsA(
+        isA<SshDiscoveryMissingJumpException>()
+            .having((e) => e.hostName, 'hostName', 'db')
+            .having((e) => e.jumpServerId, 'jumpServerId', 'gone'),
+      ),
     );
   });
 
@@ -77,7 +81,11 @@ void main() {
         jumpNodeIds: (id) => id == 'j' ? const ['j1'] : const [],
         tailscaleAccountName: noAccount,
       ),
-      throwsStateError,
+      throwsA(
+        isA<SshDiscoveryMissingJumpException>()
+            .having((e) => e.hostName, 'hostName', 'db')
+            .having((e) => e.jumpServerId, 'jumpServerId', 'gone'),
+      ),
     );
   });
 
@@ -100,7 +108,13 @@ void main() {
     expect(server.nodes.cast<SshNode>().map((n) => n.via), [shared.id, shared.id]);
     expect(
       () => draft.toServer(jumpNodeIds: noJumps, tailscaleAccountName: noAccount),
-      throwsStateError,
+      throwsA(
+        isA<SshDiscoveryMissingTailscaleAccountException>().having(
+          (e) => e.accountId,
+          'accountId',
+          'acct',
+        ),
+      ),
     );
   });
 

@@ -523,9 +523,11 @@ Future<List<String>> _dial(Spi spi, _Scenario scenario) async {
       spi,
       knownHostFingerprints: Stores.setting.sshKnownHostFingerprints.get(),
       hostCertAuthorities: const [],
-      onHostKeyAccepted: (_, _) async {},
-      onHostKeyPrompt: (_) async => false,
-      timeout: const Duration(milliseconds: 50),
+      options: RouteDialOptions(
+        onHostKeyAccepted: (_, _) async {},
+        onHostKeyPrompt: (_) async => false,
+        timeout: const Duration(milliseconds: 50),
+      ),
     )).client;
     client.close();
     network.events.add('= connected');

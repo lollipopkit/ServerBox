@@ -10,18 +10,18 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/service/in_flight_work.dart';
 import 'package:server_box/data/provider/ai/agent_scope.dart';
 import 'package:server_box/data/provider/ai/global_agent_tools.dart';
+import 'package:server_box/data/provider/ai/redact_source.dart';
 import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/agent/redact_source.dart';
 import 'package:server_box/view/agent/screen.dart';
 import 'package:server_box/view/agent/tools.dart';
 import 'package:server_box/view/page/agent/settings.dart';
 
-export 'package:server_box/view/agent/redact_source.dart'
+export 'package:server_box/data/provider/ai/redact_source.dart'
     show LocalRedactSource;
 
 /// The Agent on fl_pi_llm: what this app tells fl_pi_llm_ui about itself, and

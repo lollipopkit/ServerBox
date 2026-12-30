@@ -56,7 +56,7 @@ class MonitorHttpDataSource implements ServerDataSource {
         preferNodeId: onlyNodeId ?? _routeLease.route.nodeId,
         onlyNodeId: onlyNodeId,
         cancel: cancel,
-        unattended: NonInteractiveSsh(),
+        options: RouteDialOptions(unattended: NonInteractiveSsh()),
       ),
     ),
   );

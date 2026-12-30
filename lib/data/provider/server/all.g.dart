@@ -41,7 +41,7 @@ final class ServersNotifierProvider
   }
 }
 
-String _$serversNotifierHash() => r'f20a7a39bf5ce2ccaa9ffbd580bc7fad8505111e';
+String _$serversNotifierHash() => r'24f3c39316001ef670b33576304befe67f9e404a';
 
 abstract class _$ServersNotifier extends $Notifier<ServersState> {
   ServersState build();

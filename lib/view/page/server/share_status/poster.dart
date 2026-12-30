@@ -1,9 +1,9 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:server_box/view/page/server/chart.dart';
 import 'package:server_box/view/page/server/detail/detail_providers.dart';
 import 'package:server_box/view/page/server/detail/readout.dart';
 import 'package:server_box/view/page/server/share_status/data.dart';
+import 'package:server_box/view/widget/chart/metric_chart.dart';
 
 /// The poster: what is shared as an image, drawn as it is saved.
 ///

@@ -1,6 +1,12 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
-import 'package:server_box/core/plugin/plugin_service.dart';
+import 'package:server_box/core/plugin/plugin_http_fetch.dart';
+import 'package:server_box/core/plugin/plugin_web_preview.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
 /// Why the app, and not the person, turned [plugin] off.
@@ -18,6 +24,47 @@ String formatPluginTripped(ffi.PluginTripped tripped) =>
       ffi.PluginFaultKind.cpu => l10n.pluginFaultCpu,
       ffi.PluginFaultKind.timeout => l10n.pluginFaultTimeout,
     });
+
+/// Formats any plugin-related failure into a user-facing message, handling
+/// typed [ffi.PluginBridgeError], [PluginCatalogException],
+/// [PluginHttpFetchException], [PluginWebPreviewException], and transport/IO
+/// failures centrally.
+String formatPluginError(Object error) => switch (error) {
+  ffi.PluginBridgeError() => formatPluginBridgeError(error),
+  PluginCatalogDigestMismatchException() => l10n.pluginErrBadSignature,
+  PluginCatalogInvalidException(:final detail) =>
+    detail.isEmpty ? libL10n.fail : detail,
+  PluginHttpFetcherClosedException() => l10n.pluginErrCancelled,
+  PluginHttpInvalidUrlException(:final detail) =>
+    detail.isEmpty ? libL10n.invalid : detail,
+  PluginHttpStatusException(:final detail) =>
+    detail.isEmpty ? libL10n.fail : detail,
+  PluginWebPreviewSupersededException() => l10n.pluginErrCancelled,
+  PluginWebPreviewBundleException(:final detail) =>
+    l10n.pluginErrInvalidArchive(detail),
+  TimeoutException() => l10n.pluginErrDeadlineExceeded,
+  FileSystemException(:final message) =>
+    l10n.pluginErrIo(message.isEmpty ? error.toString() : message),
+  SocketException(:final message) =>
+    l10n.pluginErrIo(message.isEmpty ? error.toString() : message),
+  _ => error.toString(),
+};
+
+/// Logs [error] via [Loggers.app.warning] and displays a formatted error toast.
+void showPluginErrorToast(
+  Object error, [
+  StackTrace? stackTrace,
+  String? operation,
+]) {
+  if (error is! ffi.PluginBridgeError_Cancelled &&
+      error is! PluginWebPreviewSupersededException) {
+    final label = operation == null
+        ? 'Plugin error'
+        : 'Plugin $operation failed';
+    Loggers.app.warning(label, error, stackTrace);
+  }
+  Toast.error(formatPluginError(error));
+}
 
 /// Formats a typed [ffi.PluginBridgeError] exhaustively without string matching.
 String formatPluginBridgeError(ffi.PluginBridgeError error) => switch (error) {

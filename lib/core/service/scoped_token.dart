@@ -1,10 +1,17 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:fl_lib/fl_lib.dart';
 import 'package:meta/meta.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/utils/blake3.dart';
+import 'package:server_box/data/model/route/credential.dart' as route;
+import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/monitor/agent_endpoint.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/store/local_sync_state.dart';
+import 'package:server_box/data/store/server.dart';
+import 'package:server_box/data/store/stores.dart';
 
 /// Deterministic compact `client_id` for a scoped Watch or Widget token.
 ///
@@ -308,4 +315,212 @@ void revokeScopedTokensLeftBehind(
   } else {
     queueWidgetRevoke?.call(old);
   }
+}
+
+/// Minimal bounded exponential-backoff retry scheduler (`2 << attempts` seconds).
+final class BoundedBackoffRetry {
+  BoundedBackoffRetry({this.maxAttempts = 5});
+
+  final int maxAttempts;
+  Timer? _timer;
+  var _attempts = 0;
+
+  bool get isScheduled => _timer != null;
+
+  @visibleForTesting
+  int get attempts => _attempts;
+
+  void schedule(void Function() action) {
+    if (_timer != null || _attempts >= maxAttempts) return;
+    final delaySec = 2 << _attempts;
+    _attempts++;
+    _timer = Timer(Duration(seconds: delaySec), () {
+      _timer = null;
+      action();
+    });
+  }
+
+  void reset() {
+    _attempts = 0;
+    cancel();
+  }
+
+  void cancel() {
+    _timer?.cancel();
+    _timer = null;
+  }
+}
+
+/// `LocalSyncState`-backed JSON map journal for tracking unrevoked legacy
+/// Watch/Widget tokens across failed DELETEs and app restarts.
+///
+/// Distinguishes an absent row (returns `{}`) from SQLite errors or corrupt /
+/// non-map JSON (returns `null`, logged via [LocalSyncState]) so callers defer
+/// destructive writes while the journal is unreadable.
+final class PendingLegacyJournal<K, V> {
+  const PendingLegacyJournal({
+    required this.storageKey,
+    required this.decodeEntry,
+    required this.encodeEntry,
+  });
+
+  final String storageKey;
+  final ({K key, V value})? Function(
+    String rawKey,
+    Map<Object?, Object?> rawValue,
+  )
+  decodeEntry;
+  final MapEntry<String, Map<String, Object?>> Function(K key, V value)
+  encodeEntry;
+
+  Map<K, V>? read({bool Function(K key, V value)? shouldPrune}) {
+    if (!getIt.isRegistered<ServerStore>()) return const {};
+    final decoded = LocalSyncState.readJsonMap(
+      storageKey,
+      db: Stores.server.db,
+    );
+    if (decoded == null) return null;
+    if (decoded.isEmpty) return const {};
+    final out = <K, V>{};
+    var pruned = false;
+    for (final entry in decoded.entries) {
+      final rawValue = entry.value;
+      if (rawValue is! Map<Object?, Object?>) {
+        Loggers.app.warning(
+          'Skipping malformed entry "${entry.key}" in sync_state["$storageKey"]',
+        );
+        continue;
+      }
+      final parsed = decodeEntry(entry.key, rawValue);
+      if (parsed == null) {
+        Loggers.app.warning(
+          'Skipping invalid entry "${entry.key}" in sync_state["$storageKey"]',
+        );
+        continue;
+      }
+      if (shouldPrune != null && shouldPrune(parsed.key, parsed.value)) {
+        pruned = true;
+        continue;
+      }
+      out[parsed.key] = parsed.value;
+    }
+    if (pruned) write(out);
+    return out;
+  }
+
+  bool write(Map<K, V> entries) {
+    if (!getIt.isRegistered<ServerStore>()) return true;
+    final db = Stores.server.db;
+    if (entries.isEmpty) {
+      return LocalSyncState.delete(storageKey, db: db);
+    }
+    final encoded = <String, Map<String, Object?>>{};
+    for (final entry in entries.entries) {
+      final pair = encodeEntry(entry.key, entry.value);
+      encoded[pair.key] = pair.value;
+    }
+    return LocalSyncState.writeJson(storageKey, encoded, db: db);
+  }
+
+  bool upsert(
+    K key,
+    V Function(V? previous) update, {
+    bool Function(K key, V value)? shouldPrune,
+  }) {
+    final current = read(shouldPrune: shouldPrune);
+    if (current == null) return false;
+    final existing = Map<K, V>.of(current);
+    final prev = existing[key];
+    final next = update(prev);
+    if (prev == next) return true;
+    existing[key] = next;
+    return write(existing);
+  }
+
+  bool remove(K key, {bool Function(K key, V value)? shouldPrune}) {
+    final current = read(shouldPrune: shouldPrune);
+    if (current == null) return false;
+    final existing = Map<K, V>.of(current);
+    if (existing.remove(key) == null) return true;
+    return write(existing);
+  }
+}
+
+/// Returns every Monitor endpoint configured on [spi] with resolvable
+/// credentials: enabled direct endpoints first, followed by any proxied or
+/// disabled `MonitorNode` routes so pre-deletion snapshots and legacy
+/// revocations can still authenticate without borrowing unrelated nodes'
+/// credentials.
+List<DirectMonitorEndpoint> allMonitorEndpointsOf(Spi spi) {
+  final out = <DirectMonitorEndpoint>[];
+  final direct = SpiRouteQuery.directMonitorEndpointsOf(spi);
+  out.addAll(direct);
+  final seenNodeIds = {for (final ep in direct) ep.nodeId};
+  if (spi.routes.isNotEmpty && Stores.isRegistered) {
+    for (final r in spi.routes) {
+      if (!seenNodeIds.add(r.nodeId)) continue;
+      final node = Stores.node.fetchOne(r.nodeId);
+      if (node is! MonitorNode) continue;
+      final cred = Stores.credential.fetchOne(node.credentialId);
+      if (cred is! route.MonitorCredential) continue;
+      out.add(
+        DirectMonitorEndpoint(
+          nodeId: node.id,
+          url: normalizeAgentEndpoint(node.url.toString()),
+          pwd: cred.pwd,
+          certSha256: node.certSha256,
+          allowInsecure: node.allowInsecure,
+        ),
+      );
+    }
+  }
+  return out;
+}
+
+/// Resolves a stored `MonitorNode`'s credentials by [nodeId], using
+/// [fallbackUrl] as the target URL.
+DirectMonitorEndpoint? lookupStoredMonitorEndpoint(
+  String nodeId,
+  String fallbackUrl,
+) {
+  if (!Stores.isRegistered) return null;
+  final node = Stores.node.fetchOne(nodeId);
+  if (node is! MonitorNode) return null;
+  final cred = Stores.credential.fetchOne(node.credentialId);
+  if (cred is! route.MonitorCredential) return null;
+  return DirectMonitorEndpoint(
+    nodeId: node.id,
+    url: fallbackUrl,
+    pwd: cred.pwd,
+    certSha256: node.certSha256,
+    allowInsecure: node.allowInsecure,
+  );
+}
+
+/// Resolves verified Monitor credentials for [targetEndpoint] on [spi]
+/// (checking [preDeleteSnapshot], [preferredEndpoints], then all Monitor
+/// routes on [spi]), returning `null` when only unrelated endpoints exist so
+/// another node's password is never sent to [targetEndpoint].
+DirectMonitorEndpoint? verifiedMonitorEndpointFor(
+  Spi spi,
+  String targetEndpoint, {
+  List<DirectMonitorEndpoint>? preferredEndpoints,
+  List<DirectMonitorEndpoint>? preDeleteSnapshot,
+}) {
+  final normalized = normalizeAgentEndpoint(targetEndpoint);
+  if (normalized.isEmpty) return null;
+  if (preDeleteSnapshot != null) {
+    for (final ep in preDeleteSnapshot) {
+      if (ep.endpoint == normalized) return ep;
+    }
+  }
+  if (preferredEndpoints != null) {
+    for (final ep in preferredEndpoints) {
+      if (ep.endpoint == normalized) return ep;
+    }
+  }
+  for (final ep in allMonitorEndpointsOf(spi)) {
+    if (ep.endpoint == normalized) return ep;
+  }
+  return null;
 }

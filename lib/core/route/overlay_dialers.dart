@@ -2,18 +2,18 @@ import 'dart:async';
 
 import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/cloudflare/manager.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/dial_context.dart';
 import 'package:server_box/core/route/failures.dart';
-import 'package:server_box/core/route/route_transport.dart';
 import 'package:server_box/core/ssh/dial_hooks.dart';
 import 'package:server_box/core/ssh/proxy_command_socket.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
+import 'package:server_box/core/ssh/route_transport_socket.dart';
 import 'package:server_box/core/tailscale/errors.dart';
 import 'package:server_box/core/tailscale/manager.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/route_transport.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/node.dart';
-import 'package:server_box/data/model/server/ssh_proxy.dart';
 
 /// Opens a `TailscaleNode` hop on this device via userspace tsnet (#2053).
 final class TailscaleNodeDialer implements NodeDialer {
@@ -42,7 +42,7 @@ final class TailscaleNodeDialer implements NodeDialer {
       );
     }
 
-    final host = SshProxy.stripBrackets(next.host);
+    final host = ProxyNode.stripBrackets(next.host);
     if (SshDialHooks.current case final hooks?) {
       final server = next.hookServer ?? context.spi;
       try {

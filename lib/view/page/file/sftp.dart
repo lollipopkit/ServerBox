@@ -16,8 +16,10 @@ import 'package:server_box/data/file/backend/sftp_sudo.dart';
 import 'package:server_box/data/file/backend/sftp_timeout.dart';
 import 'package:server_box/data/file/backend/ssh.dart';
 import 'package:server_box/data/file/file_preview.dart';
+import 'package:server_box/data/file/file_transport_coordinator.dart';
 import 'package:server_box/data/file/ssh_file_edit.dart';
 import 'package:server_box/data/file/transfer.dart';
+import 'package:server_box/data/file/transfer_refs.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/file/browse_path.dart';
@@ -39,7 +41,6 @@ import 'package:server_box/view/page/file/download.dart';
 import 'package:server_box/view/page/file/file_browser.dart';
 import 'package:server_box/view/page/file/file_edit.dart';
 import 'package:server_box/view/page/file/send_to_conflicts.dart';
-import 'package:server_box/view/page/file/send_to_rules.dart';
 import 'package:server_box/view/page/file/server_file_actions.dart';
 import 'package:server_box/view/page/file/show_transfers.dart';
 import 'package:server_box/view/page/file/upload.dart';
@@ -98,6 +99,8 @@ class _SftpPageState extends ConsumerState<SftpPage>
   Spi? _openedOn;
   String? _openedRouteDigest;
   late _SudoEscalation _escalation;
+  late final FileTransportCoordinator _coordinator =
+      FileTransportCoordinator.fromRef(ref, isMounted: () => mounted);
 
   /// Whether every operation goes through sudo without trying first. Turned on
   /// by hand, and by an escalation that worked: the next file in the same
@@ -141,9 +144,7 @@ class _SftpPageState extends ConsumerState<SftpPage>
   bool _sameOpenedEndpoint(Spi next) {
     final opened = _openedOn;
     if (opened == null) return true;
-    if (!sameFileEndpoint(opened, next)) return false;
-    final openedDigest = _openedRouteDigest;
-    return openedDigest == null || fileEndpointRouteDigest(next) == openedDigest;
+    return _coordinator.isSameOpenedEndpoint(opened, _openedRouteDigest, next);
   }
 
   /// [SshFileRef.forServer] on the server the listing is of, so what is sent
@@ -152,7 +153,7 @@ class _SftpPageState extends ConsumerState<SftpPage>
   SshFileRef _refOf(String path) {
     final now = _current;
     final opened = _openedOn;
-    return SshFileRef.forServer(
+    return TransferRefs.sshForServer(
       opened == null || _sameOpenedEndpoint(now) ? now : opened,
       path,
     );
@@ -382,36 +383,12 @@ extension _Open on _SftpPageState {
   }
 
   Future<_SftpStart> _openSsh() async {
-    // [_current], not `_spi`, and read once for everything below. The page
-    // holds the server as it was when the route was pushed, and a tab outlives
-    // an edit — so opening has to use the settings the editor just wrote, on
-    // this attempt and on every retry.
-    //
-    // Once, because it was three separate decisions and only one of them was
-    // made this way: the transport came from `_current` while the sudo helper
-    // and the home-directory guess still came off the snapshot. Changing a
-    // server's SSH user and pressing Retry then opened the protocol the user
-    // had chosen and asked for a password labelled with the account they had
-    // just moved away from.
-    final spi = _current;
-
-    // `ensureShellClient`, not `state.client`: pressing a server's file button
-    // is asking to reach it, so a server that is merely not connected yet
-    // connects rather than reporting that it is not connected — and Retry
-    // then does something, where re-reading a provider that has not changed
-    // could only fail again.
-    //
-    // This is also where `initState` used to read `state.client!` and crash
-    // the page red. The file tab restores its sessions on the first frame,
-    // while the provider is still connecting, so a relaunch with a server tab
-    // open hit that null every time. As a failure of `_open` it lands in the
-    // error branch this page already draws.
-    final client = await ref
-        .read(serverProvider(spi.id).notifier)
-        .ensureShellClient();
+    final (:client, :spi, :routeDigest) = await _coordinator.openSshClient(
+      _spi,
+    );
     _client = client;
     _openedOn = spi;
-    _openedRouteDigest = fileEndpointRouteDigest(spi);
+    _openedRouteDigest = routeDigest;
     final connectedUser =
         sshClientUsername(client) ?? SpiRouteQuery.primarySshUserOf(spi);
     _sudoHelper = SftpSudoHelper(
@@ -419,13 +396,23 @@ extension _Open on _SftpPageState {
       exec: SshExec(client),
       connectedUser: connectedUser,
       knownPassword: () => SudoPassword.known(spi.id),
-      forgetPassword: () => SudoPassword.forget(spi.id),
+      forgetPassword: ({onlyIf}) => SudoPassword.forget(spi.id, onlyIf: onlyIf),
       askPassword: () async {
         if (!mounted) return null;
         return SudoPassword.ask(
           context,
           spi.id,
           label: connectedUser,
+        );
+      },
+      retrySudo: <T>({required attempt, required rejected}) {
+        if (!mounted) return Future<T?>.value();
+        return SudoPassword.retry<T>(
+          context,
+          spi.id,
+          label: connectedUser,
+          attempt: attempt,
+          rejected: rejected,
         );
       },
     );
@@ -575,7 +562,8 @@ extension _Actions on _SftpPageState {
     // open on: an answer about one endpoint is no approval for another.
     final spi = _openedOn;
     if (spi == null) return;
-    final expectedDigest = _openedRouteDigest ?? fileEndpointRouteDigest(spi);
+    final expectedDigest =
+        _openedRouteDigest ?? computeFileEndpointRouteDigest(spi);
     if (!_stillOn(spi, expectedDigest: expectedDigest)) return;
     final settled = await settleTakenNames(context, handle.backend, [
       (name: name, isDir: false, path: remote),
@@ -628,8 +616,21 @@ extension _Actions on _SftpPageState {
     required bool replace,
   }) async {
     final sudoHelper = _sudoHelper;
-    final pwd = await sudoHelper.ensurePassword();
-    if (pwd == null ||
+    final SudoAuthToken? auth;
+    try {
+      auth = await sudoHelper.verifySudo();
+    } on SudoRejected catch (e) {
+      if (mounted && _stillOn(spi, expectedDigest: expectedDigest)) {
+        Toast.error('$e');
+      }
+      return false;
+    } catch (e) {
+      if (mounted && _stillOn(spi, expectedDigest: expectedDigest)) {
+        Toast.error(libL10n.fail, body: '$e');
+      }
+      return false;
+    }
+    if (auth == null ||
         !mounted ||
         !_stillOn(spi, expectedDigest: expectedDigest)) {
       return false;
@@ -667,7 +668,7 @@ extension _Actions on _SftpPageState {
           return await sudoHelper.finishUploadAsRoot(
             staging,
             remote,
-            password: pwd,
+            auth: auth,
             replace: replace,
             // A failed transfer leaves its error on the row; a cancelled one takes
             // the row with it, and only the completer's own answer says so.
@@ -693,8 +694,7 @@ extension _Actions on _SftpPageState {
   bool _stillOn(Spi spi, {required String expectedDigest}) {
     if (!mounted) return false;
     final current = _current;
-    if (sameFileEndpoint(spi, current) &&
-        fileEndpointRouteDigest(current) == expectedDigest) {
+    if (_coordinator.isSameOpenedEndpoint(spi, expectedDigest, current)) {
       return true;
     }
     Toast.error(libL10n.fail);

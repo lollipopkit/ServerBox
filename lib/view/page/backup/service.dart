@@ -8,7 +8,6 @@ import 'package:server_box/core/diag.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/sync/backup_restore.dart';
 import 'package:server_box/core/utils/app_auth.dart';
-import 'package:server_box/data/model/app/bak/backup.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
 import 'package:server_box/data/model/app/bak/backup_reader.dart';
 import 'package:server_box/data/model/route/node.dart';
@@ -165,7 +164,7 @@ class BackupService {
   /// Confirm and execute restore operation
   static Future<void> _confirmAndRestore(
     BuildContext context,
-    (Object, String) backup,
+    (BackupPayload, String) backup,
   ) async {
     if (!context.mounted) return;
     final proxyCommands = extractProxyCommands(backup.$1);
@@ -219,10 +218,6 @@ class BackupService {
                   themes = await v2.restoreStores(force: true);
                 case final BackupV1 v1:
                   await v1.merge(force: true);
-                default:
-                  throw UnsupportedError(
-                    'Unsupported backup payload: ${payload.runtimeType}',
-                  );
               }
               close?.call();
               // Said once the restore is done, not as a failure of it: the
@@ -249,7 +244,9 @@ class BackupService {
   /// Extracts any `ProxyCommand` / `CommandNode` entries present in [payload]
   /// so the restore confirmation sheet surfaces them verbatim.
   @visibleForTesting
-  static List<ProxyCommandReviewEntry> extractProxyCommands(Object payload) {
+  static List<ProxyCommandReviewEntry> extractProxyCommands(
+    BackupPayload payload,
+  ) {
     final entries = <ProxyCommandReviewEntry>[];
     switch (payload) {
       case final BackupV2 v2:
@@ -298,7 +295,7 @@ class BackupService {
   }
 
   /// Decrypted in rage's isolate, decoded in a worker: neither on this one.
-  static Future<(Object, String)?> _decode(
+  static Future<(BackupPayload, String)?> _decode(
     List<int> data,
     String? password,
   ) async {

@@ -22,7 +22,7 @@ import 'package:server_box/view/page/file/file_browser.dart';
 import '../helpers/test_db.dart';
 
 /// A filesystem that is a map, so a browser test is about the browser.
-class _MapBackend implements FileBackend {
+class _MapBackend extends FileBackend {
   _MapBackend(
     this.tree, {
     this.failWith,

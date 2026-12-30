@@ -803,7 +803,7 @@ service:
   });
 }
 
-final class _FakeReadBackend implements FileBackend {
+final class _FakeReadBackend extends FileBackend {
   _FakeReadBackend(this.data);
 
   final Uint8List data;

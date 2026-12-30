@@ -7,6 +7,31 @@ import 'package:archive/archive.dart';
 import 'package:path/path.dart' as p;
 import 'package:server_box/core/utils/secure_token.dart';
 
+/// Typed failures produced while loading or serving a plugin's `ui/` bundle.
+sealed class PluginWebPreviewException implements Exception {
+  const PluginWebPreviewException();
+}
+
+/// A newer [PluginWebPreviewServer.serve] or [PluginWebPreviewServer.stop]
+/// call superseded this preview request before it completed.
+final class PluginWebPreviewSupersededException
+    extends PluginWebPreviewException {
+  const PluginWebPreviewSupersededException();
+
+  @override
+  String toString() => 'Preview server superseded';
+}
+
+/// The plugin's `ui/` bundle is missing, malformed, unsafe, or exceeds bounds.
+final class PluginWebPreviewBundleException extends PluginWebPreviewException {
+  final String detail;
+
+  const PluginWebPreviewBundleException(this.detail);
+
+  @override
+  String toString() => detail;
+}
+
 /// Ephemeral loopback-only read-only HTTP server serving a plugin's `ui/`
 /// web bundle (`ui/index.html` escape hatch) in the system browser.
 ///
@@ -94,15 +119,19 @@ final class PluginWebPreviewServer {
     final canonicalRoot = await root.resolveSymbolicLinks();
     final uiPath = p.join(canonicalRoot, 'ui');
     if (await FileSystemEntity.isLink(uiPath)) {
-      throw const FormatException('Refused symlinked ui/ directory');
+      throw const PluginWebPreviewBundleException(
+        'Refused symlinked ui/ directory',
+      );
     }
     final uiDir = Directory(uiPath);
     if (!await uiDir.exists()) {
-      throw const FormatException('Plugin has no ui/ directory');
+      throw const PluginWebPreviewBundleException('Plugin has no ui/ directory');
     }
     final uiRoot = await uiDir.resolveSymbolicLinks();
     if (!p.isWithin(canonicalRoot, uiRoot)) {
-      throw const FormatException('ui/ directory escapes plugin root');
+      throw const PluginWebPreviewBundleException(
+        'ui/ directory escapes plugin root',
+      );
     }
 
     final out = <String, Uint8List>{};
@@ -111,7 +140,9 @@ final class PluginWebPreviewServer {
       if (entity is Link) continue;
       if (entity is! File) continue;
       if (out.length >= maxFiles) {
-        throw const FormatException('Web UI bundle exceeds max file count');
+        throw const PluginWebPreviewBundleException(
+          'Web UI bundle exceeds max file count',
+        );
       }
       final resolved = await entity.resolveSymbolicLinks();
       if (!p.isWithin(uiRoot, resolved)) continue;
@@ -124,7 +155,9 @@ final class PluginWebPreviewServer {
       out[safe] = fileBytes;
     }
     if (!out.containsKey('index.html')) {
-      throw const FormatException('Plugin ui/ directory missing index.html');
+      throw const PluginWebPreviewBundleException(
+        'Plugin ui/ directory missing index.html',
+      );
     }
     return out;
   }
@@ -136,7 +169,9 @@ final class PluginWebPreviewServer {
       while (await iter.moveNext()) {
         final chunk = iter.current;
         if (builder.length + chunk.length > remaining) {
-          throw const FormatException('Web UI bundle exceeds max size');
+          throw const PluginWebPreviewBundleException(
+            'Web UI bundle exceeds max size',
+          );
         }
         builder.add(chunk);
       }
@@ -150,7 +185,9 @@ final class PluginWebPreviewServer {
   /// defeat gzip bombs before decoding tar headers.
   static Future<Map<String, Uint8List>> _loadFromFsba(File file) async {
     if (await file.length() > maxUnpackedTarBytes) {
-      throw const FormatException('Package file too large to preview');
+      throw const PluginWebPreviewBundleException(
+        'Package file too large to preview',
+      );
     }
     final tarBuilder = BytesBuilder(copy: false);
     final stream = file.openRead().transform(gzip.decoder);
@@ -159,7 +196,9 @@ final class PluginWebPreviewServer {
       while (await iter.moveNext()) {
         final chunk = iter.current;
         if (tarBuilder.length + chunk.length > maxUnpackedTarBytes) {
-          throw const FormatException('Unpacked package exceeds max size');
+          throw const PluginWebPreviewBundleException(
+            'Unpacked package exceeds max size',
+          );
         }
         tarBuilder.add(chunk);
       }
@@ -180,20 +219,26 @@ final class PluginWebPreviewServer {
       final safe = normalizeUiPath(entry.name);
       if (safe == null) continue;
       if (out.containsKey(safe)) {
-        throw FormatException('Duplicate web UI entry: $safe');
+        throw PluginWebPreviewBundleException('Duplicate web UI entry: $safe');
       }
       if (out.length >= maxFiles) {
-        throw const FormatException('Web UI bundle exceeds max file count');
+        throw const PluginWebPreviewBundleException(
+          'Web UI bundle exceeds max file count',
+        );
       }
       final bytes = entry.content;
       if (total + bytes.length > maxBundleBytes) {
-        throw const FormatException('Web UI bundle exceeds max size');
+        throw const PluginWebPreviewBundleException(
+          'Web UI bundle exceeds max size',
+        );
       }
       total += bytes.length;
       out[safe] = Uint8List.fromList(bytes);
     }
     if (!out.containsKey('index.html')) {
-      throw const FormatException('Plugin package missing ui/index.html');
+      throw const PluginWebPreviewBundleException(
+        'Plugin package missing ui/index.html',
+      );
     }
     return out;
   }
@@ -213,7 +258,7 @@ final class PluginWebPreviewServer {
     try {
       final assets = await loadUiAssets(sourcePath);
       if (seq != _lifecycleSeq) {
-        throw StateError('Preview server superseded');
+        throw const PluginWebPreviewSupersededException();
       }
       return await _serveAssets(assets, seq, owner: owner);
     } finally {
@@ -242,18 +287,18 @@ final class PluginWebPreviewServer {
     Object? owner,
   }) async {
     if (!assets.containsKey('index.html')) {
-      throw const FormatException('Assets missing index.html');
+      throw const PluginWebPreviewBundleException('Assets missing index.html');
     }
     await _closeActive();
     if (seq != _lifecycleSeq) {
-      throw StateError('Preview server superseded');
+      throw const PluginWebPreviewSupersededException();
     }
 
     final token = secureHexToken(24);
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     if (seq != _lifecycleSeq) {
       await server.close(force: true);
-      throw StateError('Preview server superseded');
+      throw const PluginWebPreviewSupersededException();
     }
 
     _server = server;

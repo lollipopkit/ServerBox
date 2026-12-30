@@ -2,12 +2,8 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:icons_plus/icons_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/app/feature.dart';
-import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/capabilities.dart';
-import 'package:server_box/data/model/server/monitor/monitor_access.dart';
-import 'package:server_box/data/model/server/server_private_info.dart';
 
 enum ServerFuncBtn {
   terminal(),
@@ -232,47 +228,11 @@ enum ServerFuncBtn {
     // A local or dynamic forward is a TCP connection to an address this app
     // names per connection, as a remote desktop is; a remote one has the
     // server listen. Either is enough to open the page, which offers the kinds
-    // that are there. Asked of [ServerCapabilities.forwardsOf] — see
-    // [availableOn].
+    // that are there. Asked of `SpiCapabilities.forwardsOf` — see
+    // `ServerFuncBtnRouteX.availableOn`.
     portForward => caps.tcpRelay || caps.remoteListen,
     remoteDesktop => caps.tcpRelay,
   };
-
-  /// [availableWith] for [spi], asked of the capabilities this entry runs on:
-  /// a port forward only of the transport it goes through when the agent
-  /// leads (see [ServerCapabilities.forwardsOf]), everything else of the
-  /// server's union.
-  bool availableOn(Spi spi, MonitorAccess? granted) => availableWith(
-    this == portForward
-        ? ServerCapabilities.forwardsOf(spi, granted: granted)
-        : ServerCapabilities.ofSpi(spi, granted: granted),
-  );
-
-  /// Why this is not [availableWith] a server — what would make it so, where
-  /// that is something its agent's operator can change.
-  ///
-  /// Only a server reached through its agent alone gets an answer of its own:
-  /// with SSH there is nothing the agent could add, and this device's answer
-  /// is this app's.
-  String unavailableReason(Spi spi, MonitorAccess? granted) {
-    final generic = l10n.funcUnavailableFmt(toStr);
-    // A forward on a server whose agent leads goes through the agent alone,
-    // SSH or not, so the agent is what would have to change.
-    final agentOnly =
-        !SpiRouteQuery.hasEnabledKind(spi, NodeKind.ssh) ||
-        (this == portForward && ServerCapabilities.forwardsViaAgent(spi));
-    if (!agentOnly ||
-        !SpiRouteQuery.hasEnabledKind(spi, NodeKind.monitor) ||
-        granted == null) {
-      return generic;
-    }
-    // The agent's one account may do anything the agent can; what it refuses
-    // is a plaintext link.
-    return switch (granted.why) {
-      MonitorAccessWhy.insecureTransport => l10n.funcNeedsAgentHttps(toStr),
-      _ => generic,
-    };
-  }
 
   String get toStr => switch (this) {
     // Named after what it opens, not after the protocol that used to be the

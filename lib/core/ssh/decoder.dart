@@ -1,7 +1,9 @@
 import 'dart:convert';
 
+import 'package:charset/charset.dart' show GbkCodec;
 import 'package:fl_lib/fl_lib.dart';
-import 'package:flutter_gbk2utf8/flutter_gbk2utf8.dart';
+
+const _gbk = GbkCodec(allowMalformed: true);
 
 /// Decodes SSH output with a Windows-specific GBK fallback.
 class SSHDecoder {
@@ -39,7 +41,7 @@ class SSHDecoder {
     }
 
     try {
-      return gbk.decode(bytes);
+      return _gbk.decode(bytes);
     } catch (e) {
       final contextInfo = context != null ? ' [$context]' : '';
       Loggers.app.warning('GBK decode failed$contextInfo: $e');
@@ -95,11 +97,8 @@ final class WindowsStreamDecoder {
     final tail = List<int>.of(_pending);
     _pending.clear();
     if (_useGbk) {
-      // `flutter_gbk2utf8` unconditionally reads two bytes for any byte > 0x80
-      // and throws a RangeError on an unpaired trailing byte.
-      if (tail.length == 1 && tail[0] > 0x80) return '\uFFFD';
       try {
-        return gbk.decode(tail);
+        return _gbk.decode(tail);
       } catch (e) {
         final contextInfo = context != null ? ' [$context]' : '';
         Loggers.app.warning('GBK stream flush failed$contextInfo: $e');
@@ -117,7 +116,7 @@ final class WindowsStreamDecoder {
     if (split == 0) return '';
     final prefix = split == bytes.length ? bytes : bytes.sublist(0, split);
     try {
-      return gbk.decode(prefix);
+      return _gbk.decode(prefix);
     } catch (e) {
       final contextInfo = context != null ? ' [$context]' : '';
       Loggers.app.warning('GBK stream decode failed$contextInfo: $e');
@@ -172,12 +171,12 @@ final class WindowsStreamDecoder {
 
   /// Returns the length of [bytes] excluding a trailing unpaired GBK lead byte.
   ///
-  /// Matches `flutter_gbk2utf8`'s `ch > 0x80` two-byte stride so trailing
-  /// `0xFF` bytes do not cause a RangeError that drops preceding valid text.
+  /// Matches `charset`'s `GbkCodec` (`>= 0x80` two-byte lead threshold) so a
+  /// split multibyte sequence is buffered until the next chunk arrives.
   static int _gbkCompletePrefixLength(List<int> bytes) {
     var i = 0;
     while (i < bytes.length) {
-      if (bytes[i] > 0x80) {
+      if (bytes[i] >= 0x80) {
         if (i + 1 >= bytes.length) return i;
         i += 2;
       } else {

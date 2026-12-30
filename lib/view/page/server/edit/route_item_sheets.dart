@@ -9,25 +9,23 @@ import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/core/tailscale/tailcat_addr.dart';
 import 'package:server_box/core/utils/app_auth.dart';
-import 'package:server_box/data/model/route/credential.dart' as rc;
+import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_ids.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/model/server/ssh_proxy.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/provider/private_key.dart';
 import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/tailscale_account.dart';
-import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/route/credentials_page.dart';
 import 'package:server_box/view/page/route/node_kind_ui.dart';
 import 'package:server_box/view/page/route/nodes_page.dart'
     show SharedNodeEditArgs, SharedNodeEditPage;
-import 'package:server_box/view/page/server/edit/route_draft.dart';
-import 'package:server_box/view/page/server/edit/tailcat_qr.dart' as tailcat_qr;
+import 'package:server_box/view/page/route/route_draft.dart';
+import 'package:server_box/view/page/route/tailcat_qr.dart' as tailcat_qr;
 import 'package:server_box/view/page/tailscale/edit.dart';
 import 'package:server_box/view/widget/cert_sheet.dart';
 import 'package:server_box/view/widget/cloudflare_node_fields.dart';
@@ -206,7 +204,7 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
     if (!_viaEdited &&
         _ownedNodeId != null &&
         !_draft.clearedPendingViaNodeIds.contains(_ownedNodeId)) {
-      return PendingRefs.nodeViaOf(Stores.node.db, _ownedNodeId!);
+      return Stores.node.pendingViaOf(_ownedNodeId!);
     }
     return null;
   }
@@ -323,7 +321,7 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
     }
   }
 
-  void _hydrateCred(rc.Credential? cred) {
+  void _hydrateCred(Credential? cred) {
     if (cred == null) return;
     if (cred.isShared) {
       _sharedCredId = cred.id;
@@ -331,7 +329,7 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
     }
     _ownedCredId = cred.id;
     switch (cred) {
-      case rc.SshCredential(
+      case SshCredential(
         :final user,
         :final pwd,
         :final keyIds,
@@ -349,13 +347,13 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
         _identityFiles = List<String>.from(identityFiles);
         _agentCtrl.text = identityAgent ?? '';
         _forwardAgent = forwardAgent;
-      case rc.MonitorCredential(:final pwd):
+      case MonitorCredential(:final pwd):
         _pwdCtrl.text = pwd ?? '';
         _hasStoredPwd =
             pwd != null &&
             pwd.isNotEmpty &&
             widget.persistedCredIdsWithPwd.contains(cred.id);
-      case rc.ProxyCredential() || rc.CloudflareCredential():
+      case ProxyCredential() || CloudflareCredential():
         break;
     }
   }
@@ -404,7 +402,7 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
 
     final neededCredKind = _destKind.credentialKind;
     final sharedCreds = neededCredKind == null
-        ? const <rc.Credential>[]
+        ? const <Credential>[]
         : ([
             for (final c in storeCreds.values)
               if (c.isShared && c.kind == neededCredKind) c,
@@ -565,10 +563,10 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
   }
 
   List<Widget> _buildPrivateDestFields(
-    List<rc.Credential> sharedCreds,
+    List<Credential> sharedCreds,
     List<PrivateKeyInfo> pkis,
     Map<String, Node> mergedNodes,
-    Map<String, rc.Credential> mergedCreds,
+    Map<String, Credential> mergedCreds,
     Map<String, String> keyRemap,
   ) {
     final credPicker = ListTile(
@@ -598,7 +596,7 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
         final currentCred = sharedCreds.firstWhereOrNull(
           (c) => c.id == _sharedCredId,
         );
-        final picked = await context.showPickSheet<rc.Credential>(
+        final picked = await context.showPickSheet<Credential>(
           title: l10n.sharedCredentials,
           items: sharedCreds,
           display: (c) => c.name ?? c.derivedLabel,
@@ -775,7 +773,7 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
 
   Future<void> _reviewMonitorCert(
     Map<String, Node> mergedNodes,
-    Map<String, rc.Credential> mergedCreds,
+    Map<String, Credential> mergedCreds,
     Map<String, String> keyRemap,
   ) async {
     final raw = _urlCtrl.text.trim();
@@ -789,7 +787,7 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
             _ownedNodeId != null &&
             _viaNodeId == null &&
             !_draft.clearedPendingViaNodeIds.contains(_ownedNodeId))
-        ? PendingRefs.nodeViaOf(Stores.node.db, _ownedNodeId!)
+        ? Stores.node.pendingViaOf(_ownedNodeId!)
         : null;
     if (pendingViaId != null) {
       Toast.error(l10n.routeErrPendingRef);
@@ -849,7 +847,7 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
 
   Widget _buildHopTile({
     required Map<String, Node> mergedNodes,
-    required Map<String, rc.Credential> mergedCreds,
+    required Map<String, Credential> mergedCreds,
     required Map<String, TailscaleAccount> tsAccounts,
     required Map<String, Spi> serversById,
     required Map<String, String> keyRemap,
@@ -1073,89 +1071,9 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
 
   Future<void> _pickTailcatHop(Map<String, Node> mergedNodes) async {
     final existing = _viaNodeId == null ? null : mergedNodes[_viaNodeId];
-    final addrCtrl = TextEditingController(
-      text: existing is TailcatNode ? existing.address : '',
-    );
-    final derpCtrl = TextEditingController(
-      text: existing is TailcatNode ? (existing.derpMapUrl ?? '') : '',
-    );
-    final canScan = tailcat_qr.canScanTailcatQr;
-    final addrInput = Input(
-      controller: addrCtrl,
-      label: l10n.tailcatAddress,
-      icon: Icons.qr_code_2,
-      hint: 'tc...',
-      noWrap: canScan,
-    );
-    final result = await context.showSheet<({String address, String? derpMapUrl})>(
-      title: l10n.sshRouteTailcat,
-      child: DisposeWith(
-        notifiers: [addrCtrl, derpCtrl],
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (canScan)
-              CardX(
-                clipBehavior: Clip.antiAlias,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 13,
-                    vertical: 3,
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(child: addrInput),
-                      Builder(
-                        builder: (sheetCtx) => Btn.icon(
-                          key: const ValueKey('tailcat_scan_qr'),
-                          text: l10n.tailcatScanQr,
-                          icon: const Icon(Icons.qr_code_scanner),
-                          onTap: () async {
-                            final parsed = await tailcat_qr.scanTailcatQr(
-                              sheetCtx,
-                            );
-                            if (!sheetCtx.mounted || parsed == null) return;
-                            addrCtrl.text = parsed;
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            else
-              addrInput,
-            Input(
-              controller: derpCtrl,
-              label: l10n.tailcatDerpMapUrl,
-              icon: Icons.map_outlined,
-              hint: 'https://...',
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        Btn.cancel(),
-        Btn.ok(
-          onTap: () {
-            final addr = addrCtrl.text.trim();
-            if (!TailscaleManager.shared.verifyTailcatAddressIfAvailable(addr)) {
-              Toast.show(l10n.tailcatAddressInvalid);
-              return;
-            }
-            final derp = derpCtrl.text.trim();
-            if (derp.isNotEmpty && !TailcatAddress.isValidDerpMapUrl(derp)) {
-              Toast.show(l10n.tailcatDerpMapUrlInvalid);
-              return;
-            }
-            context.popSheet((
-              address: addr,
-              derpMapUrl: derp.isEmpty ? null : derp,
-            ));
-          },
-        ),
-      ],
+    final result = await showTailcatHopSheet(
+      context,
+      existing: existing is TailcatNode ? existing : null,
     );
     if (result == null || !mounted) return;
     final nodeId =
@@ -1239,34 +1157,9 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
 
   Future<void> _pickCommandHop(Map<String, Node> mergedNodes) async {
     final existing = _viaNodeId == null ? null : mergedNodes[_viaNodeId];
-    final cmdCtrl = TextEditingController(
-      text: existing is CommandNode ? existing.command : '',
-    );
-    final command = await context.showSheet<String>(
-      title: l10n.sshRouteCommand,
-      child: DisposeWith(
-        notifiers: [cmdCtrl],
-        child: Input(
-          controller: cmdCtrl,
-          label: 'ProxyCommand',
-          icon: Icons.code,
-          hint: 'nc -X connect -x proxy:8080 %h %p',
-          maxLines: 3,
-        ),
-      ),
-      actions: [
-        Btn.cancel(),
-        Btn.ok(
-          onTap: () {
-            final cmd = cmdCtrl.text.trim();
-            if (cmd.isEmpty) {
-              Toast.show('${libL10n.empty}: ProxyCommand');
-              return;
-            }
-            context.popSheet(cmd);
-          },
-        ),
-      ],
+    final command = await showCommandHopSheet(
+      context,
+      initialCommand: existing is CommandNode ? existing.command : '',
     );
     if (command == null || !mounted) return;
     final nodeId =
@@ -1305,64 +1198,23 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
 
   Future<void> _pickCloudflareHop(Map<String, Node> mergedNodes) async {
     final existing = _viaNodeId == null ? null : mergedNodes[_viaNodeId];
-    final hostCtrl = TextEditingController(
-      text: existing is CloudflareNode ? (existing.hostname ?? '') : '',
-    );
-    var credentialId = existing is CloudflareNode ? existing.credentialId : null;
-    // A service token synced in without its row: kept unless replaced here.
-    // Read whatever the draft holds, so a token picked earlier and dropped
-    // again still drops the stored pending one.
-    final pendingCred = existing is CloudflareNode
-        ? PendingRefs.nodeCredOf(Stores.node.db, existing.id)
-        : null;
-    var keepPending = pendingCred != null && credentialId == null;
-
-    final result = await context.showSheet<({String? hostname, String? credentialId})>(
-      title: l10n.cloudflareSignInTitle,
-      childBuilder: (sheetCtx) => DisposeWith(
-        notifiers: [hostCtrl],
-        child: StatefulBuilder(
-          builder: (ctx, setSheetState) => CloudflareNodeFields(
-            hostCtrl: hostCtrl,
-            credentialId: credentialId,
-            pendingCredentialId: keepPending ? pendingCred : null,
-            fallbackHost: _hostCtrl.text,
-            onCredentialChanged: (id) => setSheetState(() {
-              credentialId = id;
-              keepPending = false;
-            }),
-          ),
-        ),
-      ),
-      actions: [
-        Btn.cancel(),
-        Btn.ok(
-          onTap: () {
-            final cfHost = hostCtrl.text.trim();
-            context.popSheet((
-              hostname: cfHost.isEmpty ? null : cfHost,
-              credentialId: credentialId,
-            ));
-          },
-        ),
-      ],
+    final result = await showCloudflareHopSheet(
+      context,
+      existing: existing is CloudflareNode ? existing : null,
+      fallbackHost: _hostCtrl.text,
     );
     if (result == null || !mounted) return;
-    // Switching to a browser sign-in drops the pending token with the node
-    // that holds it: saving keeps a pending token on the same node id.
-    final droppedPending =
-        pendingCred != null && !keepPending && result.credentialId == null;
     final editInPlace =
         existing is CloudflareNode &&
         existing.isOwned &&
         existing.ownerServerId == widget.serverId &&
         !_isHopUsedByOtherRoute(existing.id, mergedNodes);
     // A copy cannot carry a token that has not synced in yet.
-    if (keepPending && !editInPlace) {
+    if (result.keepPending && !editInPlace) {
       Toast.show(l10n.routeErrPendingRef);
       return;
     }
-    final nodeId = editInPlace && !droppedPending
+    final nodeId = editInPlace && !result.droppedPending
         ? existing.id
         : RouteDraftState.newId();
     final cfNode = CloudflareNode(
@@ -1391,7 +1243,7 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
             mergedNodes[cur]?.via ??
             (_draft.clearedPendingViaNodeIds.contains(cur)
                 ? null
-                : PendingRefs.nodeViaOf(Stores.node.db, cur));
+                : Stores.node.pendingViaOf(cur));
       }
     }
     return false;
@@ -1443,7 +1295,7 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
         ? null
         : (rekeyed.keyRemap[_viaNodeId] ?? _viaNodeId);
     final ownedNodes = Map<String, Node>.from(workingDraft.ownedNodes);
-    final ownedCreds = Map<String, rc.Credential>.from(
+    final ownedCreds = Map<String, Credential>.from(
       workingDraft.ownedCredentials,
     );
 
@@ -1479,7 +1331,7 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
               : _hostCtrl.text.trim();
           final port = int.tryParse(_portCtrl.text.trim());
           if (!isTailcatVia &&
-              (host.isEmpty || !SshProxy.isValidHost(SshProxy.stripBrackets(host)))) {
+              (host.isEmpty || !ProxyNode.isValidHost(ProxyNode.stripBrackets(host)))) {
             Toast.show(l10n.invalidHostFormat);
             return;
           }
@@ -1498,7 +1350,7 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
             }
             credId = _ownedCredId ?? RouteDraftState.newId();
             final agent = _agentCtrl.text.trim();
-            ownedCreds[credId] = rc.SshCredential(
+            ownedCreds[credId] = SshCredential(
               id: credId,
               ownerServerId: widget.serverId,
               user: user,
@@ -1535,7 +1387,7 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
             credId = _sharedCredId!;
           } else {
             credId = _ownedCredId ?? RouteDraftState.newId();
-            ownedCreds[credId] = rc.MonitorCredential(
+            ownedCreds[credId] = MonitorCredential(
               id: credId,
               ownerServerId: widget.serverId,
               pwd: _pwdCtrl.text.isEmpty ? null : _pwdCtrl.text,
@@ -1600,14 +1452,207 @@ class _RouteItemEditorBodyState extends ConsumerState<_RouteItemEditorBody> {
   }
 }
 
+/// Prompts for a Tailcat peer address (with optional QR scanner button) and
+/// optional custom DERP map URL.
+Future<({String address, String? derpMapUrl})?> showTailcatHopSheet(
+  BuildContext context, {
+  TailcatNode? existing,
+}) {
+  final addrCtrl = TextEditingController(text: existing?.address ?? '');
+  final derpCtrl = TextEditingController(text: existing?.derpMapUrl ?? '');
+  final canScan = tailcat_qr.canScanTailcatQr;
+  final addrInput = Input(
+    controller: addrCtrl,
+    label: l10n.tailcatAddress,
+    icon: Icons.qr_code_2,
+    hint: 'tc...',
+    noWrap: canScan,
+  );
+  return context.showSheet<({String address, String? derpMapUrl})>(
+    title: l10n.sshRouteTailcat,
+    child: DisposeWith(
+      notifiers: [addrCtrl, derpCtrl],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (canScan)
+            CardX(
+              clipBehavior: Clip.antiAlias,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 13,
+                  vertical: 3,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(child: addrInput),
+                    Builder(
+                      builder: (sheetCtx) => Btn.icon(
+                        key: const ValueKey('tailcat_scan_qr'),
+                        text: l10n.tailcatScanQr,
+                        icon: const Icon(Icons.qr_code_scanner),
+                        onTap: () async {
+                          final parsed = await tailcat_qr.scanTailcatQr(
+                            sheetCtx,
+                          );
+                          if (!sheetCtx.mounted || parsed == null) return;
+                          addrCtrl.text = parsed;
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            addrInput,
+          Input(
+            controller: derpCtrl,
+            label: l10n.tailcatDerpMapUrl,
+            icon: Icons.map_outlined,
+            hint: 'https://...',
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      Btn.cancel(),
+      Btn.ok(
+        onTap: () {
+          final addr = addrCtrl.text.trim();
+          if (!TailscaleManager.shared.verifyTailcatAddressIfAvailable(addr)) {
+            Toast.show(l10n.tailcatAddressInvalid);
+            return;
+          }
+          final derp = derpCtrl.text.trim();
+          if (derp.isNotEmpty && !TailcatAddress.isValidDerpMapUrl(derp)) {
+            Toast.show(l10n.tailcatDerpMapUrlInvalid);
+            return;
+          }
+          context.popSheet((
+            address: addr,
+            derpMapUrl: derp.isEmpty ? null : derp,
+          ));
+        },
+      ),
+    ],
+  );
+}
+
+/// Prompts for a local `ProxyCommand` string.
+Future<String?> showCommandHopSheet(
+  BuildContext context, {
+  String initialCommand = '',
+}) {
+  final cmdCtrl = TextEditingController(text: initialCommand);
+  return context.showSheet<String>(
+    title: l10n.sshRouteCommand,
+    child: DisposeWith(
+      notifiers: [cmdCtrl],
+      child: Input(
+        controller: cmdCtrl,
+        label: 'ProxyCommand',
+        icon: Icons.code,
+        hint: 'nc -X connect -x proxy:8080 %h %p',
+        maxLines: 3,
+      ),
+    ),
+    actions: [
+      Btn.cancel(),
+      Btn.ok(
+        onTap: () {
+          final cmd = cmdCtrl.text.trim();
+          if (cmd.isEmpty) {
+            Toast.show('${libL10n.empty}: ProxyCommand');
+            return;
+          }
+          context.popSheet(cmd);
+        },
+      ),
+    ],
+  );
+}
+
+/// Prompts for a Cloudflare Access hop's hostname and optional service token,
+/// tracking whether an unresolved pending credential on [existing] was kept or
+/// explicitly dropped in favor of browser sign-in.
+Future<
+  ({
+    String? hostname,
+    String? credentialId,
+    bool keepPending,
+    bool droppedPending,
+  })?
+>
+showCloudflareHopSheet(
+  BuildContext context, {
+  CloudflareNode? existing,
+  required String fallbackHost,
+}) {
+  final hostCtrl = TextEditingController(text: existing?.hostname ?? '');
+  var credentialId = existing?.credentialId;
+  // A service token synced in without its row: kept unless replaced here.
+  // Read whatever the draft holds, so a token picked earlier and dropped
+  // again still drops the stored pending one.
+  final pendingCred = existing == null
+      ? null
+      : Stores.node.pendingCredOf(existing.id);
+  var keepPending = pendingCred != null && credentialId == null;
+
+  return context.showSheet<
+    ({
+      String? hostname,
+      String? credentialId,
+      bool keepPending,
+      bool droppedPending,
+    })
+  >(
+    title: l10n.cloudflareSignInTitle,
+    childBuilder: (sheetCtx) => DisposeWith(
+      notifiers: [hostCtrl],
+      child: StatefulBuilder(
+        builder: (ctx, setSheetState) => CloudflareNodeFields(
+          hostCtrl: hostCtrl,
+          credentialId: credentialId,
+          pendingCredentialId: keepPending ? pendingCred : null,
+          fallbackHost: fallbackHost,
+          onCredentialChanged: (id) => setSheetState(() {
+            credentialId = id;
+            keepPending = false;
+          }),
+        ),
+      ),
+    ),
+    actions: [
+      Btn.cancel(),
+      Btn.ok(
+        onTap: () {
+          final cfHost = hostCtrl.text.trim();
+          // Switching to a browser sign-in drops the pending token with the
+          // node that holds it: saving keeps a pending token on the same id.
+          final droppedPending =
+              pendingCred != null && !keepPending && credentialId == null;
+          context.popSheet((
+            hostname: cfHost.isEmpty ? null : cfHost,
+            credentialId: credentialId,
+            keepPending: keepPending,
+            droppedPending: droppedPending,
+          ));
+        },
+      ),
+    ],
+  );
+}
+
 /// Whether [startNodeId] and every owned node/credential along its `via` chain
 /// matches what is already persisted in `Stores.{node,credential}`.
 bool isOwnedRouteClosureSyncedWithStore(
   String startNodeId, {
   required Map<String, Node> allNodes,
-  required Map<String, rc.Credential> allCreds,
+  required Map<String, Credential> allCreds,
   required Map<String, Node> storeNodes,
-  required Map<String, rc.Credential> storeCreds,
+  required Map<String, Credential> storeCreds,
 }) {
   final seen = <String>{};
   String? cur = startNodeId;

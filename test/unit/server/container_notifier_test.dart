@@ -21,6 +21,7 @@ import 'package:server_box/src/rust/api/plugin.dart'
 import '../../helpers/plugin_hooks.dart';
 import '../../helpers/route_fixture.dart';
 import '../../helpers/rust_lib_helper.dart';
+import '../../helpers/test_db.dart';
 
 const _sid = 'box';
 
@@ -102,8 +103,7 @@ void main() {
   late ProviderContainer container;
 
   setUp(() async {
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await openTestDb(initStores: true);
     Stores.setting.containerTrySudo.put(false);
     Stores.setting.containerParseStat.put(false);
     exec = _Exec();
@@ -116,8 +116,7 @@ void main() {
 
   tearDown(() async {
     container.dispose();
-    await getIt.reset();
-    await SqliteDb.close();
+    await closeTestDb();
   });
 
   _Server server() => container.read(serverProvider(_sid).notifier) as _Server;

@@ -3,21 +3,26 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/store/tables.dart';
 
 /// Opens a fresh in-memory database with the entity schema on it and registers
-/// all stores through [Stores.register].
+/// all stores through [Stores.register], or runs full [Stores.init] when
+/// [initStores] is true.
 ///
 /// What `Stores.init` does for the app, minus everything that needs a
-/// Flutter binding. A test that writes through a store needs the tables, the
-/// foreign keys — which are per connection, so a pragma set anywhere else
-/// would not apply here — and no file on disk: a real file write started in a
-/// `testWidgets` fake-async zone completes on a callback that zone never
-/// pumps, which is how one such test hung a whole run.
-Future<void> openTestDb() async {
+/// Flutter binding (unless [initStores] is true). A test that writes through a
+/// store needs the tables, the foreign keys — which are per connection, so a
+/// pragma set anywhere else would not apply here — and no file on disk: a real
+/// file write started in a `testWidgets` fake-async zone completes on a
+/// callback that zone never pumps, which is how one such test hung a whole run.
+Future<void> openTestDb({bool initStores = false}) async {
   await closeTables();
   await getIt.reset();
   SqliteDb.openInMemory();
   SqliteDb.instance.execute('PRAGMA foreign_keys = ON;');
-  await createTables(SqliteDb.instance);
-  Stores.register();
+  if (initStores) {
+    await Stores.init();
+  } else {
+    await createTables(SqliteDb.instance);
+    Stores.register();
+  }
 }
 
 Future<void> closeTestDb() async {

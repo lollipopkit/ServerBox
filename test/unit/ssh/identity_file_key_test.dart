@@ -23,8 +23,8 @@ import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/auth.dart';
 import 'package:server_box/core/ssh/identities.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
+import 'package:server_box/data/file/transfer_refs.dart';
 import 'package:server_box/data/model/app/error.dart';
-import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -45,8 +45,8 @@ void main() {
 
   group('SshCredential', () {
     test('legacy and current jump forms share equality and hash code', () {
-      final legacy = SshCredential.fromJson({'ip': 'a', 'jumpId': 'jump'});
-      const current = SshCredential(ip: 'a', jumpIds: ['jump']);
+      final legacy = LegacySshCredential.fromJson({'ip': 'a', 'jumpId': 'jump'});
+      const current = LegacySshCredential(ip: 'a', jumpIds: ['jump']);
 
       expect(legacy, current);
       expect(legacy.hashCode, current.hashCode);
@@ -78,45 +78,45 @@ void main() {
     });
 
     test('identityFiles survive a round trip and lift legacy keyPath JSON', () {
-      final lifted = SshCredential.fromJson({
+      final lifted = LegacySshCredential.fromJson({
         'ip': 'a',
         'keyPath': '/home/me/.ssh/k',
       });
       expect(lifted.resolvedIdentityFiles, ['/home/me/.ssh/k']);
       expect(
-        SshCredential.fromJson(lifted.toJson()).resolvedIdentityFiles,
+        LegacySshCredential.fromJson(lifted.toJson()).resolvedIdentityFiles,
         ['/home/me/.ssh/k'],
       );
       expect(lifted.toJson().containsKey('keyPath'), isFalse);
 
-      const withoutPath = SshCredential(ip: 'a', keyId: 'work');
+      const withoutPath = LegacySshCredential(ip: 'a', keyId: 'work');
       expect(withoutPath.toJson().containsKey('keyPath'), isFalse);
       expect(withoutPath.toJson().containsKey('identityFiles'), isFalse);
     });
 
     test('empty-only identityFiles and jumpIds fall back to legacy keys', () {
-      final liftedFiles = SshCredential.fromJson({
+      final liftedFiles = LegacySshCredential.fromJson({
         'ip': 'a',
         'identityFiles': [''],
         'keyPath': '/home/me/.ssh/legacy',
       });
       expect(liftedFiles.resolvedIdentityFiles, ['/home/me/.ssh/legacy']);
 
-      final usableFiles = SshCredential.fromJson({
+      final usableFiles = LegacySshCredential.fromJson({
         'ip': 'a',
         'identityFiles': ['', '/home/me/.ssh/current'],
         'keyPath': '/home/me/.ssh/legacy',
       });
       expect(usableFiles.resolvedIdentityFiles, ['/home/me/.ssh/current']);
 
-      final liftedJumps = SshCredential.fromJson({
+      final liftedJumps = LegacySshCredential.fromJson({
         'ip': 'a',
         'jumpIds': [''],
         'jumpId': 'bastion-old',
       });
       expect(liftedJumps.resolvedJumpIds, ['bastion-old']);
 
-      final usableJumps = SshCredential.fromJson({
+      final usableJumps = LegacySshCredential.fromJson({
         'ip': 'a',
         'jumpIds': ['', 'bastion-new'],
         'jumpId': 'bastion-old',
@@ -141,8 +141,8 @@ void main() {
     });
 
     test('a record with another key file is another record', () {
-      const a = SshCredential(ip: 'a', identityFiles: ['/k/one']);
-      const b = SshCredential(ip: 'a', identityFiles: ['/k/two']);
+      const a = LegacySshCredential(ip: 'a', identityFiles: ['/k/one']);
+      const b = LegacySshCredential(ip: 'a', identityFiles: ['/k/two']);
       expect(a, isNot(b));
     });
   });
@@ -435,7 +435,7 @@ void main() {
       await expectLater(
         RouteDialService.dialSsh(
           spi,
-          timeout: const Duration(milliseconds: 200),
+          options: const RouteDialOptions(timeout: Duration(milliseconds: 200)),
         ).timeout(
           const Duration(seconds: 2),
           onTimeout: () {
@@ -491,14 +491,16 @@ void main() {
       Future<SSHClient> connect({NonInteractiveSsh? unattended}) async {
         final client = await RouteDialService.buildSshClient(
           spi,
-          onKeyboardInteractive: (spi, request, cancel) =>
-              KeyboardInteractiveAuth.handle(
-                spi,
-                request,
-                cancel: cancel,
-                onInteractionRequired: () => asked++,
-              ),
-          unattended: unattended,
+          options: RouteDialOptions(
+            onKeyboardInteractive: (spi, request, cancel) =>
+                KeyboardInteractiveAuth.handle(
+                  spi,
+                  request,
+                  cancel: cancel,
+                  onInteractionRequired: () => asked++,
+                ),
+            unattended: unattended,
+          ),
         );
         addTearDown(client.close);
         return client;
@@ -601,7 +603,7 @@ void main() {
           nodes: const [node],
         );
 
-        final transfer = SshTransferCreds.forServer(spi);
+        final transfer = TransferRefs.sshCredsForServer(spi);
         expect(transfer.privateKeysByKeyId?.values, contains('ALIAS-KEY'));
       },
     );

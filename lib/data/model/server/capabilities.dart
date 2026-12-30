@@ -1,10 +1,7 @@
 import 'package:server_box/core/local/server.dart';
-import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
-import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/store/node.dart';
-import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/model/server/transport.dart';
 
 /// What a way of reaching a server can do.
 ///
@@ -98,41 +95,6 @@ abstract interface class ServerCapabilities {
     ),
   };
 
-  /// What port forwarding can do on [spi]: the union across all enabled
-  /// transports, matching shell, terminal, files, and remote desktop.
-  static ServerCapabilities forwardsOf(
-    Spi spi, {
-    MonitorAccess? granted,
-  }) => ofSpi(spi, granted: granted);
-
-  /// Whether [spi]'s forwards are served exclusively by its agent (no SSH
-  /// enabled to fall back to).
-  static bool forwardsViaAgent(
-    Spi spi, {
-    Map<String, Node>? nodesById,
-  }) {
-    final transports = SpiRouteQuery.orderedTransportsOf(
-      spi,
-      nodesById: nodesById,
-    );
-    return !transports.contains(ServerTransport.ssh) &&
-        transports.contains(ServerTransport.monitorHttp);
-  }
-
-  /// Whether [spi]'s files would be the agent's, should it serve them: it has
-  /// no SSH, or the agent leads.
-  static bool filesViaAgent(
-    Spi spi, {
-    Map<String, Node>? nodesById,
-  }) {
-    final transports = SpiRouteQuery.orderedTransportsOf(
-      spi,
-      nodesById: nodesById,
-    );
-    return !transports.contains(ServerTransport.ssh) ||
-        transports.firstOrNull == ServerTransport.monitorHttp;
-  }
-
   /// Capabilities for a single route destination [NodeKind] (#2107).
   static ServerCapabilities? ofNodeKind(
     NodeKind kind, {
@@ -147,58 +109,6 @@ abstract interface class ServerCapabilities {
     NodeKind.command ||
     NodeKind.cloudflare => null,
   };
-
-  /// What a server can do across every way it is reachable.
-  ///
-  /// The union, not the preferred transport's answer. A server carrying both
-  /// SSH and an agent really can do both sets of things — the agent has
-  /// history the app never sampled, sshd has a byte stream the agent has no
-  /// endpoint for — and asking "which transport leads" would hide half of
-  /// that behind a preference that is about *ordering*, not about ability.
-  ///
-  /// Which transport a given feature ends up using is decided where it is
-  /// used, by whichever can carry it. That is the whole reason these are
-  /// questions about a server rather than about a connection.
-  ///
-  /// When [spi.routes] is populated and destination nodes are available (from
-  /// [nodesById] or [Stores.node]), computes the union directly over the
-  /// enabled routes' destination kinds (#2107).
-  static ServerCapabilities ofSpi(
-    Spi spi, {
-    MonitorAccess? granted,
-    Map<String, Node>? nodesById,
-  }) {
-    if (spi.routes.isNotEmpty) {
-      final hasNodeStore =
-          nodesById == null && getIt.isRegistered<NodeStore>();
-      final seenKinds = <NodeKind>{};
-      ServerCapabilities? acc;
-      for (final route in spi.routes) {
-        if (!route.enabled) continue;
-        final node = nodesById != null
-            ? nodesById[route.nodeId]
-            : (hasNodeStore ? Stores.node.fetchOne(route.nodeId) : null);
-        if (node == null || !seenKinds.add(node.kind)) continue;
-        final caps = ofNodeKind(node.kind, granted: granted);
-        if (caps == null) continue;
-        acc = acc == null ? caps : UnionCapabilities(acc, caps);
-      }
-      if (acc != null) return acc;
-    }
-
-    final transports = SpiRouteQuery.orderedTransportsOf(
-      spi,
-      nodesById: nodesById,
-    );
-    if (transports.isEmpty) {
-      return ofTransport(ServerTransport.ssh, granted: granted);
-    }
-    var acc = ofTransport(transports.first, granted: granted);
-    for (var i = 1; i < transports.length; i++) {
-      acc = UnionCapabilities(acc, ofTransport(transports[i], granted: granted));
-    }
-    return acc;
-  }
 }
 
 /// Two transports' answers, taken together.

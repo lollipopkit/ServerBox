@@ -19,9 +19,9 @@ import 'package:server_box/data/model/route/route_ids.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/ssh_proxy.dart';
-import 'package:server_box/data/store/pending_ref.dart';
+import 'package:server_box/data/store/entity_store.dart'
+    show runStoreTransaction;
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/data/store/tailscale_account.dart';
 
 /// How a share payload is carried to the other device.
 ///
@@ -93,6 +93,201 @@ final class _CappedSink implements Sink<List<int>> {
 
 /// Packs a server into a string, and reads one back.
 abstract final class ServerShareCodec {
+  /// Packs [spi] and whatever key, credential, or node it points at.
+  ///
+  /// [ttl] sets [ServerShare.expiresAt]. Null means the payload never expires.
+  static ServerShare of(Spi spi, {Duration? ttl}) {
+    final packed = _packRoutes(spi);
+    final bmcTarget = Stores.bmcTarget.forServer(spi.id);
+    return ServerShare(
+      version: ServerShare.formatVer,
+      spi: packed.spi,
+      keys: packed.keys,
+      credentials: packed.credentials,
+      nodes: packed.nodes,
+      pve: Stores.pve.fetch(spi.id),
+      bmc: bmcTarget == null
+          ? null
+          : BmcCfg(
+              addr: bmcTarget.addr,
+              certSha256: bmcTarget.certSha256,
+            ),
+      expiresAt: ttl == null
+          ? null
+          : DateTime.now().add(ttl).millisecondsSinceEpoch,
+    );
+  }
+
+  /// Whether [spi] still has at least one shareable route after applying
+  /// [omissionsOf].
+  static bool canShare(Spi spi) {
+    final packed = _packRoutes(spi);
+    return packed.spi.routes.any((r) => r.enabled);
+  }
+
+  /// What [of] would leave behind, so a dialog can say so before anything is
+  /// handed over.
+  static Set<ServerShareOmission> omissionsOf(Spi spi) =>
+      _packRoutes(spi).omissions;
+
+  static ({
+    Spi spi,
+    List<PrivateKeyInfo> keys,
+    List<route.Credential> credentials,
+    List<Node> nodes,
+    Set<ServerShareOmission> omissions,
+  })
+  _packRoutes(Spi spi) {
+    final omissions = <ServerShareOmission>{};
+    ServerShareOmission missingCredential(Node node) => node is CloudflareNode
+        ? ServerShareOmission.missingCloudflareToken
+        : ServerShareOmission.missingProxy;
+    final nodesById = {for (final n in Stores.node.fetch()) n.id: n};
+    final credsById = {for (final c in Stores.credential.fetch()) c.id: c};
+    final pendingVias = Stores.node.allPendingVias();
+    final pendingCreds = Stores.node.allPendingCreds();
+    final pendingTs = Stores.node.pendingTailscaleAccountsByNodeId();
+
+    final keptRoutes = <ServerRoute>[];
+    final includedNodes = <String, Node>{};
+    final includedCreds = <String, route.Credential>{};
+    final includedKeys = <String, PrivateKeyInfo>{};
+
+    for (final r in spi.routes) {
+      final chain = <Node>[];
+      final visited = <String>{};
+      var dropRoute = false;
+      String? curId = r.nodeId;
+
+      while (curId != null) {
+        if (!visited.add(curId)) {
+          dropRoute = true;
+          break;
+        }
+        final node = nodesById[curId];
+        if (node == null) {
+          if (pendingTs.containsKey(curId)) {
+            omissions.add(ServerShareOmission.tailscale);
+          } else {
+            omissions.add(ServerShareOmission.missingProxy);
+          }
+          dropRoute = true;
+          break;
+        }
+        if (node is TailscaleNode) {
+          omissions.add(ServerShareOmission.tailscale);
+          dropRoute = true;
+          break;
+        }
+        if (node is CommandNode) {
+          omissions.add(ServerShareOmission.proxyCommand);
+          dropRoute = true;
+          break;
+        }
+        if (node is LocalNode) {
+          omissions.add(ServerShareOmission.localDevice);
+          dropRoute = true;
+          break;
+        }
+        if (node.isOwned && node.ownerServerId != spi.id) {
+          omissions.add(ServerShareOmission.jumpServer);
+          dropRoute = true;
+          break;
+        }
+        if (pendingVias[node.id] case final pendingTarget?) {
+          if (pendingTs.containsKey(pendingTarget)) {
+            omissions.add(ServerShareOmission.tailscale);
+          } else {
+            omissions.add(ServerShareOmission.missingProxy);
+          }
+          dropRoute = true;
+          break;
+        }
+        if (node.kind.credentialOptional &&
+            node.credentialId == null &&
+            pendingCreds.containsKey(node.id)) {
+          omissions.add(missingCredential(node));
+          dropRoute = true;
+          break;
+        }
+        if (node.credentialId case final cid?) {
+          if (!credsById.containsKey(cid)) {
+            omissions.add(missingCredential(node));
+            dropRoute = true;
+            break;
+          }
+        }
+        chain.add(node);
+        curId = node.via;
+      }
+
+      if (dropRoute || chain.isEmpty) continue;
+      keptRoutes.add(r);
+
+      for (final node in chain) {
+        final ownedNode = node.withOwnership(
+          name: null,
+          ownerServerId: spi.id,
+        );
+        includedNodes[node.id] = switch (ownedNode) {
+          // Strip device-local socket paths and legacy crypto downgrades so
+          // shares never carry them to another device.
+          SshNode() => ownedNode.copyWith(
+            controlPath: () => null,
+            legacyAlgorithms: false,
+          ),
+          _ => ownedNode,
+        };
+        if (node.credentialId case final cid?) {
+          final rawCred = credsById[cid]!;
+          if (rawCred is route.SshCredential) {
+            final hasIdentityAgent =
+                rawCred.identityAgent != null &&
+                rawCred.identityAgent!.trim().isNotEmpty;
+            if (rawCred.identityFiles.isNotEmpty || hasIdentityAgent) {
+              omissions.add(ServerShareOmission.localKeyPath);
+            }
+            final keptKeyIds = <String>[];
+            for (final keyId in rawCred.keyIds) {
+              final k = Stores.key.fetchOne(keyId);
+              if (k == null) {
+                omissions.add(ServerShareOmission.missingKey);
+              } else {
+                includedKeys[k.id] = k;
+                keptKeyIds.add(k.id);
+              }
+            }
+            includedCreds[cid] = rawCred.copyWith(
+              name: () => null,
+              ownerServerId: () => spi.id,
+              keyIds: keptKeyIds,
+              identityFiles: const [],
+              identityAgent: () => null,
+              forwardAgent: false,
+            );
+          } else {
+            includedCreds[cid] = rawCred.withOwnership(
+              name: null,
+              ownerServerId: spi.id,
+            );
+          }
+        }
+      }
+    }
+
+    if (Stores.bmcTarget.forServer(spi.id)?.credId != null) {
+      omissions.add(ServerShareOmission.bmcCredential);
+    }
+
+    return (
+      spi: spi.copyWith(routes: keptRoutes),
+      keys: includedKeys.values.toList(),
+      credentials: includedCreds.values.toList(),
+      nodes: includedNodes.values.toList(),
+      omissions: omissions,
+    );
+  }
+
   /// How many digits [generateCode] produces.
   ///
   /// Read by the dialog so the field's length and the code's cannot drift.
@@ -371,12 +566,6 @@ abstract final class ServerShareCodec {
         } else {
           share = rawShare;
         }
-        // Validate bundled v5 route records inside the decode error boundary
-        // so malformed nodes/credentials fail cleanly before previewing.
-        if (share.nodes.isNotEmpty || share.credentials.isNotEmpty) {
-          share.decodedNodes;
-          share.decodedCredentials;
-        }
       } catch (e) {
         // Wrapped for the same reason the `Spi` branch below is. A truncated
         // or hand-edited payload — `{"version": 1}`, a `version` that is a
@@ -449,8 +638,8 @@ abstract final class ServerShareInstaller {
     if (spi.routes.isNotEmpty) {
       return _findExistingByRoutes(
         spi,
-        incomingNodes: {for (final n in share.decodedNodes) n.id: n},
-        incomingCreds: {for (final c in share.decodedCredentials) c.id: c},
+        incomingNodes: {for (final n in share.nodes) n.id: n},
+        incomingCreds: {for (final c in share.credentials) c.id: c},
       );
     }
     if (share.legacySpi case final legacy?) {
@@ -489,41 +678,21 @@ abstract final class ServerShareInstaller {
     Spi incoming, {
     required Map<String, Node> incomingNodes,
     required Map<String, route.Credential> incomingCreds,
-  }) {
-    final allExisting = Stores.server.fetch();
-    // Always match exact server ID before comparing endpoints so an unrelated
-    // server sharing an endpoint never shadows the exact ID match.
-    for (final existing in allExisting) {
-      if (existing.id == incoming.id) return existing;
-    }
-    final incomingTokens = _routeIdentityTokens(
-      incoming,
-      incomingNodes,
-      incomingCreds,
-    );
-    if (incomingTokens.isEmpty) return null;
-    final storeNodes = {for (final n in Stores.node.fetch()) n.id: n};
-    final storeCreds = {for (final c in Stores.credential.fetch()) c.id: c};
-    for (final existing in allExisting) {
-      final existingTokens = _routeIdentityTokens(
-        existing,
-        storeNodes,
-        storeCreds,
-      );
-      if (existingTokens.any(incomingTokens.contains)) return existing;
-    }
-    return null;
-  }
+  }) => _findExistingByTokens(
+    incoming.id,
+    _routeIdentityTokens(incoming, incomingNodes, incomingCreds),
+  );
 
   static Spi? _findExistingByLegacy(LegacySpiData incoming) {
-    final allExisting = Stores.server.fetch();
-    for (final existing in allExisting) {
-      if (existing.id == incoming.base.id) return existing;
-    }
     final incomingTokens = <Object>{};
     if (incoming.ssh case final a? when incoming.sshEnabled) {
       if (a.hasTailcat) {
-        incomingTokens.add(('tailcat', a.tailcatAddress!.trim(), a.port, a.user));
+        incomingTokens.add((
+          'tailcat',
+          a.tailcatAddress!.trim(),
+          a.port,
+          a.user,
+        ));
       } else if (a.ip.trim().isNotEmpty) {
         incomingTokens.add(('ssh', a.ip, a.port, a.user));
       }
@@ -531,6 +700,19 @@ abstract final class ServerShareInstaller {
     if (incoming.monitorHttp case final ma? when incoming.monitorEnabled) {
       final uri = Uri.tryParse(ma.addr.trim());
       incomingTokens.add(('mon', uri?.toString() ?? ma.addr.trim()));
+    }
+    return _findExistingByTokens(incoming.base.id, incomingTokens);
+  }
+
+  static Spi? _findExistingByTokens(
+    String incomingId,
+    Set<Object> incomingTokens,
+  ) {
+    final allExisting = Stores.server.fetch();
+    // Always match exact server ID before comparing endpoints so an unrelated
+    // server sharing an endpoint never shadows the exact ID match.
+    for (final existing in allExisting) {
+      if (existing.id == incomingId) return existing;
     }
     if (incomingTokens.isEmpty) return null;
     final storeNodes = {for (final n in Stores.node.fetch()) n.id: n};
@@ -553,33 +735,55 @@ abstract final class ServerShareInstaller {
   static ServerShareResult install(ServerShare share) {
     final ServerShareResult result;
     try {
-      result = SqliteStore.transact(() => _install(share));
+      result = runStoreTransaction(() => _install(share));
     } catch (_) {
       // Drop any in-memory caches populated before the transaction rolled back.
+      // `Stores.pve` queries SQLite directly and keeps no in-memory cache.
       Stores.key.dropCache();
       Stores.credential.dropCache();
       Stores.node.dropCache();
       Stores.server.dropCache();
+      Stores.bmcTarget.dropCache();
       rethrow;
     }
     Stores.credential.invalidate();
     Stores.node.invalidate();
     Stores.server.invalidate();
+    if (share.pve != null) Stores.pve.invalidate();
     return result;
   }
 
   static ServerShareResult _install(ServerShare share) {
     share.validate();
-    if (share.nodes.isNotEmpty || share.spi.routes.isNotEmpty) {
-      return _installRoutes(share);
-    }
 
-    final added = <PrivateKeyInfo>[];
+    final addedKeys = <PrivateKeyInfo>[];
     final keyIds = <String, String>{};
     for (final key in share.keys) {
       final (id, isNew) = _installKey(key);
       keyIds[key.id] = id;
-      if (isNew) added.add(key.copyWith(id: id));
+      if (isNew) addedKeys.add(key.copyWith(id: id));
+    }
+
+    if (share.nodes.isNotEmpty || share.spi.routes.isNotEmpty) {
+      final resolvedSpi = _resolveUniqueSpi(share.spi);
+      final rawCredentials = <route.Credential>[
+        for (final rawCred in share.credentials)
+          rawCred is route.SshCredential
+              ? rawCred.copyWith(
+                  keyIds: [for (final k in rawCred.keyIds) ?keyIds[k]],
+                )
+              : rawCred,
+      ];
+      return _installNormalizedGraph(
+        share: share,
+        spi: resolvedSpi,
+        rawCredentials: rawCredentials,
+        rawNodes: share.nodes,
+        addedKeys: addedKeys,
+        includeExistingInPlanner: false,
+        dropUnmappedRoutes: true,
+        validateEnabledOnly: false,
+      );
     }
 
     SshProxy? addedProxy;
@@ -633,27 +837,8 @@ abstract final class ServerShareInstaller {
       );
     }
 
-    final existing = Stores.server.fetch();
-    var spiId = legacy.base.id.trim();
-    while (spiId.isEmpty ||
-        !isValidFileEntryName(spiId) ||
-        Stores.server.db
-            .select('SELECT 1 FROM server WHERE id = ? LIMIT 1;', [spiId])
-            .isNotEmpty) {
-      spiId = ShortId.generate();
-    }
-    var base = legacy.base;
-    if (spiId != base.id) {
-      base = base.copyWith(id: spiId);
-    }
-    // Never auto-connect imported servers before the user reviews/connects them.
-    base = base.copyWith(autoConnect: false);
-    // `existingServers` passed: the list just read, with the id fixed above.
-    base = ServerDeduplication.resolveNameConflicts(
-      [base],
-      existingServers: existing,
-    ).first;
-    legacy = legacy.copyWith(base: base, local: false);
+    final resolvedBase = _resolveUniqueSpi(legacy.base);
+    legacy = legacy.copyWith(base: resolvedBase, local: false);
 
     final lifted = LegacySpi.liftData(
       legacy,
@@ -667,110 +852,201 @@ abstract final class ServerShareInstaller {
       }
     }
 
-    // Remap any derived owned node/credential IDs that collide with existing
-    // rows in SQLite (including promoted shared or held rows) so installing a
-    // legacy share never overwrites records it does not own.
-    final db = SqliteDb.instance;
-    final existingCredIds = {
-      for (final row in db.select('SELECT id FROM credential;'))
-        row['id'] as String,
-    };
-    final existingNodeIds = {
-      for (final row in db.select('SELECT id FROM node;')) row['id'] as String,
-    };
+    return _installNormalizedGraph(
+      share: share,
+      spi: lifted.spi,
+      rawCredentials: lifted.credentials,
+      rawNodes: lifted.nodes,
+      pendingViaRefs: lifted.pendingViaRefs,
+      addedKeys: addedKeys,
+      addedProxy: addedProxy,
+      includeExistingInPlanner: true,
+      dropUnmappedRoutes: false,
+      validateEnabledOnly: true,
+    );
+  }
+
+  /// Resolves a collision-free ID (checking all SQLite rows including
+  /// `held = 1`), forces `autoConnect: false`, and resolves any name conflict
+  /// against existing servers.
+  static Spi _resolveUniqueSpi(Spi incoming) {
+    final existing = Stores.server.fetch();
+    var spiId = incoming.id.trim();
+    while (spiId.isEmpty ||
+        !isValidFileEntryName(spiId) ||
+        Stores.server.hasRawId(spiId)) {
+      spiId = ShortId.generate();
+    }
+    var resolved = incoming.copyWith(
+      id: spiId,
+      // Never auto-connect imported servers before the user reviews/connects them.
+      autoConnect: false,
+    );
+    resolved = ServerDeduplication.resolveNameConflicts(
+      [resolved],
+      existingServers: existing,
+    ).first;
+    return resolved;
+  }
+
+  /// Shared persistence pipeline for both v5 route shares and lifted legacy
+  /// shares: rewrites all bundled owned credential/node IDs to fresh
+  /// collision-free IDs, validates the topology with [RoutePlanner], and saves
+  /// the server, owned graph, optional PVE config, and optional BMC target.
+  static ServerShareResult _installNormalizedGraph({
+    required ServerShare share,
+    required Spi spi,
+    required List<route.Credential> rawCredentials,
+    required List<Node> rawNodes,
+    required List<PrivateKeyInfo> addedKeys,
+    required bool includeExistingInPlanner,
+    required bool dropUnmappedRoutes,
+    required bool validateEnabledOnly,
+    List<PendingViaRef> pendingViaRefs = const [],
+    SshProxy? addedProxy,
+  }) {
+    // Remap any owned node/credential IDs that collide with existing rows in
+    // SQLite (including promoted shared, held, or pending sync rows) so
+    // installing a share never overwrites records it does not own.
+    final existingCredIds = Stores.credential.allRawIds();
+    final existingNodeIds = Stores.node.allRawIds();
     final credIdMap = <String, String>{};
     final creds = <route.Credential>[];
-    for (final rawCred in lifted.credentials) {
-      var newId = rawCred.id;
-      while (existingCredIds.contains(newId)) {
+    for (final rawCred in rawCredentials) {
+      if (credIdMap.containsKey(rawCred.id)) {
+        throw const ServerShareUnreadableException(
+          'duplicate credential id in server share',
+        );
+      }
+      var newId = rawCred.id.trim();
+      while (newId.isEmpty ||
+          existingCredIds.contains(newId) ||
+          Stores.credential.hasPendingRecord(newId)) {
         newId = ShortId.generate();
       }
       credIdMap[rawCred.id] = newId;
       existingCredIds.add(newId);
-      creds.add(newId == rawCred.id ? rawCred : rawCred.withId(newId));
+      final owned = (newId == rawCred.id ? rawCred : rawCred.withId(newId))
+          .withOwnership(name: null, ownerServerId: spi.id);
+      creds.add(
+        owned is route.SshCredential
+            ? owned.copyWith(
+                identityFiles: const [],
+                identityAgent: () => null,
+                forwardAgent: false,
+              )
+            : owned,
+      );
     }
+
     final nodeIdMap = <String, String>{};
-    for (final rawNode in lifted.nodes) {
-      var newId = rawNode.id;
-      while (existingNodeIds.contains(newId)) {
+    for (final rawNode in rawNodes) {
+      if (nodeIdMap.containsKey(rawNode.id)) {
+        throw const ServerShareUnreadableException(
+          'duplicate node id in server share',
+        );
+      }
+      var newId = rawNode.id.trim();
+      while (newId.isEmpty ||
+          existingNodeIds.contains(newId) ||
+          Stores.node.hasPendingRecord(newId)) {
         newId = ShortId.generate();
       }
       nodeIdMap[rawNode.id] = newId;
       existingNodeIds.add(newId);
     }
     final nodes = <Node>[
-      for (final rawNode in lifted.nodes)
+      for (final rawNode in rawNodes)
         _remapOwnedNode(
           rawNode,
-          ownerServerId: lifted.spi.id,
+          ownerServerId: spi.id,
           newId: nodeIdMap[rawNode.id]!,
           nodeIdMap: nodeIdMap,
           credIdMap: credIdMap,
         ),
     ];
+
     final remappedRoutes = [
-      for (final r in lifted.spi.routes)
-        r.copyWith(nodeId: nodeIdMap[r.nodeId] ?? r.nodeId),
+      for (final r in spi.routes)
+        if (nodeIdMap[r.nodeId] case final mappedId?)
+          r.copyWith(nodeId: mappedId)
+        else if (!dropUnmappedRoutes)
+          r,
     ];
     final remappedPendingVias = [
-      for (final pvr in lifted.pendingViaRefs)
+      for (final pvr in pendingViaRefs)
         PendingViaRef(
           nodeId: nodeIdMap[pvr.nodeId] ?? pvr.nodeId,
           targetNodeId: nodeIdMap[pvr.targetNodeId] ?? pvr.targetNodeId,
         ),
     ];
-    final spiToSave = lifted.spi.copyWith(routes: remappedRoutes);
+    final spiToSave = spi.copyWith(
+      routes: remappedRoutes,
+      autoConnect: false,
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+    );
 
     final planner = RoutePlanner(
       nodesById: {
-        for (final n in Stores.node.fetch()) n.id: n,
+        if (includeExistingInPlanner)
+          for (final n in Stores.node.fetch()) n.id: n,
         for (final n in nodes) n.id: n,
       },
       credentialsById: {
-        for (final c in Stores.credential.fetch()) c.id: c,
+        if (includeExistingInPlanner)
+          for (final c in Stores.credential.fetch()) c.id: c,
         for (final c in creds) c.id: c,
       },
-      tailscaleAccountsById: getIt.isRegistered<TailscaleAccountStore>()
-          ? {for (final t in Stores.tailscaleAccount.fetch()) t.id: t}
-          : const {},
-      pendingNodeVias: {
-        ...PendingRefs.allNodeVias(db),
-        for (final pvr in remappedPendingVias) pvr.nodeId: pvr.targetNodeId,
+      tailscaleAccountsById: {
+        for (final t in Stores.tailscaleAccount.fetch()) t.id: t,
       },
-      pendingNodeCreds: PendingRefs.allNodeCreds(db),
+      pendingNodeVias: includeExistingInPlanner
+          ? {
+              ...Stores.node.allPendingVias(),
+              for (final pvr in remappedPendingVias)
+                pvr.nodeId: pvr.targetNodeId,
+            }
+          : const {},
+      pendingNodeCreds: includeExistingInPlanner
+          ? Stores.node.allPendingCreds()
+          : const {},
     );
-    if (spiToSave.routes.isEmpty) {
-      throw const RouteValidationException([
-        RouteValidationError(kind: RouteValidationErrorKind.emptyRoutes),
-      ]);
-    }
-    final enabledRoutes = [
-      for (final r in spiToSave.routes)
-        if (r.enabled) r,
-    ];
-    if (enabledRoutes.isEmpty) {
-      throw const RouteValidationException([
-        RouteValidationError(
-          kind: RouteValidationErrorKind.noEnabledDestination,
-        ),
-      ]);
-    }
-    // Validate only enabled legacy routes so parked disabled routes (e.g. a
-    // disabled SSH jump missing on this device while Monitor is enabled) are
-    // preserved with their pending links instead of blocking the import, while
-    // any enabled unresolved jump still fails closed.
-    final validation = planner.validate(
-      spiToSave.copyWith(routes: enabledRoutes),
-    );
-    if (!validation.isValid) {
-      throw RouteValidationException(validation.errors);
+    if (validateEnabledOnly) {
+      if (spiToSave.routes.isEmpty) {
+        throw const RouteValidationException([
+          RouteValidationError(kind: RouteValidationErrorKind.emptyRoutes),
+        ]);
+      }
+      final enabledRoutes = [
+        for (final r in spiToSave.routes)
+          if (r.enabled) r,
+      ];
+      if (enabledRoutes.isEmpty) {
+        throw const RouteValidationException([
+          RouteValidationError(
+            kind: RouteValidationErrorKind.noEnabledDestination,
+          ),
+        ]);
+      }
+      // Validate only enabled legacy routes so parked disabled routes (e.g. a
+      // disabled SSH jump missing on this device while Monitor is enabled) are
+      // preserved with their pending links instead of blocking the import,
+      // while any enabled unresolved jump still fails closed.
+      final validation = planner.validate(
+        spiToSave.copyWith(routes: enabledRoutes),
+      );
+      if (!validation.isValid) {
+        throw RouteValidationException(validation.errors);
+      }
+    } else {
+      final validation = planner.validate(spiToSave);
+      if (!validation.isValid) {
+        throw RouteValidationException(validation.errors);
+      }
     }
 
-    final spiToSaveWithTs = spiToSave.copyWith(
-      createdAt: DateTime.now().millisecondsSinceEpoch,
-    );
     Stores.server.saveWithOwned(
-      spiToSaveWithTs,
+      spiToSave,
       credentials: creds,
       nodes: nodes,
       pendingViaRefs: remappedPendingVias,
@@ -779,15 +1055,15 @@ abstract final class ServerShareInstaller {
     Stores.credential.dropCache();
     Stores.node.dropCache();
     Stores.server.dropCache();
-    final saved =
-        Stores.server.fetchOneRaw(spiToSaveWithTs.id) ?? spiToSaveWithTs;
+    final saved = Stores.server.fetchOneRaw(spiToSave.id) ?? spiToSave;
+
     final pve = share.pve;
-    if (pve != null) Stores.pve.put(saved.id, pve);
+    if (pve != null) Stores.pve.put(saved.id, pve, notify: false);
     final bmc = share.bmc;
     if (bmc != null && bmc.addr.trim().isNotEmpty) {
       Stores.bmcTarget.put(
         BmcTarget(
-          id: ShortId.generate(),
+          id: Stores.bmcTarget.generateFreshId(),
           name: saved.name,
           addr: bmc.addr,
           certSha256: bmc.certSha256,
@@ -798,151 +1074,9 @@ abstract final class ServerShareInstaller {
     }
     return ServerShareResult(
       spi: saved,
-      addedKeys: added,
+      addedKeys: addedKeys,
       addedProxy: addedProxy,
     );
-  }
-
-  /// Installs a v5 route-based [ServerShare] payload, rewriting all bundled
-  /// owned credential/node IDs to fresh collision-free IDs and validating the
-  /// resulting topology with [RoutePlanner].
-  static ServerShareResult _installRoutes(ServerShare share) {
-    final added = <PrivateKeyInfo>[];
-    final keyIds = <String, String>{};
-    for (final key in share.keys) {
-      final (id, isNew) = _installKey(key);
-      keyIds[key.id] = id;
-      if (isNew) added.add(key.copyWith(id: id));
-    }
-
-    final db = SqliteDb.instance;
-    final existing = Stores.server.fetch();
-    // Query ALL ids (including `held = 1`) so an imported share can never
-    // overwrite or unhold a local row.
-    final allServerIds = {
-      for (final row in db.select('SELECT id FROM server;'))
-        row['id'] as String,
-    };
-    var spi = share.spi;
-    var spiId = spi.id.trim();
-    while (spiId.isEmpty ||
-        !isValidFileEntryName(spiId) ||
-        allServerIds.contains(spiId)) {
-      spiId = ShortId.generate();
-    }
-    if (spiId != spi.id) {
-      spi = spi.copyWith(id: spiId);
-    }
-    spi = ServerDeduplication.resolveNameConflicts(
-      [spi],
-      existingServers: existing,
-    ).first;
-
-    final existingCredIds = {
-      for (final row in db.select('SELECT id FROM credential;'))
-        row['id'] as String,
-    };
-    final existingNodeIds = {
-      for (final row in db.select('SELECT id FROM node;')) row['id'] as String,
-    };
-
-    final credIdMap = <String, String>{};
-    final creds = <route.Credential>[];
-    for (final rawCred in share.decodedCredentials) {
-      final newId = existingCredIds.contains(rawCred.id)
-          ? ShortId.generate()
-          : rawCred.id;
-      credIdMap[rawCred.id] = newId;
-      existingCredIds.add(newId);
-      final owned = rawCred.withId(newId).withOwnership(
-        name: null,
-        ownerServerId: spi.id,
-      );
-      if (owned is route.SshCredential) {
-        creds.add(
-          owned.copyWith(
-            keyIds: [for (final k in owned.keyIds) ?keyIds[k]],
-            identityFiles: const [],
-            identityAgent: () => null,
-            forwardAgent: false,
-          ),
-        );
-      } else {
-        creds.add(owned);
-      }
-    }
-
-    final decodedNodes = share.decodedNodes;
-    final nodeIdMap = <String, String>{};
-    for (final rawNode in decodedNodes) {
-      final newId = existingNodeIds.contains(rawNode.id)
-          ? ShortId.generate()
-          : rawNode.id;
-      nodeIdMap[rawNode.id] = newId;
-      existingNodeIds.add(newId);
-    }
-
-    final nodes = <Node>[
-      for (final rawNode in decodedNodes)
-        _remapOwnedNode(
-          rawNode,
-          ownerServerId: spi.id,
-          newId: nodeIdMap[rawNode.id]!,
-          nodeIdMap: nodeIdMap,
-          credIdMap: credIdMap,
-        ),
-    ];
-
-    final mappedRoutes = [
-      for (final r in spi.routes)
-        if (nodeIdMap[r.nodeId] case final mappedId?)
-          r.copyWith(nodeId: mappedId),
-    ];
-    spi = spi.copyWith(
-      routes: mappedRoutes,
-      autoConnect: false,
-      createdAt: DateTime.now().millisecondsSinceEpoch,
-    );
-
-    final planner = RoutePlanner(
-      nodesById: {for (final n in nodes) n.id: n},
-      credentialsById: {for (final c in creds) c.id: c},
-      tailscaleAccountsById: getIt.isRegistered<TailscaleAccountStore>()
-          ? {for (final t in Stores.tailscaleAccount.fetch()) t.id: t}
-          : const {},
-    );
-    final validation = planner.validate(spi);
-    if (!validation.isValid) {
-      throw RouteValidationException(validation.errors);
-    }
-
-    Stores.server.saveWithOwned(
-      spi,
-      credentials: creds,
-      nodes: nodes,
-      insideTransaction: true,
-    );
-    Stores.credential.dropCache();
-    Stores.node.dropCache();
-    Stores.server.dropCache();
-    final saved = Stores.server.fetchOneRaw(spi.id) ?? spi;
-
-    final pve = share.pve;
-    if (pve != null) Stores.pve.put(saved.id, pve);
-    final bmc = share.bmc;
-    if (bmc != null && bmc.addr.trim().isNotEmpty) {
-      Stores.bmcTarget.put(
-        BmcTarget(
-          id: ShortId.generate(),
-          name: saved.name,
-          addr: bmc.addr,
-          certSha256: bmc.certSha256,
-          serverId: saved.id,
-          tags: saved.tags,
-        ),
-      );
-    }
-    return ServerShareResult(spi: saved, addedKeys: added);
   }
 
   static Node _remapOwnedNode(
@@ -1025,13 +1159,13 @@ abstract final class ServerShareInstaller {
         c.id: c,
     };
     for (final node in existingNodes) {
-      if (PendingRefs.nodeViaOf(Stores.node.db, node.id) != null) continue;
+      if (Stores.node.pendingViaOf(node.id) != null) continue;
       final route.ProxyCredential? cred;
       if (node.credentialId case final credId?) {
         cred = credsById[credId];
         if (cred == null) continue;
       } else {
-        if (PendingRefs.nodeCredOf(Stores.node.db, node.id) != null) continue;
+        if (Stores.node.pendingCredOf(node.id) != null) continue;
         cred = null;
       }
       final existingProxy = SshProxy(
@@ -1065,15 +1199,13 @@ abstract final class ServerShareInstaller {
     // proxy can never upsert over an existing node or leftover credential row.
     bool idTaken(String candidate) {
       final nodeId = RouteIds.proxyNode(candidate);
-      if (Stores.node.db
-          .select('SELECT 1 FROM node WHERE id = ? LIMIT 1;', [nodeId])
-          .isNotEmpty) {
+      if (Stores.node.hasRawId(nodeId) ||
+          Stores.node.hasPendingRecord(nodeId)) {
         return true;
       }
       final credId = RouteIds.proxyCredential(candidate);
-      return Stores.credential.db
-          .select('SELECT 1 FROM credential WHERE id = ? LIMIT 1;', [credId])
-          .isNotEmpty;
+      return Stores.credential.hasRawId(credId) ||
+          Stores.credential.hasPendingRecord(credId);
     }
 
     var id = incoming.id.trim();
@@ -1114,9 +1246,10 @@ abstract final class ServerShareInstaller {
       taken: names.contains,
     );
 
-    final id = existing.any((e) => e.id == incoming.id)
-        ? ShortId.generate()
-        : incoming.id;
+    var id = incoming.id.trim();
+    while (id.isEmpty || Stores.key.hasRawId(id)) {
+      id = ShortId.generate();
+    }
     Stores.key.put(incoming.copyWith(id: id, name: name));
     return (id, true);
   }

@@ -13,7 +13,7 @@ import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/src/rust/api/bmc.dart';
 import 'package:server_box/view/page/bmc/card_body.dart';
 import 'package:server_box/view/page/bmc/common.dart';
-import 'package:server_box/view/page/server/card/style.dart';
+import 'package:server_box/view/widget/chart/mini_charts.dart';
 import 'package:server_box/view/widget/status/density.dart';
 import 'package:server_box/view/widget/status/element_flight.dart';
 import 'package:server_box/view/widget/status/shared_hero.dart';

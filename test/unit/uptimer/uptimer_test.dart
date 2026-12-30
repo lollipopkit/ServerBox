@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
@@ -28,6 +29,41 @@ final _userA = LkcUser(
   createdAt: DateTime.utc(2026),
   updatedAt: DateTime.utc(2026),
 );
+
+Future<UptimerState> _waitForUptimer(
+  ProviderContainer container,
+  bool Function(UptimerState state) predicate,
+) async {
+  final completer = Completer<UptimerState>();
+  final sub = container.listen(uptimerProvider, (_, next) {
+    if (!completer.isCompleted && predicate(next)) {
+      completer.complete(next);
+    }
+  }, fireImmediately: true);
+  try {
+    return await completer.future.timeout(const Duration(seconds: 5));
+  } finally {
+    sub.close();
+  }
+}
+
+Future<UptimerDetailState> _waitForDetail(
+  ProviderContainer container,
+  int monitorId,
+  bool Function(UptimerDetailState state) predicate,
+) async {
+  final completer = Completer<UptimerDetailState>();
+  final sub = container.listen(uptimerDetailProvider(monitorId), (_, next) {
+    if (!completer.isCompleted && predicate(next)) {
+      completer.complete(next);
+    }
+  }, fireImmediately: true);
+  try {
+    return await completer.future.timeout(const Duration(seconds: 5));
+  } finally {
+    sub.close();
+  }
+}
 final _userB = LkcUser(
   id: 'u-b',
   name: 'Bob',
@@ -339,8 +375,10 @@ void main() {
 
       // Sign in as another account -> loads cleanly.
       user.value = _userB;
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      final afterB = container.read(uptimerProvider);
+      final afterB = await _waitForUptimer(
+        container,
+        (s) => s.userId == _userB.id && s.hasLoaded && !s.isLoading,
+      );
       expect(afterB.signedIn, isTrue);
       expect(afterB.monitors.keys, [1, 2]);
       expect(afterB.tags, {'prod', 'ops'});
@@ -377,7 +415,7 @@ void main() {
 
       // Initial load triggers one call and fails with 401.
       container.read(uptimerProvider);
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await _waitForUptimer(container, (s) => s.error != null && !s.isLoading);
       expect(pageCalls, 1);
       expect(container.read(uptimerProvider).error, isA<LkcException>());
 
@@ -412,7 +450,10 @@ void main() {
 
       nextError = null;
       user.value = _userB;
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await _waitForUptimer(
+        container,
+        (s) => s.userId == _userB.id && s.hasLoaded && !s.isLoading,
+      );
       expect(pageCalls, 6);
       expect(container.read(uptimerProvider).error, isNull);
 
@@ -424,10 +465,13 @@ void main() {
       expect(pageCalls, 7);
 
       user.value = null;
-      await Future<void>.delayed(Duration.zero);
+      await pumpEventQueue();
       nextError = null;
       user.value = _userB;
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await _waitForUptimer(
+        container,
+        (s) => s.userId == _userB.id && s.hasLoaded && !s.isLoading,
+      );
       expect(pageCalls, 8);
       expect(container.read(uptimerProvider).error, isNull);
     });
@@ -460,7 +504,7 @@ void main() {
       addTearDown(container.dispose);
 
       container.read(uptimerProvider);
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await _waitForUptimer(container, (s) => s.error != null && !s.isLoading);
       expect(pageCalls, 1);
       expect(container.read(uptimerProvider).error, isA<LkcException>());
 
@@ -666,6 +710,71 @@ void main() {
       await container.read(uptimerProvider.notifier).loadConfigs(force: true);
       expect(container.read(uptimerProvider).quota?.maxMonitors, 15);
     });
+
+    test('loadConfigs coalesces overlapping non-forced calls and always propagates listMonitors errors', () async {
+      final user = ValueNotifier<LkcUser?>(_userA);
+      addTearDown(user.dispose);
+      var listCalls = 0;
+      Completer<List<Map<String, dynamic>>>? firstGate;
+      var failList = false;
+
+      final container = ProviderContainer(
+        overrides: [
+          uptimerAuthSourceProvider.overrideWithValue((enabled: true, user: user)),
+          uptimerApiProvider.overrideWithValue(
+            UptimerApi(
+              call: (method, path, {query, body}) async {
+                if (method == 'GET' && path == '/api/v1/me/page') {
+                  return _pageJson();
+                }
+                if (method == 'GET' && path == '/api/v1/me/monitors') {
+                  listCalls++;
+                  if (failList) {
+                    throw const LkcException(status: 503, message: 'down');
+                  }
+                  final gate = firstGate;
+                  if (gate != null) {
+                    firstGate = null;
+                    return {'monitors': await gate.future};
+                  }
+                  return {'monitors': [_configJson(1)]};
+                }
+                if (method == 'GET' && path == '/api/v1/me') {
+                  return {
+                    'quota': {'max_monitors': 10, 'min_interval_sec': 60},
+                    'usage': {'monitors': 1},
+                  };
+                }
+                return {};
+              },
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final notifier = container.read(uptimerProvider.notifier);
+
+      // Two concurrent non-forced loadConfigs coalesce onto one network request.
+      final gate = Completer<List<Map<String, dynamic>>>();
+      firstGate = gate;
+      final a = notifier.loadConfigs();
+      final b = notifier.loadConfigs();
+      expect(identical(a, b), isTrue);
+      gate.complete([_configJson(1)]);
+      await Future.wait([a, b]);
+      expect(listCalls, 1);
+
+      // listMonitors failures always propagate from both loadConfigs and ensureConfig.
+      failList = true;
+      await expectLater(
+        notifier.loadConfigs(force: true),
+        throwsA(isA<LkcException>()),
+      );
+      await expectLater(
+        notifier.ensureConfig(999),
+        throwsA(isA<LkcException>()),
+      );
+    });
   });
 
   group('UptimerDetail provider', () {
@@ -691,7 +800,7 @@ void main() {
 
       final sub = container.listen(uptimerDetailProvider(1), (_, _) {});
       addTearDown(sub.close);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await pumpEventQueue();
       expect(calls, 0);
       expect(container.read(uptimerDetailProvider(1)).isLoading, isFalse);
     });
@@ -775,7 +884,7 @@ void main() {
       final sub = container.listen(uptimerDetailProvider(1), (_, _) {});
       addTearDown(sub.close);
 
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await _waitForDetail(container, 1, (s) => !s.isLoading);
       expect(container.read(uptimerDetailProvider(1)).latency?.avgLatencyMs, 40);
       expect(container.read(uptimerDetailProvider(1)).outages.single.id, 50);
 
@@ -877,7 +986,7 @@ void main() {
 
         final sub = container.listen(uptimerDetailProvider(1), (_, _) {});
         addTearDown(sub.close);
-        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await _waitForDetail(container, 1, (s) => !s.isLoading);
         expect(container.read(uptimerDetailProvider(1)).nextOutageCursor, 50);
 
         // Start pagination (blocks on stalePage2), then interrupt with refresh().
@@ -990,7 +1099,7 @@ void main() {
 
       final sub = container.listen(uptimerDetailProvider(1), (_, _) {});
       addTearDown(sub.close);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await _waitForDetail(container, 1, (s) => !s.isLoading);
 
       final s1 = container.read(uptimerDetailProvider(1));
       expect(s1.uptimeError, isNull);
@@ -1062,5 +1171,86 @@ void main() {
       );
       expect(byStatus.first.cardKey, UptimerCardItem.keyOf(1));
     });
+  });
+
+  group('Uptimer foreground lifecycle gating', () {
+    testWidgets(
+      'starts paused when detached or hidden and resumes on onShow without duplicate onResume refresh',
+      (tester) async {
+        addTearDown(
+          () => tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          ),
+        );
+        final user = ValueNotifier<LkcUser?>(_userA);
+        addTearDown(user.dispose);
+        var pageCalls = 0;
+
+        ProviderContainer createContainer() => ProviderContainer(
+          overrides: [
+            uptimerAuthSourceProvider.overrideWithValue((
+              enabled: true,
+              user: user,
+            )),
+            uptimerApiProvider.overrideWithValue(
+              UptimerApi(
+                call: (method, path, {query, body}) async {
+                  if (method == 'GET' && path == '/api/v1/me/page') {
+                    pageCalls++;
+                    return _pageJson();
+                  }
+                  return {};
+                },
+              ),
+            ),
+          ],
+        );
+
+        // Starting while detached skips initial microtask refresh and timers.
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.detached);
+        final detachedContainer = createContainer();
+        detachedContainer.read(uptimerProvider);
+        await tester.pump();
+        await tester.pump(const Duration(minutes: 5));
+        expect(pageCalls, 0);
+        detachedContainer.dispose();
+
+        // Starting while hidden skips initial refresh until hidden -> inactive (onShow).
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        final container = createContainer();
+        addTearDown(container.dispose);
+
+        container.read(uptimerProvider);
+        await tester.pump();
+        await tester.pump(const Duration(minutes: 5));
+        expect(pageCalls, 0);
+
+        // Transition hidden -> inactive fires onShow and performs initial load.
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await tester.pump();
+        expect(pageCalls, 1);
+
+        // Subsequent inactive -> resumed fires onResume; already foreground so
+        // it must not trigger a duplicate immediate refresh.
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump();
+        expect(pageCalls, 1);
+
+        // Periodic tick polls while foreground.
+        await tester.pump(const Duration(seconds: 61));
+        expect(pageCalls, 2);
+
+        // Valid background + pause + detach transitions keep polling stopped.
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump(const Duration(minutes: 5));
+        expect(pageCalls, 2);
+
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.detached);
+        await tester.pump(const Duration(minutes: 5));
+        expect(pageCalls, 2);
+      },
+    );
   });
 }

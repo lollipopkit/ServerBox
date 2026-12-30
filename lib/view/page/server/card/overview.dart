@@ -4,7 +4,6 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/route.dart';
 import 'package:server_box/core/route/dial_trace.dart';
 import 'package:server_box/core/route/dial_trace_exporter.dart';
 import 'package:server_box/data/model/app/tab.dart';
@@ -17,8 +16,10 @@ import 'package:server_box/data/provider/server/reading_fmt.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/page/server/detail/view.dart';
+import 'package:server_box/view/widget/chart/mini_charts.dart';
 import 'package:server_box/view/widget/connection_trace_sheet.dart';
 
 /// How long back the recent list looks.
@@ -50,36 +51,14 @@ class ServerOverview extends ConsumerStatefulWidget {
   ConsumerState<ServerOverview> createState() => _ServerOverviewState();
 }
 
-final _overviewExpandedProvider = NotifierProvider.autoDispose
-    .family<_OverviewExpandedNotifier, bool, Object>(
-      _OverviewExpandedNotifier.new,
-    );
-
-final class _OverviewExpandedNotifier extends Notifier<bool> {
-  _OverviewExpandedNotifier(this.key);
-
-  final Object key;
-
-  @override
-  bool build() => false;
-
-  void toggle() => state = !state;
-
-  void collapse() {
-    if (state) state = false;
-  }
-}
-
 class _ServerOverviewState extends ConsumerState<ServerOverview> {
-  final _stateKey = Object();
+  bool _expandedFlag = false;
   Timer? _eventsRefreshTimer;
   final Map<String, String> _redactedErrorCache = {};
 
-  bool get _expanded =>
-      !widget.open && ref.watch(_overviewExpandedProvider(_stateKey));
+  bool get _expanded => !widget.open && _expandedFlag;
 
-  void _toggleExpanded() =>
-      ref.read(_overviewExpandedProvider(_stateKey).notifier).toggle();
+  void _toggleExpanded() => setState(() => _expandedFlag = !_expandedFlag);
 
   @override
   void initState() {
@@ -108,10 +87,7 @@ class _ServerOverviewState extends ConsumerState<ServerOverview> {
   void didUpdateWidget(ServerOverview old) {
     super.didUpdateWidget(old);
     if (widget.open && !old.open) {
-      Future.microtask(() {
-        if (!mounted) return;
-        ref.read(_overviewExpandedProvider(_stateKey).notifier).collapse();
-      });
+      _expandedFlag = false;
     }
   }
 

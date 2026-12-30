@@ -15,7 +15,7 @@ import 'package:server_box/view/page/file/file_edit.dart';
 
 import '../../helpers/test_db.dart';
 
-class _FakeBackend implements FileBackend {
+class _FakeBackend extends FileBackend {
   _FakeBackend({this.statResult, this.statError});
 
   final FileEntry? statResult;

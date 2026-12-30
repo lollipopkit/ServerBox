@@ -32,7 +32,7 @@ final class WakeOnLanCfg {
     return (err, valid);
   }
 
-  Future<void> wake() {
+  Future<void> wake() async {
     final (err, valid) = validate();
     // The editor validates before saving; a stored config that no longer
     // passes says why, in the words the editor would have used.

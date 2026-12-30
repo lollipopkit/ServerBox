@@ -46,10 +46,19 @@ mixin MonitorFsHttp on MonitorHttpTransport {
             '${entries.runtimeType}, not a JSON array',
       );
     }
-    return [
-      for (final e in entries.cast<Map<String, dynamic>>())
-        MonitorFsEntry.fromJson(e),
-    ];
+    final out = <MonitorFsEntry>[];
+    for (final entry in entries) {
+      if (entry is! Map<String, dynamic>) {
+        throw MonitorHttpErr(
+          type: MonitorHttpErrType.invalidResponse,
+          message:
+              '/api/v1/fs/list contained '
+              '${entry.runtimeType}, not a JSON object',
+        );
+      }
+      out.add(MonitorFsEntry.fromJson(entry));
+    }
+    return out;
   }
 
   /// One entry, or null where there is nothing there.
@@ -118,7 +127,26 @@ mixin MonitorFsHttp on MonitorHttpTransport {
       cancelToken: cancel,
       idleTimeout: idleTimeout,
     );
-    return answer is Map ? answer['version'] as String? : null;
+    if (answer == null || (answer is String && answer.isEmpty)) return null;
+    if (answer is! Map) {
+      throw MonitorHttpErr(
+        type: MonitorHttpErrType.invalidResponse,
+        message:
+            '/api/v1/fs/write answered with '
+            '${answer.runtimeType}, not a JSON object',
+      );
+    }
+    final version = answer['version'];
+    if (version == null) return null;
+    if (version is! String) {
+      throw MonitorHttpErr(
+        type: MonitorHttpErrType.invalidResponse,
+        message:
+            '/api/v1/fs/write version had '
+            '${version.runtimeType}, not a String',
+      );
+    }
+    return version;
   }
 
   Future<void> fsMkdir(String path) =>

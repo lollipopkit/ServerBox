@@ -479,7 +479,7 @@ void main() {
   });
 }
 
-final class _InMemoryBackend implements FileBackend {
+final class _InMemoryBackend extends FileBackend {
   _InMemoryBackend(this.tree);
 
   final Map<String, List<FileEntry>> tree;

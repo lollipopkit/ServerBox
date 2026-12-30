@@ -11,8 +11,8 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/app/tag_entry.dart';
 import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/snippet_batch_utils.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
-import 'package:server_box/view/page/snippet/batch_run.dart';
 import 'package:server_box/view/page/snippet/edit.dart';
 import 'package:server_box/view/page/snippet/list.dart';
 import 'package:xterm_plus/core.dart'

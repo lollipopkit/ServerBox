@@ -118,10 +118,7 @@ final _virtTabProvider = NotifierProvider.autoDispose
     .family<_VirtTabNotifier, _VirtTabState, Object>(_VirtTabNotifier.new);
 
 final class _VirtTabNotifier extends Notifier<_VirtTabState> {
-  _VirtTabNotifier(this._key);
-
-  // ignore: unused_field
-  final Object _key;
+  _VirtTabNotifier(Object _);
 
   @override
   _VirtTabState build() => const _VirtTabState();

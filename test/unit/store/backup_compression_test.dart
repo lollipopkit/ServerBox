@@ -17,10 +17,10 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/sync/backup_restore.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
-import 'package:server_box/data/store/stores.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/route_fixture.dart';
+import '../../helpers/test_db.dart';
 
 BackupV2 _emptyBackup() => const BackupV2(
   version: BackupV2.formatVer,
@@ -51,14 +51,10 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({
       SecureStoreProps.bakPwd.key: 'remote-password',
     });
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await openTestDb(initStores: true);
   });
 
-  tearDown(() async {
-    await getIt.reset();
-    await SqliteDb.close();
-  });
+  tearDown(closeTestDb);
 
   group('reading', () {
     test('what this build writes reads back', () async {

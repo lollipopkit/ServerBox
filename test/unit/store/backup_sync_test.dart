@@ -13,7 +13,6 @@ import 'package:server_box/core/sync/category.dart';
 import 'package:server_box/core/sync/failure.dart';
 import 'package:server_box/core/sync/remotes.dart';
 import 'package:server_box/core/sync/sync.dart';
-import 'package:server_box/data/model/app/bak/backup.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
 import 'package:server_box/data/model/bmc/bmc_credential.dart';
 import 'package:server_box/data/model/route/legacy_spi.dart';
@@ -37,6 +36,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/route_fixture.dart';
 import '../../helpers/sync_key.dart';
+import '../../helpers/test_db.dart';
 
 /// A full `bakSync.sync` cycle against a remote holding [remote], which is
 /// where #1562 lived: `fromFile` used to run inside `compute`, so the
@@ -80,8 +80,7 @@ void main() {
     SecureProp.legacyApart = false;
     keyFile = MemoryKeyFile();
     BakSyncer.keyForTest = (_) => keyOf(keyFile);
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await openTestDb(initStores: true);
     for (final c in SyncCategory.values) {
       await c.pref.set(true);
     }
@@ -93,17 +92,14 @@ void main() {
     SyncKeyring.resetForTest();
     SyncKeyring.init(label: 'ServerBox sync key');
     await PrefProps.syncAppSettings.set(false);
-    await getIt.reset();
-    await SqliteDb.close();
+    await closeTestDb();
   });
 
   /// Replaces this device's data with an empty one, as a second device that
   /// has never been edited.
   Future<void> becomeAnotherDevice() async {
-    await getIt.reset();
-    await SqliteDb.close();
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await closeTestDb();
+    await openTestDb(initStores: true);
   }
 
   test('a synced setting from another device is applied', () async {
@@ -408,7 +404,7 @@ void main() {
     );
     const linkedSrv = LegacySpiData(
       base: Spi(id: 'srv-bak-ts', name: 'bak-ts-box'),
-      ssh: SshCredential(ip: '100.64.0.20', tailscaleAccountId: 'ts-bak-new'),
+      ssh: LegacySshCredential(ip: '100.64.0.20', tailscaleAccountId: 'ts-bak-new'),
       monitorHttp: MonitorHttpCredential(
         addr: 'https://100.64.0.20:3770',
         tailscaleAccountId: 'ts-bak-new',
@@ -456,7 +452,6 @@ void main() {
   });
 
   test('EntityRecords retains Tailscale links across alias delete and resolves pending/aliased ops', () {
-    SqliteDb.instance.execute('PRAGMA foreign_keys = ON;');
     Map<String, Object?> legacyServerDoc(LegacySpiData data) => {
       'spi': jsonDecode(jsonEncode(data.toJson())),
       'container': const <String, Object?>{},
@@ -496,7 +491,7 @@ void main() {
     Stores.server.saveLegacy(
       const LegacySpiData(
         base: Spi(id: 's-ts-keep', name: 'ts-keep'),
-        ssh: SshCredential(ip: '100.64.0.11', tailscaleAccountId: 'ts-canon-keep'),
+        ssh: LegacySshCredential(ip: '100.64.0.11', tailscaleAccountId: 'ts-canon-keep'),
         monitorHttp: MonitorHttpCredential(
           addr: 'https://100.64.0.11:3770',
           tailscaleAccountId: 'ts-canon-keep',
@@ -510,7 +505,7 @@ void main() {
 
     const sAliasedRef = LegacySpiData(
       base: Spi(id: 's-ts-aliased', name: 'ts-aliased'),
-      ssh: SshCredential(ip: '100.64.0.12', tailscaleAccountId: 'ts-alias-del'),
+      ssh: LegacySshCredential(ip: '100.64.0.12', tailscaleAccountId: 'ts-alias-del'),
       monitorHttp: MonitorHttpCredential(
         addr: 'https://100.64.0.12:3770',
         tailscaleAccountId: 'ts-pending-future',
@@ -629,7 +624,7 @@ void main() {
     Stores.server.saveLegacy(
       const LegacySpiData(
         base: Spi(id: 'srv-literal-host', name: 'literal-host'),
-        ssh: SshCredential(ip: '', tailcatAddress: addr),
+        ssh: LegacySshCredential(ip: '', tailcatAddress: addr),
       ),
     );
 
@@ -642,7 +637,7 @@ void main() {
       spis: {
         'srv-literal-host': const LegacySpiData(
           base: Spi(id: 'srv-literal-host', name: 'literal-host'),
-          ssh: SshCredential(ip: 'tailcat', port: 22, user: 'root'),
+          ssh: LegacySshCredential(ip: 'tailcat', port: 22, user: 'root'),
         ).toJson(),
       },
       snippets: const {},
@@ -774,7 +769,7 @@ void main() {
       spis: const [
         LegacySpiData(
           base: Spi(id: 'v1-srv', name: 'v1-srv'),
-          ssh: SshCredential(ip: '10.0.0.9'),
+          ssh: LegacySshCredential(ip: '10.0.0.9'),
         ),
       ],
       snippets: const [],
@@ -797,6 +792,103 @@ void main() {
     expect(serverChanges, greaterThan(0));
     expect(editNotifications, greaterThan(0), reason: 'forced V1 restore emits local edits');
   });
+
+  test('inheritLegacyRemote waits until SyncRemotes.adopt exposes the remote and inherits legacy history once', () async {
+    // 1. Before `SyncRemotes.adopt()`, legacy WebDAV prefs are not yet visible
+    //    in `Stores.syncRemote`, so `SyncRemotes.fileRemote` is null and an
+    //    early `inheritLegacyRemote()` call is a non-memoized no-op.
+    await PrefProps.webdavUrl.set('https://legacy-dav.example.com/');
+    await PrefProps.webdavUser.set('alice');
+    await SecureStoreProps.webdavPwd.write('secret');
+    await PrefProps.webdavSync.set(true);
+    addTearDown(() async {
+      await PrefProps.webdavSync.set(false);
+      await PrefProps.webdavUrl.remove();
+      await PrefProps.webdavUser.remove();
+      await SecureStoreProps.webdavPwd.write(null);
+      await const PrefPropDefault('sync_remote_adopted', false).remove();
+      await SyncRemotes.reset();
+      bakSync.forgetInheritForTest();
+    });
+
+    expect(SyncRemotes.fileRemote, isNull);
+    await bakSync.inheritLegacyRemote();
+
+    // 2. Once `SyncRemotes.adopt()` completes, the file remote becomes active.
+    await SyncRemotes.adopt();
+    expect(SyncRemotes.fileRemote, isNotNull);
+
+    // 3. Running `inheritLegacyRemote(rs)` against a remote with only a legacy
+    //    backup file inherits its data once and memoizes for that remote.
+    Stores.setting.timeout.put(29);
+    seedSshServer(id: 'srv-legacy', name: 'Legacy', host: '10.0.0.77');
+    final legacyFile = File(tempDir.path.joinPath('legacy-v4.age'));
+    await File(
+      await BackupArchive.backup(null, SealWithPassword('remote-password')),
+    ).copy(legacyFile.path);
+    await becomeAnotherDevice();
+    expect(Stores.server.fetchOneRaw('srv-legacy'), isNull);
+
+    final legacyRemote = _MultiFileRemote({
+      Miscs.legacyBakFileNames.first: legacyFile,
+    });
+    bakSync.forgetInheritForTest();
+    await bakSync.inheritLegacyRemote(legacyRemote);
+
+    expect(Stores.server.fetchOneRaw('srv-legacy'), isNotNull);
+    expect(Stores.setting.timeout.fetch(), 29);
+    expect(legacyRemote.downloads, 1);
+
+    // Memoized: second call on the same remote does not re-download.
+    await bakSync.inheritLegacyRemote(legacyRemote);
+    expect(legacyRemote.downloads, 1);
+
+    // 4. When the current versioned file already exists remotely, legacy files
+    //    are not downloaded.
+    bakSync.forgetInheritForTest();
+    final currentRemote = _MultiFileRemote({
+      Paths.bakName: legacyFile,
+      Miscs.legacyBakFileNames.first: legacyFile,
+    });
+    await bakSync.inheritLegacyRemote(currentRemote);
+    expect(currentRemote.downloads, 0);
+  });
+}
+
+final class _MultiFileRemote extends RemoteStorage<String> {
+  _MultiFileRemote(this.files);
+
+  final Map<String, File> files;
+  int downloads = 0;
+
+  @override
+  Future<void> download({
+    required String relativePath,
+    String? localPath,
+  }) async {
+    downloads++;
+    final src = files[relativePath];
+    if (src == null) throw FileSystemException('Not found', relativePath);
+    await src.copy(localPath ?? Paths.bak);
+  }
+
+  @override
+  Future<void> upload({
+    required String relativePath,
+    String? localPath,
+  }) async {}
+
+  @override
+  Future<bool> exists(String relativePath) async =>
+      files.containsKey(relativePath);
+
+  @override
+  Future<void> delete(String relativePath) async {
+    files.remove(relativePath);
+  }
+
+  @override
+  Future<List<String>> list() async => files.keys.toList();
 }
 
 /// Serves [file] as the remote backup: a download copies it out, an upload

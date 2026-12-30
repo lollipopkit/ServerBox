@@ -138,7 +138,7 @@ void _showAdHocSessions(BuildContext context) {
 ///
 /// More than one of these can show the same scope — the tab and the floating
 /// shell — and they follow the same [AgentChats.of].
-class AgentConversationView extends StatelessWidget {
+class AgentConversationView extends ConsumerWidget {
   const AgentConversationView({
     super.key,
     required this.compact,
@@ -160,25 +160,23 @@ class AgentConversationView extends StatelessWidget {
   final BarAction? headerAction;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     if (scope != null) return _buildLocal(context);
     // A server's task, picked in the history, takes the pane until a chat of
     // this device is.
-    return ValBuilder<RemoteTaskRef?>(
-      listenable: RemoteAgentTasks.selected,
-      builder: (task) => task == null
-          ? _buildLocal(context)
-          : RemoteTaskView(
-              key: ValueKey(task),
-              task: task,
-              header: showHeader
-                  ? (title, actions) {
-                      final all = [...actions, ?headerAction];
-                      return compact ? _buildBar(context, title, all) : _buildPaneHeader(title, all);
-                    }
-                  : null,
-            ),
-    );
+    final task = ref.watch(remoteAgentTasksProvider.select((s) => s.selected));
+    return task == null
+        ? _buildLocal(context)
+        : RemoteTaskView(
+            key: ValueKey(task),
+            task: task,
+            header: showHeader
+                ? (title, actions) {
+                    final all = [...actions, ?headerAction];
+                    return compact ? _buildBar(context, title, all) : _buildPaneHeader(title, all);
+                  }
+                : null,
+          );
   }
 
   /// The header stays while the runtime starts or fails to: it is the way to
@@ -460,37 +458,26 @@ Widget _inset(Widget child) => LayoutBuilder(
 );
 
 /// Where a new conversation of the app-wide Agent is made: this device, or
-/// a server whose agent runs it as a task (`RemoteAgentTasks.newOn`). Offers
+/// a server whose agent runs it as a task ([remoteAgentNewOnProvider]). Offers
 /// the choice only while a server does; [local] draws this device's page
 /// with the choice to put over its composer.
-class _NewOn extends StatefulWidget {
+class _NewOn extends ConsumerStatefulWidget {
   const _NewOn({required this.compact, required this.local});
 
   final bool compact;
   final Widget Function(Widget? target) local;
 
   @override
-  State<_NewOn> createState() => _NewOnState();
+  ConsumerState<_NewOn> createState() => _NewOnState();
 }
 
-class _NewOnState extends State<_NewOn> {
-  @override
-  void initState() {
-    super.initState();
-    RemoteAgentTasks.follow();
-  }
-
-  @override
-  void dispose() {
-    RemoteAgentTasks.unfollow();
-    super.dispose();
-  }
-
+class _NewOnState extends ConsumerState<_NewOn> {
   Future<bool> _start(String serverId, RemoteMessage m) async {
-    if (!RemoteAgentTasks.hasServer(serverId)) return false;
+    final remote = ref.read(remoteAgentTasksProvider.notifier);
+    if (!remote.hasServer(serverId)) return false;
     try {
       Set<String>? startedAgentEndpoints;
-      final flow = await RemoteAgentTasks.run(
+      final result = await remote.run(
         serverId,
         (client) => client.agentStart(
           m.text,
@@ -500,13 +487,16 @@ class _NewOnState extends State<_NewOn> {
         ),
         expectedAgentEndpoints: m.agentEndpoints,
         onAgentEndpoints: (eps) => startedAgentEndpoints = eps,
-        throwOnAgentSwitch: true,
       );
+      final flow = switch (result) {
+        RemoteAgentRan(:final value) => value,
+        RemoteAgentServerMissing() => null,
+      };
       if (flow == null) return false;
       // Another chat was opened while its files went up: that one stays.
       if (!mounted) return true;
       AgentChats.engaged.value = true;
-      RemoteAgentTasks.select(
+      remote.select(
         (serverId: serverId, flowId: flow.id),
         agentEndpoints: startedAgentEndpoints ?? m.agentEndpoints,
       );
@@ -530,14 +520,14 @@ class _NewOnState extends State<_NewOn> {
             text: context.l10n.agentThisDevice,
             icon: Icons.devices_outlined,
             checked: on == null,
-            onTap: () => RemoteAgentTasks.newOn.value = null,
+            onTap: () => ref.read(remoteAgentNewOnProvider.notifier).set(null),
           ),
           for (final s in servers)
             ContextMenuAction(
               text: s.name,
               icon: Icons.dns_outlined,
               checked: s.id == on?.id,
-              onTap: () => RemoteAgentTasks.newOn.value = s.id,
+              onTap: () => ref.read(remoteAgentNewOnProvider.notifier).set(s.id),
             ),
         ],
         builder: (toggle) => Btn.row(
@@ -554,50 +544,48 @@ class _NewOnState extends State<_NewOn> {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: Listenable.merge([RemoteAgentTasks.tasks, RemoteAgentTasks.newOn]),
-      builder: (context, _) {
-        final servers = RemoteAgentTasks.servers();
-        final on = servers.firstWhereOrNull((s) => s.id == RemoteAgentTasks.newOn.value);
-        final target = servers.isEmpty ? null : _target(servers, on);
-        if (on == null) return widget.local(target);
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.dns_outlined, size: 40, color: Theme.of(context).colorScheme.outline),
-                      UIs.height13,
-                      Text(context.l10n.agentRemoteNewHint(on.name), textAlign: TextAlign.center, style: UIs.textGrey),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            _inset(
-              Column(
+    final servers = ref.watch(
+      remoteAgentTasksProvider.select((s) => s.servers),
+    );
+    final newOn = ref.watch(remoteAgentNewOnProvider);
+    final on = servers.firstWhereOrNull((s) => s.id == newOn);
+    final target = servers.isEmpty ? null : _target(servers, on);
+    if (on == null) return widget.local(target);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ?target,
-                  RemoteComposer(
-                    key: ValueKey('new:${on.id}'),
-                    draft: 'new:${on.id}',
-                    serverId: on.id,
-                    hint: context.l10n.agentRemoteNewHint(on.name),
-                    onSend: (m) => _start(on.id, m),
-                  ),
+                  Icon(Icons.dns_outlined, size: 40, color: Theme.of(context).colorScheme.outline),
+                  UIs.height13,
+                  Text(context.l10n.agentRemoteNewHint(on.name), textAlign: TextAlign.center, style: UIs.textGrey),
                 ],
               ),
             ),
-          ],
-        );
-      },
+          ),
+        ),
+        _inset(
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ?target,
+              RemoteComposer(
+                key: ValueKey('new:${on.id}'),
+                draft: 'new:${on.id}',
+                serverId: on.id,
+                hint: context.l10n.agentRemoteNewHint(on.name),
+                onSend: (m) => _start(on.id, m),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

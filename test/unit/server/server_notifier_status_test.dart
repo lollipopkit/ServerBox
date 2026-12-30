@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dartssh2/dartssh2.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_tty/fl_tty.dart';
 import 'package:flutter/foundation.dart';
@@ -11,6 +13,7 @@ import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/app/scripts/shell_func.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/model/server/system.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
@@ -23,6 +26,7 @@ import '../../helpers/fake_agent_health.dart';
 import '../../helpers/plugin_hooks.dart';
 import '../../helpers/route_fixture.dart';
 import '../../helpers/rust_lib_helper.dart';
+import '../../helpers/test_db.dart';
 
 /// What [ServerNotifier] does across a refresh, over a scripted [CommandExec]
 /// (this device) or a loopback agent: what it runs, what it caches and what it
@@ -41,15 +45,11 @@ void main() {
   tearDownAll(() async => tempDir.delete(recursive: true));
 
   setUp(() async {
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await openTestDb(initStores: true);
     TryLimiter.clear();
   });
 
-  tearDown(() async {
-    await getIt.reset();
-    await SqliteDb.close();
-  });
+  tearDown(closeTestDb);
 
   group('this device', () {
     late Spi spi;
@@ -288,6 +288,139 @@ void main() {
       expect(historyAsks, failedAsks + 1);
     });
   });
+
+  group('SSH status timeout fallback', () {
+    test(
+      'stale persistent shell timeout before dispose skips exec fallback and keeps persistent shell enabled',
+      () async {
+        final spi = seedSshServer(
+          name: 'ssh-stale-before',
+          id: 'ssh-stale-before',
+          host: '10.0.0.41',
+          customSystemType: SystemType.linux,
+        );
+        final statusCmd = ShellFunc.status.exec(
+          spi.id,
+          systemType: SystemType.linux,
+          customDir: null,
+        );
+        final shEntered = Completer<void>();
+        final shGate = Completer<SSHSession>();
+        final staleClient = _TimeoutTestSshClient(
+          statusCmd: statusCmd,
+          onShell: () {
+            if (!shEntered.isCompleted) shEntered.complete();
+            return shGate.future;
+          },
+        );
+        final freshClient = _TimeoutTestSshClient(
+          statusCmd: statusCmd,
+          onShell: () async =>
+              _AnsweringShellSession(_segment('time', '1710000000')),
+        );
+        var dialCount = 0;
+        final container = ProviderContainer(
+          overrides: [
+            serverProvider(spi.id).overrideWith(
+              () => ServerNotifier(
+                sshClientFactory: (
+                  spi, {
+                  required timeout,
+                  onKeyboardInteractive,
+                  unattended,
+                }) async {
+                  dialCount++;
+                  return dialCount == 1 ? staleClient : freshClient;
+                },
+              ),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        container.read(serversProvider);
+        final notifier = container.read(serverProvider(spi.id).notifier);
+
+        final firstRefresh = notifier.refresh();
+        await shEntered.future;
+
+        // Supersede the in-flight refresh before the timeout fires.
+        notifier.closeConnection();
+        shGate.completeError(TimeoutException('stale persistent shell'));
+        await firstRefresh;
+
+        expect(
+          staleClient.execStatusCalls,
+          0,
+          reason: 'stale timeout must bail out before exec fallback',
+        );
+
+        // Next connection must still use the persistent shell path.
+        await notifier.refresh();
+        expect(dialCount, 2);
+        expect(freshClient.shCalls, 1);
+        expect(freshClient.execStatusCalls, 0);
+        expect(container.read(serverProvider(spi.id)).conn, ServerConn.finished);
+      },
+    );
+
+    test(
+      'stale persistent shell timeout during dispose skips exec fallback',
+      () async {
+        final spi = seedSshServer(
+          name: 'ssh-stale-during-dispose',
+          id: 'ssh-stale-during-dispose',
+          host: '10.0.0.42',
+          customSystemType: SystemType.linux,
+        );
+        final statusCmd = ShellFunc.status.exec(
+          spi.id,
+          systemType: SystemType.linux,
+          customDir: null,
+        );
+        final shEntered = Completer<void>();
+        final shGate = Completer<SSHSession>();
+        final staleClient = _TimeoutTestSshClient(
+          statusCmd: statusCmd,
+          onShell: () {
+            if (!shEntered.isCompleted) shEntered.complete();
+            return shGate.future;
+          },
+        );
+        final container = ProviderContainer(
+          overrides: [
+            serverProvider(spi.id).overrideWith(
+              () => ServerNotifier(
+                sshClientFactory: (
+                  spi, {
+                  required timeout,
+                  onKeyboardInteractive,
+                  unattended,
+                }) async => staleClient,
+              ),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        container.read(serversProvider);
+        final notifier = container.read(serverProvider(spi.id).notifier);
+
+        final refreshFuture = notifier.refresh();
+        await shEntered.future;
+
+        // Trigger timeout while current, then invalidate the generation on the
+        // next microtask while `await _disposePersistentShell` is suspended.
+        shGate.completeError(TimeoutException('timeout before dispose'));
+        unawaited(Future<void>.microtask(notifier.closeConnection));
+        await refreshFuture;
+
+        expect(
+          staleClient.execStatusCalls,
+          0,
+          reason: 'refresh superseded during shell dispose must not fall back to exec',
+        );
+      },
+    );
+  });
 }
 
 String _segment(String key, String body) =>
@@ -348,4 +481,123 @@ class _ScriptedExec implements CommandExec {
     }
     throw StateError('unexpected command: $script');
   }
+}
+
+final class _TimeoutTestSshClient implements SSHClient {
+  _TimeoutTestSshClient({required this.statusCmd, required this.onShell});
+
+  final String statusCmd;
+  final Future<SSHSession> Function() onShell;
+  int shCalls = 0;
+  int execStatusCalls = 0;
+  bool _closed = false;
+
+  @override
+  bool get isClosed => _closed;
+
+  @override
+  Future<void> get authenticated => Future.value();
+
+  @override
+  Future<void> ping() async {}
+
+  @override
+  void close() => _closed = true;
+
+  @override
+  Future<SSHSession> execute(
+    String command, {
+    SSHPtyConfig? pty,
+    SSHX11Config? x11,
+    Map<String, String>? environment,
+    bool forwardAgent = false,
+  }) async {
+    if (command == 'sh') {
+      shCalls++;
+      return onShell();
+    }
+    if (command == statusCmd) {
+      execStatusCalls++;
+    }
+    return _QuietSession();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+final class _QuietSession implements SSHSession {
+  _QuietSession() {
+    stdin.stream.listen((_) {});
+  }
+
+  @override
+  final int? exitCode = 0;
+
+  @override
+  final Stream<Uint8List> stdout = const Stream.empty();
+
+  @override
+  final Stream<Uint8List> stderr = const Stream.empty();
+
+  @override
+  final StreamController<Uint8List> stdin = StreamController();
+
+  @override
+  Future<void> get done => Future.value();
+
+  @override
+  Future<int?> waitForExit({Duration? timeout}) async => exitCode;
+
+  @override
+  void close() {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+final class _AnsweringShellSession implements SSHSession {
+  _AnsweringShellSession(this._output) {
+    stdin.stream.listen((chunk) {
+      final text = utf8.decode(chunk, allowMalformed: true);
+      final match = RegExp(r'__SERVER_BOX_DONE__(\d+)').firstMatch(text);
+      if (match != null) {
+        final id = match.group(1)!;
+        _stdout.add(
+          Uint8List.fromList(utf8.encode('$_output\n__SERVER_BOX_DONE__$id:0\n')),
+        );
+      }
+    });
+  }
+
+  final String _output;
+  final _stdout = StreamController<Uint8List>();
+  final _stderr = StreamController<Uint8List>();
+  final _done = Completer<void>();
+
+  @override
+  Stream<Uint8List> get stdout => _stdout.stream;
+
+  @override
+  Stream<Uint8List> get stderr => _stderr.stream;
+
+  @override
+  final StreamController<Uint8List> stdin = StreamController();
+
+  @override
+  Future<void> get done => _done.future;
+
+  @override
+  int? get exitCode => null;
+
+  @override
+  void close() {
+    if (!_done.isCompleted) _done.complete();
+    unawaited(_stdout.close());
+    unawaited(_stderr.close());
+    unawaited(stdin.close());
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

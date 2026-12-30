@@ -9,10 +9,8 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:icons_plus/icons_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/plugin/plugin_metrics.dart';
-import 'package:server_box/core/plugin/plugin_service.dart';
-import 'package:server_box/core/route.dart';
 import 'package:server_box/core/route/dial_trace_exporter.dart';
+import 'package:server_box/core/route/server_capabilities.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/app/feature.dart';
@@ -20,7 +18,6 @@ import 'package:server_box/data/model/app/server_detail_card.dart';
 import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
 import 'package:server_box/data/model/route/node.dart';
-import 'package:server_box/data/model/server/capabilities.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_private_info.dart'
@@ -32,6 +29,8 @@ import 'package:server_box/data/model/virt/virt.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
 import 'package:server_box/data/provider/bmc/bmc.dart';
 import 'package:server_box/data/provider/bmc/targets.dart';
+import 'package:server_box/data/provider/plugin/metrics.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
@@ -52,10 +51,10 @@ import 'package:server_box/view/page/bmc/common.dart';
 import 'package:server_box/view/page/bmc/panel.dart';
 import 'package:server_box/view/page/monitor/update_agent.dart';
 import 'package:server_box/view/page/plugin/run.dart';
+import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/page/server/card/chart_hero.dart';
 import 'package:server_box/view/page/server/card/name_hero.dart';
 import 'package:server_box/view/page/server/card/notices.dart';
-import 'package:server_box/view/page/server/chart.dart';
 import 'package:server_box/view/page/server/detail/bar_actions.dart';
 import 'package:server_box/view/page/server/detail/cpu_core_bars.dart';
 import 'package:server_box/view/page/server/detail/detail_breakdowns.dart';
@@ -68,8 +67,8 @@ import 'package:server_box/view/page/server/detail/focus_parts.dart';
 import 'package:server_box/view/page/server/detail/info_card.dart';
 import 'package:server_box/view/page/server/detail/metric_devices.dart';
 import 'package:server_box/view/page/server/detail/metric_model.dart';
+import 'package:server_box/view/page/server/detail/plugin_server_card.dart';
 import 'package:server_box/view/page/server/detail/readout.dart';
-import 'package:server_box/view/page/server/detail/window_gaps.dart';
 import 'package:server_box/view/page/server/edit/edit.dart';
 import 'package:server_box/view/page/server/edit/route_guidance.dart';
 import 'package:server_box/view/page/server/state_ui.dart';
@@ -78,8 +77,9 @@ import 'package:server_box/view/page/server/trust_cert.dart';
 import 'package:server_box/view/page/server/widget/server_func_btns.dart';
 import 'package:server_box/view/page/web_apps/status.dart';
 import 'package:server_box/view/widget/built_from.dart';
+import 'package:server_box/view/widget/chart/metric_chart.dart';
+import 'package:server_box/view/widget/chart/window_gaps.dart';
 import 'package:server_box/view/widget/connection_trace_sheet.dart';
-import 'package:server_box/view/widget/plugin_server_card.dart';
 import 'package:server_box/view/widget/status/detail_transition.dart';
 import 'package:server_box/view/widget/status/element_flight.dart';
 import 'package:server_box/view/widget/status/sizes.dart';
@@ -531,7 +531,7 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
       serverState.status,
       isLocal: SpiRouteQuery.isLocalServer(serverState.spi),
     );
-    final hasShellAccess = ServerCapabilities.ofSpi(
+    final hasShellAccess = SpiCapabilities.ofSpi(
       serverState.spi,
       granted: serverState.agentAccess,
     ).shell;

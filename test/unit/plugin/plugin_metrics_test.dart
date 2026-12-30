@@ -1,9 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:fl_lib/fl_lib.dart' show Paths;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:server_box/core/plugin/plugin_metrics.dart';
-import 'package:server_box/core/plugin/plugin_service.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/app/scripts/cmd_types.dart';
 import 'package:server_box/data/model/server/server.dart';
@@ -14,6 +14,8 @@ import 'package:server_box/data/model/server/status/memory.dart';
 import 'package:server_box/data/model/server/status/net_speed.dart';
 import 'package:server_box/data/model/server/status/temp.dart';
 import 'package:server_box/data/model/server/system.dart';
+import 'package:server_box/data/provider/plugin/metrics.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
@@ -69,6 +71,9 @@ final class _StubInvokeFfiAdapter implements PluginFfiAdapter {
   final void Function(String? targetId)? onHook;
 
   _StubInvokeFfiAdapter({this.onInvoke, this.onHook});
+
+  @override
+  Future<void> init(String rootDir) async {}
 
   @override
   Future<String> invoke(
@@ -173,6 +178,15 @@ ServerStatus _sampleStatus() {
 }
 
 void main() {
+  late Directory docDir;
+  setUpAll(() {
+    docDir = Directory.systemTemp.createTempSync('sbm-plugin-metrics-');
+    Paths.doc = docDir.path;
+  });
+  tearDownAll(() {
+    if (docDir.existsSync()) docDir.deleteSync(recursive: true);
+  });
+
   test('buildCoreServerMetricSamples normalizes KiB units and core keys', () {
     final samples = buildCoreServerMetricSamples(_sampleStatus(), tsMs: 123456);
     final byKey = <(String, String), ffi.PluginMetricSample>{

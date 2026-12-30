@@ -149,44 +149,34 @@ extension on _ContainerPageState {
     final unusedTaggedCount = containerImages == null
         ? null
         : countUnusedTaggedImages(images, containerImages);
-    final stateKey = Object();
-    final sub = ref.listenManual(_containerBoolFlagProvider(stateKey), (_, _) {});
-    try {
-      final confirmed = await context.showSheet<bool>(
-        title: l10n.pruneImages,
-        child: Consumer(
-          builder: (_, sheetRef, _) {
-            final allUnused = sheetRef.watch(
-              _containerBoolFlagProvider(stateKey),
-            );
-            return SingleChildScrollView(
-              child: ContainerImagePruneOptionsView(
-                danglingCount: danglingCount,
-                unusedTaggedCount: unusedTaggedCount,
+    var allUnused = false;
+    final confirmed = await context.showSheet<bool>(
+      title: l10n.pruneImages,
+      child: StatefulBuilder(
+        builder: (_, setSheetState) {
+          return SingleChildScrollView(
+            child: ContainerImagePruneOptionsView(
+              danglingCount: danglingCount,
+              unusedTaggedCount: unusedTaggedCount,
+              allUnused: allUnused,
+              onAllUnusedChanged: (value) =>
+                  setSheetState(() => allUnused = value),
+              commandPreview: _containerNotifier.imagePruneCommand(
                 allUnused: allUnused,
-                onAllUnusedChanged: (value) => sheetRef
-                    .read(_containerBoolFlagProvider(stateKey).notifier)
-                    .set(value),
-                commandPreview: _containerNotifier.imagePruneCommand(
-                  allUnused: allUnused,
-                ),
               ),
-            );
-          },
+            ),
+          );
+        },
+      ),
+      actions: Btnx.cancelRedOk,
+    );
+    if (confirmed == true && mounted) {
+      await _execContainerAction(
+        ({password}) => _containerNotifier.pruneImages(
+          allUnused: allUnused,
+          password: password,
         ),
-        actions: Btnx.cancelRedOk,
       );
-      if (confirmed == true && mounted) {
-        final allUnused = sub.read();
-        await _execContainerAction(
-          ({password}) => _containerNotifier.pruneImages(
-            allUnused: allUnused,
-            password: password,
-          ),
-        );
-      }
-    } finally {
-      sub.close();
     }
   }
 
@@ -358,63 +348,48 @@ extension on _ContainerPageState {
     }
     switch (item) {
       case ContainerMenu.rm:
-        final stateKey = Object();
-        final sub = ref.listenManual(
-          _containerBoolFlagProvider(stateKey),
-          (_, _) {},
+        var force = false;
+        await context.showSheet(
+          title: libL10n.attention,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                libL10n.askContinue(
+                  '${libL10n.delete} Container(${dItem.name})',
+                ),
+              ),
+              UIs.height13,
+              Row(
+                children: [
+                  StatefulBuilder(
+                    builder: (_, setSheetState) {
+                      return Checkbox(
+                        value: force,
+                        onChanged: (val) =>
+                            setSheetState(() => force = val ?? false),
+                      );
+                    },
+                  ),
+                  Text(libL10n.force),
+                ],
+              ),
+            ],
+          ),
+          actions: Btn.ok(
+            onTap: () async {
+              context.popSheet();
+              await _execContainerAction(
+                ({password}) => _containerNotifier.delete(
+                  id,
+                  force,
+                  password: password,
+                ),
+              );
+            },
+            red: true,
+          ).toList,
         );
-        try {
-          await context.showSheet(
-            title: libL10n.attention,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  libL10n.askContinue(
-                    '${libL10n.delete} Container(${dItem.name})',
-                  ),
-                ),
-                UIs.height13,
-                Row(
-                  children: [
-                    Consumer(
-                      builder: (_, sheetRef, _) {
-                        final force = sheetRef.watch(
-                          _containerBoolFlagProvider(stateKey),
-                        );
-                        return Checkbox(
-                          value: force,
-                          onChanged: (val) => sheetRef
-                              .read(
-                                _containerBoolFlagProvider(stateKey).notifier,
-                              )
-                              .set(val ?? false),
-                        );
-                      },
-                    ),
-                    Text(libL10n.force),
-                  ],
-                ),
-              ],
-            ),
-            actions: Btn.ok(
-              onTap: () async {
-                final force = sub.read();
-                context.popSheet();
-                await _execContainerAction(
-                  ({password}) => _containerNotifier.delete(
-                    id,
-                    force,
-                    password: password,
-                  ),
-                );
-              },
-              red: true,
-            ).toList,
-          );
-        } finally {
-          sub.close();
-        }
         break;
       case ContainerMenu.start:
         await _execContainerAction(
@@ -530,20 +505,6 @@ extension on _ContainerPageState {
       }
     }
   }
-}
-
-final _containerBoolFlagProvider = NotifierProvider.autoDispose
-    .family<_ContainerBoolFlagNotifier, bool, Object>(
-      _ContainerBoolFlagNotifier.new,
-    );
-
-final class _ContainerBoolFlagNotifier extends Notifier<bool> {
-  _ContainerBoolFlagNotifier(Object _);
-
-  @override
-  bool build() => false;
-
-  void set(bool value) => state = value;
 }
 
 final class _SystemPruneOptionsState {

@@ -10,8 +10,12 @@ import 'package:fl_pi_llm/fl_pi_llm.dart' show LlmApi, LlmCustomProvider;
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' show LlmStores, Skills;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/plugin/plugin_backup.dart';
+import 'package:server_box/core/plugin/plugin_bundled.dart';
+import 'package:server_box/core/plugin/plugin_store.dart';
 import 'package:server_box/core/service/theme_host.dart';
 import 'package:server_box/core/sync/category.dart';
+import 'package:server_box/core/sync/sync.dart';
 import 'package:server_box/data/model/container/type.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/snippet.dart';
@@ -28,6 +32,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../helpers/fsbt.dart';
 import '../../helpers/route_fixture.dart';
 import '../../helpers/sync_key.dart';
+import '../../helpers/test_db.dart';
 
 /// LK Cloud's log, in memory: batches numbered as appended, once per key.
 final class _Log implements SyncLogStore {
@@ -131,33 +136,34 @@ Future<Uint8List> _batch(Object json) => _key.seal(plain: Uint8List.fromList(gzi
 
 Future<void> _device() async {
   KvStore.onEdit = null;
-  await Future<void>.delayed(Duration.zero);
   if (SqliteDb.isOpen) {
-    await getIt.reset();
-    await SqliteDb.close();
+    await closeTestDb();
   }
-  SqliteDb.openInMemory();
-  await Stores.init();
+  await openTestDb(initStores: true);
   SyncRecorder.resetForTest();
   SyncedStores.install();
-  ServerSyncRecords.install();
-  SyncCategory.define();
+  installAppSyncRecords();
 }
 
-/// A device's sync on [log], carrying the settings or not.
+/// A device's sync on [log], carrying the settings/plugins categories or not.
 final class _Sync {
-  _Sync(_Log log, {this.settings = true}) : _engine = SyncLogEngine.onDart(key: _key, host: SyncHost(log: log).call);
+  _Sync(_Log log, {this.settings = true, this.plugins = true})
+      : _engine = SyncLogEngine.onDart(key: _key, host: SyncHost(log: log).call);
 
   final SyncLogEngine _engine;
   final bool settings;
+  final bool plugins;
 
   Future<T> _carrying<T>(Future<T> Function() run) async {
-    final was = SyncCategory.settings.pref.get();
+    final wasSettings = SyncCategory.settings.pref.get();
+    final wasPlugins = SyncCategory.plugins.pref.get();
     await SyncCategory.settings.pref.set(settings);
+    await SyncCategory.plugins.pref.set(plugins);
     try {
       return await syncCall(run);
     } finally {
-      await SyncCategory.settings.pref.set(was);
+      await SyncCategory.settings.pref.set(wasSettings);
+      await SyncCategory.plugins.pref.set(wasPlugins);
     }
   }
 
@@ -175,7 +181,8 @@ final class _Sync {
   Future<void> reset() => syncCall(_engine.reset);
 }
 
-_Sync _sync(_Log log, {bool settings = true}) => _Sync(log, settings: settings);
+_Sync _sync(_Log log, {bool settings = true, bool plugins = true}) =>
+    _Sync(log, settings: settings, plugins: plugins);
 
 void main() {
   setUpAll(() async {
@@ -192,9 +199,7 @@ void main() {
 
   tearDown(() async {
     KvStore.onEdit = null;
-    await Future<void>.delayed(Duration.zero);
-    await getIt.reset();
-    await SqliteDb.close();
+    await closeTestDb();
   });
 
   const snippet = Snippet(id: 'sn1', name: 'uptime', script: 'uptime');
@@ -930,5 +935,95 @@ void main() {
     await _device();
     await _sync(log, settings: false).pull();
     expect(Stores.snippet.fetchOneRaw(snippet.id), isNotNull, reason: 'what came after the unread theme went too');
+  });
+
+  test('plugin metadata and non-sensitive KV state replicate over log sync and respect SyncCategory.plugins', () async {
+    final log = _Log();
+    addTearDown(() => PluginBackup.syncRootDirForTest = null);
+
+    Future<Directory> device(String name) async {
+      final dir = await Directory.systemTemp.createTemp('sbm-plugins-$name-');
+      addTearDown(() => dir.delete(recursive: true));
+      PluginBackup.syncRootDirForTest = dir;
+      await _device();
+      return dir;
+    }
+
+    // Device A edits plugin settings, dismissed state, and non-sensitive + sensitive KV.
+    final dirA = await device('a');
+    var woken = 0;
+    void wake() => woken++;
+    SyncRecorder.onLocal.add(wake);
+    addTearDown(() => SyncRecorder.onLocal.remove(wake));
+
+    Stores.setting.pluginCustomCatalogUrls.put([
+      'https://plugins.example.com/index.json',
+    ]);
+    Stores.setting.pluginAutoUpdate.put(true);
+    Stores.setting.pluginCardPlacements.put({'serverbox.gpu': 'inline'});
+    await BundledPluginTracker(dirA.path).markDismissed('serverbox.iperf');
+    final storeA = PluginStore(
+      dirA,
+      onNonSensitiveChanged: PluginBackup.touchUpdatedAt,
+    );
+    await storeA.set(
+      'serverbox.gpu',
+      'prefs',
+      'unit',
+      Uint8List.fromList(utf8.encode('celsius')),
+    );
+    await storeA.set(
+      'serverbox.gpu',
+      'prefs',
+      'api_token',
+      Uint8List.fromList(utf8.encode('secret')),
+    );
+    expect(woken, greaterThanOrEqualTo(1));
+    await _sync(log).sync();
+
+    // Device B with SyncCategory.plugins disabled ignores the op, yet keeps it in sync_passed.
+    final dirB = await device('b');
+    await _sync(log, plugins: false).sync();
+    expect(Stores.setting.pluginAutoUpdate.fetch(), isFalse);
+    expect(Stores.setting.pluginCustomCatalogUrls.fetch(), isEmpty);
+    expect(await BundledPluginTracker(dirB.path).loadDismissed(), isEmpty);
+    expect(await PluginStore(dirB).get('serverbox.gpu', 'prefs', 'unit'), isNull);
+
+    // Device C with SyncCategory.plugins enabled receives metadata + non-sensitive KV only.
+    final dirC = await device('c');
+    await _sync(log).sync();
+    expect(Stores.setting.pluginAutoUpdate.fetch(), isTrue);
+    expect(Stores.setting.pluginCustomCatalogUrls.fetch(), [
+      'https://plugins.example.com/index.json',
+    ]);
+    expect(Stores.setting.pluginCardPlacements.fetch(), {
+      'serverbox.gpu': 'inline',
+    });
+    expect(
+      await BundledPluginTracker(dirC.path).loadDismissed(),
+      {'serverbox.iperf'},
+    );
+    final storeC = PluginStore(dirC);
+    expect(
+      utf8.decode((await storeC.get('serverbox.gpu', 'prefs', 'unit'))!),
+      'celsius',
+    );
+    expect(await storeC.get('serverbox.gpu', 'prefs', 'api_token'), isNull);
+
+    // Syncing again on Device C emits no echo batch.
+    final batchesAfterC = log.batches.length;
+    await _sync(log).sync();
+    expect(log.batches.length, batchesAfterC);
+
+    // Editing on Device C propagates back to a fresh Device D.
+    await Future<void>.delayed(const Duration(milliseconds: 2));
+    Stores.setting.pluginAutoUpdate.put(false);
+    PluginBackup.touchUpdatedAt();
+    await _sync(log).sync();
+    expect(log.batches.length, batchesAfterC + 1);
+
+    await device('d');
+    await _sync(log).sync();
+    expect(Stores.setting.pluginAutoUpdate.fetch(), isFalse);
   });
 }

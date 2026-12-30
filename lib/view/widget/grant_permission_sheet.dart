@@ -12,9 +12,13 @@ import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/server/single.dart';
-import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/src/rust/api/parser.dart' as parser_ffi;
-import 'package:server_box/view/page/ssh/page/page.dart';
+
+/// Delegate registered at startup (`installAppRoutes`) to open an SSH terminal
+/// for a server with an initial command, keeping `lib/view/widget/` free of
+/// `lib/view/page/` imports.
+Future<void> Function(BuildContext context, Spi spi, String initCmd)?
+grantPermissionOpenTerminal;
 
 /// One configurable way to grant a non-root account access to a Linux resource
 /// (group membership or a scoped `/etc/sudoers.d/zz-*` `NOPASSWD` rule).
@@ -119,6 +123,8 @@ Future<bool> showGrantPermissionSheet({
   required String appliedToast,
   Widget Function(VoidCallback refreshSheet)? extraContent,
   Future<void> Function()? onCompleted,
+  Future<void> Function(BuildContext context, Spi spi, String initCmd)?
+  onOpenTerminal,
 }) async {
   assert(options.isNotEmpty);
   final pageContext = context;
@@ -152,7 +158,7 @@ Future<bool> showGrantPermissionSheet({
             .commandsFor(sshActive ? _activeSshUser(srv) : null)
             .display;
 
-        Future<void> finishSuccess({required bool showToast}) async {
+        void finishSuccess({required bool showToast}) {
           final notifier = container.read(serverProvider(spi.id).notifier);
           opt.onApplied?.call();
           if (opt.reconnectSsh) {
@@ -226,7 +232,7 @@ Future<bool> showGrantPermissionSheet({
             }
             // Always run success bookkeeping even if the user dismissed the
             // sheet or left the initiating page while the script ran.
-            await finishSuccess(showToast: true);
+            finishSuccess(showToast: true);
           } catch (e) {
             if (!sheetCtx.mounted) return;
             setSheetState(() {
@@ -314,16 +320,15 @@ Future<bool> showGrantPermissionSheet({
                         : () {
                             // Opening the terminal does NOT mark setup applied.
                             pageContext.popSheet();
-                            unawaited(
-                              SSHPage.route.go(
-                                pageContext,
-                                SshPageArgs(
-                                  source: ServerSource(spi),
-                                  initCmd: displayCmd,
-                                  notFromTab: true,
-                                ),
-                              ),
-                            );
+                            final open =
+                                onOpenTerminal ?? grantPermissionOpenTerminal;
+                            if (open == null) {
+                              throw StateError(
+                                'grantPermissionOpenTerminal used before '
+                                'installAppRoutes()',
+                              );
+                            }
+                            unawaited(open(pageContext, spi, displayCmd));
                           },
                   ),
                 if (canApplyNow && opt.manualRecheckLabel != null)
@@ -331,7 +336,7 @@ Future<bool> showGrantPermissionSheet({
                     text: opt.manualRecheckLabel!,
                     onTap: running
                         ? null
-                        : () => unawaited(finishSuccess(showToast: false)),
+                        : () => finishSuccess(showToast: false),
                   ),
                 if (canApplyNow)
                   FilledButton(

@@ -8,9 +8,6 @@ import 'package:server_box/core/ssh_discovery/ssh_host_draft.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/store/credential.dart';
-import 'package:server_box/data/store/node.dart';
-import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/stores.dart';
 
 /// A host an [SshDiscovery] found, as the server adding it saves.
@@ -114,14 +111,14 @@ final class DiscoveredSshHost {
     final x = discovered;
     if (existing.routes.isEmpty) return null;
 
-    final hasNodeStore = nodesById == null && getIt.isRegistered<NodeStore>();
+    final hasStores = Stores.isRegistered;
+    final hasNodeStore = nodesById == null && hasStores;
     if (nodesById == null && !hasNodeStore) return null;
     if (SpiRouteQuery.isLocalServer(existing, nodesById: nodesById)) {
       return null;
     }
 
-    final hasCredStore =
-        credentialsById == null && getIt.isRegistered<CredentialStore>();
+    final hasCredStore = credentialsById == null && hasStores;
     Node? lookupNode(String id) =>
         nodesById != null ? nodesById[id] : Stores.node.fetchOne(id);
     route.Credential? lookupCred(String id) {
@@ -155,14 +152,9 @@ final class DiscoveredSshHost {
         existingHop = viaNode;
         unknownHop = viaNode == null;
       } else if (nodesById == null && hasNodeStore) {
-        final pendingTarget = PendingRefs.nodeViaOf(
-          Stores.node.db,
-          savedNode.id,
-        );
+        final pendingTarget = Stores.node.pendingViaOf(savedNode.id);
         if (pendingTarget != null) {
-          pendingTsByNodeId ??= PendingRefs.pendingTailscaleAccountsByNodeId(
-            Stores.node.db,
-          );
+          pendingTsByNodeId ??= Stores.node.pendingTailscaleAccountsByNodeId();
           existingTsId = pendingTsByNodeId![pendingTarget];
           unknownHop = existingTsId == null;
         }

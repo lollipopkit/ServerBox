@@ -13,7 +13,6 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/extension/context/route.dart';
 import 'package:server_box/core/service/widget_sync.dart';
 import 'package:server_box/core/sync/sync.dart';
-import 'package:server_box/core/utils/desktop_shortcuts.dart';
 import 'package:server_box/core/wake_lock.dart';
 import 'package:server_box/data/model/app/keybinding.dart';
 import 'package:server_box/data/model/app/tab.dart';
@@ -33,6 +32,7 @@ import 'package:server_box/view/agent/screen.dart';
 import 'package:server_box/view/page/floating_panels.dart';
 import 'package:server_box/view/page/home/android_system.dart';
 import 'package:server_box/view/page/home/app_link.dart';
+import 'package:server_box/view/page/home/desktop_shortcuts.dart';
 import 'package:server_box/view/page/home/incoming.dart';
 import 'package:server_box/view/page/home_tab.dart';
 import 'package:server_box/view/page/home_tab_page.dart';
@@ -381,7 +381,7 @@ class _HomePageState extends ConsumerState<HomePage>
 
   void _handleRefreshIntervalChanged() {
     if (_canRefreshServers) {
-      unawaited(_restartServerRefreshCycle());
+      _restartServerRefreshCycle();
     } else {
       _stopServerRefreshCycle();
     }
@@ -735,7 +735,7 @@ class _HomePageState extends ConsumerState<HomePage>
     // already laid out — this runs after the first frame.
     unawaited(_showLaunchNotices(authed));
 
-    unawaited(_restartServerRefreshCycle());
+    _restartServerRefreshCycle();
 
     // Warm the plugin runtime and catalog after the first frame so
     // ServerFuncBar / ServerDetail cards avoid cold-start latency and due

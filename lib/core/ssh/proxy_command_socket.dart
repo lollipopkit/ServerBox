@@ -8,8 +8,8 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_tty/fl_tty.dart';
 import 'package:meta/meta.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/ssh/half_close.dart';
 import 'package:server_box/core/ssh/iul_proxy_socket.dart';
+import 'package:server_box/core/transport/half_close.dart';
 import 'package:server_box/data/model/app/error.dart';
 
 /// An [SSHSocket] over a ProxyCommand's standard streams.

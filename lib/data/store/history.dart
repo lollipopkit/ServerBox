@@ -15,8 +15,10 @@ class _ListHistory {
   /// touched the key. Nothing did, but a restore now goes through the store
   /// like everything else, and a snapshot taken at first access would outlive
   /// it.
-  List<String> get all =>
-      _store.get<List<Object?>>(_name)?.cast<String>().toList() ?? <String>[];
+  List<String> get all => switch (_store.get<Object>(_name)) {
+    final List<Object?> raw => raw.whereType<String>().toList(),
+    _ => <String>[],
+  };
 
   void add(String path) {
     final history = all..remove(path);
@@ -31,9 +33,14 @@ class _MapHistory {
   final SqliteStore _store;
   final String _name;
 
-  Map<String, String> get _all =>
-      _store.get<Map<Object?, Object?>>(_name)?.cast<String, String>() ??
-      <String, String>{};
+  Map<String, String> get _all => switch (_store.get<Object>(_name)) {
+    final Map<Object?, Object?> raw => {
+      for (final entry in raw.entries)
+        if (entry case MapEntry(key: final String k, value: final String v))
+          k: v,
+    },
+    _ => <String, String>{},
+  };
 
   void put(String id, String val, {bool? updateLastUpdateTsOnSet}) {
     _store.set(

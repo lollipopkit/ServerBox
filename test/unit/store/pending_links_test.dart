@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:logging/logging.dart' show Level, LogRecord;
 import 'package:server_box/data/model/bmc/bmc_credential.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
 import 'package:server_box/data/model/route/credential.dart';
@@ -277,5 +278,111 @@ void main() {
       PendingRefs.allPending(SqliteDb.instance, 'remote_desktop_profile'),
       isEmpty,
     );
+  });
+
+  group('PendingRefs corrupt JSON and store helper resilience', () {
+    test(
+      'survives corrupt JSON and wrong types across all PendingRefs readers while preserving valid siblings',
+      () {
+        final warnings = <LogRecord>[];
+        final sub = Loggers.app.onRecord.listen((r) {
+          if (r.level >= Level.WARNING) warnings.add(r);
+        });
+        addTearDown(sub.cancel);
+
+        final db = SqliteDb.instance;
+        void putRaw(String key, String raw) => db.execute(
+          'INSERT INTO sync_state (k, v) VALUES (?, ?) '
+          'ON CONFLICT (k) DO UPDATE SET v = excluded.v;',
+          [key, raw],
+        );
+
+        // Legacy jump servers previously used unguarded jsonDecode.
+        PendingRefs.setLegacyJumpServer(db, 's-ok', {'h': 'h1', 'spi': {}});
+        putRaw('${PendingRefs.legacyJumpServerPrefix}s-bad', '{not-json');
+        putRaw('${PendingRefs.legacyJumpServerPrefix}s-list', '[1, 2]');
+        expect(PendingRefs.allLegacyJumpServers(db).keys, ['s-ok']);
+
+        // Node via & cred pending refs (including wrong field type).
+        PendingRefs.setNodeVia(db, 'n-ok', 'hop-1');
+        putRaw('${PendingRefs.nodeViaPrefix}n-bad', '{broken');
+        putRaw('${PendingRefs.nodeViaPrefix}n-type', '{"targetId": 42}');
+        expect(Stores.node.pendingViaOf('n-ok'), 'hop-1');
+        expect(Stores.node.pendingViaOf('n-bad'), isNull);
+        expect(Stores.node.pendingViaOf('n-type'), isNull);
+        expect(Stores.node.allPendingVias(), {'n-ok': 'hop-1'});
+
+        PendingRefs.setNodeCred(db, 'n-ok', 'cred-1');
+        putRaw('${PendingRefs.nodeCredPrefix}n-bad', '{broken');
+        putRaw('${PendingRefs.nodeCredPrefix}n-type', '{"targetId": 99}');
+        expect(Stores.node.pendingCredOf('n-ok'), 'cred-1');
+        expect(Stores.node.pendingCredOf('n-bad'), isNull);
+        expect(Stores.node.pendingCredOf('n-type'), isNull);
+        expect(Stores.node.allPendingCreds(), {'n-ok': 'cred-1'});
+
+        // Server routes pending refs.
+        PendingRefs.setServerRoutes(db, 's-ok', const [
+          PendingServerRoute(ord: 0, nodeId: 'n1', enabled: true),
+        ]);
+        putRaw('${PendingRefs.serverRoutePrefix}s-bad', '{broken');
+        putRaw(
+          '${PendingRefs.serverRoutePrefix}s-type',
+          '[{"ord": "not-a-num", "nodeId": 123}]',
+        );
+        expect(PendingRefs.serverRoutesOf(db, 's-bad'), isEmpty);
+        expect(PendingRefs.serverRoutesOf(db, 's-type'), isEmpty);
+        expect(PendingRefs.allServerRoutes(db).keys, ['s-ok']);
+
+        // Pending links and pending records.
+        PendingRefs.setLinks(db, 'snippet', 'sn-ok', const {
+          'autoRunOn': ['s1'],
+        });
+        putRaw('pending_ref:links:snippet:sn-bad', '{broken');
+        putRaw('pending_ref:links:snippet:sn-type', '["wrong"]');
+        expect(PendingRefs.linksOf(db, 'snippet', 'sn-bad'), isEmpty);
+        expect(PendingRefs.allLinks(db, 'snippet').keys, ['sn-ok']);
+
+        PendingRefs.setPendingNode(db, 'pn-ok', const {'id': 'pn-ok', 'kind': 'ssh'});
+        putRaw('${PendingRefs.pendingNodePrefix}pn-bad', '{broken');
+        putRaw('${PendingRefs.pendingNodePrefix}pn-type', '{"data": "not-a-map"}');
+        expect(PendingRefs.allPendingNodes(db).keys, ['pn-ok']);
+
+        expect(warnings.length, greaterThanOrEqualTo(10));
+      },
+    );
+
+    test('EntityStore raw ID, held, and owned collision helpers avoid raw SQL at callers', () {
+      server('s1', 100);
+      expect(Stores.server.hasRawId('s1'), isTrue);
+      expect(Stores.server.isHeld('s1'), isFalse);
+
+      HeldRows.markHeld(SqliteDb.instance, 'server', 's1');
+      Stores.server.dropCache();
+      expect(Stores.server.fetchOneRaw('s1'), isNull);
+      expect(Stores.server.hasRawId('s1'), isTrue);
+      expect(Stores.server.isHeld('s1'), isTrue);
+
+      final fresh = Stores.server.generateFreshId(exclude: {'s1'});
+      expect(fresh, isNot('s1'));
+      expect(Stores.server.hasRawId(fresh), isFalse);
+
+      PendingRefs.setPendingNode(SqliteDb.instance, 'n-pending', const {'id': 'n-pending'});
+      expect(
+        Stores.node.collidesForOwned(
+          'n-pending',
+          ownerServerId: 's2',
+          kind: NodeKind.ssh,
+        ),
+        isTrue,
+      );
+      expect(
+        Stores.node.collidesForOwned(
+          'n-free',
+          ownerServerId: 's2',
+          kind: NodeKind.ssh,
+        ),
+        isFalse,
+      );
+    });
   });
 }

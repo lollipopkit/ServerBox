@@ -342,3 +342,29 @@ abstract final class ServerDensityPref {
     Stores.setting.serverListDensity.put(map);
   }
 }
+
+/// Position of a row inside a contiguous rows-density group so adjacent rows
+/// can merge visually into a single rounded [CardX] container.
+enum RowCardPosition {
+  single,
+  first,
+  middle,
+  last;
+
+  static RowCardPosition of(int index, int length) {
+    if (length <= 1) return single;
+    if (index <= 0) return first;
+    if (index >= length - 1) return last;
+    return middle;
+  }
+
+  bool get isFirst => this == single || this == first;
+  bool get isLast => this == single || this == last;
+
+  BorderRadius get rowRadius => switch (this) {
+    single => CardX.borderRadius,
+    first => const BorderRadius.vertical(top: Radius.circular(13)),
+    middle => BorderRadius.zero,
+    last => const BorderRadius.vertical(bottom: Radius.circular(13)),
+  };
+}

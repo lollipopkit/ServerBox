@@ -10,7 +10,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(openTestDb);
-  tearDown(SqliteDb.close);
+  tearDown(closeTestDb);
 
   test('is the last registered schema step', () {
     expect(const DropThemeStoreUrlMigration().from, 29);

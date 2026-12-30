@@ -3,10 +3,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
-import 'package:server_box/core/route/loopback_bridge.dart';
-import 'package:server_box/core/route/route_transport.dart';
-import 'package:server_box/core/ssh/half_close.dart';
 import 'package:server_box/core/tailscale/engine.dart';
+import 'package:server_box/core/transport/half_close.dart';
+import 'package:server_box/core/transport/loopback_bridge.dart';
+import 'package:server_box/core/transport/route_transport.dart';
 
 /// An [SSHSocket] tunnelled over a userspace Tailscale [TailscaleConn].
 final class TailscaleSocket implements HalfClosableSshSocket {

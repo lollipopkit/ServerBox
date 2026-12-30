@@ -3,20 +3,19 @@ import 'dart:async';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/monitor/http.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/route/hop_pool.dart';
-import 'package:server_box/core/route/route_transport.dart';
+import 'package:server_box/core/route/prompt_queue.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/auth.dart';
-import 'package:server_box/core/ssh/client.dart' show GenSSHClientStatus;
 import 'package:server_box/core/ssh/host_keys.dart';
 import 'package:server_box/core/ssh/identities.dart';
 import 'package:server_box/core/ssh/key_unlock.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
-import 'package:server_box/data/file/prompt_queue.dart';
-import 'package:server_box/data/model/route/credential.dart' as route;
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/route_transport.dart';
+import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/host_cert_authority.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -24,6 +23,8 @@ import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/res/default.dart';
 import 'package:server_box/data/store/private_key.dart';
 import 'package:server_box/data/store/stores.dart';
+
+export 'package:server_box/core/transport/dial_cancel.dart' show raceCancel;
 
 /// Address and identity metadata of the next node a hop dialer must carry.
 final class DialTarget {
@@ -96,6 +97,111 @@ final class DialTarget {
   }
 }
 
+/// Immutable per-dial options and optional test/runtime overrides shared across
+/// `RouteDialService` entry points and [RouteDialContext].
+final class RouteDialOptions {
+  const RouteDialOptions({
+    this.timeout,
+    this.unattended,
+    this.allowBrowserAuth,
+    this.allowProxyCommandPrompt,
+    this.returnHostKeyMismatchDirectly = true,
+    this.onKeyboardInteractive,
+    this.onHostKeyAccepted,
+    this.onHostKeyPrompt,
+    this.onProxyCommandPrompt,
+    this.onProxyCommandApproved,
+    this.tailscaleStateRoot,
+    this.promptQueue,
+    this.sshHopPool,
+    this.monitorHopPool,
+    this.dialers,
+  });
+
+  final Duration? timeout;
+  final NonInteractiveSsh? unattended;
+
+  /// Whether interactive browser authentication (e.g. Cloudflare Access login)
+  /// is allowed during this dial. Defaults to `unattended == null`.
+  final bool? allowBrowserAuth;
+
+  /// Whether interactive `ProxyCommand` approval prompts are allowed during
+  /// this dial. Defaults to `unattended == null`.
+  final bool? allowProxyCommandPrompt;
+
+  /// When true, a host key mismatch returns `SSHHostkeyVerdict.mismatch`
+  /// directly so multi-route failover/race excludes the mismatched candidate
+  /// without sending credentials. When false (single-route interactive prompt),
+  /// prompts the user to confirm key replacement.
+  final bool returnHostKeyMismatchDirectly;
+
+  final SSHKeyboardInteractiveHandler? onKeyboardInteractive;
+  final HostKeyPersistCallback? onHostKeyAccepted;
+  final Future<bool> Function(HostKeyPromptInfo info)? onHostKeyPrompt;
+  final Future<bool> Function(ProxyCommandPromptInfo info)? onProxyCommandPrompt;
+  final Future<void> Function(CommandNode node)? onProxyCommandApproved;
+  final String? tailscaleStateRoot;
+
+  final PromptQueue? promptQueue;
+  final HopPool<SSHClient>? sshHopPool;
+  final HopPool<MonitorHttpClient>? monitorHopPool;
+  final NodeDialerLookup? dialers;
+
+  RouteDialOptions copyWith({
+    Duration? Function()? timeout,
+    NonInteractiveSsh? Function()? unattended,
+    bool? Function()? allowBrowserAuth,
+    bool? Function()? allowProxyCommandPrompt,
+    bool? returnHostKeyMismatchDirectly,
+    SSHKeyboardInteractiveHandler? Function()? onKeyboardInteractive,
+    HostKeyPersistCallback? Function()? onHostKeyAccepted,
+    Future<bool> Function(HostKeyPromptInfo info)? Function()? onHostKeyPrompt,
+    Future<bool> Function(ProxyCommandPromptInfo info)? Function()?
+    onProxyCommandPrompt,
+    Future<void> Function(CommandNode node)? Function()? onProxyCommandApproved,
+    String? Function()? tailscaleStateRoot,
+    PromptQueue? Function()? promptQueue,
+    HopPool<SSHClient>? Function()? sshHopPool,
+    HopPool<MonitorHttpClient>? Function()? monitorHopPool,
+    NodeDialerLookup? Function()? dialers,
+  }) => RouteDialOptions(
+    timeout: timeout != null ? timeout() : this.timeout,
+    unattended: unattended != null ? unattended() : this.unattended,
+    allowBrowserAuth: allowBrowserAuth != null
+        ? allowBrowserAuth()
+        : this.allowBrowserAuth,
+    allowProxyCommandPrompt: allowProxyCommandPrompt != null
+        ? allowProxyCommandPrompt()
+        : this.allowProxyCommandPrompt,
+    returnHostKeyMismatchDirectly:
+        returnHostKeyMismatchDirectly ?? this.returnHostKeyMismatchDirectly,
+    onKeyboardInteractive: onKeyboardInteractive != null
+        ? onKeyboardInteractive()
+        : this.onKeyboardInteractive,
+    onHostKeyAccepted: onHostKeyAccepted != null
+        ? onHostKeyAccepted()
+        : this.onHostKeyAccepted,
+    onHostKeyPrompt: onHostKeyPrompt != null
+        ? onHostKeyPrompt()
+        : this.onHostKeyPrompt,
+    onProxyCommandPrompt: onProxyCommandPrompt != null
+        ? onProxyCommandPrompt()
+        : this.onProxyCommandPrompt,
+    onProxyCommandApproved: onProxyCommandApproved != null
+        ? onProxyCommandApproved()
+        : this.onProxyCommandApproved,
+    tailscaleStateRoot: tailscaleStateRoot != null
+        ? tailscaleStateRoot()
+        : this.tailscaleStateRoot,
+    promptQueue: promptQueue != null ? promptQueue() : this.promptQueue,
+    sshHopPool: sshHopPool != null ? sshHopPool() : this.sshHopPool,
+    monitorHopPool: monitorHopPool != null
+        ? monitorHopPool()
+        : this.monitorHopPool,
+    dialers: dialers != null ? dialers() : this.dialers,
+  );
+}
+
 /// Self-contained context for dialing a server's routes — works identically in
 /// the main isolate (backed by `Stores`) and in worker isolates (backed by a
 /// `RouteGraph` snapshot) (#2107).
@@ -108,34 +214,16 @@ final class RouteDialContext {
     this.privateKeysByKeyId,
     this.storedPrivateKeysByKeyId,
     Map<String, String>? knownHostFingerprints,
+    Map<String, String>? approvedProxyCommands,
     this.hostCertAuthorities = const [],
     this.serverNamesById = const {},
     this.hookServersById = const {},
-    this.tailscaleStateRoot,
-    this.timeout = kConnectTimeout,
-    this.onStatus,
-    this.onKeyboardInteractive,
-    this.onHostKeyAccepted,
-    this.onHostKeyPrompt,
-    Map<String, String>? approvedProxyCommands,
-    this.onProxyCommandPrompt,
-    this.onProxyCommandApproved,
-    this.unattended,
-    this.allowBrowserAuth,
-    this.allowProxyCommandPrompt,
-    this.browserSignInDeferred = false,
     this.cloudflareTokens = const {},
-    PromptQueue? promptQueue,
-    HopPool<SSHClient>? sshHopPool,
-    HopPool<MonitorHttpClient>? monitorHopPool,
-    this.dialers,
-    this.returnHostKeyMismatchDirectly = true,
+    this.options = const RouteDialOptions(),
+    this.browserSignInDeferred = false,
   }) : knownHostFingerprints =
            knownHostFingerprints ?? <String, String>{},
-       approvedProxyCommands = approvedProxyCommands ?? <String, String>{},
-       promptQueue = promptQueue ?? PromptQueue.shared,
-       sshHopPool = sshHopPool ?? sharedSshHopPool,
-       monitorHopPool = monitorHopPool ?? sharedMonitorHopPool;
+       approvedProxyCommands = approvedProxyCommands ?? <String, String>{};
 
   static final sharedSshHopPool = HopPool<SSHClient>(timerZone: Zone.root);
   static final sharedMonitorHopPool = HopPool<MonitorHttpClient>(
@@ -144,7 +232,7 @@ final class RouteDialContext {
 
   final Spi spi;
   final Map<String, Node> nodesById;
-  final Map<String, route.Credential> credentialsById;
+  final Map<String, Credential> credentialsById;
   final Map<String, TailscaleAccount> tailscaleAccountsById;
   /// Preloaded key material (both stored `id:` keys and `IdentityFile` paths)
   /// used in worker isolates where disk/store access is disabled.
@@ -156,35 +244,42 @@ final class RouteDialContext {
   /// key files asynchronously from disk.
   final Map<String, String>? storedPrivateKeysByKeyId;
   final Map<String, String> knownHostFingerprints;
+  final Map<String, String> approvedProxyCommands;
   final List<HostCertAuthority> hostCertAuthorities;
   final Map<String, String> serverNamesById;
   final Map<String, Spi> hookServersById;
-  final String? tailscaleStateRoot;
-  final Duration timeout;
-  final void Function(GenSSHClientStatus)? onStatus;
-  final SSHKeyboardInteractiveHandler? onKeyboardInteractive;
-  final HostKeyPersistCallback? onHostKeyAccepted;
-  final Future<bool> Function(HostKeyPromptInfo info)? onHostKeyPrompt;
-  final Map<String, String> approvedProxyCommands;
-  final Future<bool> Function(ProxyCommandPromptInfo info)? onProxyCommandPrompt;
-  final Future<void> Function(CommandNode node)? onProxyCommandApproved;
-  final NonInteractiveSsh? unattended;
-
-  /// Whether interactive browser authentication (e.g. Cloudflare Access login)
-  /// is allowed during this dial. Defaults to `unattended == null`.
-  final bool? allowBrowserAuth;
-
-  /// Whether interactive `ProxyCommand` approval prompts are allowed during
-  /// this dial. Defaults to `unattended == null`.
-  final bool? allowProxyCommandPrompt;
 
   /// Snapshotted device-local Cloudflare Access tokens (`normalizedHost -> appToken`)
   /// used in worker isolates where `CloudflareTokenStore` is unavailable.
   final Map<String, String> cloudflareTokens;
 
+  final RouteDialOptions options;
+
   /// A raced dial: a browser sign-in waits for the sequential pass, so a
   /// route that loses the race never opens one ([deferringBrowserSignIn]).
   final bool browserSignInDeferred;
+
+  String? get tailscaleStateRoot => options.tailscaleStateRoot;
+  Duration get timeout => options.timeout ?? kConnectTimeout;
+  SSHKeyboardInteractiveHandler? get onKeyboardInteractive =>
+      options.onKeyboardInteractive;
+  HostKeyPersistCallback? get onHostKeyAccepted => options.onHostKeyAccepted;
+  Future<bool> Function(HostKeyPromptInfo info)? get onHostKeyPrompt =>
+      options.onHostKeyPrompt;
+  Future<bool> Function(ProxyCommandPromptInfo info)?
+  get onProxyCommandPrompt => options.onProxyCommandPrompt;
+  Future<void> Function(CommandNode node)? get onProxyCommandApproved =>
+      options.onProxyCommandApproved;
+  NonInteractiveSsh? get unattended => options.unattended;
+  bool? get allowBrowserAuth => options.allowBrowserAuth;
+  bool? get allowProxyCommandPrompt => options.allowProxyCommandPrompt;
+  PromptQueue get promptQueue => options.promptQueue ?? PromptQueue.shared;
+  HopPool<SSHClient> get sshHopPool => options.sshHopPool ?? sharedSshHopPool;
+  HopPool<MonitorHttpClient> get monitorHopPool =>
+      options.monitorHopPool ?? sharedMonitorHopPool;
+  NodeDialerLookup? get dialers => options.dialers;
+  bool get returnHostKeyMismatchDirectly =>
+      options.returnHostKeyMismatchDirectly;
 
   bool get allowsInteractiveBrowserAuth =>
       !browserSignInDeferred && (allowBrowserAuth ?? (unattended == null));
@@ -260,20 +355,8 @@ final class RouteDialContext {
     return false;
   }
 
-  final PromptQueue promptQueue;
-  final HopPool<SSHClient> sshHopPool;
-  final HopPool<MonitorHttpClient> monitorHopPool;
-  final NodeDialerLookup? dialers;
-
-  /// When true, a host key mismatch returns `SSHHostkeyVerdict.mismatch`
-  /// directly so multi-route failover/race excludes the mismatched candidate
-  /// without sending credentials. When false (single-route interactive prompt),
-  /// prompts the user to confirm key replacement.
-  final bool returnHostKeyMismatchDirectly;
-
   RouteDialContext _copy({
-    Duration? timeout,
-    bool? returnHostKeyMismatchDirectly,
+    RouteDialOptions? options,
     bool? browserSignInDeferred,
   }) => RouteDialContext(
     spi: spi,
@@ -283,43 +366,30 @@ final class RouteDialContext {
     privateKeysByKeyId: privateKeysByKeyId,
     storedPrivateKeysByKeyId: storedPrivateKeysByKeyId,
     knownHostFingerprints: knownHostFingerprints,
+    approvedProxyCommands: approvedProxyCommands,
     hostCertAuthorities: hostCertAuthorities,
     serverNamesById: serverNamesById,
     hookServersById: hookServersById,
-    tailscaleStateRoot: tailscaleStateRoot,
-    timeout: timeout ?? this.timeout,
-    onStatus: onStatus,
-    onKeyboardInteractive: onKeyboardInteractive,
-    onHostKeyAccepted: onHostKeyAccepted,
-    onHostKeyPrompt: onHostKeyPrompt,
-    approvedProxyCommands: approvedProxyCommands,
-    onProxyCommandPrompt: onProxyCommandPrompt,
-    onProxyCommandApproved: onProxyCommandApproved,
-    unattended: unattended,
-    allowBrowserAuth: allowBrowserAuth,
-    allowProxyCommandPrompt: allowProxyCommandPrompt,
-    browserSignInDeferred: browserSignInDeferred ?? this.browserSignInDeferred,
     cloudflareTokens: cloudflareTokens,
-    promptQueue: promptQueue,
-    sshHopPool: sshHopPool,
-    monitorHopPool: monitorHopPool,
-    dialers: dialers,
-    returnHostKeyMismatchDirectly:
-        returnHostKeyMismatchDirectly ?? this.returnHostKeyMismatchDirectly,
+    options: options ?? this.options,
+    browserSignInDeferred: browserSignInDeferred ?? this.browserSignInDeferred,
   );
 
   /// Returns a copy of this context with [returnHostKeyMismatchDirectly] set
   /// to false so both destination SSH nodes and upstream SSH bastion hops
   /// prompt interactively to confirm a changed host key.
   RouteDialContext withMismatchPrompt() => returnHostKeyMismatchDirectly
-      ? _copy(returnHostKeyMismatchDirectly: false)
+      ? _copy(
+          options: options.copyWith(returnHostKeyMismatchDirectly: false),
+        )
       : this;
 
   /// Returns a copy of this context whose hops get [timeout].
-  RouteDialContext withTimeout(Duration timeout) =>
-      timeout == this.timeout ? this : _copy(timeout: timeout);
+  RouteDialContext withTimeout(Duration timeout) => timeout == this.timeout
+      ? this
+      : _copy(options: options.copyWith(timeout: () => timeout));
 
-  /// The key material [ref] (`route.SshCredential.keyRefsAt`) names: from the
+  /// The key material [ref] (`SshCredential.keyRefsAt`) names: from the
   /// preloaded map when there is one (worker isolates), else snapshot-captured
   /// stored keys (frozen main-isolate graphs), else the live key store.
   String? keyMaterial(String ref) {
@@ -333,28 +403,28 @@ final class RouteDialContext {
   /// [keyMaterial] of a stored key, for pool keys.
   String? storedKeyMaterial(String keyId) => keyMaterial('id:$keyId');
 
-  route.SshCredential? sshCredentialOf(SshNode node) {
+  SshCredential? sshCredentialOf(SshNode node) {
     final c = credentialsById[node.credentialId];
-    return c is route.SshCredential ? c : null;
+    return c is SshCredential ? c : null;
   }
 
-  route.MonitorCredential? monitorCredentialOf(MonitorNode node) {
+  MonitorCredential? monitorCredentialOf(MonitorNode node) {
     final c = credentialsById[node.credentialId];
-    return c is route.MonitorCredential ? c : null;
+    return c is MonitorCredential ? c : null;
   }
 
-  route.CloudflareCredential? cloudflareCredentialOf(CloudflareNode node) {
+  CloudflareCredential? cloudflareCredentialOf(CloudflareNode node) {
     final cid = node.credentialId;
     if (cid == null) return null;
     final c = credentialsById[cid];
-    return c is route.CloudflareCredential ? c : null;
+    return c is CloudflareCredential ? c : null;
   }
 
-  route.ProxyCredential? proxyCredentialOf(ProxyNode node) {
+  ProxyCredential? proxyCredentialOf(ProxyNode node) {
     final cid = node.credentialId;
     if (cid == null) return null;
     final c = credentialsById[cid];
-    return c is route.ProxyCredential ? c : null;
+    return c is ProxyCredential ? c : null;
   }
 
   Spi spiForNode(Node node) {
@@ -483,7 +553,7 @@ final class RouteDialContext {
             cred.identityFiles.isNotEmpty) {
           if (privateKeysByKeyId case final preloaded?) {
             for (final path in cred.identityFiles) {
-              final ref = route.SshCredential.identityFileRef(path, cur.id);
+              final ref = SshCredential.identityFileRef(path, cur.id);
               final pem = preloaded[ref];
               if (pem != null) resolved[ref] = pem;
             }
@@ -535,42 +605,4 @@ abstract interface class NodeDialerLookup {
   NodeDialer dialerForHop(Node hop);
   bool Function(TailscaleAccount account) get isTailscaleRunning;
   bool Function(String host) get hasCloudflareToken;
-}
-
-/// Races [future] against [cancel], running [onLateComplete] if [future]
-/// resolves after cancellation so no socket/transport is ever leaked (#2107).
-Future<T> raceCancel<T>(
-  Future<T> future,
-  DialCancel cancel, {
-  required void Function(T value) onLateComplete,
-}) {
-  if (cancel.isCancelled) {
-    unawaited(future.then<void>(onLateComplete, onError: (Object _) {}));
-    return Future<T>.error(const DialCancelledException());
-  }
-  final completer = Completer<T>();
-  final dispose = cancel.listen(() {
-    if (!completer.isCompleted) {
-      completer.completeError(const DialCancelledException());
-    }
-  });
-  unawaited(
-    future.then<void>(
-      (value) {
-        dispose();
-        if (cancel.isCancelled || completer.isCompleted) {
-          onLateComplete(value);
-          return;
-        }
-        completer.complete(value);
-      },
-      onError: (Object e, StackTrace s) {
-        dispose();
-        if (!completer.isCompleted) {
-          completer.completeError(e, s);
-        }
-      },
-    ),
-  );
-  return completer.future;
 }

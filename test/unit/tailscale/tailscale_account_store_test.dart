@@ -21,9 +21,7 @@ import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/provider/server/tailscale_account.dart';
 import 'package:server_box/data/store/entity_store.dart';
-import 'package:server_box/data/store/server.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/data/store/tailscale_account.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../../helpers/idle_ssh_socket.dart';
@@ -248,12 +246,6 @@ void main() {
 
   setUp(() async {
     await openTestDb();
-    if (!getIt.isRegistered<ServerStore>()) {
-      getIt.registerSingleton<ServerStore>(ServerStore());
-    }
-    if (!getIt.isRegistered<TailscaleAccountStore>()) {
-      getIt.registerSingleton<TailscaleAccountStore>(TailscaleAccountStore());
-    }
   });
 
   tearDown(closeTestDb);
@@ -1012,8 +1004,8 @@ void main() {
     final container = ProviderContainer();
     addTearDown(container.dispose);
 
-    expect(
-      () => container.read(tailscaleAccountProvider.notifier).delete(keyed),
+    await expectLater(
+      () => container.read(tailscaleAccountProvider.notifier).delete(keyed.id),
       throwsA(
         isA<SqliteException>().having(
           (e) => e.message,

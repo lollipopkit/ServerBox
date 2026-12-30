@@ -517,4 +517,274 @@ void main() {
       expect(Stores.node.fetchOne(nodeId)?.isShared, isTrue);
     },
   );
+
+  testWidgets(
+    'Shared showTailcatHopSheet exposes tailcat_scan_qr in both route guidance and route item sheets',
+    (tester) async {
+      const scannedAddr =
+          'tco2FwWCDivNzXCmXJFJTNWGEyzFvTBxEhLpcNwyAppjTOLyI0S2FrWCCBYiRc1wicESP20oKnaespZ2GJ96KMYsycpXMZVEUuRGFpAQ';
+      ServerEditPage.tailcatQrScannerOverride = (_) async => scannedAddr;
+
+      await pumpEditor(tester);
+
+      final hostField = textFieldFor(libL10n.host);
+      await tester.ensureVisible(hostField);
+      await tester.enterText(hostField, '10.0.1.5');
+      await tester.pumpAndSettle();
+
+      // 1. Via route_guidance (Advanced row hop chip -> Tailcat).
+      await tapVisible(tester, find.text(app_locale.l10n.routeEditorAdvanced));
+      await tapVisible(tester, find.text(app_locale.l10n.routeQuickAddHop));
+      await tapVisible(tester, find.text(app_locale.l10n.sshRouteTailcat));
+
+      final scanBtnFromGuidance = find.byKey(const ValueKey('tailcat_scan_qr'));
+      expect(scanBtnFromGuidance, findsOneWidget);
+      await tapVisible(tester, scanBtnFromGuidance);
+      expect(find.text(scannedAddr), findsOneWidget);
+      await tapVisible(tester, find.text(libL10n.cancel));
+
+      // 2. Via route_item_sheets (Add route sheet -> Route hop -> Tailcat).
+      await tapVisible(tester, find.text(app_locale.l10n.routeAddRoute));
+      await tapVisible(tester, find.text(app_locale.l10n.routeHop));
+      await tapVisible(tester, find.text(app_locale.l10n.sshRouteTailcat));
+
+      final scanBtnFromItemSheet = find.byKey(const ValueKey('tailcat_scan_qr'));
+      expect(scanBtnFromItemSheet, findsOneWidget);
+      await tapVisible(tester, scanBtnFromItemSheet);
+      expect(find.text(scannedAddr), findsOneWidget);
+      await tapVisible(tester, find.text(libL10n.ok));
+      await tapVisible(tester, find.text(libL10n.cancel));
+    },
+  );
+
+  testWidgets(
+    'Hop picker edits sole-owner CommandNode in place',
+    (tester) async {
+      // Single-route owned CommandNode edits in place (node ID preserved).
+      const soloCmdId = 'cmd-solo';
+      const soloSshId = 'ssh-solo';
+      const soloCredId = 'cred-solo';
+      const soloSpi = Spi(
+        id: 'srv-solo-cmd',
+        name: 'solo-cmd',
+        routes: [ServerRoute(nodeId: soloSshId)],
+      );
+      Stores.server.saveWithOwned(
+        soloSpi,
+        credentials: const [
+          rc.SshCredential(
+            id: soloCredId,
+            ownerServerId: 'srv-solo-cmd',
+            user: 'root',
+          ),
+        ],
+        nodes: const [
+          CommandNode(
+            id: soloCmdId,
+            ownerServerId: 'srv-solo-cmd',
+            command: 'nc -X connect -x old:8080 %h %p',
+          ),
+          SshNode(
+            id: soloSshId,
+            ownerServerId: 'srv-solo-cmd',
+            host: '10.0.10.1',
+            port: 22,
+            credentialId: soloCredId,
+            via: soloCmdId,
+          ),
+        ],
+      );
+
+      await pumpEditor(tester, args: const ServerEditArgs(soloSpi));
+      await tapVisible(
+        tester,
+        find.byKey(const ValueKey('route_row_hop_chip_$soloSshId')),
+      );
+      await tapVisible(
+        tester,
+        find.widgetWithText(SheetChoiceTile, app_locale.l10n.sshRouteCommand),
+      );
+      await tester.enterText(
+        textFieldFor('ProxyCommand').last,
+        'nc -X connect -x updated:8080 %h %p',
+      );
+      await tapVisible(tester, find.text(libL10n.ok));
+      await tapVisible(tester, find.widgetWithText(FilledButton, libL10n.save));
+
+      final savedSoloNode = Stores.node.fetchOne(soloSshId)! as SshNode;
+      expect(savedSoloNode.via, soloCmdId);
+      expect(
+        (Stores.node.fetchOne(soloCmdId)! as CommandNode).command,
+        'nc -X connect -x updated:8080 %h %p',
+      );
+    },
+  );
+
+  testWidgets(
+    'Hop picker clones owned CommandNode when shared by another route on the same server',
+    (tester) async {
+      // Two routes sharing one owned CommandNode: editing route 1 clones a new
+      // CommandNode ID so route 2 keeps the original command untouched.
+      const sharedCmdId = 'cmd-two-routes';
+      const ssh1Id = 'ssh-r1';
+      const ssh2Id = 'ssh-r2';
+      const twoCredId = 'cred-two';
+      const twoSpi = Spi(
+        id: 'srv-two-cmd',
+        name: 'two-cmd',
+        routes: [
+          ServerRoute(nodeId: ssh1Id),
+          ServerRoute(nodeId: ssh2Id),
+        ],
+      );
+      Stores.server.saveWithOwned(
+        twoSpi,
+        credentials: const [
+          rc.SshCredential(
+            id: twoCredId,
+            ownerServerId: 'srv-two-cmd',
+            user: 'root',
+          ),
+        ],
+        nodes: const [
+          CommandNode(
+            id: sharedCmdId,
+            ownerServerId: 'srv-two-cmd',
+            command: 'nc -X connect -x shared:8080 %h %p',
+          ),
+          SshNode(
+            id: ssh1Id,
+            ownerServerId: 'srv-two-cmd',
+            host: '10.0.20.1',
+            port: 22,
+            credentialId: twoCredId,
+            via: sharedCmdId,
+          ),
+          SshNode(
+            id: ssh2Id,
+            ownerServerId: 'srv-two-cmd',
+            host: '10.0.20.2',
+            port: 22,
+            credentialId: twoCredId,
+            via: sharedCmdId,
+          ),
+        ],
+      );
+
+      await pumpEditor(tester, args: const ServerEditArgs(twoSpi));
+      await tapVisible(
+        tester,
+        find.byKey(const ValueKey('route_row_hop_chip_$ssh1Id')),
+      );
+      await tapVisible(
+        tester,
+        find.widgetWithText(SheetChoiceTile, app_locale.l10n.sshRouteCommand),
+      );
+      await tester.enterText(
+        textFieldFor('ProxyCommand').last,
+        'nc -X connect -x route1-only:8080 %h %p',
+      );
+      await tapVisible(tester, find.text(libL10n.ok));
+      await tapVisible(tester, find.widgetWithText(FilledButton, libL10n.save));
+      expect(find.byKey(const ValueKey('open-edit')), findsOneWidget);
+
+      final savedR1 = Stores.node.fetchOne(ssh1Id)! as SshNode;
+      final savedR2 = Stores.node.fetchOne(ssh2Id)! as SshNode;
+      expect(savedR2.via, sharedCmdId);
+      expect(
+        (Stores.node.fetchOne(sharedCmdId)! as CommandNode).command,
+        'nc -X connect -x shared:8080 %h %p',
+      );
+      expect(savedR1.via, isNot(sharedCmdId));
+      expect(
+        (Stores.node.fetchOne(savedR1.via!)! as CommandNode).command,
+        'nc -X connect -x route1-only:8080 %h %p',
+      );
+    },
+  );
+
+  testWidgets(
+    'Hop picker cycle guard rejects picking a hop that loops back to the target node',
+    (tester) async {
+      const credId = 'cred-cyc';
+      const targetNodeId = 'ssh-cyc-target';
+      const proxyAId = 'px-cyc-a';
+      const spi = Spi(
+        id: 'srv-cyc',
+        name: 'cyc-srv',
+        routes: [ServerRoute(nodeId: targetNodeId)],
+      );
+      Stores.server.saveWithOwned(
+        spi,
+        credentials: const [
+          rc.SshCredential(
+            id: credId,
+            ownerServerId: 'srv-cyc',
+            user: 'root',
+          ),
+        ],
+        nodes: const [
+          SshNode(
+            id: targetNodeId,
+            ownerServerId: 'srv-cyc',
+            host: '10.0.30.1',
+            port: 22,
+            credentialId: credId,
+          ),
+        ],
+      );
+      // Shared proxy that routes through `targetNodeId` — picking it as `via`
+      // on `targetNodeId` would create `targetNodeId -> px-cyc-a -> targetNodeId`.
+      Stores.node.put(
+        const ProxyNode(
+          id: proxyAId,
+          name: 'Looping Proxy',
+          type: ProxyType.socks5,
+          host: '127.0.0.1',
+          port: 1080,
+          via: targetNodeId,
+        ),
+      );
+      // Also seed a non-cyclic proxy so the picker opens cleanly.
+      Stores.node.put(
+        const ProxyNode(
+          id: 'px-safe',
+          name: 'Safe Proxy',
+          type: ProxyType.socks5,
+          host: '127.0.0.1',
+          port: 1081,
+        ),
+      );
+
+      await pumpEditor(tester, args: const ServerEditArgs(spi));
+      await tapVisible(tester, find.text(app_locale.l10n.routeEditorAdvanced));
+
+      // Open hop picker on targetNodeId: the cyclic proxy is filtered out,
+      // while Safe Proxy is offered.
+      await tapVisible(
+        tester,
+        find.byKey(const ValueKey('route_row_hop_chip_$targetNodeId')),
+      );
+      expect(find.text('Looping Proxy'), findsNothing);
+      expect(find.text('Safe Proxy'), findsOneWidget);
+
+      // Even if a proxy mutates concurrently in SQLite to route through
+      // targetNodeId after the sheet opened, `_rejectIfCycle` rejects it on pick.
+      Stores.node.put(
+        const ProxyNode(
+          id: 'px-safe',
+          name: 'Safe Proxy',
+          type: ProxyType.socks5,
+          host: '127.0.0.1',
+          port: 1081,
+          via: targetNodeId,
+        ),
+      );
+      await tapVisible(tester, find.text('Safe Proxy'));
+
+      // Target remains direct (hop was rejected).
+      expect(find.textContaining('→ Safe Proxy'), findsNothing);
+      expect(find.text(app_locale.l10n.routeQuickAddHop), findsOneWidget);
+    },
+  );
 }

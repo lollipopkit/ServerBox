@@ -30,6 +30,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/route_fixture.dart';
 import '../helpers/rust_lib_helper.dart';
 import '../helpers/ssh_e2e.dart';
+import '../helpers/test_db.dart';
 
 const _password = 'e2e-backup-password';
 
@@ -54,10 +55,8 @@ void main() {
 
   /// This device's data replaced by an empty one, as a second device.
   Future<void> becomeDevice() async {
-    await getIt.reset();
-    await SqliteDb.close();
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await closeTestDb();
+    await openTestDb(initStores: true);
     SyncKeyring.resetForTest();
     SyncKeyring.init(label: 'ServerBox sync key');
     SecureProp.resetRateLimits();
@@ -105,8 +104,7 @@ void main() {
 
   tearDownAll(() async {
     await removeOurs();
-    await getIt.reset();
-    await SqliteDb.close();
+    await closeTestDb();
     await dir.delete(recursive: true);
   });
 

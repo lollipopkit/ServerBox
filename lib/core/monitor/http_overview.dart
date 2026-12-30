@@ -43,9 +43,19 @@ mixin MonitorOverviewHttp on MonitorHttpTransport {
             '${points.runtimeType}, not a JSON array',
       );
     }
-    return points
-        .map((p) => MonitorHistoryPoint.fromJson(p as Map<String, dynamic>))
-        .toList();
+    final out = <MonitorHistoryPoint>[];
+    for (final point in points) {
+      if (point is! Map<String, dynamic>) {
+        throw MonitorHttpErr(
+          type: MonitorHttpErrType.invalidResponse,
+          message:
+              '/api/v1/metrics/history contained '
+              '${point.runtimeType}, not a JSON object',
+        );
+      }
+      out.add(MonitorHistoryPoint.fromJson(point));
+    }
+    return out;
   }
 
   // ------------------------------------------------------------ web apps
@@ -85,14 +95,14 @@ mixin MonitorOverviewHttp on MonitorHttpTransport {
 
   /// Whether a newer agent is released, and how this one is updated; with
   /// [check], the agent reads its releases again first.
-  Future<MonitorUpdate> update({bool check = false}) async =>
+  Future<MonitorUpdate> updateStatus({bool check = false}) async =>
       MonitorUpdate.fromJson(
         await getObject('/api/v1/update', query: {if (check) 'check': 1}),
       );
 
   /// Starts the agent's update (`POST /api/v1/update/run`): it runs apart
-  /// from the agent and outlives its restart; [update] then says how it goes.
-  /// [password] is sudo's, where the agent `needsPassword`.
+  /// from the agent and outlives its restart; [updateStatus] then says how it
+  /// goes. [password] is sudo's, where the agent `needsPassword`.
   Future<void> startUpdate({String? password}) =>
       postVoid('/api/v1/update/run', data: {'password': ?password});
 

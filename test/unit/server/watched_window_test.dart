@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:server_box/view/page/server/chart.dart';
+import 'package:server_box/view/widget/chart/metric_chart.dart';
 
 /// The axis of a chart of what this app watched itself.
 ///

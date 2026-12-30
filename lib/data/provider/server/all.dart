@@ -4,7 +4,6 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
-import 'package:server_box/core/plugin/plugin_metrics.dart';
 import 'package:server_box/core/route/route_planner.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/service/scoped_token.dart';
@@ -12,6 +11,7 @@ import 'package:server_box/core/service/watch_sync.dart';
 import 'package:server_box/core/service/widget_sync.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
+import 'package:server_box/data/model/app/error.dart' show ServerChangedConcurrently;
 import 'package:server_box/data/model/bmc/bmc_cfg.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
@@ -19,22 +19,14 @@ import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/provider/ai/agent_scope.dart';
-import 'package:server_box/data/provider/bmc/targets.dart';
 import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/provider/server/selection.dart';
 import 'package:server_box/data/provider/server/try_limiter.dart';
-import 'package:server_box/data/provider/workspace.dart';
-import 'package:server_box/data/store/credential.dart';
 import 'package:server_box/data/store/entity_store.dart';
-import 'package:server_box/data/store/node.dart';
-import 'package:server_box/data/store/pending_ref.dart';
-import 'package:server_box/data/store/server.dart' show ServerChangedConcurrently;
-import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/session_manager.dart';
 
-export 'package:server_box/data/store/server.dart' show ServerChangedConcurrently;
+export 'package:server_box/data/model/app/error.dart' show ServerChangedConcurrently;
 
 part 'all.freezed.dart';
 part 'all.g.dart';
@@ -79,7 +71,7 @@ class ServersNotifier extends _$ServersNotifier {
 
   @override
   ServersState build() {
-    if (getIt.isRegistered<SettingStore>()) {
+    if (Stores.isRegistered) {
       final approvals = Stores.setting.approvedProxyCommands.listenable();
       void onApprovalsChanged() => _reconcileApprovalParking();
       approvals.addListener(onApprovalsChanged);
@@ -416,7 +408,7 @@ class ServersNotifier extends _$ServersNotifier {
     final clearedExistingPendingVia =
         old != null &&
         clearedPendingViaNodeIds.any(
-          (nid) => PendingRefs.nodeViaOf(Stores.node.db, nid) != null,
+          (nid) => Stores.node.pendingViaOf(nid) != null,
         );
     final topologyChanged =
         isRouteSave &&
@@ -435,13 +427,12 @@ class ServersNotifier extends _$ServersNotifier {
               {for (final n in Stores.node.fetchOwnedBy(old.id)) n.id: n},
               {for (final n in ownedNodes ?? const <Node>[]) n.id: n},
             ));
-    final oldOwnedCommandNodeIds =
-        old != null && isRouteSave && getIt.isRegistered<NodeStore>()
-            ? {
-                for (final n in Stores.node.fetchOwnedBy(old.id))
-                  if (n is CommandNode) n.id,
-              }
-            : const <String>{};
+    final oldOwnedCommandNodeIds = old != null && isRouteSave
+        ? {
+            for (final n in Stores.node.fetchOwnedBy(old.id))
+              if (n is CommandNode) n.id,
+          }
+        : const <String>{};
     final newOrder = _nextOrderForSave(old, spi);
     try {
       runStoreTransaction(() {
@@ -523,7 +514,7 @@ class ServersNotifier extends _$ServersNotifier {
       _applyAddedState(_committed(spi), newOrder, autoRefresh: autoRefresh);
     } else if (old != spi || topologyChanged) {
       final committed = _committed(spi);
-      await _applyUpdatedState(
+      _applyUpdatedState(
         old,
         committed,
         newOrder,
@@ -540,14 +531,14 @@ class ServersNotifier extends _$ServersNotifier {
 
     // Committed: a failed refresh of what derives from it is not a failed save.
     try {
-      ref.read(bmcTargetsProvider.notifier).reload();
+      Stores.bmcTarget.dropCache();
+      ref.read(serverLifecycleProvider).notifyBmcChanged();
       if (topologyChanged || old == null) {
         Stores.credential.dropCache();
         Stores.node.dropCache();
         ref.read(serverLifecycleProvider).notifyTopologyChanged();
       }
-      if (spi.tags case final savedTags?
-          when savedTags.isNotEmpty && getIt.isRegistered<SettingStore>()) {
+      if (spi.tags case final savedTags? when savedTags.isNotEmpty) {
         Stores.setting.ensureServerTagsRegistered(savedTags);
       }
     } catch (e, s) {
@@ -691,7 +682,7 @@ class ServersNotifier extends _$ServersNotifier {
   /// device, so that nothing connects until someone does. With any other way
   /// it is polled over that one ([DialFailureClass.unapprovedCommand]).
   static bool _awaitsCommandApproval(Spi spi) {
-    if (!getIt.isRegistered<NodeStore>()) return false;
+    if (!Stores.isRegistered) return false;
     final enabled = spi.routes.where((r) => r.enabled);
     return enabled.isNotEmpty &&
         enabled.every((r) => _runsUnapprovedCommand(r.nodeId));
@@ -701,7 +692,7 @@ class ServersNotifier extends _$ServersNotifier {
   /// to answer, except to approve a command, which waits until they connect it.
   void _refreshChanged(Spi spi) {
     final asksForCommand =
-        getIt.isRegistered<NodeStore>() &&
+        Stores.isRegistered &&
         spi.routes.any((r) => r.enabled && _runsUnapprovedCommand(r.nodeId));
     unawaited(
       ref
@@ -775,10 +766,7 @@ class ServersNotifier extends _$ServersNotifier {
   Set<Object>? _sshLoginSignature(Spi spi) {
     final out = <Object>{};
     if (spi.routes.isNotEmpty) {
-      if (!getIt.isRegistered<NodeStore>() ||
-          !getIt.isRegistered<CredentialStore>()) {
-        return null;
-      }
+      if (!Stores.isRegistered) return null;
       for (final r in spi.routes) {
         if (!r.enabled) continue;
         final n = Stores.node.fetchOneRaw(r.nodeId);
@@ -790,8 +778,7 @@ class ServersNotifier extends _$ServersNotifier {
         Object? hopChain;
         final seen = <String>{n.id};
         String? curVia = n.via;
-        if (curVia == null &&
-            PendingRefs.nodeViaOf(Stores.node.db, n.id) != null) {
+        if (curVia == null && Stores.node.pendingViaOf(n.id) != null) {
           return null;
         }
         Node? directVia;
@@ -808,7 +795,7 @@ class ServersNotifier extends _$ServersNotifier {
               hopSig = ('command', command);
             case CloudflareNode(:final hostname, :final credentialId):
               if (credentialId == null &&
-                  PendingRefs.nodeCredOf(Stores.node.db, hop.id) != null) {
+                  Stores.node.pendingCredOf(hop.id) != null) {
                 return null;
               }
               hopSig = ('cloudflare', hostname, credentialId);
@@ -825,7 +812,7 @@ class ServersNotifier extends _$ServersNotifier {
               :final credentialId,
             ):
               if (credentialId == null &&
-                  PendingRefs.nodeCredOf(Stores.node.db, hop.id) != null) {
+                  Stores.node.pendingCredOf(hop.id) != null) {
                 return null;
               }
               hopSig = ('proxy', type, host, port);
@@ -834,8 +821,7 @@ class ServersNotifier extends _$ServersNotifier {
           }
           hopChain = (hopSig, hopChain);
           final nextVia = hop.via;
-          if (nextVia == null &&
-              PendingRefs.nodeViaOf(Stores.node.db, hop.id) != null) {
+          if (nextVia == null && Stores.node.pendingViaOf(hop.id) != null) {
             return null;
           }
           curVia = nextVia;
@@ -869,14 +855,14 @@ class ServersNotifier extends _$ServersNotifier {
     return topologyChanged || !listEquals(old.routes, committed.routes);
   }
 
-  Future<void> _applyUpdatedState(
+  void _applyUpdatedState(
     Spi old,
     Spi newSpi,
     List<String> newOrder, {
     List<DirectMonitorEndpoint>? oldEndpoints,
     bool topologyChanged = false,
     bool sshLoginChanged = true,
-  }) async {
+  }) {
     // Both surfaces revoke in the background with the old credential
     // snapshot, ahead of their next mint for this server.
     revokeScopedTokensLeftBehind(
@@ -903,7 +889,7 @@ class ServersNotifier extends _$ServersNotifier {
       if (_approvalParkedIds.remove(old.id)) {
         _approvalParkedIds.add(newSpi.id);
       }
-      ref.read(workspacesProvider.notifier).renameServer(old.id, newSpi.id);
+      ref.read(serverLifecycleProvider).notifyServerRenamed(old.id, newSpi.id);
       if (!Stores.selfAddr.rename(old.id, newSpi.id)) {
         Loggers.app.warning(
           'Failed to move the self-reported address from ${old.id} '
@@ -994,9 +980,6 @@ class ServersNotifier extends _$ServersNotifier {
         !listEquals(old.routes, newSpi.routes)) {
       try {
         ref
-            .read(pluginMetricsRevisionsProvider.notifier)
-            .removeTarget(old.id);
-        ref
             .read(serverLifecycleProvider)
             .notifyServerRouteChanged(old.id, clearFocus: old.id != newSpi.id);
       } catch (e, s) {
@@ -1033,14 +1016,14 @@ class ServersNotifier extends _$ServersNotifier {
     required int port,
     required String user,
   }) {
-    final hasNodeStore = getIt.isRegistered<NodeStore>();
+    final hasStores = Stores.isRegistered;
     for (final other in state.servers.values) {
       final node = SpiRouteQuery.primarySshNodeOf(other);
       final cred = SpiRouteQuery.primarySshCredentialOf(other);
       final hasPendingVia =
           node != null &&
-          hasNodeStore &&
-          PendingRefs.nodeViaOf(Stores.node.db, node.id) != null;
+          hasStores &&
+          Stores.node.pendingViaOf(node.id) != null;
       if (node != null &&
           cred != null &&
           node.via == null &&
@@ -1064,17 +1047,18 @@ class ServersNotifier extends _$ServersNotifier {
   }) => _mutate(() async {
     if (!state.servers.containsKey(spi.id)) {
       Spi? duplicate;
+      final hasStores = Stores.isRegistered;
       final nodesById = ownedNodes == null
           ? null
           : {
-              if (getIt.isRegistered<NodeStore>())
+              if (hasStores)
                 for (final n in Stores.node.fetch()) n.id: n,
               for (final n in ownedNodes) n.id: n,
             };
       final credsById = ownedCredentials == null
           ? null
           : {
-              if (getIt.isRegistered<CredentialStore>())
+              if (hasStores)
                 for (final c in Stores.credential.fetch()) c.id: c,
               for (final c in ownedCredentials) c.id: c,
             };
@@ -1160,16 +1144,14 @@ class ServersNotifier extends _$ServersNotifier {
     if (deleting == null) return;
     final lifecycle = ref.read(serverLifecycleProvider);
     final finishLifecycleDeletion = lifecycle.beginDelete(id);
+    final finishWatchDeletion = WatchSync.instance.beginServerDeletion(deleting);
     final finishWidgetDeletion = WidgetSync.instance.beginServerDeletion(deleting);
-    var watchRevoked = false;
     // Made where it is used: a server may be added while the hooks below run.
     List<String> newOrder() => List.of(state.serverOrder)..remove(id);
-    final ownedCommandNodeIds = getIt.isRegistered<NodeStore>()
-        ? [
-            for (final n in Stores.node.fetchOwnedBy(id))
-              if (n is CommandNode) n.id,
-          ]
-        : const <String>[];
+    final ownedCommandNodeIds = [
+      for (final n in Stores.node.fetchOwnedBy(id))
+        if (n is CommandNode) n.id,
+    ];
     final Set<String> affectedIds;
     try {
       // Commit the SQLite deletion (and impact check) BEFORE any irreversible
@@ -1187,7 +1169,6 @@ class ServersNotifier extends _$ServersNotifier {
         unawaited(ProxyCommandTrust.forgetMany(ownedCommandNodeIds));
       }
       WatchSync.instance.revokeServer(deleting);
-      watchRevoked = true;
       WidgetSync.instance.revokeServer(deleting);
       // Once the DB delete commits, post-commit cleanup steps are best-effort
       // so a throwing hook or write can never leave the deleted server in UI
@@ -1198,20 +1179,14 @@ class ServersNotifier extends _$ServersNotifier {
         Loggers.app.warning('Run beforeDelete hooks for server $id', e, s);
       }
       try {
-        ref.read(workspacesProvider.notifier).removeServer(id);
-      } catch (e, s) {
-        Loggers.app.warning('Remove server $id from workspaces', e, s);
-      }
-      try {
         await _clearServerData(id);
       } catch (e, s) {
         Loggers.app.warning('Clear auxiliary data for server $id', e, s);
       }
       try {
-        ref.read(pluginMetricsRevisionsProvider.notifier).removeTarget(id);
         lifecycle.notifyServerDeleted(id);
       } catch (e, s) {
-        Loggers.app.warning('Clear plugin metrics for server $id', e, s);
+        Loggers.app.warning('Notify server deleted hooks for server $id', e, s);
       }
       try {
         Stores.setting.serverOrder.put(newOrder());
@@ -1221,9 +1196,7 @@ class ServersNotifier extends _$ServersNotifier {
     } finally {
       finishLifecycleDeletion();
       finishWidgetDeletion();
-      if (watchRevoked) {
-        WatchSync.instance.finishServerDeletion(id);
-      }
+      finishWatchDeletion();
     }
     final newServers = Map<String, Spi>.from(state.servers);
     newServers.remove(id);
@@ -1262,7 +1235,8 @@ class ServersNotifier extends _$ServersNotifier {
           : state.routeRevision,
     );
     try {
-      ref.read(bmcTargetsProvider.notifier).reload();
+      Stores.bmcTarget.dropCache();
+      lifecycle.notifyBmcChanged();
       Stores.credential.dropCache();
       Stores.node.dropCache();
       lifecycle.notifyTopologyChanged();
@@ -1300,12 +1274,7 @@ class ServersNotifier extends _$ServersNotifier {
     Stores.portForward.clearServer(id);
     Stores.connectionStats.clearServerStats(id);
     Stores.selfAddr.forget(id);
-    try {
-      await AgentChats.clearScope(AgentScope.terminal(id));
-    } catch (e, s) {
-      // The chats stay, with their sessions, for a later delete to take.
-      Loggers.app.warning('Delete the terminal chats of $id', e, s);
-    }
+    await ref.read(serverLifecycleProvider).clearServerData(id);
   }
 
   Future<void> updateServerOrder(List<String> order) =>
@@ -1380,12 +1349,13 @@ class ServersNotifier extends _$ServersNotifier {
         Stores.bmcTarget.dropCache();
         rethrow;
       }
-      ref.read(bmcTargetsProvider.notifier).reload();
+      Stores.bmcTarget.dropCache();
+      ref.read(serverLifecycleProvider).notifyBmcChanged();
     } else {
       Stores.server.update(old, newSpi);
     }
     final committed = _committed(newSpi);
-    await _applyUpdatedState(
+    _applyUpdatedState(
       old,
       committed,
       newOrder,

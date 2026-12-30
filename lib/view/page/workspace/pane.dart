@@ -765,20 +765,6 @@ class _TabStrip extends StatelessWidget {
   }
 }
 
-final _wsTabHoverProvider = NotifierProvider.autoDispose
-    .family<_WsTabHoverNotifier, bool, String>(_WsTabHoverNotifier.new);
-
-final class _WsTabHoverNotifier extends Notifier<bool> {
-  _WsTabHoverNotifier(this.tabId);
-
-  final String tabId;
-
-  @override
-  bool build() => false;
-
-  void set(bool value) => state = value;
-}
-
 final _wsDropZoneHoverProvider = NotifierProvider.autoDispose
     .family<_WsDropZoneHoverNotifier, WsDropZone?, String>(
       _WsDropZoneHoverNotifier.new,
@@ -799,7 +785,7 @@ final class _WsDropZoneHoverNotifier extends Notifier<WsDropZone?> {
   }
 }
 
-class _StripTab extends ConsumerStatefulWidget {
+class _StripTab extends StatefulWidget {
   const _StripTab({
     required this.pane,
     required this.tab,
@@ -811,10 +797,12 @@ class _StripTab extends ConsumerStatefulWidget {
   final Spi? spi;
 
   @override
-  ConsumerState<_StripTab> createState() => _StripTabState();
+  State<_StripTab> createState() => _StripTabState();
 }
 
-class _StripTabState extends ConsumerState<_StripTab> {
+class _StripTabState extends State<_StripTab> {
+  bool _hover = false;
+
   bool get _on => widget.pane.pane.activeId == widget.tab.id;
 
   @override
@@ -826,6 +814,7 @@ class _StripTabState extends ConsumerState<_StripTab> {
   @override
   void didUpdateWidget(_StripTab old) {
     super.didUpdateWidget(old);
+    if (old.tab.id != widget.tab.id) _hover = false;
     if (_on && old.pane.pane.activeId != widget.tab.id) _reveal();
   }
 
@@ -854,7 +843,7 @@ class _StripTabState extends ConsumerState<_StripTab> {
   Widget build(BuildContext context) {
     final pane = widget.pane;
     final tab = widget.tab;
-    final hover = ref.watch(_wsTabHoverProvider(tab.id));
+    final hover = _hover;
     final on = pane.pane.activeId == tab.id;
     final scheme = Theme.of(context).colorScheme;
     final style = _tabStyle(context);
@@ -956,8 +945,8 @@ class _StripTabState extends ConsumerState<_StripTab> {
       button: true,
       label: '${tab.view.label} · ${widget.spi?.name ?? ''}',
       child: MouseRegion(
-        onEnter: (_) => ref.read(_wsTabHoverProvider(tab.id).notifier).set(true),
-        onExit: (_) => ref.read(_wsTabHoverProvider(tab.id).notifier).set(false),
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
         child: Listener(
           // A middle click closes, as on every tab strip with a mouse.
           onPointerDown: (e) {

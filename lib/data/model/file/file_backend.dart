@@ -631,8 +631,16 @@ class FileBackendTraits {
 /// Paths are POSIX-shaped and absolute at this boundary, including on Windows,
 /// where [LocalFileBackend] converts at its own edge. A backend is free to be
 /// case-insensitive; nothing above assumes either way.
-abstract interface class FileBackend {
+abstract class FileBackend {
+  const FileBackend();
+
   FileBackendTraits get traits;
+
+  /// Runs [action] against a single pinned backend lease when this backend
+  /// multiplexes connections across routes (such as Monitor), or against `this`
+  /// directly for single-connection backends.
+  Future<T> runPinned<T>(Future<T> Function(FileBackend pinned) action) =>
+      action(this);
 
   /// The only directories this backend will serve, or empty where it serves
   /// whatever it can see.

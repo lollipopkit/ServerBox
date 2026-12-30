@@ -582,8 +582,8 @@ final class _UpdateDialogNotifier extends Notifier<_UpdateDialogStateData> {
     _polling = true;
     try {
       final update = routeHolder != null
-          ? await routeHolder.run((c) => c.update())
-          : await legacyClient!.update();
+          ? await routeHolder.run((c) => c.updateStatus())
+          : await legacyClient!.updateStatus();
       if (!ref.mounted) return;
       final run = update.run;
       state = state.copyWith(

@@ -5,9 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
-import 'package:server_box/data/provider/plugin/plugin_store.dart';
+import 'package:server_box/data/provider/plugin/reactive_ui_store.dart';
+import 'package:server_box/view/widget/plugin_reactive/primitives.dart';
 import 'package:server_box/view/widget/plugin_reactive/scopes.dart';
-import 'package:server_box/view/widget/plugin_ui.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/sort_menu_button.dart';
 
@@ -37,61 +37,15 @@ final class BoundButton extends ConsumerWidget {
     final action = node.action ?? PluginUiActionRemote(action: node.id);
     final isRemote = action is PluginUiActionRemote;
 
-    Widget buildBtn(bool busy) {
-      final onTap = (disabled || (isRemote && busy))
+    Widget buildBtn(bool busy) => PluginUiButtonWidget(
+      label: node.label,
+      icon: node.icon,
+      primary: node.primary,
+      destructive: node.destructive,
+      onPressed: (disabled || (isRemote && busy))
           ? null
-          : () => unawaited(dispatch(action));
-      final errColor = Theme.of(context).colorScheme.error;
-      if (node.primary) {
-        final style = node.destructive
-            ? FilledButton.styleFrom(
-                backgroundColor: errColor,
-                foregroundColor: Theme.of(context).colorScheme.onError,
-              )
-            : null;
-        return node.icon != null
-            ? FilledButton.icon(
-                style: style,
-                onPressed: onTap,
-                icon: Icon(resolvePluginUiIcon(node.icon!), size: 18),
-                label: Text(node.label),
-              )
-            : FilledButton(
-                style: style,
-                onPressed: onTap,
-                child: Text(node.label),
-              );
-      }
-      if (node.destructive) {
-        final style = OutlinedButton.styleFrom(
-          foregroundColor: errColor,
-          side: BorderSide(color: errColor.withValues(alpha: 0.5)),
-        );
-        return node.icon != null
-            ? OutlinedButton.icon(
-                style: style,
-                onPressed: onTap,
-                icon: Icon(resolvePluginUiIcon(node.icon!), size: 18),
-                label: Text(node.label),
-              )
-            : OutlinedButton(
-                style: style,
-                onPressed: onTap,
-                child: Text(node.label),
-              );
-      }
-      if (node.icon != null) {
-        return FilledButton.tonalIcon(
-          onPressed: onTap,
-          icon: Icon(resolvePluginUiIcon(node.icon!), size: 18),
-          label: Text(node.label),
-        );
-      }
-      return FilledButton.tonal(
-        onPressed: onTap,
-        child: Text(node.label),
-      );
-    }
+          : () => unawaited(dispatch(action)),
+    );
 
     if (!isRemote) return buildBtn(false);
     return userBusy.listenVal(buildBtn);

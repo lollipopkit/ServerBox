@@ -194,7 +194,7 @@ packages:
     source: hosted
     version: "1.4.0"
   charset:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: charset
       sha256: "27802032a581e01ac565904ece8c8962564b1070690794f0072f6865958ce8b9"
@@ -628,14 +628,6 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
-  flutter_gbk2utf8:
-    dependency: "direct main"
-    description:
-      name: flutter_gbk2utf8
-      sha256: c17323808d6ae7cfaf7676669e0130c33df6be322eb807cdd32face5824c1134
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.0.1"
   flutter_lints:
     dependency: "direct dev"
     description:
@@ -685,7 +677,7 @@ packages:
     source: hosted
     version: "4.1.0"
   flutter_localizations:
-    dependency: "direct main"
+    dependency: transitive
     description: flutter
     source: sdk
     version: "0.0.0"
@@ -958,7 +950,7 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: main
+      ref: ea621e48285d57d0be43ba6b31031be392b53674
       resolved-ref: ea621e48285d57d0be43ba6b31031be392b53674
       url: "https://github.com/lollipopkit/icons_plus"
     source: git

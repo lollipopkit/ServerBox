@@ -3,13 +3,45 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
-import 'package:dio/io.dart';
-import 'package:server_box/core/plugin/plugin_ffi_adapter.dart';
-import 'package:server_box/core/plugin/plugin_http_policy.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
+/// Typed failures raised by [PluginHttpFetcher] during bounded downloads.
+sealed class PluginHttpFetchException implements Exception {
+  const PluginHttpFetchException();
+}
+
+/// The fetcher was closed before the download could start.
+final class PluginHttpFetcherClosedException extends PluginHttpFetchException {
+  const PluginHttpFetcherClosedException();
+
+  @override
+  String toString() => 'PluginHttpFetcher has been closed';
+}
+
+/// The target URL or a redirect target failed scheme, host, userinfo, or
+/// HTTPS-downgrade validation.
+final class PluginHttpInvalidUrlException extends PluginHttpFetchException {
+  final String detail;
+
+  const PluginHttpInvalidUrlException(this.detail);
+
+  @override
+  String toString() => detail;
+}
+
+/// The remote server returned a non-200 HTTP status or empty response body.
+final class PluginHttpStatusException extends PluginHttpFetchException {
+  final int? statusCode;
+  final String detail;
+
+  const PluginHttpStatusException(this.detail, {this.statusCode});
+
+  @override
+  String toString() => detail;
+}
+
 /// Narrow bounded-download HTTP client exposed by [PluginService] to
-/// [PluginCatalog] without leaking lifecycle disposal or guest fetch hooks.
+/// [PluginCatalog] without leaking lifecycle disposal.
 abstract interface class PluginDownloadClient {
   Future<Uint8List> downloadFsba(String url);
 
@@ -22,69 +54,23 @@ abstract interface class PluginDownloadClient {
   });
 }
 
-/// Bounded streaming HTTP downloader and SSRF-hardened fetch client composed
-/// inside [PluginService].
+/// Bounded streaming HTTP downloader composed inside [PluginService].
 class PluginHttpFetcher implements PluginDownloadClient {
   static const maxPackageBytes = 20 * 1024 * 1024;
-  static const _maxHttpBodyBytes = 8 * 1024 * 1024;
-  static const _defaultHttpTimeoutSecs = 30;
-  static const _maxHttpTimeoutSecs = 60;
-
-  static const _allowedHttpMethods = <String>{
-    'GET',
-    'HEAD',
-    'POST',
-    'PUT',
-    'PATCH',
-    'DELETE',
-    'OPTIONS',
-  };
-
-  static const _forbiddenHttpHeaders = <String>{
-    'host',
-    'proxy-authorization',
-    'proxy-connection',
-    'connection',
-    'keep-alive',
-    'transfer-encoding',
-    'te',
-    'trailer',
-    'upgrade',
-    'content-length',
-    'expect',
-  };
-
-  static final _httpHeaderTokenRe = RegExp(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$");
 
   final Dio _dio;
-  final Dio? _injectedDio;
-  Dio? _pluginHttpDio;
   final bool _ownsDio;
   bool _disposed = false;
 
-  static Dio _buildPluginHttpDio() {
-    final dio = Dio();
-    dio.httpClientAdapter = IOHttpClientAdapter(
-      createHttpClient: () =>
-          PluginHttpPolicy.createPinnedHttpClient(PluginHttpPolicy()),
-    );
-    return dio;
-  }
-
   PluginHttpFetcher({Dio? dio})
     : _dio = dio ?? Dio(),
-      _injectedDio = dio,
       _ownsDio = dio == null;
-
-  Dio get _guestHttpDio => _pluginHttpDio ??= _injectedDio ?? _buildPluginHttpDio();
 
   void close() {
     if (_disposed) return;
     _disposed = true;
     if (_ownsDio) {
       _dio.close(force: true);
-      _pluginHttpDio?.close(force: true);
-      _pluginHttpDio = null;
     }
   }
 
@@ -112,14 +98,14 @@ class PluginHttpFetcher implements PluginDownloadClient {
     Duration timeout = const Duration(seconds: 30),
   }) async {
     if (_disposed) {
-      throw StateError('PluginHttpFetcher has been closed');
+      throw const PluginHttpFetcherClosedException();
     }
     final initial = Uri.tryParse(url.trim());
     if (initial == null ||
         (initial.scheme != 'http' && initial.scheme != 'https') ||
         initial.host.isEmpty ||
         initial.userInfo.isNotEmpty) {
-      throw const FormatException('Invalid HTTP(S) URL');
+      throw const PluginHttpInvalidUrlException('Invalid HTTP(S) URL');
     }
     var current = initial;
     const maxRedirects = 5;
@@ -160,20 +146,26 @@ class PluginHttpFetcher implements PluginDownloadClient {
         cancelToken.cancel('redirect');
         await _abortResponseStream(resp.data);
         if (hop == maxRedirects) {
-          throw const FormatException('Too many redirects');
+          throw const PluginHttpInvalidUrlException('Too many redirects');
         }
         final location = resp.headers.value(HttpHeaders.locationHeader);
         if (location == null || location.isEmpty) {
-          throw const FormatException('Redirect missing Location header');
+          throw const PluginHttpInvalidUrlException(
+            'Redirect missing Location header',
+          );
         }
         final next = current.resolve(location);
         if ((next.scheme != 'http' && next.scheme != 'https') ||
             next.host.isEmpty ||
             next.userInfo.isNotEmpty) {
-          throw const FormatException('Redirected to unsupported scheme');
+          throw const PluginHttpInvalidUrlException(
+            'Redirected to unsupported scheme',
+          );
         }
         if (current.scheme == 'https' && next.scheme != 'https') {
-          throw const FormatException('Refused HTTPS to HTTP downgrade');
+          throw const PluginHttpInvalidUrlException(
+            'Refused HTTPS to HTTP downgrade',
+          );
         }
         current = next;
         continue;
@@ -182,7 +174,7 @@ class PluginHttpFetcher implements PluginDownloadClient {
       if (status != 200) {
         cancelToken.cancel('httpError');
         await _abortResponseStream(resp.data);
-        throw FormatException('HTTP $status');
+        throw PluginHttpStatusException('HTTP $status', statusCode: status);
       }
 
       final contentLength = int.tryParse(
@@ -196,7 +188,7 @@ class PluginHttpFetcher implements PluginDownloadClient {
 
       final stream = resp.data?.stream;
       if (stream == null) {
-        throw const FormatException('Empty response body');
+        throw const PluginHttpStatusException('Empty response body');
       }
       final builder = BytesBuilder(copy: false);
       final iterator = StreamIterator<Uint8List>(stream);
@@ -223,159 +215,7 @@ class PluginHttpFetcher implements PluginDownloadClient {
       }
       return (bytes: builder.takeBytes(), finalUri: current);
     }
-    throw const FormatException('Too many redirects');
-  }
-
-  /// Executes an SSRF-checked, header-validated, size-bounded plugin HTTP call.
-  Future<ffi.PluginHostReply> handleHttpFetch(
-    String method,
-    String url,
-    List<(String, String)> headers,
-    Uint8List? body,
-    int timeoutSecs, {
-    PluginCancelHandle? cancel,
-  }) async {
-    if (_disposed || cancel?.isCancelled == true) {
-      return const ffi.PluginHostReply.cancelled();
-    }
-    final normalizedMethod = method.trim().toUpperCase();
-    if (!_allowedHttpMethods.contains(normalizedMethod)) {
-      return const ffi.PluginHostReply.permissionDenied(
-        detail: 'Unsupported HTTP method',
-      );
-    }
-    final uri = Uri.tryParse(url);
-    if (uri == null ||
-        (uri.scheme != 'http' && uri.scheme != 'https') ||
-        uri.host.isEmpty ||
-        uri.userInfo.isNotEmpty) {
-      return const ffi.PluginHostReply.invalidArgument(detail: 'Invalid URL');
-    }
-    if (!PluginHttpPolicy().checkUri(uri)) {
-      return const ffi.PluginHostReply.permissionDenied(
-        detail: 'Blocked by SSRF policy',
-      );
-    }
-    final headerMap = <String, List<String>>{};
-    for (final (k, v) in headers) {
-      if (!_httpHeaderTokenRe.hasMatch(k)) {
-        return const ffi.PluginHostReply.invalidArgument(
-          detail: 'Invalid HTTP header name',
-        );
-      }
-      if (_forbiddenHttpHeaders.contains(k.toLowerCase())) {
-        return ffi.PluginHostReply.permissionDenied(
-          detail: 'Forbidden HTTP header: $k',
-        );
-      }
-      if (v.codeUnits.any((c) => (c < 0x20 && c != 0x09) || c == 0x7f)) {
-        return const ffi.PluginHostReply.invalidArgument(
-          detail: 'Invalid HTTP header value',
-        );
-      }
-      headerMap.putIfAbsent(k, () => <String>[]).add(v);
-    }
-    final clampedSecs = timeoutSecs <= 0
-        ? _defaultHttpTimeoutSecs
-        : timeoutSecs.clamp(1, _maxHttpTimeoutSecs);
-    final timeout = Duration(seconds: clampedSecs);
-    final deadline = DateTime.now().add(timeout);
-    final cancelToken = CancelToken();
-    if (cancel != null) {
-      unawaited(cancel.onCancel.then((_) {
-        if (!cancelToken.isCancelled) cancelToken.cancel('cancelled');
-      }));
-    }
-    try {
-      final resp = await _guestHttpDio
-          .request<ResponseBody>(
-            url,
-            data: body,
-            cancelToken: cancelToken,
-            options: Options(
-              method: normalizedMethod,
-              headers: headerMap,
-              responseType: ResponseType.stream,
-              followRedirects: false,
-              validateStatus: (_) => true,
-              sendTimeout: timeout,
-              receiveTimeout: timeout,
-            ),
-          )
-          .timeout(timeout);
-      if (cancel?.isCancelled == true) {
-        cancelToken.cancel('cancelled');
-        await _abortResponseStream(resp.data);
-        return const ffi.PluginHostReply.cancelled();
-      }
-      final status = resp.statusCode ?? 0;
-      final bodyless =
-          normalizedMethod == 'HEAD' ||
-          (status >= 100 && status < 200) ||
-          status == 204 ||
-          status == 304;
-      final rawContentLength = resp.headers.value(Headers.contentLengthHeader);
-      final parsedLength =
-          rawContentLength == null ? null : int.tryParse(rawContentLength.trim());
-      if (!bodyless && parsedLength != null && parsedLength > _maxHttpBodyBytes) {
-        cancelToken.cancel('tooLarge');
-        await _abortResponseStream(resp.data);
-        return const ffi.PluginHostReply.unavailable(detail: 'tooLarge');
-      }
-      final stream = resp.data?.stream;
-      if (stream == null) {
-        return ffi.PluginHostReply.httpResponse(
-          status: resp.statusCode ?? 0,
-          body: Uint8List(0),
-        );
-      }
-      final builder = BytesBuilder(copy: false);
-      final iterator = StreamIterator<Uint8List>(stream);
-      try {
-        while (true) {
-          if (cancel?.isCancelled == true) {
-            cancelToken.cancel('cancelled');
-            return const ffi.PluginHostReply.cancelled();
-          }
-          final remaining = deadline.difference(DateTime.now());
-          if (remaining <= Duration.zero) {
-            cancelToken.cancel('timeout');
-            return const ffi.PluginHostReply.deadlineExceeded();
-          }
-          if (!await iterator.moveNext().timeout(remaining)) break;
-          final chunk = iterator.current;
-          if (builder.length + chunk.length > _maxHttpBodyBytes) {
-            cancelToken.cancel('tooLarge');
-            return const ffi.PluginHostReply.unavailable(detail: 'tooLarge');
-          }
-          builder.add(chunk);
-        }
-      } finally {
-        await iterator.cancel();
-      }
-      return ffi.PluginHostReply.httpResponse(
-        status: resp.statusCode ?? 0,
-        body: builder.takeBytes(),
-      );
-    } on TimeoutException {
-      cancelToken.cancel('timeout');
-      return const ffi.PluginHostReply.deadlineExceeded();
-    } on DioException catch (e) {
-      if (cancel?.isCancelled == true || e.type == DioExceptionType.cancel) {
-        return const ffi.PluginHostReply.cancelled();
-      }
-      if (e.type == DioExceptionType.connectionTimeout ||
-          e.type == DioExceptionType.sendTimeout ||
-          e.type == DioExceptionType.receiveTimeout) {
-        return const ffi.PluginHostReply.deadlineExceeded();
-      }
-      return ffi.PluginHostReply.unavailable(detail: e.type.name);
-    } catch (e) {
-      if (cancel?.isCancelled == true) {
-        return const ffi.PluginHostReply.cancelled();
-      }
-      return ffi.PluginHostReply.internal(detail: e.toString());
-    }
+    throw const PluginHttpInvalidUrlException('Too many redirects');
   }
 
   static Future<void> _abortResponseStream(ResponseBody? body) async {

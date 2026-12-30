@@ -4,12 +4,12 @@ import 'dart:io';
 import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/monitor/http.dart';
 import 'package:server_box/core/route/connection.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/dial_trace.dart';
 import 'package:server_box/core/route/dial_trace_exporter.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/route/node_dialers.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/route/server_route.dart';
@@ -180,11 +180,13 @@ final class RouteDialer {
         throw RouteDialException(const []);
       }
 
-      final failures = <RouteAttemptFailure>[];
-      final excludedNodes = <String>{};
-      final excludedCredentials = <String>{};
-
-      final sshSiblingIds = sshSiblingIdsOf(candidates);
+      final session = _DialSession(
+        sshSiblingIds: sshSiblingIdsOf(candidates),
+        parentCancel: rootCancel,
+        routeIndexOf: routeIndexOf,
+        attemptTraces: attemptTraces,
+        dialStopwatch: dialStopwatch,
+      );
 
       // Partition into consecutive same-protocol runs (#2107 Strategy).
       final runs = _partitionProtocolRuns(candidates);
@@ -201,11 +203,7 @@ final class RouteDialer {
         final pendingIdx = run.indexWhere((c) => c.isPending);
         final reachable = pendingIdx < 0 ? run : run.sublist(0, pendingIdx);
 
-        final eligible = _filterEligible(
-          reachable,
-          excludedNodes: excludedNodes,
-          excludedCredentials: excludedCredentials,
-        );
+        final eligible = _filterEligible(reachable, session);
         if (eligible.isEmpty) {
           if (pendingIdx >= 0) {
             stoppedAt = run[pendingIdx];
@@ -221,28 +219,14 @@ final class RouteDialer {
           winner = await _dialRunRace(
             eligible,
             context: context,
-            sshSiblingIds: sshSiblingIds,
-            excludedNodes: excludedNodes,
-            excludedCredentials: excludedCredentials,
-            failures: failures,
-            parentCancel: rootCancel,
-            routeIndexOf: routeIndexOf,
-            attemptTraces: attemptTraces,
-            dialStopwatch: dialStopwatch,
+            session: session,
             allowImmediateMismatchPrompt: isLastRun,
           );
         } else {
           winner = await _dialRunSequential(
             eligible,
             context: context,
-            sshSiblingIds: sshSiblingIds,
-            excludedNodes: excludedNodes,
-            excludedCredentials: excludedCredentials,
-            failures: failures,
-            parentCancel: rootCancel,
-            routeIndexOf: routeIndexOf,
-            attemptTraces: attemptTraces,
-            dialStopwatch: dialStopwatch,
+            session: session,
             allowImmediateMismatchPrompt: isLastRun,
           );
         }
@@ -251,7 +235,7 @@ final class RouteDialer {
           succeeded = true;
           return RouteDialResult(
             connection: winner,
-            priorFailures: List.unmodifiable(failures),
+            priorFailures: List.unmodifiable(session.failures),
           );
         }
         if (pendingIdx >= 0) {
@@ -269,7 +253,7 @@ final class RouteDialer {
       // references a credential already excluded after an auth failure.
       if (context.unattended == null && context.returnHostKeyMismatchDirectly) {
         RouteCandidate? retryCandidate;
-        for (final failure in failures) {
+        for (final failure in session.failures) {
           if (failure.failureClass != DialFailureClass.verificationMismatch) {
             continue;
           }
@@ -287,9 +271,10 @@ final class RouteDialer {
             // Only the mismatched node's own exclusion is lifted.
             return !c.chain.any(
               (n) =>
-                  (n.id != failingNodeId && excludedNodes.contains(n.id)) ||
+                  (n.id != failingNodeId &&
+                      session.excludedNodes.contains(n.id)) ||
                   (n.credentialId != null &&
-                      excludedCredentials.contains(n.credentialId!)),
+                      session.excludedCredentials.contains(n.credentialId!)),
             );
           }).firstOrNull;
           if (match != null) {
@@ -299,27 +284,21 @@ final class RouteDialer {
         }
         if (retryCandidate != null) {
           final attemptCancel = DialCancel.child(rootCancel);
-          var tracker = CandidateTraceTracker(
-            routeIndex: routeIndexOf[retryCandidate] ?? 0,
-            candidate: retryCandidate,
-            startOffsetMs: dialStopwatch.elapsedMilliseconds,
-          );
+          var tracker = session.newTracker(retryCandidate);
           try {
             final conn = await _dialSingleCandidate(
               retryCandidate,
               context: context.withMismatchPrompt(),
-              sshSiblingIds: sshSiblingIds,
+              session: session,
               cancel: attemptCancel,
               trace: tracker,
-              attemptTraces: attemptTraces,
-              dialStopwatch: dialStopwatch,
               onTrackerReplaced: (next) => tracker = next,
             );
-            attemptTraces.add(tracker.finishSuccess());
+            session.attemptTraces.add(tracker.finishSuccess());
             succeeded = true;
             return RouteDialResult(
               connection: conn,
-              priorFailures: List.unmodifiable(failures),
+              priorFailures: List.unmodifiable(session.failures),
             );
           } catch (e, s) {
             attemptCancel.cancel();
@@ -327,11 +306,8 @@ final class RouteDialer {
               retryCandidate,
               e,
               s,
-              excludedNodes: excludedNodes,
-              excludedCredentials: excludedCredentials,
-              failures: failures,
+              session: session,
               tracker: tracker,
-              attemptTraces: attemptTraces,
             );
           } finally {
             attemptCancel.detach();
@@ -340,32 +316,20 @@ final class RouteDialer {
       }
 
       if (stoppedAt != null) {
-        _recordPending(
-          stoppedAt,
-          failures,
-          routeIndex: routeIndexOf[stoppedAt] ?? 0,
-          attemptTraces: attemptTraces,
-          startOffsetMs: dialStopwatch.elapsedMilliseconds,
-        );
+        _recordPending(stoppedAt, session);
       }
-      throw RouteDialException(failures);
+      throw RouteDialException(session.failures);
     } finally {
       await emitTrace(succeeded: succeeded);
     }
   }
 
-  static void _recordPending(
-    RouteCandidate c,
-    List<RouteAttemptFailure> failures, {
-    required int routeIndex,
-    required List<DialAttemptTrace> attemptTraces,
-    int startOffsetMs = 0,
-  }) {
+  static void _recordPending(RouteCandidate c, _DialSession session) {
     final err = RouteConfigurationException(
       'Route ${c.route.nodeId} has unresolved reference ${c.pendingRefNodeId}',
       nodeId: c.pendingRefNodeId,
     );
-    failures.add(
+    session.failures.add(
       RouteAttemptFailure(
         route: c.route,
         failingNodeId: c.pendingRefNodeId,
@@ -374,12 +338,8 @@ final class RouteDialer {
         stackTrace: StackTrace.current,
       ),
     );
-    attemptTraces.add(
-      CandidateTraceTracker(
-        routeIndex: routeIndex,
-        candidate: c,
-        startOffsetMs: startOffsetMs,
-      ).finishFailure(
+    session.attemptTraces.add(
+      session.newTracker(c).finishFailure(
         failingNodeId: c.pendingRefNodeId,
         failureClass: DialFailureClass.configuration,
         error: err,
@@ -407,28 +367,20 @@ final class RouteDialer {
   }
 
   List<RouteCandidate> _filterEligible(
-    List<RouteCandidate> run, {
-    required Set<String> excludedNodes,
-    required Set<String> excludedCredentials,
-  }) => [
+    List<RouteCandidate> run,
+    _DialSession session,
+  ) => [
     for (final c in run)
-      if (!_isExcluded(
-        c,
-        excludedNodes: excludedNodes,
-        excludedCredentials: excludedCredentials,
-      ))
-        c,
+      if (!_isExcluded(c, session)) c,
   ];
 
-  bool _isExcluded(
-    RouteCandidate c, {
-    required Set<String> excludedNodes,
-    required Set<String> excludedCredentials,
-  }) {
+  bool _isExcluded(RouteCandidate c, _DialSession session) {
     for (final n in c.chain) {
-      if (excludedNodes.contains(n.id)) return true;
+      if (session.excludedNodes.contains(n.id)) return true;
       final credId = n.credentialId;
-      if (credId != null && excludedCredentials.contains(credId)) return true;
+      if (credId != null && session.excludedCredentials.contains(credId)) {
+        return true;
+      }
     }
     return false;
   }
@@ -496,36 +448,17 @@ final class RouteDialer {
   Future<Connection?> _dialRunSequential(
     List<RouteCandidate> candidates, {
     required RouteDialContext context,
-    required Set<String> sshSiblingIds,
-    required Set<String> excludedNodes,
-    required Set<String> excludedCredentials,
-    required List<RouteAttemptFailure> failures,
-    required DialCancel parentCancel,
-    required Map<RouteCandidate, int> routeIndexOf,
-    required List<DialAttemptTrace> attemptTraces,
-    Stopwatch? dialStopwatch,
+    required _DialSession session,
     bool allowImmediateMismatchPrompt = false,
   }) async {
-    final totalEligible = _filterEligible(
-      candidates,
-      excludedNodes: excludedNodes,
-      excludedCredentials: excludedCredentials,
-    ).length;
+    final totalEligible = _filterEligible(candidates, session).length;
     for (final candidate in candidates) {
-      parentCancel.throwIfCancelled();
-      if (_isExcluded(
-        candidate,
-        excludedNodes: excludedNodes,
-        excludedCredentials: excludedCredentials,
-      )) {
+      session.parentCancel.throwIfCancelled();
+      if (_isExcluded(candidate, session)) {
         continue;
       }
-      final attemptCancel = DialCancel.child(parentCancel);
-      var tracker = CandidateTraceTracker(
-        routeIndex: routeIndexOf[candidate] ?? 0,
-        candidate: candidate,
-        startOffsetMs: dialStopwatch?.elapsedMilliseconds ?? 0,
-      );
+      final attemptCancel = DialCancel.child(session.parentCancel);
+      var tracker = session.newTracker(candidate);
       // Single-candidate interactive dial with no remaining runs/candidates
       // can prompt immediately on host key mismatch (on the destination or any
       // SSH bastion hop) since there is no other candidate to fail over to.
@@ -540,14 +473,12 @@ final class RouteDialer {
         final conn = await _dialSingleCandidate(
           candidate,
           context: attemptContext,
-          sshSiblingIds: sshSiblingIds,
+          session: session,
           cancel: attemptCancel,
           trace: tracker,
-          attemptTraces: attemptTraces,
-          dialStopwatch: dialStopwatch,
           onTrackerReplaced: (next) => tracker = next,
         );
-        attemptTraces.add(tracker.finishSuccess());
+        session.attemptTraces.add(tracker.finishSuccess());
         return conn;
       } catch (e, s) {
         attemptCancel.cancel();
@@ -555,14 +486,11 @@ final class RouteDialer {
           candidate,
           e,
           s,
-          excludedNodes: excludedNodes,
-          excludedCredentials: excludedCredentials,
-          failures: failures,
+          session: session,
           tracker: tracker,
-          attemptTraces: attemptTraces,
         );
         if (shouldStop) {
-          throw RouteDialException(failures);
+          throw RouteDialException(session.failures);
         }
       } finally {
         attemptCancel.detach();
@@ -574,14 +502,7 @@ final class RouteDialer {
   Future<Connection?> _dialRunRace(
     List<RouteCandidate> candidates, {
     required RouteDialContext context,
-    required Set<String> sshSiblingIds,
-    required Set<String> excludedNodes,
-    required Set<String> excludedCredentials,
-    required List<RouteAttemptFailure> failures,
-    required DialCancel parentCancel,
-    required Map<RouteCandidate, int> routeIndexOf,
-    required List<DialAttemptTrace> attemptTraces,
-    Stopwatch? dialStopwatch,
+    required _DialSession session,
     bool allowImmediateMismatchPrompt = false,
   }) async {
     final raceableRaw = <RouteCandidate>[];
@@ -618,20 +539,13 @@ final class RouteDialer {
         ? context.deferringBrowserSignIn()
         : context;
 
-    final raceFailureStart = failures.length;
+    final raceFailureStart = session.failures.length;
     if (launchOrder.isNotEmpty) {
       final winner = await _executeHappyEyeballs(
         launchOrder,
         routeOrderOf: routeOrderOf,
         context: raceContext,
-        sshSiblingIds: sshSiblingIds,
-        excludedNodes: excludedNodes,
-        excludedCredentials: excludedCredentials,
-        failures: failures,
-        parentCancel: parentCancel,
-        routeIndexOf: routeIndexOf,
-        attemptTraces: attemptTraces,
-        dialStopwatch: dialStopwatch,
+        session: session,
         allowImmediateMismatchPrompt:
             allowImmediateMismatchPrompt && deferredSeq.isEmpty,
       );
@@ -641,8 +555,8 @@ final class RouteDialer {
     if (!identical(raceContext, context)) {
       final signInRoutes = <String>{};
       final signInFixedCfNodes = <String>{};
-      for (var i = raceFailureStart; i < failures.length; i++) {
-        final f = failures[i];
+      for (var i = raceFailureStart; i < session.failures.length; i++) {
+        final f = session.failures[i];
         if (CloudflareAccessErr.loginRequiredIn(f.error) == null) continue;
         signInRoutes.add(f.route.nodeId);
         if (f.failingNodeId case final nodeId?) {
@@ -677,14 +591,7 @@ final class RouteDialer {
       return _dialRunSequential(
         deferredSeq,
         context: context,
-        sshSiblingIds: sshSiblingIds,
-        excludedNodes: excludedNodes,
-        excludedCredentials: excludedCredentials,
-        failures: failures,
-        parentCancel: parentCancel,
-        routeIndexOf: routeIndexOf,
-        attemptTraces: attemptTraces,
-        dialStopwatch: dialStopwatch,
+        session: session,
         allowImmediateMismatchPrompt: allowImmediateMismatchPrompt,
       );
     }
@@ -695,14 +602,7 @@ final class RouteDialer {
     List<RouteCandidate> launchOrder, {
     required Map<RouteCandidate, int> routeOrderOf,
     required RouteDialContext context,
-    required Set<String> sshSiblingIds,
-    required Set<String> excludedNodes,
-    required Set<String> excludedCredentials,
-    required List<RouteAttemptFailure> failures,
-    required DialCancel parentCancel,
-    required Map<RouteCandidate, int> routeIndexOf,
-    required List<DialAttemptTrace> attemptTraces,
-    Stopwatch? dialStopwatch,
+    required _DialSession session,
     bool allowImmediateMismatchPrompt = false,
   }) async {
     // Remaining pool we may still attempt if the first verified winner fails
@@ -710,24 +610,13 @@ final class RouteDialer {
     var remaining = List<RouteCandidate>.of(launchOrder);
 
     while (remaining.isNotEmpty) {
-      remaining = _filterEligible(
-        remaining,
-        excludedNodes: excludedNodes,
-        excludedCredentials: excludedCredentials,
-      );
+      remaining = _filterEligible(remaining, session);
       if (remaining.isEmpty) return null;
       if (remaining.length == 1) {
         return _dialRunSequential(
           remaining,
           context: context,
-          sshSiblingIds: sshSiblingIds,
-          excludedNodes: excludedNodes,
-          excludedCredentials: excludedCredentials,
-          failures: failures,
-          parentCancel: parentCancel,
-          routeIndexOf: routeIndexOf,
-          attemptTraces: attemptTraces,
-          dialStopwatch: dialStopwatch,
+          session: session,
           allowImmediateMismatchPrompt: allowImmediateMismatchPrompt,
         );
       }
@@ -736,17 +625,10 @@ final class RouteDialer {
         remaining,
         routeOrderOf: routeOrderOf,
         context: context,
-        sshSiblingIds: sshSiblingIds,
-        excludedNodes: excludedNodes,
-        excludedCredentials: excludedCredentials,
-        failures: failures,
-        parentCancel: parentCancel,
-        routeIndexOf: routeIndexOf,
-        attemptTraces: attemptTraces,
-        dialStopwatch: dialStopwatch,
+        session: session,
       );
       if (waveResult.stopError) {
-        throw RouteDialException(failures);
+        throw RouteDialException(session.failures);
       }
       if (waveResult.winner == null) {
         return null;
@@ -754,18 +636,16 @@ final class RouteDialer {
 
       // Authenticate ONCE on the verified winner (#2107 Strategy).
       final winner = waveResult.winner!;
-      final authCancel = DialCancel.child(parentCancel);
+      final authCancel = DialCancel.child(session.parentCancel);
       try {
         final conn = await _authenticateVerified(
           winner,
           context: context,
-          sshSiblingIds: sshSiblingIds,
+          session: session,
           cancel: authCancel,
-          attemptTraces: attemptTraces,
-          dialStopwatch: dialStopwatch,
         );
         if (winner.trace case final tracker?) {
-          attemptTraces.add(tracker.finishSuccess());
+          session.attemptTraces.add(tracker.finishSuccess());
         }
         return conn;
       } catch (e, s) {
@@ -775,14 +655,11 @@ final class RouteDialer {
           winner.candidate,
           e,
           s,
-          excludedNodes: excludedNodes,
-          excludedCredentials: excludedCredentials,
-          failures: failures,
+          session: session,
           tracker: winner.trace,
-          attemptTraces: attemptTraces,
         );
         if (shouldStop) {
-          throw RouteDialException(failures);
+          throw RouteDialException(session.failures);
         }
         // Remove the failed winner (and any candidates already failed in the
         // wave) and retry remaining eligible candidates if any exist.
@@ -810,16 +687,9 @@ final class RouteDialer {
     List<RouteCandidate> wave, {
     required Map<RouteCandidate, int> routeOrderOf,
     required RouteDialContext context,
-    required Set<String> sshSiblingIds,
-    required Set<String> excludedNodes,
-    required Set<String> excludedCredentials,
-    required List<RouteAttemptFailure> failures,
-    required DialCancel parentCancel,
-    required Map<RouteCandidate, int> routeIndexOf,
-    required List<DialAttemptTrace> attemptTraces,
-    Stopwatch? dialStopwatch,
+    required _DialSession session,
   }) async {
-    final raceCancel = DialCancel.child(parentCancel);
+    final raceCancel = DialCancel.child(session.parentCancel);
     final childCancels = <RouteCandidate, DialCancel>{};
     final activeTrackers = <RouteCandidate, CandidateTraceTracker>{};
     final failedCandidates = <RouteCandidate>{};
@@ -836,7 +706,7 @@ final class RouteDialer {
     // candidate is still pending/in-flight.
     var recordedRemaining = 0;
     for (final c in wave) {
-      if (_hasRecordedVerificationKey(c, context, sshSiblingIds)) {
+      if (_hasRecordedVerificationKey(c, context, session.sshSiblingIds)) {
         recordedRemaining++;
       }
     }
@@ -847,7 +717,7 @@ final class RouteDialer {
     // key algorithm) once all remaining recorded candidates have failed.
     final unrecordedInOrder = [
       for (final c in wave)
-        if (!_hasRecordedVerificationKey(c, context, sshSiblingIds)) c,
+        if (!_hasRecordedVerificationKey(c, context, session.sshSiblingIds)) c,
     ]..sort((a, b) => (routeOrderOf[a] ?? 0).compareTo(routeOrderOf[b] ?? 0));
     final unrecordedTurn = <RouteCandidate, Completer<void>>{
       for (final c in unrecordedInOrder) c: Completer<void>(),
@@ -922,7 +792,7 @@ final class RouteDialer {
       settled = true;
       for (final entry in activeTrackers.entries) {
         if (entry.key != winner?.candidate) {
-          attemptTraces.add(entry.value.finishCancelled());
+          session.attemptTraces.add(entry.value.finishCancelled());
         }
       }
       activeTrackers.clear();
@@ -941,13 +811,13 @@ final class RouteDialer {
 
     void launchCandidate(RouteCandidate candidate) {
       if (settled) return;
-      if (_isExcluded(
-        candidate,
-        excludedNodes: excludedNodes,
-        excludedCredentials: excludedCredentials,
-      )) {
+      if (_isExcluded(candidate, session)) {
         failedCandidates.add(candidate);
-        if (_hasRecordedVerificationKey(candidate, context, sshSiblingIds)) {
+        if (_hasRecordedVerificationKey(
+          candidate,
+          context,
+          session.sshSiblingIds,
+        )) {
           recordedRemaining--;
           completeRecordedIfDone();
         } else {
@@ -971,7 +841,7 @@ final class RouteDialer {
       final isRecorded = _hasRecordedVerificationKey(
         candidate,
         context,
-        sshSiblingIds,
+        session.sshSiblingIds,
       );
 
       Future<void> firstContactGate() async {
@@ -989,11 +859,7 @@ final class RouteDialer {
         childCancel.throwIfCancelled();
       }
 
-      final tracker = CandidateTraceTracker(
-        routeIndex: routeIndexOf[candidate] ?? 0,
-        candidate: candidate,
-        startOffsetMs: dialStopwatch?.elapsedMilliseconds ?? 0,
-      );
+      final tracker = session.newTracker(candidate);
       activeTrackers[candidate] = tracker;
 
       unawaited(() async {
@@ -1001,7 +867,7 @@ final class RouteDialer {
           final verified = await _verifyCandidate(
             candidate,
             context: context,
-            sshSiblingIds: sshSiblingIds,
+            sshSiblingIds: session.sshSiblingIds,
             cancel: childCancel,
             beforeFirstContactPrompt: firstContactGate,
             trace: tracker,
@@ -1015,13 +881,9 @@ final class RouteDialer {
           verified.verifyCancel = childCancel;
           // Recheck exclusions before accepting the winner: a sibling attempt
           // sharing the same proxy/hop may have excluded it while verifying.
-          if (_isExcluded(
-            candidate,
-            excludedNodes: excludedNodes,
-            excludedCredentials: excludedCredentials,
-          )) {
+          if (_isExcluded(candidate, session)) {
             activeTrackers.remove(candidate);
-            attemptTraces.add(tracker.finishCancelled());
+            session.attemptTraces.add(tracker.finishCancelled());
             verified.destroy();
             childCancel.cancel();
             activeCount--;
@@ -1060,11 +922,8 @@ final class RouteDialer {
             candidate,
             e,
             s,
-            excludedNodes: excludedNodes,
-            excludedCredentials: excludedCredentials,
-            failures: failures,
+            session: session,
             tracker: tracker,
-            attemptTraces: attemptTraces,
           );
           if (shouldStop) {
             finish(stopError: true);
@@ -1097,7 +956,7 @@ final class RouteDialer {
       });
     };
 
-    final disposeParentCancel = parentCancel.listen(() {
+    final disposeParentCancel = session.parentCancel.listen(() {
       finish(stopError: false);
     });
 
@@ -1118,17 +977,15 @@ final class RouteDialer {
   Future<Connection> _dialSingleCandidate(
     RouteCandidate candidate, {
     required RouteDialContext context,
-    required Set<String> sshSiblingIds,
+    required _DialSession session,
     required DialCancel cancel,
     required CandidateTraceTracker trace,
-    List<DialAttemptTrace>? attemptTraces,
     void Function(CandidateTraceTracker)? onTrackerReplaced,
-    Stopwatch? dialStopwatch,
   }) async {
     final verified = await _verifyCandidate(
       candidate,
       context: context,
-      sshSiblingIds: sshSiblingIds,
+      sshSiblingIds: session.sshSiblingIds,
       cancel: cancel,
       trace: trace,
     );
@@ -1136,11 +993,9 @@ final class RouteDialer {
       return await _authenticateVerified(
         verified,
         context: context,
-        sshSiblingIds: sshSiblingIds,
+        session: session,
         cancel: cancel,
-        attemptTraces: attemptTraces,
         onTrackerReplaced: onTrackerReplaced,
-        dialStopwatch: dialStopwatch,
       );
     } catch (_) {
       verified.destroy();
@@ -1366,11 +1221,9 @@ final class RouteDialer {
   Future<Connection> _authenticateVerified(
     _VerifiedCandidate verified, {
     required RouteDialContext context,
-    required Set<String> sshSiblingIds,
+    required _DialSession session,
     required DialCancel cancel,
-    List<DialAttemptTrace>? attemptTraces,
     void Function(CandidateTraceTracker)? onTrackerReplaced,
-    Stopwatch? dialStopwatch,
   }) async {
     cancel.throwIfCancelled();
     final disposeLink = switch (verified.verifyCancel) {
@@ -1381,11 +1234,9 @@ final class RouteDialer {
       return await _authenticate(
         verified,
         context: context,
-        sshSiblingIds: sshSiblingIds,
+        session: session,
         cancel: cancel,
-        attemptTraces: attemptTraces,
         onTrackerReplaced: onTrackerReplaced,
-        dialStopwatch: dialStopwatch,
       );
     } finally {
       disposeLink?.call();
@@ -1395,11 +1246,9 @@ final class RouteDialer {
   Future<Connection> _authenticate(
     _VerifiedCandidate verified, {
     required RouteDialContext context,
-    required Set<String> sshSiblingIds,
+    required _DialSession session,
     required DialCancel cancel,
-    List<DialAttemptTrace>? attemptTraces,
     void Function(CandidateTraceTracker)? onTrackerReplaced,
-    Stopwatch? dialStopwatch,
   }) async {
     switch (verified) {
       case _VerifiedLocal(:final candidate, :final node):
@@ -1410,26 +1259,17 @@ final class RouteDialer {
           // and dial again with a fresh tracker after unlocking.
           verified.destroy();
           if (verified.trace case final firstTracker?) {
-            attemptTraces?.add(firstTracker.finishVerifiedOnly());
+            session.attemptTraces.add(firstTracker.finishVerifiedOnly());
           }
-          final retryTracker = CandidateTraceTracker(
-            routeIndex: verified.trace?.routeIndex ?? 0,
-            candidate: candidate,
-            startOffsetMs:
-                dialStopwatch?.elapsedMilliseconds ??
-                verified.trace?.startOffsetMs ??
-                0,
-          );
+          final retryTracker = session.newTracker(candidate);
           verified.trace = retryTracker;
           onTrackerReplaced?.call(retryTracker);
           return _dialSingleCandidate(
             candidate,
             context: context,
-            sshSiblingIds: sshSiblingIds,
+            session: session,
             cancel: cancel,
             trace: retryTracker,
-            attemptTraces: attemptTraces,
-            dialStopwatch: dialStopwatch,
             onTrackerReplaced: (next) {
               verified.trace = next;
               onTrackerReplaced?.call(next);
@@ -1662,17 +1502,13 @@ final class RouteDialer {
   }
 
   /// Records a classified [RouteAttemptFailure], applies exclusion rules to
-  /// [excludedNodes] / [excludedCredentials], and returns true if dialing must
-  /// stop immediately.
+  /// [session], and returns true if dialing must stop immediately.
   bool _recordAndApplyFailure(
     RouteCandidate candidate,
     Object error,
     StackTrace stack, {
-    required Set<String> excludedNodes,
-    required Set<String> excludedCredentials,
-    required List<RouteAttemptFailure> failures,
+    required _DialSession session,
     CandidateTraceTracker? tracker,
-    List<DialAttemptTrace>? attemptTraces,
   }) {
     final String? failingNodeId;
     final DialFailureClass failureClass;
@@ -1698,7 +1534,7 @@ final class RouteDialer {
       excludeFailingNode = null;
     }
 
-    failures.add(
+    session.failures.add(
       RouteAttemptFailure(
         route: candidate.route,
         failingNodeId: failingNodeId,
@@ -1707,8 +1543,8 @@ final class RouteDialer {
         stackTrace: innerStack,
       ),
     );
-    if (tracker != null && attemptTraces != null) {
-      attemptTraces.add(
+    if (tracker != null) {
+      session.attemptTraces.add(
         tracker.finishFailure(
           failingNodeId: failingNodeId,
           failureClass: failureClass,
@@ -1719,7 +1555,7 @@ final class RouteDialer {
     }
 
     if (excludeFailingNode == true) {
-      excludedNodes.add(failingNodeId);
+      session.excludedNodes.add(failingNodeId);
     }
 
     switch (failureClass) {
@@ -1727,24 +1563,52 @@ final class RouteDialer {
         return true;
       case DialFailureClass.verificationMismatch ||
           DialFailureClass.unapprovedCommand:
-        excludedNodes.add(failingNodeId);
+        session.excludedNodes.add(failingNodeId);
         return false;
       case DialFailureClass.proxyDenial:
         if (excludeFailingNode != false) {
-          excludedNodes.add(failingNodeId);
+          session.excludedNodes.add(failingNodeId);
         }
         return false;
       case DialFailureClass.authentication:
         if (failingCredId != null) {
-          excludedCredentials.add(failingCredId);
+          session.excludedCredentials.add(failingCredId);
         } else {
-          excludedNodes.add(failingNodeId);
+          session.excludedNodes.add(failingNodeId);
         }
         return false;
       case DialFailureClass.firstContact || DialFailureClass.unreachable:
         return false;
     }
   }
+}
+
+/// Mutable per-dial state shared across sequential, raced, verification,
+/// authentication, and failure-recording stages of one [RouteDialer.dial] call.
+final class _DialSession {
+  _DialSession({
+    required this.sshSiblingIds,
+    required this.parentCancel,
+    required this.routeIndexOf,
+    required this.attemptTraces,
+    required this.dialStopwatch,
+  });
+
+  final Set<String> sshSiblingIds;
+  final Set<String> excludedNodes = <String>{};
+  final Set<String> excludedCredentials = <String>{};
+  final List<RouteAttemptFailure> failures = <RouteAttemptFailure>[];
+  final DialCancel parentCancel;
+  final Map<RouteCandidate, int> routeIndexOf;
+  final List<DialAttemptTrace> attemptTraces;
+  final Stopwatch dialStopwatch;
+
+  CandidateTraceTracker newTracker(RouteCandidate candidate) =>
+      CandidateTraceTracker(
+        routeIndex: routeIndexOf[candidate] ?? 0,
+        candidate: candidate,
+        startOffsetMs: dialStopwatch.elapsedMilliseconds,
+      );
 }
 
 sealed class _VerifiedCandidate {

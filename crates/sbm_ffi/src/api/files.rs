@@ -264,6 +264,11 @@ pub fn files_parse_sudo_read(output: String, max_bytes: u32) -> Result<CappedRea
 }
 
 #[flutter_rust_bridge::frb(sync)]
+pub fn files_root_atomic_write_script(path: String, data: String) -> String {
+    files::root_atomic_write_script(&path, &data)
+}
+
+#[flutter_rust_bridge::frb(sync)]
 pub fn files_sudo_atomic_write_script(path: String, data: String, password: String) -> String {
     files::sudo_atomic_write_script(&path, &data, &password)
 }

@@ -126,7 +126,7 @@ Set<String> mergeSqliteStore(
           if (force) {
             timestamps[key] = _recordKv(store, key, null);
             timestampDirty = true;
-          } else if (backupTimestamp > currentTimestamp) {
+          } else {
             timestamps[key] = backupTimestamp;
             timestampDirty = true;
           }

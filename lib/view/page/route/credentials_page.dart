@@ -7,34 +7,35 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/ssh/agent.dart';
 import 'package:server_box/core/utils/app_auth.dart';
-import 'package:server_box/data/model/route/credential.dart' as rc;
+import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/model/server/ssh_proxy.dart';
 import 'package:server_box/data/provider/private_key.dart';
 import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/view/page/edit_args.dart';
 import 'package:server_box/view/page/routes.dart';
-import 'package:server_box/view/page/server/edit/edit_args.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
+import 'package:server_box/view/widget/embedded_edit_scaffold.dart';
+import 'package:server_box/view/widget/master_detail_editor_slot.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
 import 'package:server_box/view/widget/search_pill.dart';
 
-String credentialKindLabel(rc.CredentialKind kind) => switch (kind) {
-  rc.CredentialKind.ssh => 'SSH',
-  rc.CredentialKind.monitor => l10n.monitorAgent,
-  rc.CredentialKind.proxy => l10n.sshProxy,
-  rc.CredentialKind.cloudflare => 'Cloudflare',
+String credentialKindLabel(CredentialKind kind) => switch (kind) {
+  CredentialKind.ssh => 'SSH',
+  CredentialKind.monitor => l10n.monitorAgent,
+  CredentialKind.proxy => l10n.sshProxy,
+  CredentialKind.cloudflare => 'Cloudflare',
 };
 
-IconData credentialKindIcon(rc.CredentialKind kind) => switch (kind) {
-  rc.CredentialKind.ssh => Icons.terminal,
-  rc.CredentialKind.monitor => Icons.monitor_heart_outlined,
-  rc.CredentialKind.proxy => Icons.alt_route,
-  rc.CredentialKind.cloudflare => Icons.cloud_outlined,
+IconData credentialKindIcon(CredentialKind kind) => switch (kind) {
+  CredentialKind.ssh => Icons.terminal,
+  CredentialKind.monitor => Icons.monitor_heart_outlined,
+  CredentialKind.proxy => Icons.alt_route,
+  CredentialKind.cloudflare => Icons.cloud_outlined,
 };
 
 /// Settings page listing all shared SSH, Monitor, Proxy, and Cloudflare credentials
@@ -49,11 +50,9 @@ class SharedCredentialsPage extends ConsumerStatefulWidget {
 
 class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
   final _searchCtrl = TextEditingController();
+  final _slot = MasterDetailEditorController();
   String _query = '';
-  rc.CredentialKind? _kindFilter;
-  String? _selectedId;
-  bool _creating = false;
-  GlobalKey _detailKey = GlobalKey();
+  CredentialKind? _kindFilter;
 
   @override
   void dispose() {
@@ -86,106 +85,67 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
       for (final c in shared) c.id: Stores.credential.dependantsOf(c.id).length,
     };
 
-    final active = _selectedId == null
+    final selectedId = _slot.selectedId;
+    final active = selectedId == null
         ? null
-        : shared.firstWhereOrNull((c) => c.id == _selectedId);
-    if (_selectedId != null && active == null) {
+        : shared.firstWhereOrNull((c) => c.id == selectedId);
+    if (selectedId != null && active == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) setState(() => _selectedId = null);
+        if (mounted && _slot.clearIfSelected(selectedId)) setState(() {});
       });
     }
 
-    return LayoutBuilder(
-      builder: (context, cons) {
-        final wide = cons.maxWidth >= AdaptivePanes.kSplitWidth;
-        final listPane = _buildListPane(
-          context,
-          filtered: filtered,
-          usageCount: usageCount,
-          wide: wide,
-          selectedId: _creating ? null : active?.id,
-        );
-        final Widget? activeEditor = _creating
-            ? SharedCredentialEditPage(
-                key: _detailKey,
-                args: SharedCredentialEditArgs(
-                  initialKind: _kindFilter ?? rc.CredentialKind.ssh,
-                  embedded: true,
-                  onSaved: (saved) => setState(() {
-                    _creating = false;
-                    _selectedId = saved.id;
-                    _detailKey = GlobalKey();
-                  }),
-                  onDeleted: () => setState(() {
-                    _creating = false;
-                    _selectedId = null;
-                    _detailKey = GlobalKey();
-                  }),
-                ),
-              )
-            : active != null
-            ? SharedCredentialEditPage(
-                key: _detailKey,
-                args: SharedCredentialEditArgs(
-                  credential: active,
-                  embedded: true,
-                  onSaved: (saved) => setState(() => _selectedId = saved.id),
-                  onDeleted: () => setState(() {
-                    _selectedId = null;
-                    _detailKey = GlobalKey();
-                  }),
-                ),
-              )
-            : null;
+    final Widget? activeEditor;
+    if (_slot.isCreating) {
+      activeEditor = SharedCredentialEditPage(
+        key: _slot.keyFor(MasterDetailEditorController.creating),
+        args: SharedCredentialEditArgs(
+          initialKind: _kindFilter ?? CredentialKind.ssh,
+          embedded: true,
+          onSaved: (saved) => setState(() => _slot.select(saved.id)),
+          onDeleted: () => setState(() => _slot.select(null)),
+        ),
+      );
+    } else if (active != null) {
+      activeEditor = SharedCredentialEditPage(
+        key: _slot.keyFor(active.id),
+        args: SharedCredentialEditArgs(
+          credential: active,
+          embedded: true,
+          onSaved: (saved) => setState(() => _slot.select(saved.id)),
+          onDeleted: () => setState(() => _slot.select(null)),
+        ),
+      );
+    } else {
+      _slot.detachEditor();
+      activeEditor = null;
+    }
 
-        if (!wide) {
-          if (activeEditor == null) return listPane;
-          return Stack(
-            children: [
-              listPane,
-              Positioned.fill(
-                child: ExcludeFocus(
-                  excluding: true,
-                  child: Offstage(
-                    offstage: true,
-                    child: TickerMode(enabled: false, child: activeEditor),
-                  ),
-                ),
-              ),
-            ],
-          );
-        }
-
-        final detail =
-            activeEditor ??
-            EmptyPane(
-              icon: Icons.key_outlined,
-              title: l10n.sharedCredentials,
-              action: FilledButton.icon(
-                onPressed: () => _onAdd(true),
-                icon: const Icon(Icons.add),
-                label: Text(libL10n.add),
-              ),
-            );
-
-        return Row(
-          children: [
-            SizedBox(width: 288, child: listPane),
-            VerticalDivider(
-              width: Hairline.thickness,
-              thickness: Hairline.thickness,
-              color: Hairline.color(context),
-            ),
-            Expanded(child: detail),
-          ],
-        );
-      },
+    return MasterDetailEditorSlot(
+      listWidth: 288,
+      editor: activeEditor,
+      emptyDetail: EmptyPane(
+        icon: Icons.key_outlined,
+        title: l10n.sharedCredentials,
+        action: FilledButton.icon(
+          onPressed: () => _onAdd(true),
+          icon: const Icon(Icons.add),
+          label: Text(libL10n.add),
+        ),
+      ),
+      listBuilder: (context, wide) => _buildListPane(
+        context,
+        filtered: filtered,
+        usageCount: usageCount,
+        wide: wide,
+        selectedId: _slot.isCreating ? null : active?.id,
+      ),
     );
   }
 
   Widget _buildListPane(
     BuildContext context, {
-    required List<rc.Credential> filtered,
+    required List<Credential> filtered,
     required Map<String, int> usageCount,
     required bool wide,
     required String? selectedId,
@@ -215,12 +175,12 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
           child: EdgeFadeRow(
-            child: SegmentedTabs<rc.CredentialKind?>(
+            child: SegmentedTabs<CredentialKind?>(
               selected: _kindFilter,
               onSelected: (v) => setState(() => _kindFilter = v),
               segments: [
                 SegmentedTab(value: null, label: libL10n.all),
-                for (final kind in rc.CredentialKind.values)
+                for (final kind in CredentialKind.values)
                   SegmentedTab(value: kind, label: credentialKindLabel(kind)),
               ],
             ),
@@ -273,37 +233,25 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
   /// Shows [id], a new one for null, in the editor's place, asked first when
   /// that has unsaved edits.
   Future<void> _open(String? id) async {
-    if (id == null ? _creating : !_creating && _selectedId == id) return;
-    if (!await EditGuard.mayReplace(_detailKey.currentContext) || !mounted) return;
-    setState(() {
-      _detailKey = GlobalKey();
-      _creating = id == null;
-      _selectedId = id;
-    });
+    final target = id ?? MasterDetailEditorController.creating;
+    if (await _slot.open(target, isMounted: () => mounted)) {
+      setState(() {});
+    }
   }
 
-  Future<void> _openNarrow(rc.Credential? cred) async {
-    final matchesOffstage = cred == null
-        ? _creating
-        : !_creating && _selectedId == cred.id;
-    if (matchesOffstage) {
-      if (!await EditGuard.mayReplace(_detailKey.currentContext) || !mounted) {
-        return;
-      }
-      setState(() {
-        _detailKey = GlobalKey();
-        if (cred == null) {
-          _creating = false;
-        } else {
-          _selectedId = null;
-        }
-      });
-    }
+  Future<void> _openNarrow(Credential? cred) async {
+    final target = cred?.id ?? MasterDetailEditorController.creating;
+    final ok = await _slot.prepareNarrow(
+      target,
+      isMounted: () => mounted,
+      onCleared: () => setState(() {}),
+    );
+    if (!ok || !mounted) return;
     await SharedCredentialEditPage.route.go(
       context,
       args: cred == null
           ? SharedCredentialEditArgs(
-              initialKind: _kindFilter ?? rc.CredentialKind.ssh,
+              initialKind: _kindFilter ?? CredentialKind.ssh,
             )
           : SharedCredentialEditArgs(credential: cred),
     );
@@ -321,29 +269,29 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
 final class SharedCredentialEditArgs {
   const SharedCredentialEditArgs({
     this.credential,
-    this.initialKind = rc.CredentialKind.ssh,
+    this.initialKind = CredentialKind.ssh,
     this.lockKind = false,
     this.embedded = false,
     this.onSaved,
     this.onDeleted,
   });
 
-  final rc.Credential? credential;
-  final rc.CredentialKind initialKind;
+  final Credential? credential;
+  final CredentialKind initialKind;
   final bool lockKind;
   final bool embedded;
-  final ValueChanged<rc.Credential>? onSaved;
+  final ValueChanged<Credential>? onSaved;
   final VoidCallback? onDeleted;
 }
 
-/// Creates or edits one shared [rc.Credential] (SSH, Monitor, Proxy, or
+/// Creates or edits one shared [Credential] (SSH, Monitor, Proxy, or
 /// Cloudflare service token).
 class SharedCredentialEditPage extends ConsumerStatefulWidget {
   const SharedCredentialEditPage({super.key, this.args});
 
   final SharedCredentialEditArgs? args;
 
-  static const route = AppRoute<rc.Credential?, SharedCredentialEditArgs>(
+  static const route = AppRoute<Credential?, SharedCredentialEditArgs>(
     page: SharedCredentialEditPage.new,
     path: '/route/credential/edit',
   );
@@ -355,16 +303,16 @@ class SharedCredentialEditPage extends ConsumerStatefulWidget {
 
 class _SharedCredentialEditPageState
     extends ConsumerState<SharedCredentialEditPage> {
-  late rc.CredentialKind _kind;
+  late CredentialKind _kind;
   final _nameCtrl = TextEditingController();
   final _userCtrl = TextEditingController();
   final _pwdCtrl = TextEditingController();
   final _agentCtrl = TextEditingController();
   List<String> _keyIds = [];
   bool _forwardAgent = false;
-  rc.Credential? _loaded;
+  Credential? _loaded;
 
-  rc.Credential? get _existing => _loaded;
+  Credential? get _existing => _loaded;
   bool get _embedded => widget.args?.embedded ?? false;
 
   /// What the form holds, to compare with what it held when last stored. Not
@@ -383,26 +331,26 @@ class _SharedCredentialEditPageState
   void initState() {
     super.initState();
     final cur = _loaded = widget.args?.credential;
-    _kind = cur?.kind ?? widget.args?.initialKind ?? rc.CredentialKind.ssh;
+    _kind = cur?.kind ?? widget.args?.initialKind ?? CredentialKind.ssh;
     if (cur != null) {
       _nameCtrl.text = cur.name ?? '';
       switch (cur) {
-        case rc.SshCredential(:final user, :final pwd, :final keyIds, :final identityAgent, :final forwardAgent):
+        case SshCredential(:final user, :final pwd, :final keyIds, :final identityAgent, :final forwardAgent):
           _userCtrl.text = user;
           _pwdCtrl.text = pwd ?? '';
           _keyIds = List<String>.from(keyIds);
           _agentCtrl.text = identityAgent ?? '';
           _forwardAgent = forwardAgent;
-        case rc.MonitorCredential(:final pwd):
+        case MonitorCredential(:final pwd):
           _pwdCtrl.text = pwd ?? '';
-        case rc.ProxyCredential(:final user, :final pwd):
+        case ProxyCredential(:final user, :final pwd):
           _userCtrl.text = user ?? '';
           _pwdCtrl.text = pwd ?? '';
-        case rc.CloudflareCredential(:final clientId, :final clientSecret):
+        case CloudflareCredential(:final clientId, :final clientSecret):
           _userCtrl.text = clientId;
           _pwdCtrl.text = clientSecret;
       }
-    } else if (_kind == rc.CredentialKind.ssh) {
+    } else if (_kind == CredentialKind.ssh) {
       _userCtrl.text = 'root';
     }
     _stored = _entered;
@@ -454,20 +402,20 @@ class _SharedCredentialEditPageState
                 UIs.height13,
               ],
               if (existing == null && !(widget.args?.lockKind ?? false)) ...[
-                SegmentedTabs<rc.CredentialKind>(
+                SegmentedTabs<CredentialKind>(
                   expand: true,
                   selected: _kind,
                   onSelected: (v) => setState(() {
                     final untouched = listEquals(_entered, _stored);
                     _kind = v;
-                    if (v == rc.CredentialKind.ssh &&
+                    if (v == CredentialKind.ssh &&
                         _userCtrl.text.trim().isEmpty) {
                       _userCtrl.text = 'root';
                     }
                     if (untouched) _stored = _entered;
                   }),
                   segments: [
-                    for (final k in rc.CredentialKind.values)
+                    for (final k in CredentialKind.values)
                       SegmentedTab(value: k, label: credentialKindLabel(k)),
                   ],
                 ),
@@ -479,27 +427,27 @@ class _SharedCredentialEditPageState
                 icon: Icons.label_outline,
                 autoFocus: existing == null && !_embedded,
               ),
-              if (_kind != rc.CredentialKind.monitor)
+              if (_kind != CredentialKind.monitor)
                 Input(
                   controller: _userCtrl,
-                  label: _kind == rc.CredentialKind.cloudflare
+                  label: _kind == CredentialKind.cloudflare
                       ? l10n.cloudflareServiceTokenId
                       : libL10n.user,
-                  icon: _kind == rc.CredentialKind.cloudflare
+                  icon: _kind == CredentialKind.cloudflare
                       ? Icons.badge_outlined
                       : Icons.person_outline,
-                  hint: _kind == rc.CredentialKind.ssh ? 'root' : null,
+                  hint: _kind == CredentialKind.ssh ? 'root' : null,
                 ),
               Input(
                 controller: _pwdCtrl,
-                label: _kind == rc.CredentialKind.cloudflare
+                label: _kind == CredentialKind.cloudflare
                     ? l10n.cloudflareServiceTokenSecret
                     : libL10n.pwd,
                 icon: Icons.lock_outline,
                 obscureText: true,
                 onReveal: _hasStoredSecret ? AppAuth.confirm : null,
               ),
-              if (_kind == rc.CredentialKind.ssh) ...[
+              if (_kind == CredentialKind.ssh) ...[
                 _buildKeysTile(pkis),
                 if (sshAgentSupported) ...[
                   Input(
@@ -525,67 +473,35 @@ class _SharedCredentialEditPageState
       ),
     );
 
-    final actions = [
-      if (existing != null)
-        Btn.icon(
-          icon: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.error),
-          text: libL10n.delete,
-          onTap: () => _onDelete(existing),
-        ),
-      Padding(
-        padding: const EdgeInsets.only(right: 8),
-        child: FilledButton(
-          onPressed: _onSave,
-          child: Text(libL10n.save),
-        ),
-      ),
-    ];
-
-    if (_embedded) {
-      return Column(
+    final titleText = existing?.name ?? l10n.sharedCredentials;
+    return EmbeddedEditScaffold(
+      embedded: _embedded,
+      title: Text(titleText),
+      embeddedTitle: Row(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(17, 10, 9, 6),
-            child: Row(
-              children: [
-                Icon(credentialKindIcon(_kind), size: 18),
-                UIs.width7,
-                Expanded(
-                  child: Text(
-                    existing?.name ?? l10n.sharedCredentials,
-                    style: UIs.text15Bold,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                ...actions,
-              ],
+          Icon(credentialKindIcon(_kind), size: 18),
+          UIs.width7,
+          Expanded(
+            child: Text(
+              titleText,
+              style: UIs.text15Bold,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
-          Divider(
-            height: Hairline.thickness,
-            thickness: Hairline.thickness,
-            color: Hairline.color(context),
-          ),
-          Expanded(child: content),
         ],
-      );
-    }
-
-    return Scaffold(
-      appBar: CustomAppBar(
-        title: Text(existing?.name ?? l10n.sharedCredentials),
-        actions: actions,
       ),
+      onSave: _onSave,
+      onDelete: existing == null ? null : () => _onDelete(existing),
       body: content,
     );
   }
 
   bool get _hasStoredSecret => switch (_existing) {
-    rc.SshCredential(:final pwd) => pwd != null && pwd.isNotEmpty,
-    rc.MonitorCredential(:final pwd) => pwd != null && pwd.isNotEmpty,
-    rc.ProxyCredential(:final pwd) => pwd != null && pwd.isNotEmpty,
-    rc.CloudflareCredential() => true,
+    SshCredential(:final pwd) => pwd != null && pwd.isNotEmpty,
+    MonitorCredential(:final pwd) => pwd != null && pwd.isNotEmpty,
+    ProxyCredential(:final pwd) => pwd != null && pwd.isNotEmpty,
+    CloudflareCredential() => true,
     null => false,
   };
 
@@ -624,7 +540,7 @@ class _SharedCredentialEditPageState
     AppRoutes.openServerEdit(context, ServerEditArgs(spi));
   }
 
-  Future<void> _onDelete(rc.Credential existing) async {
+  Future<void> _onDelete(Credential existing) async {
     final impact = Stores.credential.deleteImpact(existing.id);
     final confirmed = await confirmDeleteSharedObject(
       context,
@@ -664,19 +580,19 @@ class _SharedCredentialEditPageState
     final id = _existing?.id ?? ShortId.generate();
     final pwd = _pwdCtrl.text.isEmpty ? null : _pwdCtrl.text;
 
-    final rc.Credential built;
+    final Credential built;
     switch (_kind) {
-      case rc.CredentialKind.ssh:
+      case CredentialKind.ssh:
         final user = _userCtrl.text.trim();
         if (user.isEmpty) {
           Toast.show('${libL10n.empty}: ${libL10n.user}');
           return;
         }
         final agent = _agentCtrl.text.trim();
-        final existingFiles = _existing is rc.SshCredential
-            ? (_existing as rc.SshCredential).identityFiles
+        final existingFiles = _existing is SshCredential
+            ? (_existing as SshCredential).identityFiles
             : const <String>[];
-        built = rc.SshCredential(
+        built = SshCredential(
           id: id,
           name: name,
           user: user,
@@ -686,33 +602,33 @@ class _SharedCredentialEditPageState
           identityAgent: agent.isEmpty ? null : agent,
           forwardAgent: _forwardAgent,
         );
-      case rc.CredentialKind.monitor:
-        built = rc.MonitorCredential(
+      case CredentialKind.monitor:
+        built = MonitorCredential(
           id: id,
           name: name,
           pwd: pwd,
         );
-      case rc.CredentialKind.proxy:
+      case CredentialKind.proxy:
         final user = _userCtrl.text.trim();
         final resolvedUser = user.isEmpty ? null : user;
         if (!_isValidProxyAuth(resolvedUser, pwd)) {
           Toast.show('${libL10n.invalid}: ${libL10n.user}/${libL10n.pwd}');
           return;
         }
-        built = rc.ProxyCredential(
+        built = ProxyCredential(
           id: id,
           name: name,
           user: resolvedUser,
           pwd: pwd,
         );
-      case rc.CredentialKind.cloudflare:
+      case CredentialKind.cloudflare:
         final clientId = _userCtrl.text.trim();
         final clientSecret = _pwdCtrl.text.trim();
         if (clientId.isEmpty || clientSecret.isEmpty) {
           Toast.show(l10n.cloudflareServiceTokenIncomplete);
           return;
         }
-        built = rc.CloudflareCredential(
+        built = CloudflareCredential(
           id: id,
           name: name,
           clientId: clientId,
@@ -721,7 +637,7 @@ class _SharedCredentialEditPageState
     }
 
     if (_existing != null) {
-      rc.Credential? observed = _existing;
+      Credential? observed = _existing;
       while (true) {
         final latest = Stores.credential.fetchOneRaw(_existing!.id);
         if (latest == observed) break;
@@ -741,7 +657,7 @@ class _SharedCredentialEditPageState
 
     // Re-check SOCKS5 references right before persisting in case a concurrent
     // sync attached a SOCKS5 ProxyNode while the overwrite prompt was open.
-    if (built is rc.ProxyCredential &&
+    if (built is ProxyCredential &&
         !_isValidProxyAuth(built.user, built.pwd)) {
       Toast.show('${libL10n.invalid}: ${libL10n.user}/${libL10n.pwd}');
       return;
@@ -775,101 +691,6 @@ class _SharedCredentialEditPageState
           n.credentialId == existing.id &&
           n.type == ProxyType.socks5,
     );
-    return !usedBySocks5 || SshProxy.isValidSocks5Auth(user, pwd);
-  }
-}
-
-/// Picks or creates the shared [rc.Credential] of [kind] a node uses.
-class SharedCredentialTile extends StatelessWidget {
-  const SharedCredentialTile({
-    super.key,
-    required this.kind,
-    required this.credentials,
-    required this.selectedId,
-    required this.onChanged,
-    this.required = false,
-    this.pendingId,
-    this.navTarget,
-  });
-
-  final rc.CredentialKind kind;
-
-  /// The shared credentials of [kind] to pick from. [selectedId] may name
-  /// another (one owned by a server, as a share installs it).
-  final List<rc.Credential> credentials;
-  final String? selectedId;
-  final ValueChanged<String?> onChanged;
-  final bool required;
-
-  /// A credential synced in without its row yet.
-  final String? pendingId;
-
-  /// Where the editor opens; [NavTarget.root] from inside a sheet.
-  final NavTarget? navTarget;
-
-  rc.Credential? get _current {
-    final id = selectedId;
-    if (id == null) return null;
-    final c = credentials.firstWhereOrNull((c) => c.id == id) ??
-        Stores.credential.fetchOne(id);
-    return c?.kind == kind ? c : null;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final current = _current;
-    final subtitle = current != null
-        ? current.displayName
-        : pendingId != null
-        ? '?$pendingId'
-        : (required ? libL10n.empty : libL10n.none);
-    return ListTile(
-      leading: const Icon(Icons.key_outlined),
-      title: Text(l10n.settingsCredentials),
-      subtitle: Text(subtitle, style: current == null ? UIs.text12Grey : null),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Btn.icon(
-            icon: const Icon(Icons.add),
-            text: libL10n.add,
-            onTap: () => _create(context),
-          ),
-          const Icon(Icons.keyboard_arrow_right),
-        ],
-      ),
-      onTap: () => choose(context),
-    ).cardx;
-  }
-
-  /// Opens the pick sheet, or the editor when there is nothing to pick.
-  Future<void> choose(BuildContext context) async {
-    final current = _current;
-    final items = [
-      ?current,
-      for (final c in credentials)
-        if (c.id != current?.id) c,
-    ];
-    if (items.isEmpty) return _create(context);
-    final picked = await context.showPickSheet<rc.Credential>(
-      title: l10n.sharedCredentials,
-      items: items,
-      display: (c) => c.displayName,
-      initial: current == null ? const [] : [current],
-      multi: false,
-      clearable: !required,
-    );
-    if (picked == null || !context.mounted) return;
-    onChanged(picked.firstOrNull?.id);
-  }
-
-  Future<void> _create(BuildContext context) async {
-    final created = await SharedCredentialEditPage.route.go(
-      context,
-      args: SharedCredentialEditArgs(initialKind: kind, lockKind: true),
-      target: navTarget,
-    );
-    if (created == null || created.kind != kind || !context.mounted) return;
-    onChanged(created.id);
+    return !usedBySocks5 || ProxyNode.isValidSocks5Auth(user, pwd);
   }
 }

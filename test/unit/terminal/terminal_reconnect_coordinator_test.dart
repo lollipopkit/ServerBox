@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:server_box/core/ssh/mosh.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
@@ -13,7 +12,8 @@ import 'package:server_box/data/terminal/session_manager.dart';
 import 'package:server_box/data/terminal/terminal_reconnect_coordinator.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
-import 'package:server_box/data/terminal/tmux/tmux_export.dart';
+import 'package:server_box/data/terminal/tmux/tmux_control_client.dart';
+import 'package:server_box/data/terminal/tmux/tmux_control_shell_session.dart';
 import 'package:test/test.dart';
 
 import '../../helpers/test_db.dart';

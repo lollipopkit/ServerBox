@@ -25,7 +25,7 @@ import 'package:server_box/data/model/server/server_private_info.dart';
 /// does not sanitise paths and must not start: two ends with their own opinion
 /// about what a path means is how they stop agreeing, and the one that matters
 /// is the end holding the filesystem.
-class MonitorFileBackend implements FileBackend {
+class MonitorFileBackend extends FileBackend {
   /// Route-backed file backend sharing the server's pooled [RouteMonitorLease]
   /// via [RouteMonitorHolder] (supports multi-URL and `via`-hop Monitor routes
   /// and automatic failover after transport errors) (#2107).
@@ -180,6 +180,7 @@ class MonitorFileBackend implements FileBackend {
   /// Runs [action] against a single pinned [MonitorFileBackend] bound to the
   /// currently acquired Monitor client so multi-step operations (such as
   /// directory replacement and rollback) never split across different agents.
+  @override
   Future<T> runPinned<T>(
     Future<T> Function(MonitorFileBackend pinned) action,
   ) async {

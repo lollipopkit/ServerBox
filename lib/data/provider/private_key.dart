@@ -43,13 +43,14 @@ class PrivateKeyNotifier extends _$PrivateKeyNotifier {
     state = state.copyWith(keys: entityAdd(Stores.key, state.keys, info));
   }
 
-  Future<void> delete(PrivateKeyInfo info) async {
-    // The bytes stored under the id, which may have changed since [info] was read.
-    final stored = _storedKey(info.id) ?? info.key;
+  Future<void> delete(String id) async {
+    // The bytes stored under the id, which may have changed since the caller
+    // last read the record.
+    final stored = _storedKey(id) ?? Stores.key.fetchOne(id)?.key;
     state = state.copyWith(
-      keys: entityDelete(Stores.key, state.keys, info, (e) => e.id),
+      keys: entityDeleteById(Stores.key, state.keys, id, (e) => e.id),
     );
-    _forgetPassphrases([stored]);
+    if (stored != null) _forgetPassphrases([stored]);
     // DB cleared/backfilled ssh_key_id and cascaded server_key, but in-memory
     // Spis still hold the deleted keyId until reloaded.
     try {

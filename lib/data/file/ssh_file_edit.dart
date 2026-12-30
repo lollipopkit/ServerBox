@@ -5,7 +5,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart';
 import 'package:server_box/data/file/backend/sftp_escalation.dart';
 import 'package:server_box/data/file/backend/sftp_sudo.dart';
-import 'package:server_box/data/model/admin/sudo_error.dart';
+import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_issue.dart';
 
@@ -71,21 +71,17 @@ final class SshFileEdit {
     void Function()? onBeforeCommit,
   }) async {
     var useSudo = sudoMode.value && sudoHelper.enabled;
-    String? sudoPassword;
+    SudoAuthToken? sudoAuth;
     int? resolvedSize;
 
     Future<FileEntry?> statTarget() async {
       if (cancelled?.call() ?? false) throw const SudoCancelled();
       if (useSudo) {
-        sudoPassword ??= await sudoHelper.ensurePassword();
-        if (sudoPassword == null || (cancelled?.call() ?? false)) {
-          throw const SudoCancelled();
-        }
         return sudoHelper.statFile(
           remotePath,
           followLinks: true,
-          password: sudoPassword,
-          onPasswordAccepted: (pwd) => sudoPassword = pwd,
+          auth: sudoAuth,
+          onAuthAccepted: (auth) => sudoAuth = auth,
         );
       }
       try {
@@ -95,15 +91,11 @@ final class SshFileEdit {
         if (!sudoHelper.enabled || !isPermissionDenied(e)) rethrow;
         if (!await confirmSudoRetry()) throw const SudoCancelled();
         if (cancelled?.call() ?? false) throw const SudoCancelled();
-        sudoPassword = await sudoHelper.ensurePassword();
-        if (sudoPassword == null || (cancelled?.call() ?? false)) {
-          throw const SudoCancelled();
-        }
         final entry = await sudoHelper.statFile(
           remotePath,
           followLinks: true,
-          password: sudoPassword,
-          onPasswordAccepted: (pwd) => sudoPassword = pwd,
+          auth: sudoAuth,
+          onAuthAccepted: (auth) => sudoAuth = auth,
         );
         if (cancelled?.call() ?? false) throw const SudoCancelled();
         sudoMode.value = true;
@@ -129,8 +121,8 @@ final class SshFileEdit {
       } else if (useSudo) {
         size = await sudoHelper.getFileSize(
           remotePath,
-          password: sudoPassword,
-          onPasswordAccepted: (pwd) => sudoPassword = pwd,
+          auth: sudoAuth,
+          onAuthAccepted: (auth) => sudoAuth = auth,
         );
       } else {
         size = await fallbackSize?.call(remotePath);
@@ -162,8 +154,8 @@ final class SshFileEdit {
           remotePath,
           localPath,
           maxBytes: maxBytes,
-          password: sudoPassword,
-          onPasswordAccepted: (pwd) => sudoPassword = pwd,
+          auth: sudoAuth,
+          onAuthAccepted: (auth) => sudoAuth = auth,
           onProgress: onProgress == null
               ? null
               : (bytes) => onProgress(bytes, resolvedSize),
@@ -191,18 +183,14 @@ final class SshFileEdit {
           if (!sudoHelper.enabled || !isPermissionDenied(e)) rethrow;
           if (!await confirmSudoRetry()) return const SshFileEditCancelled();
           if (cancelled?.call() ?? false) return const SshFileEditCancelled();
-          sudoPassword = await sudoHelper.ensurePassword();
-          if (sudoPassword == null || (cancelled?.call() ?? false)) {
-            return const SshFileEditCancelled();
-          }
           useSudo = true;
           // Refresh baseline right before the escalated read in case the file
           // changed while the user was confirming sudo and entering a password.
           resolved = await sudoHelper.statFile(
             remotePath,
             followLinks: true,
-            password: sudoPassword,
-            onPasswordAccepted: (pwd) => sudoPassword = pwd,
+            auth: sudoAuth,
+            onAuthAccepted: (auth) => sudoAuth = auth,
           );
           if (cancelled?.call() ?? false) return const SshFileEditCancelled();
           if (await validateResolved(resolved) case final problem?) {
@@ -214,8 +202,8 @@ final class SshFileEdit {
             remotePath,
             localPath,
             maxBytes: maxBytes,
-            password: sudoPassword,
-            onPasswordAccepted: (pwd) => sudoPassword = pwd,
+            auth: sudoAuth,
+            onAuthAccepted: (auth) => sudoAuth = auth,
             onProgress: onProgress == null
                 ? null
                 : (bytes) => onProgress(bytes, resolvedSize),
@@ -234,8 +222,8 @@ final class SshFileEdit {
             ? await sudoHelper.statFile(
                 remotePath,
                 followLinks: true,
-                password: sudoPassword,
-                onPasswordAccepted: (pwd) => sudoPassword = pwd,
+                auth: sudoAuth,
+                onAuthAccepted: (auth) => sudoAuth = auth,
               )
             : await rawBackend.stat(remotePath, followLinks: true);
         if (fresh?.size != null && fresh!.size! >= e.size) {
@@ -317,17 +305,13 @@ final class SshFileEditSession {
     required Future<bool> Function() confirmOverwrite,
   }) async {
     var useSudo = sudoMode.value && sudoHelper.enabled;
-    String? sudoPassword;
-    if (useSudo) {
-      sudoPassword = await sudoHelper.ensurePassword();
-      if (sudoPassword == null) return false;
-    }
+    SudoAuthToken? sudoAuth;
 
     Future<bool> escalateForSave() async {
       if (!sudoHelper.enabled) return false;
       if (!await confirmSudoRetry()) return false;
-      sudoPassword = await sudoHelper.ensurePassword();
-      if (sudoPassword == null) return false;
+      sudoAuth = await sudoHelper.verifySudo();
+      if (sudoAuth == null) return false;
       useSudo = true;
       sudoMode.value = true;
       return true;
@@ -343,8 +327,8 @@ final class SshFileEditSession {
           current = await sudoHelper.statFile(
             remotePath,
             followLinks: true,
-            password: sudoPassword,
-            onPasswordAccepted: (pwd) => sudoPassword = pwd,
+            auth: sudoAuth,
+            onAuthAccepted: (auth) => sudoAuth = auth,
           );
           statSucceeded = true;
         } else {
@@ -357,8 +341,8 @@ final class SshFileEditSession {
             current = await sudoHelper.statFile(
               remotePath,
               followLinks: true,
-              password: sudoPassword,
-              onPasswordAccepted: (pwd) => sudoPassword = pwd,
+              auth: sudoAuth,
+              onAuthAccepted: (auth) => sudoAuth = auth,
             );
             statSucceeded = true;
           }
@@ -393,8 +377,8 @@ final class SshFileEditSession {
         written = await sudoHelper.uploadFile(
           localPath,
           remotePath,
-          password: sudoPassword,
-          onPasswordAccepted: (pwd) => sudoPassword = pwd,
+          auth: sudoAuth,
+          onAuthAccepted: (auth) => sudoAuth = auth,
         );
       } else {
         final bytes = await File(localPath).readAsBytes();
@@ -423,8 +407,8 @@ final class SshFileEditSession {
               current = await sudoHelper.statFile(
                 remotePath,
                 followLinks: true,
-                password: sudoPassword,
-                onPasswordAccepted: (pwd) => sudoPassword = pwd,
+                auth: sudoAuth,
+                onAuthAccepted: (auth) => sudoAuth = auth,
               );
               statSucceeded = true;
             } on SudoCancelled {
@@ -451,8 +435,8 @@ final class SshFileEditSession {
           written = await sudoHelper.uploadFile(
             localPath,
             remotePath,
-            password: sudoPassword,
-            onPasswordAccepted: (pwd) => sudoPassword = pwd,
+            auth: sudoAuth,
+            onAuthAccepted: (auth) => sudoAuth = auth,
           );
         }
       }

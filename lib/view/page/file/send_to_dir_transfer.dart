@@ -19,7 +19,12 @@ import 'package:server_box/view/page/file/send_to_rules.dart';
 import 'package:server_box/view/page/file/transfer_announce.dart';
 
 /// Refuses, with a toast, what would destroy or nest [source].
-bool canSendEntry(FileRef source, FileRef destination, {required bool isDir}) {
+bool canSendEntry(
+  FileRef source,
+  FileRef destination, {
+  required bool isDir,
+  ConflictErrorReporter? onError,
+}) {
   // Copying a file onto itself truncates it to nothing: the write opens the
   // destination before the read has finished with it.
   //
@@ -30,7 +35,7 @@ bool canSendEntry(FileRef source, FileRef destination, {required bool isDir}) {
   //
   // Nor onto a directory the source is inside: replacing it takes the source.
   if (!canTransferEntry(source, destination, isDir: isDir)) {
-    Toast.error(libL10n.fail);
+    (onError ?? Toast.error)(libL10n.fail);
     return false;
   }
   return true;
@@ -41,7 +46,8 @@ bool canSendEntry(FileRef source, FileRef destination, {required bool isDir}) {
 /// fallback. All other rename errors (existing target, permission denied,
 /// cancelled sudo, network failure) must surface rather than silently
 /// downloading, overwriting, and deleting.
-bool _isCrossDeviceError(Object error) {
+@visibleForTesting
+bool isCrossDeviceRenameError(Object error) {
   if (error is! FileSystemException) return false;
   final code = error.osError?.errorCode;
   return code == 18 || code == 17;
@@ -74,6 +80,52 @@ Future<void> transferEntriesToDirectory(
   // Before any await: the pane that asked may be gone once the stats or the
   // sheet return.
   final queue = ref.read(fileTransferProvider.notifier);
+  await transferEntriesToDirectoryWith(
+    entries: entries,
+    sourceRefOf: sourceRefOf,
+    sourceBackend: sourceBackend,
+    refreshSource: refreshSource,
+    targetBackend: targetBackend,
+    targetRefOf: targetRefOf,
+    targetDir: targetDir,
+    refreshTarget: refreshTarget,
+    move: move,
+    samePane: samePane,
+    enqueueTransfer: queue.add,
+    isMounted: () => context.mounted,
+    confirmReplace: (taken) => confirmReplaceEntriesSheet(context, taken),
+    onQueued: (ids) => announceQueued(context, ref, ids),
+  );
+}
+
+/// Context- and Riverpod-free core of [transferEntriesToDirectory], decoupling
+/// confirmation sheets, toasts, queue submission, and pinned Monitor backend
+/// creation via callbacks.
+Future<void> transferEntriesToDirectoryWith({
+  required List<FileDragEntry> entries,
+  required FileRef Function(String path) sourceRefOf,
+  required FileBackend sourceBackend,
+  required VoidCallback refreshSource,
+  required FileBackend targetBackend,
+  required FileRef Function(String path) targetRefOf,
+  required String targetDir,
+  required VoidCallback refreshTarget,
+  required bool move,
+  required int Function(FileTransfer transfer) enqueueTransfer,
+  required ConfirmReplaceEntries confirmReplace,
+  bool samePane = false,
+  bool Function()? isMounted,
+  ConflictErrorReporter? onError,
+  void Function(String message)? onSuccess,
+  Future<void> Function(List<int> queuedIds)? onQueued,
+  MonitorFileBackend Function(MonitorFileRef ref)? openMonitorBackend,
+  MonitorRouteSignatureReader? readLiveMonitorRouteSignature,
+}) async {
+  if (entries.isEmpty) return;
+  bool alive() => isMounted?.call() ?? true;
+  final reportError = onError ?? Toast.error;
+  final reportSuccess = onSuccess ?? Toast.success;
+  final openMonitor = openMonitorBackend ?? MonitorFileBackend.forRef;
 
   final windowsDest = targetBackend.traits.windowsPaths;
   var skippedInvalid = false;
@@ -86,7 +138,7 @@ Future<void> transferEntriesToDirectory(
     validEntries.add(entry);
   }
   if (skippedInvalid) {
-    Toast.error(libL10n.invalid);
+    reportError(libL10n.invalid);
   }
   final planned = [
     for (final entry in validEntries)
@@ -95,7 +147,14 @@ Future<void> transferEntriesToDirectory(
         from: sourceRefOf(entry.fullPath),
         to: targetRefOf(BrowsePath.join(targetDir, entry.name)),
       ),
-  ].where((p) => canSendEntry(p.from, p.to, isDir: p.entry.isDir)).toList();
+  ].where(
+    (p) => canSendEntry(
+      p.from,
+      p.to,
+      isDir: p.entry.isDir,
+      onError: reportError,
+    ),
+  ).toList();
   if (planned.isEmpty) return;
 
   // For route-backed Monitor targets, preflight strictly on the route captured
@@ -108,23 +167,26 @@ Future<void> transferEntriesToDirectory(
       planned.first.to is MonitorFileRef) {
     final targetRef = planned.first.to as MonitorFileRef;
     if (targetRef.pinnedNodeId == null) {
-      Toast.error(libL10n.fail);
+      reportError(libL10n.fail);
       return;
     }
-    pinnedPreflightBackend = MonitorFileBackend.forRef(targetRef);
+    pinnedPreflightBackend = openMonitor(targetRef);
     preflightTarget = pinnedPreflightBackend;
   }
 
   final ({SettledNames? settled, String? pinnedNodeId, RouteGraph? pinnedGraph})
   preflight;
   try {
-    preflight = await settleTakenNamesPinned(
-      context,
+    preflight = await settleTakenNamesPinnedWith(
       preflightTarget,
       [
         for (final p in planned)
           (name: p.entry.name, isDir: p.entry.isDir, path: p.to.path),
       ],
+      isMounted: alive,
+      confirmReplace: confirmReplace,
+      onError: reportError,
+      readLiveMonitorRouteSignature: readLiveMonitorRouteSignature,
     );
   } finally {
     if (pinnedPreflightBackend != null) {
@@ -180,7 +242,7 @@ Future<void> transferEntriesToDirectory(
       if (canDirectMove) {
         try {
           final renameBackend = effectiveTo is MonitorFileRef
-              ? (pinnedRenameBackend ??= MonitorFileBackend.forRef(effectiveTo))
+              ? (pinnedRenameBackend ??= openMonitor(effectiveTo))
               : sourceBackend;
           await renameBackend.rename(
             entry.fullPath,
@@ -190,18 +252,18 @@ Future<void> transferEntriesToDirectory(
           renamedAny = true;
           continue;
         } on DestinationExistsException {
-          Toast.error(l10n.nameAlreadyExistsFmt(entry.name));
+          reportError(l10n.nameAlreadyExistsFmt(entry.name));
           continue;
         } catch (e) {
-          if (!_isCrossDeviceError(e)) {
-            Toast.error(libL10n.fail, body: '$e');
+          if (!isCrossDeviceRenameError(e)) {
+            reportError(libL10n.fail, body: '$e');
             continue;
           }
         }
       }
 
       queuedIds.add(
-        queue.add(
+        enqueueTransfer(
           FileTransfer(
             from: from,
             to: effectiveTo,
@@ -220,9 +282,9 @@ Future<void> transferEntriesToDirectory(
   if (renamedAny) {
     refreshSource();
     if (!samePane) refreshTarget();
-    if (queuedIds.isEmpty) Toast.success(libL10n.success);
+    if (queuedIds.isEmpty) reportSuccess(libL10n.success);
   }
-  if (queuedIds.isNotEmpty && context.mounted) {
-    await announceQueued(context, ref, queuedIds);
+  if (queuedIds.isNotEmpty && alive() && onQueued != null) {
+    await onQueued(queuedIds);
   }
 }

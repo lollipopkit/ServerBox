@@ -4,7 +4,7 @@ import 'package:server_box/core/ssh/mosh.dart'
     show isValidMoshPort, isValidMoshServerPath;
 import 'package:server_box/data/model/bmc/bmc_cfg.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
-import 'package:server_box/data/model/route/credential.dart' as rc;
+import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -292,7 +292,7 @@ final class MonitorSectionState {
     return _certAddr?.trim() == addr ? cert.value : null;
   }
 
-  void initFromNode(MonitorNode node, rc.MonitorCredential? cred) {
+  void initFromNode(MonitorNode node, MonitorCredential? cred) {
     addrCtrl.text = node.url.toString();
     pwdCtrl.text = cred?.pwd ?? '';
     cert.value = node.certSha256;

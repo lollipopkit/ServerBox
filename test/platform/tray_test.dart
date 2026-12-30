@@ -1,5 +1,13 @@
+import 'dart:ui' show Locale;
+
+import 'package:fl_lib/fl_lib.dart';
+import 'package:fl_lib/generated/l10n/lib_l10n.dart';
+import 'package:fl_lib/generated/l10n/lib_l10n_en.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
+import 'package:server_box/core/service/theme_host.dart';
 import 'package:server_box/data/model/app/tray.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/status/conn.dart';
@@ -10,6 +18,11 @@ import 'package:server_box/data/model/server/status/net_speed.dart';
 import 'package:server_box/data/model/server/status/status_history.dart';
 import 'package:server_box/data/model/server/status/temp.dart';
 import 'package:server_box/data/model/server/system.dart';
+import 'package:server_box/data/res/misc.dart';
+import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/view/tray.dart';
+
+import '../helpers/test_db.dart';
 
 /// What the tray shows, without the tray.
 ///
@@ -262,6 +275,83 @@ void main() {
           (line['readings']! as List).single as Map<String, Object?>;
       expect(reading['key'], 'swap');
       expect(line['chart'], [0.1, 0.2, 0.3]);
+    });
+  });
+
+  group('menu label locale resolution', () {
+    test('resolves explicit stored locale directly without relying on global libL10n', () {
+      expect(libL10n.localeName, 'en');
+      final zh = lookupLibLocalizations(const Locale('zh'));
+      final labels = TrayService.resolveMenuLabels(
+        localeSetting: 'zh',
+        platformLocales: const [Locale('en', 'US')],
+      );
+
+      expect(labels.open, '${zh.open} ServerBox');
+      expect(labels.servers, zh.servers);
+      expect(labels.empty, zh.empty);
+      expect(labels.settings, zh.setting);
+      expect(labels.quit, zh.exit);
+      expect(labels.settings, isNot(LibLocalizationsEn().setting));
+    });
+
+    test('falls back to platformLocales when stored locale is empty, and to English when unsupported', () {
+      final ja = lookupLibLocalizations(const Locale('ja'));
+      final fromPlatform = TrayService.resolveMenuLabels(
+        localeSetting: '',
+        platformLocales: const [Locale('ja', 'JP')],
+      );
+      expect(fromPlatform.settings, ja.setting);
+      expect(fromPlatform.quit, ja.exit);
+
+      final en = LibLocalizationsEn();
+      final fallback = TrayService.resolveMenuLabels(
+        localeSetting: '',
+        platformLocales: const [Locale('zz')],
+      );
+      expect(fallback.open, '${en.open} ServerBox');
+      expect(fallback.settings, en.setting);
+      expect(fallback.quit, en.exit);
+    });
+
+    test('TrayService pushes localized labels before any widget tree syncs global libL10n', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      await openTestDb();
+      initThemeHost();
+      addTearDown(() async {
+        await getIt.reset();
+        await closeTestDb();
+      });
+
+      expect(libL10n.localeName, 'en');
+      Stores.setting.locale.put('zh');
+      const channel = MethodChannel('${Miscs.pkgName}/tray');
+      final updates = <Map<Object?, Object?>>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'update' && call.arguments is Map) {
+              updates.add(call.arguments as Map<Object?, Object?>);
+            }
+            return null;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(trayServiceProvider);
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+
+      expect(updates, isNotEmpty);
+      final zh = lookupLibLocalizations(const Locale('zh'));
+      final labels = updates.last['labels'] as Map<Object?, Object?>;
+      expect(labels['open'], '${zh.open} ServerBox');
+      expect(labels['servers'], zh.servers);
+      expect(labels['empty'], zh.empty);
+      expect(labels['settings'], zh.setting);
+      expect(labels['quit'], zh.exit);
     });
   });
 }

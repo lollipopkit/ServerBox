@@ -3,8 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
-import 'package:server_box/core/ssh/half_close.dart';
-import 'package:server_box/core/utils/tcp_connect.dart';
+import 'package:server_box/core/transport/half_close.dart';
+import 'package:server_box/core/transport/tcp_connect.dart';
 
 /// Direct TCP [SSHSocket] that caches the resolved numeric peer IP at connect
 /// time so Mosh UDP sessions can dial the exact same IP/address family (even

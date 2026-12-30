@@ -3,21 +3,22 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/app.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
+import 'package:server_box/view/page/edit_args.dart';
 import 'package:server_box/view/page/file/args.dart';
 import 'package:server_box/view/page/routes.dart';
-import 'package:server_box/view/page/server/edit/edit_args.dart';
 import 'package:server_box/view/page/ssh/page/args.dart';
 
 void main() {
   tearDown(installAppRoutes);
 
   testWidgets(
-    'register forwards openSsh, openLocalFiles, openServerFiles, and openServerEdit',
+    'register forwards openSsh, openLocalFiles, openServerFiles, openServerEdit, and openPluginRun',
     (tester) async {
     SshPageArgs? seenSsh;
     LocalFilePageArgs? seenLocal;
     ServerFilePageArgs? seenServer;
     ServerEditArgs? seenEdit;
+    PluginRunArgs? seenPlugin;
     BuildContext? capturedContext;
 
     AppRoutes.register(
@@ -35,6 +36,9 @@ void main() {
       openServerEdit: (context, args) async {
         seenEdit = args;
         return true;
+      },
+      openPluginRun: (context, args) async {
+        seenPlugin = args;
       },
     );
 
@@ -77,5 +81,9 @@ void main() {
     );
     expect(seenEdit, same(editArgs));
     expect(editResult, isTrue);
+
+    const pluginArgs = PluginRunArgs('example.plugin', initialServerId: 'srv-route');
+    await AppRoutes.openPluginRun(capturedContext!, pluginArgs);
+    expect(seenPlugin, same(pluginArgs));
   });
 }

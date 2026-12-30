@@ -527,4 +527,171 @@ void main() {
     settings.set('appMcp', {'enabled': true, 'path': 'legacy', 'listen': 42});
     expect(settings.appMcp.get(), isNull);
   });
+
+  test(
+    'rejects missing or duplicate Authorization with 401 and duplicate protocol or content-type headers with 400',
+    () async {
+      await initRustLibForTest();
+      await openTestDb();
+      addTearDown(closeTestDb);
+      addTearDown(getIt.unregister<SettingStore>);
+      final dir = await Directory.systemTemp.createTemp();
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/app-mcp.json');
+      final token = await createMcpToken(file, 'test');
+      final servers = _seedServers();
+      final container = ProviderContainer(
+        overrides: [serversProvider.overrideWith(() => _Servers(servers))],
+      );
+      addTearDown(container.dispose);
+      final server = await bindAppMcp(file, container, port: 0);
+      addTearDown(() => server.close(force: true));
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+
+      final pingBody = jsonEncode({
+        'jsonrpc': '2.0',
+        'id': 1,
+        'method': 'ping',
+      });
+
+      Future<int> postRaw(List<String> headerLines) async {
+        final socket = await Socket.connect('127.0.0.1', server.port);
+        addTearDown(socket.destroy);
+        final payload = utf8.encode(pingBody);
+        final req = [
+          'POST /mcp HTTP/1.1',
+          'Host: 127.0.0.1:${server.port}',
+          'Connection: close',
+          'Content-Length: ${payload.length}',
+          ...headerLines,
+          '',
+          '',
+        ].join('\r\n');
+        socket.add(utf8.encode(req));
+        socket.add(payload);
+        await socket.flush();
+        final raw = utf8.decode(
+          await socket.fold<List<int>>(<int>[], (a, b) => a..addAll(b)),
+        );
+        final statusLine = raw.split('\r\n').first;
+        return int.parse(statusLine.split(' ')[1]);
+      }
+
+      // Missing Authorization -> 401.
+      expect(
+        await postRaw(const [
+          'Accept: application/json, text/event-stream',
+          'Content-Type: application/json',
+        ]),
+        401,
+      );
+
+      // Duplicate Authorization -> 401 (never 503).
+      expect(
+        await postRaw([
+          'Authorization: Bearer $token',
+          'Authorization: Bearer $token',
+          'Accept: application/json, text/event-stream',
+          'Content-Type: application/json',
+        ]),
+        401,
+      );
+
+      // Duplicate mcp-protocol-version -> 400 (never 503).
+      expect(
+        await postRaw([
+          'Authorization: Bearer $token',
+          'Accept: application/json, text/event-stream',
+          'Content-Type: application/json',
+          'mcp-protocol-version: 2025-06-18',
+          'mcp-protocol-version: 2025-06-18',
+        ]),
+        400,
+      );
+
+      // Absent Content-Type passes null through to MCP validation (415, not 503).
+      expect(
+        await postRaw([
+          'Authorization: Bearer $token',
+          'Accept: application/json, text/event-stream',
+        ]),
+        415,
+      );
+
+      // Multi-value Content-Type headers (defended against even if HttpHeaders
+      // does not overwrite them) return 400 rather than throwing -> 503.
+      final fakeRes = _FakeHttpResponse();
+      final fakeReq = _FakeHttpRequest(
+        headers: _FakeHttpHeaders({
+          HttpHeaders.authorizationHeader: ['Bearer $token'],
+          HttpHeaders.acceptHeader: ['application/json, text/event-stream'],
+          HttpHeaders.contentTypeHeader: ['application/json', 'text/plain'],
+        }),
+        response: fakeRes,
+      );
+      await handleAppMcpRequestForTest(fakeReq, file, container);
+      expect(fakeRes.statusCode, 400);
+
+      // Single headers still succeed.
+      final ok = await send(client, server.port, token, {
+        'id': 2,
+        'method': 'ping',
+      }, version: '2025-06-18');
+      expect(ok.statusCode, 200);
+      await ok.drain<void>();
+    },
+  );
+}
+
+final class _FakeHttpHeaders extends Fake implements HttpHeaders {
+  _FakeHttpHeaders(this._map);
+
+  final Map<String, List<String>> _map;
+
+  @override
+  List<String>? operator [](String name) => _map[name.toLowerCase()];
+}
+
+final class _FakeHttpResponse extends Fake implements HttpResponse {
+  @override
+  int statusCode = 200;
+
+  @override
+  bool persistentConnection = true;
+
+  @override
+  int contentLength = -1;
+
+  @override
+  Future<void> close() async {}
+}
+
+final class _FakeHttpRequest extends Fake implements HttpRequest {
+  _FakeHttpRequest({required this.headers, required this.response});
+
+  @override
+  Uri get uri => Uri(path: '/mcp');
+
+  @override
+  String get method => 'POST';
+
+  @override
+  final HttpHeaders headers;
+
+  @override
+  final HttpResponse response;
+
+  @override
+  StreamSubscription<Uint8List> listen(
+    void Function(Uint8List event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => const Stream<Uint8List>.empty().listen(
+    onData,
+    onError: onError,
+    onDone: onDone,
+    cancelOnError: cancelOnError,
+  );
 }

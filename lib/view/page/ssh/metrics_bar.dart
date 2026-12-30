@@ -1,7 +1,6 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:server_box/data/model/app/server_detail_card.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/metric.dart';
 import 'package:server_box/data/provider/server/reading_fmt.dart';
@@ -68,10 +67,10 @@ final class TerminalMetricsBarView extends StatelessWidget {
   });
 
   static const _slots = [
-    (ServerMetricKind.cpu, ServerDetailCards.cpu),
-    (ServerMetricKind.mem, ServerDetailCards.mem),
-    (ServerMetricKind.netSpeed, ServerDetailCards.net),
-    (ServerMetricKind.disk, ServerDetailCards.disk),
+    ServerMetricKind.cpu,
+    ServerMetricKind.mem,
+    ServerMetricKind.netSpeed,
+    ServerMetricKind.disk,
   ];
 
   @override
@@ -113,10 +112,10 @@ final class TerminalMetricsBarView extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  for (final (i, (kind, card)) in _slots.indexed) ...[
+                  for (final (i, kind) in _slots.indexed) ...[
                     if (i > 0) const SizedBox(width: 16),
                     _Reading(
-                      icon: card.icon,
+                      icon: kind.icon,
                       iconColor: iconColor,
                       metric: all.firstWhereOrNull((m) => m.kind == kind),
                       style: valueStyle,

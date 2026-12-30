@@ -58,7 +58,7 @@ final class ContainerNotifierProvider
   }
 }
 
-String _$containerNotifierHash() => r'85720e9e6c66d53ce1d3a66c41fc0aa60344c984';
+String _$containerNotifierHash() => r'db618685b8263ba096d63ed844ceb6136a4ba754';
 
 final class ContainerNotifierFamily extends $Family
     with

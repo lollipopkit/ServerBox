@@ -5,42 +5,15 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart';
 import 'package:server_box/core/route/connection.dart';
-import 'package:server_box/core/route/route_transport.dart';
 import 'package:server_box/core/ssh/direct_socket.dart';
+import 'package:server_box/core/ssh/route_transport_socket.dart';
+import 'package:server_box/core/ssh/shell_backend.dart';
 import 'package:server_box/core/utils/late_value.dart';
+import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/server_route.dart';
 import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/src/rust/api/mosh.dart' as mosh_ffi;
 import 'package:xterm_plus/ui.dart';
-
-/// Categories of Mosh bootstrap or UDP session failures.
-enum MoshErrType {
-  /// `mosh-server` was not found on the remote host.
-  serverNotFound,
-
-  /// Authenticated UDP handshake timed out (typically blocked UDP 60000-61000).
-  udpTimeout,
-
-  /// Invalid Mosh configuration (e.g. malformed port range or server path).
-  invalidConfig,
-
-  /// Unacknowledged input buffer exceeded the 1 MiB transport limit.
-  sendBufferFull,
-
-  /// Other bootstrap or transport failure.
-  connectFailed,
-}
-
-/// Structured error raised when starting a Mosh session fails.
-final class MoshException implements Exception {
-  const MoshException(this.type, this.message);
-
-  final MoshErrType type;
-  final String message;
-
-  @override
-  String toString() => 'MoshException(${type.name}): $message';
-}
 
 /// Reason a [MoshShellSession] ended.
 enum MoshCloseReason {

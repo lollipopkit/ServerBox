@@ -453,7 +453,14 @@ extension _TailscaleOnboarding on _SshDiscoveryViewState {
     }
     try {
       if (Stores.tailscaleAccount.serverIdsUsing(account.id).isEmpty) {
-        _tsNotifier?.delete(account);
+        final notifier = _tsNotifier;
+        if (notifier != null) {
+          unawaited(
+            notifier.delete(account.id).catchError((Object e, StackTrace s) {
+              Loggers.app.warning('Tailscale onboarding cleanup', e, s);
+            }),
+          );
+        }
         if (_tsAccount?.id == account.id) {
           _tsAccount = null;
           _tsAccountOwned = false;
@@ -536,7 +543,15 @@ extension _TailscaleOnboarding on _SshDiscoveryViewState {
       scheduleMicrotask(() {
         try {
           if (Stores.tailscaleAccount.serverIdsUsing(account.id).isEmpty) {
-            notifier.delete(account);
+            unawaited(
+              notifier.delete(account.id).catchError((Object e, StackTrace s) {
+                Loggers.app.warning(
+                  'Tailscale onboarding dispose cleanup',
+                  e,
+                  s,
+                );
+              }),
+            );
           }
         } catch (e, s) {
           Loggers.app.warning('Tailscale onboarding dispose cleanup', e, s);

@@ -797,6 +797,54 @@ mod shell {
         let chmod_pos = script.rfind("chmod -- \"$mode\"").expect("chmod");
         assert!(chown_pos < chmod_pos, "chown must precede chmod: {script}");
     }
+
+    #[test]
+    fn root_atomic_write_script_runs_directly_over_stdin_without_password() {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let run_root_script = |script: &str| {
+            let mut child = Command::new("/bin/sh")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+            child.wait_with_output().unwrap()
+        };
+
+        // Works when wrapped in a closed-stdin subshell like SftpSudoHelper._runPrivileged.
+        let dest = dir.path().join("direct.conf");
+        std::fs::write(&dest, b"old").unwrap();
+        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let inner = root_atomic_write_script(dest.to_str().unwrap(), "aGVsbG8=");
+        let wrapped = format!("(\n{inner}\n) </dev/null");
+        let out = run_root_script(&wrapped);
+        assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
+        assert_eq!(std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777, 0o640);
+        let rec = parse_sudo_stat(&String::from_utf8_lossy(&out.stdout))
+            .unwrap()
+            .expect("framed stat");
+        assert_eq!(rec.name, "direct.conf");
+        assert_eq!(rec.size, Some(5));
+        assert_eq!(rec.mode, Some(0o640));
+
+        // Empty payload writes 0 bytes cleanly.
+        let empty = dir.path().join("empty.conf");
+        let out = run_root_script(&root_atomic_write_script(empty.to_str().unwrap(), ""));
+        assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(std::fs::read(&empty).unwrap(), b"");
+
+        // Broken symlink fails closed without destroying the symlink.
+        let broken = dir.path().join("broken_root_link");
+        std::os::unix::fs::symlink(dir.path().join("missing_parent/target"), &broken).unwrap();
+        let out = run_root_script(&root_atomic_write_script(broken.to_str().unwrap(), "aGk="));
+        assert!(!out.status.success(), "broken symlink must fail closed");
+        assert!(broken.symlink_metadata().unwrap().file_type().is_symlink());
+    }
 }
 
 #[test]

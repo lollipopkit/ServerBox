@@ -23,16 +23,12 @@ _ServerShare _$ServerShareFromJson(Map<String, dynamic> json) => _ServerShare(
   proxy: json['proxy'] == null
       ? null
       : SshProxy.fromJson(json['proxy'] as Map<String, dynamic>),
-  credentials:
-      (json['credentials'] as List<dynamic>?)
-          ?.map((e) => e as Map<String, dynamic>)
-          .toList() ??
-      const <Map<String, dynamic>>[],
-  nodes:
-      (json['nodes'] as List<dynamic>?)
-          ?.map((e) => e as Map<String, dynamic>)
-          .toList() ??
-      const <Map<String, dynamic>>[],
+  credentials: json['credentials'] == null
+      ? const <Credential>[]
+      : _credentialsFromJson(json['credentials'] as List?),
+  nodes: json['nodes'] == null
+      ? const <Node>[]
+      : _nodesFromJson(json['nodes'] as List?),
   expiresAt: (json['expiresAt'] as num?)?.toInt(),
 );
 
@@ -44,7 +40,7 @@ Map<String, dynamic> _$ServerShareToJson(_ServerShare instance) =>
       'pve': instance.pve,
       'bmc': instance.bmc,
       'proxy': instance.proxy,
-      'credentials': instance.credentials,
-      'nodes': instance.nodes,
+      'credentials': _credentialsToJson(instance.credentials),
+      'nodes': _nodesToJson(instance.nodes),
       'expiresAt': instance.expiresAt,
     };

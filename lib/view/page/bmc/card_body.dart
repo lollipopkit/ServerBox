@@ -11,7 +11,7 @@ import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/src/rust/api/bmc.dart';
 import 'package:server_box/view/page/bmc/common.dart';
 import 'package:server_box/view/page/bmc/panel.dart';
-import 'package:server_box/view/page/server/card/style.dart';
+import 'package:server_box/view/widget/chart/mini_charts.dart';
 import 'package:server_box/view/widget/status/status_shell.dart';
 
 /// Card-mode body content (failure banner, power telemetry, health status, and

@@ -3,11 +3,16 @@ import 'dart:io';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/data/model/route/credential.dart' as route;
+import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
+import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/data/store/stores.dart';
 
 import '../../helpers/route_fixture.dart';
+import '../../helpers/test_db.dart';
 
 /// A server removed while its notifier was alive must not error the provider.
 ///
@@ -32,15 +37,9 @@ void main() {
 
   tearDownAll(() async => tempDir.delete(recursive: true));
 
-  setUp(() async {
-    SqliteDb.openInMemory();
-    await Stores.init();
-  });
+  setUp(() => openTestDb(initStores: true));
 
-  tearDown(() async {
-    await getIt.reset();
-    await SqliteDb.close();
-  });
+  tearDown(closeTestDb);
 
   /// Lets the end-of-event-loop refresh Riverpod scheduled for the invalidated
   /// element run, while the listener below is still attached.
@@ -94,5 +93,77 @@ void main() {
       returnsNormally,
       reason: 'a removed record must not leave its provider in error state',
     );
+  });
+
+  test('aborted delServer releases deletion guards and allows subsequent confirmed deletion', () async {
+    Stores.server.saveWithOwned(
+      const Spi(
+        id: 'bastion',
+        name: 'Bastion',
+        routes: [ServerRoute(nodeId: 'n-b')],
+      ),
+      credentials: const [
+        route.SshCredential(id: 'c-b', ownerServerId: 'bastion', user: 'root'),
+      ],
+      nodes: const [
+        SshNode(
+          id: 'n-b',
+          ownerServerId: 'bastion',
+          host: '10.0.0.1',
+          port: 22,
+          credentialId: 'c-b',
+        ),
+      ],
+    );
+    Stores.server.saveWithOwned(
+      const Spi(
+        id: 'dependent',
+        name: 'Dependent',
+        routes: [ServerRoute(nodeId: 'n-d')],
+      ),
+      credentials: const [
+        route.SshCredential(id: 'c-d', ownerServerId: 'dependent', user: 'root'),
+      ],
+      nodes: const [
+        SshNode(
+          id: 'n-d',
+          ownerServerId: 'dependent',
+          host: '10.0.0.2',
+          port: 22,
+          credentialId: 'c-d',
+          via: 'n-b',
+        ),
+      ],
+    );
+
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(serversProvider);
+    final sub = container.listen(serverProvider('bastion'), (_, _) {});
+    addTearDown(sub.close);
+
+    // Unconfirmed impact check aborts deletion; `finally` must run all
+    // deletion disposers cleanly while keeping the server intact.
+    await expectLater(
+      container.read(serversProvider.notifier).delServer(
+        'bastion',
+        confirmedAffectedServerIds: const {},
+      ),
+      throwsA(isA<DeleteImpactChangedException>()),
+    );
+    await settle();
+    expect(Stores.server.fetchOneRaw('bastion'), isNotNull);
+    expect(container.read(serversProvider).servers.containsKey('bastion'), isTrue);
+
+    // Re-running with full confirmation succeeds and settles cleanly.
+    await container.read(serversProvider.notifier).delServer(
+      'bastion',
+      confirmedAffectedServerIds: const {'dependent'},
+      confirmedServersLeftWithoutEnabledRoute: const {'dependent'},
+    );
+    await settle();
+    expect(Stores.server.fetchOneRaw('bastion'), isNull);
+    expect(container.read(serversProvider).servers.containsKey('bastion'), isFalse);
+    expect(() => container.read(serverProvider('bastion')), returnsNormally);
   });
 }

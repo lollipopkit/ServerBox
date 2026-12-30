@@ -9,7 +9,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
-import 'package:server_box/core/route.dart';
 import 'package:server_box/data/model/bmc/bmc_credential.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
 import 'package:server_box/data/model/route/credential.dart';
@@ -26,6 +25,7 @@ import 'package:server_box/view/page/port_forward.dart';
 import 'package:server_box/view/page/private_key/list.dart';
 import 'package:server_box/view/page/route/credentials_page.dart';
 import 'package:server_box/view/page/route/nodes_page.dart';
+import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/page/server/edit/edit.dart';
 import 'package:server_box/view/page/setting/entry.dart';
 import 'package:server_box/view/page/tailscale/list.dart';
@@ -298,6 +298,50 @@ void main() {
     expect(field('beta'), findsOneWidget);
     expect(field('alpha'), findsNothing);
   });
+
+  for (final what in ['private keys', 'shared credentials', 'shared nodes']) {
+    testWidgets(
+      '$what: offstage draft survives wide->narrow->wide and guards narrow reopen',
+      (tester) async {
+        final (page, seed, names) = pages[what]!;
+        seed();
+        await open(tester, page);
+        final [first, _] = names;
+
+        await tester.tap(find.text(first).first);
+        await frames(tester);
+        expect(field(first), findsOneWidget);
+
+        await tester.enterText(field(first), 'draft-$first');
+        await tester.pump();
+
+        // Shrink below AdaptivePanes.kSplitWidth (800): editor moves offstage.
+        tester.view.physicalSize = const Size(AdaptivePanes.kSplitWidth - 1, 900);
+        await frames(tester);
+        expect(field('draft-$first'), findsNothing);
+
+        // Tapping the same record in narrow mode asks before dropping the draft.
+        await tester.tap(find.text(first).first);
+        await frames(tester);
+        await answer(tester, libL10n.cancel);
+
+        // Widening back to AdaptivePanes.kSplitWidth restores the exact draft.
+        tester.view.physicalSize = const Size(AdaptivePanes.kSplitWidth, 900);
+        await frames(tester);
+        expect(field('draft-$first'), findsOneWidget);
+
+        // Shrink again, confirm discard on narrow tap: standalone editor opens clean.
+        tester.view.physicalSize = const Size(AdaptivePanes.kSplitWidth - 1, 900);
+        await frames(tester);
+        await tester.tap(find.text(first).first);
+        await frames(tester);
+        await answer(tester, libL10n.ok);
+        expect(field(first), findsOneWidget);
+        expect(field('draft-$first'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   group('an editor that is a page of its own', () {
     Future<void> asksOnce(WidgetTester tester, Widget page, String typed) async {

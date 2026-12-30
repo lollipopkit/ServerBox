@@ -11,8 +11,8 @@ import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/route/host_key_probe.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
-import 'package:server_box/core/ssh/host_key_probe.dart';
 import 'package:server_box/core/ssh/socks5.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
@@ -549,11 +549,13 @@ void main() {
     }) async {
       final client = (await RouteDialService.dialSsh(
         spi,
-        timeout: const Duration(seconds: 8),
         knownHostFingerprints: const {},
         hostCertAuthorities: const [],
-        onHostKeyPrompt: (_) async => true,
-        onHostKeyAccepted: (_, _) {},
+        options: RouteDialOptions(
+          timeout: const Duration(seconds: 8),
+          onHostKeyPrompt: (_) async => true,
+          onHostKeyAccepted: (_, _) {},
+        ),
       )).client;
       try {
         await client.authenticated;
@@ -587,11 +589,13 @@ void main() {
       final before = socks5NoAuth.connectionsHandled;
       final client = (await RouteDialService.dialSsh(
         spi,
-        timeout: const Duration(seconds: 8),
         knownHostFingerprints: const {},
         hostCertAuthorities: const [],
-        onHostKeyPrompt: (_) async => true,
-        onHostKeyAccepted: (_, _) {},
+        options: RouteDialOptions(
+          timeout: const Duration(seconds: 8),
+          onHostKeyPrompt: (_) async => true,
+          onHostKeyAccepted: (_, _) {},
+        ),
       )).client;
       try {
         await client.authenticated;

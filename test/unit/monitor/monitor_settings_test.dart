@@ -229,6 +229,55 @@ void main() {
       expect(MonitorApiToken.listFrom(null), isEmpty);
       expect(MonitorApiToken.listFrom(const []), isEmpty);
     });
+
+    test('malformed API token and MCP policy JSON degrades safely without TypeError', () {
+      expect(MonitorApiToken.listFrom('not-a-list'), isEmpty);
+      expect(MonitorApiToken.listFrom(const {'bad': true}), isEmpty);
+
+      final tokens = MonitorApiToken.listFrom([
+        'not-a-map',
+        {1: 'non-string-key'},
+        {'id': 'not-an-int', 'name': 'skip'},
+        {
+          'id': 7,
+          'name': 123,
+          'scopes': 'read',
+          'commands': {'mode': 99, 'allow': 'df', 'deny': [1, 'rm *']},
+          'created_at': 100,
+          'expires_at': false,
+          'expired': 'yes',
+          'last_used_at': 42,
+          'last_used_ip': ['1.2.3.4'],
+        },
+      ]);
+      expect(tokens.length, 1);
+      final token = tokens.single;
+      expect(token.id, 7);
+      expect(token.name, '');
+      expect(token.scopes, isEmpty);
+      expect(token.commands.mode, MonitorMcpCommandPolicy.modeAllowAll);
+      expect(token.commands.allow, isEmpty);
+      expect(token.commands.deny, ['rm *']);
+      expect(token.createdAt, '');
+      expect(token.expiresAt, '');
+      expect(token.expired, isFalse);
+      expect(token.lastUsedAt, isNull);
+      expect(token.lastUsedIp, isNull);
+
+      expect(
+        () => MonitorApiToken.fromJson(const {'id': 'bad'}),
+        throwsFormatException,
+      );
+
+      final policy = MonitorMcpPolicy.fromJson({
+        'scopes': 'not-a-list',
+        'commands': 'not-a-map',
+        'config_scopes': 42,
+      });
+      expect(policy.scopes, MonitorApiToken.allScopes);
+      expect(policy.configScopes, MonitorApiToken.allScopes);
+      expect(policy.commands.mode, MonitorMcpCommandPolicy.modeAllowAll);
+    });
   });
 }
 

@@ -9,7 +9,6 @@ import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/store/server.dart' show ServerChangedConcurrently;
 
 /// Architectural guardrails ensuring new features reuse the unified
 /// route-level failover primitives instead of hand-rolling single-transport
@@ -81,11 +80,10 @@ void main() {
 
     test('direct ensureShellClient calls stay confined to approved layers', () {
       const allowed = <String>{
+        'lib/data/file/file_transport_coordinator.dart',
         'lib/data/provider/server/single.dart',
         'lib/data/provider/server/tcp_dialer.dart',
         'lib/data/provider/port_forward.dart',
-        'lib/view/page/file/sftp.dart',
-        'lib/view/page/file/send_to_backend.dart',
         'lib/view/page/server/widget/server_func_btns.dart',
         'lib/view/page/virt/console_connect.dart',
         'lib/data/provider/virt/libvirt_backend.dart',

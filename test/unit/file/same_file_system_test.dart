@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:server_box/data/model/file/file_ref.dart';
+import 'package:server_box/data/file/transfer_refs.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/file/send_to.dart';
@@ -19,11 +19,11 @@ void main() {
       user: 'u',
       pwd: 'before',
     );
-    final before = SshFileRef.forServer(spi, '/srv');
+    final before = TransferRefs.sshForServer(spi, '/srv');
 
     final cred = Stores.credential.fetch().whereType<route.SshCredential>().single;
     Stores.credential.put(cred.copyWith(pwd: () => 'after'));
-    final after = SshFileRef.forServer(spi, '/srv/inner');
+    final after = TransferRefs.sshForServer(spi, '/srv/inner');
 
     expect(
       before.creds.routeGraph.endpointKey,

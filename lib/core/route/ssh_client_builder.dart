@@ -3,19 +3,19 @@ import 'dart:async';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/dial_context.dart';
 import 'package:server_box/core/route/failures.dart';
-import 'package:server_box/core/route/route_transport.dart';
 import 'package:server_box/core/ssh/agent.dart';
 import 'package:server_box/core/ssh/algorithms.dart';
 import 'package:server_box/core/ssh/auth.dart';
-import 'package:server_box/core/ssh/client.dart' show GenSSHClientStatus;
 import 'package:server_box/core/ssh/dial_hooks.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
 import 'package:server_box/core/ssh/identities.dart';
 import 'package:server_box/core/ssh/key_unlock.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
+import 'package:server_box/core/ssh/route_transport_socket.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/route_transport.dart';
 import 'package:server_box/core/utils/transport_failover.dart'
     show isSshAuthCancelled;
 import 'package:server_box/data/model/app/error.dart';
@@ -313,7 +313,6 @@ buildSshClientForNode(
 
   try {
     if (keyRefs.isNotEmpty) {
-      context.onStatus?.call(GenSSHClientStatus.key);
       if (context.privateKeysByKeyId case final preloaded?) {
         for (final ref in keyRefs) {
           cancel.throwIfCancelled();
@@ -386,8 +385,6 @@ buildSshClientForNode(
           ),
         );
       }
-    } else if (cred.pwd?.isNotEmpty == true) {
-      context.onStatus?.call(GenSSHClientStatus.pwd);
     }
     cancel.throwIfCancelled();
   } catch (_) {

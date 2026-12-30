@@ -44,7 +44,7 @@ final class KeybindingsProvider
   }
 }
 
-String _$keybindingsHash() => r'61f49f7dbe805cfda1294d85b9ca3804e4209886';
+String _$keybindingsHash() => r'06e60d8d46201940ddf092c6c457e9565a5e7220';
 
 /// The keyboard shortcuts, as changed on the settings page.
 

@@ -18,7 +18,7 @@ class SystemDetector {
     final addr = SpiRouteQuery.displayAddrOf(spi);
     final configured = spi.customSystemType;
     if (configured != null) {
-      dprint('Using custom system type ${configured.name} for $addr');
+      Loggers.app.fine('Using custom system type ${configured.name} for $addr');
       return configured;
     }
 
@@ -38,7 +38,7 @@ class SystemDetector {
     }
 
     // Preserve the historical Linux default when neither probe succeeds.
-    dprint('Defaulting to Linux system type for $addr');
+    Loggers.app.fine('Defaulting to Linux system type for $addr');
     return SystemType.linux;
   }
 }

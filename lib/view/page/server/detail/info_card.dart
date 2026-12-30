@@ -1,6 +1,5 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/service/self_addr.dart';
@@ -321,35 +320,21 @@ class ServerDetailInfoCard extends StatelessWidget {
 /// revealing does re-flow the row a little. Monospacing the placeholder alone
 /// would swap that for a bullet run that does not look like the text it stands
 /// for, which is worse on a card people are scanning.
-final _secretShownProvider = NotifierProvider.autoDispose
-    .family<_SecretShownNotifier, bool, Object>(_SecretShownNotifier.new);
-
-final class _SecretShownNotifier extends Notifier<bool> {
-  _SecretShownNotifier(this.key);
-
-  final Object key;
-
-  @override
-  bool build() => false;
-
-  void toggle() => state = !state;
-}
-
-class SecretText extends ConsumerStatefulWidget {
+class SecretText extends StatefulWidget {
   const SecretText(this.value, {super.key});
 
   final String value;
 
   @override
-  ConsumerState<SecretText> createState() => _SecretTextState();
+  State<SecretText> createState() => _SecretTextState();
 }
 
-class _SecretTextState extends ConsumerState<SecretText> {
-  final _stateKey = Object();
+class _SecretTextState extends State<SecretText> {
+  bool _shown = false;
 
   @override
   Widget build(BuildContext context) {
-    final shown = ref.watch(_secretShownProvider(_stateKey));
+    final shown = _shown;
     final behavior = ScrollConfiguration.of(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -394,8 +379,7 @@ class _SecretTextState extends ConsumerState<SecretText> {
               ? Icons.visibility_off_outlined
               : Icons.visibility_outlined,
           tooltip: shown ? libL10n.close : libL10n.open,
-          onPressed: () =>
-              ref.read(_secretShownProvider(_stateKey).notifier).toggle(),
+          onPressed: () => setState(() => _shown = !_shown),
         ),
         // The value itself, whether or not it is on screen: a narrow window
         // cuts it short, and copying it is how to get the rest.

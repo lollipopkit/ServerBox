@@ -1,6 +1,7 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
+import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
@@ -9,11 +10,12 @@ import 'package:server_box/data/model/route/route_ids.dart';
 import 'package:server_box/data/model/server/monitor/monitor_http_credential.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/model/server/ssh_credential.dart' as legacy;
+import 'package:server_box/data/model/server/ssh_credential.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/store/entity_store.dart';
+import 'package:server_box/data/store/node_cleanup.dart';
 import 'package:server_box/data/store/pending_ref.dart';
-import 'package:server_box/data/store/server.dart';
+import 'package:server_box/data/store/store_hooks.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/store/sync_records.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -311,7 +313,7 @@ void main() {
     Stores.server.saveLegacy(
       const LegacySpiData(
         base: Spi(id: 's-dual', name: 'Dual'),
-        ssh: legacy.SshCredential(
+        ssh: LegacySshCredential(
           ip: '10.0.0.1',
           alterUrl: 'root@10.0.0.2:22',
           moshEnabled: true,
@@ -352,13 +354,13 @@ void main() {
       Stores.server.saveLegacy(
         const LegacySpiData(
           base: Spi(id: 'j', name: 'j'),
-          ssh: legacy.SshCredential(ip: '10.0.0.9'),
+          ssh: LegacySshCredential(ip: '10.0.0.9'),
         ),
       );
       Stores.server.saveLegacy(
         const LegacySpiData(
           base: Spi(id: 's', name: 's'),
-          ssh: legacy.SshCredential(ip: '10.0.0.1'),
+          ssh: LegacySshCredential(ip: '10.0.0.1'),
         ),
       );
       final direct = RouteIds.sshNode('s');
@@ -367,7 +369,7 @@ void main() {
       Stores.server.saveLegacy(
         const LegacySpiData(
           base: Spi(id: 's', name: 's'),
-          ssh: legacy.SshCredential(ip: '10.0.0.1', jumpIds: ['j']),
+          ssh: LegacySshCredential(ip: '10.0.0.1', jumpIds: ['j']),
         ),
       );
       await settled();
@@ -381,7 +383,7 @@ void main() {
       Stores.server.saveLegacy(
         const LegacySpiData(
           base: Spi(id: 's', name: 's'),
-          ssh: legacy.SshCredential(ip: '10.0.0.1', alterUrl: 'root@a.example.com:22'),
+          ssh: LegacySshCredential(ip: '10.0.0.1', alterUrl: 'root@a.example.com:22'),
         ),
       );
       await persistHostKeyFingerprint('${RouteIds.sshNode('s')}::ssh-ed25519', fp);
@@ -394,7 +396,7 @@ void main() {
       Stores.server.saveLegacy(
         const LegacySpiData(
           base: Spi(id: 's', name: 's'),
-          ssh: legacy.SshCredential(ip: '10.0.0.1', alterUrl: 'root@a.example.com:22'),
+          ssh: LegacySshCredential(ip: '10.0.0.1', alterUrl: 'root@a.example.com:22'),
         ),
       );
       final primary = RouteIds.sshNode('s');
@@ -405,7 +407,7 @@ void main() {
       Stores.server.saveLegacy(
         const LegacySpiData(
           base: Spi(id: 's', name: 's'),
-          ssh: legacy.SshCredential(ip: '10.0.0.1'),
+          ssh: LegacySshCredential(ip: '10.0.0.1'),
         ),
       );
       await settled();
@@ -416,7 +418,7 @@ void main() {
       Stores.server.saveLegacy(
         const LegacySpiData(
           base: Spi(id: 's', name: 's'),
-          ssh: legacy.SshCredential(ip: '10.0.0.1'),
+          ssh: LegacySshCredential(ip: '10.0.0.1'),
         ),
       );
       final direct = RouteIds.sshNode('s');
@@ -425,7 +427,7 @@ void main() {
         () => Stores.server.saveLegacy(
           const LegacySpiData(
             base: Spi(id: 's', name: 's'),
-            ssh: legacy.SshCredential(ip: '10.0.0.1', proxyId: 'p-missing'),
+            ssh: LegacySshCredential(ip: '10.0.0.1', proxyId: 'p-missing'),
           ),
         ),
         throwsA(anything),
@@ -438,7 +440,7 @@ void main() {
       Stores.server.saveLegacy(
         const LegacySpiData(
           base: Spi(id: 's', name: 's'),
-          ssh: legacy.SshCredential(ip: '10.0.0.1'),
+          ssh: LegacySshCredential(ip: '10.0.0.1'),
           monitorHttp: MonitorHttpCredential(addr: 'https://10.0.0.1:3770'),
         ),
       );
@@ -459,7 +461,7 @@ void main() {
       Stores.server.saveLegacy(
         const LegacySpiData(
           base: Spi(id: 's1', name: 's1'),
-          ssh: legacy.SshCredential(ip: '10.0.0.1'),
+          ssh: LegacySshCredential(ip: '10.0.0.1'),
         ),
       );
       final sharedNodeId = RouteIds.sshNode('s1');
@@ -472,13 +474,13 @@ void main() {
       Stores.server.saveLegacy(
         const LegacySpiData(
           base: Spi(id: 'j', name: 'j'),
-          ssh: legacy.SshCredential(ip: '10.0.0.9'),
+          ssh: LegacySshCredential(ip: '10.0.0.9'),
         ),
       );
       Stores.server.saveLegacy(
         const LegacySpiData(
           base: Spi(id: 's1', name: 's1'),
-          ssh: legacy.SshCredential(ip: '10.0.0.2', jumpIds: ['j']),
+          ssh: LegacySshCredential(ip: '10.0.0.2', jumpIds: ['j']),
         ),
       );
       await settled();
@@ -489,14 +491,14 @@ void main() {
       Stores.server.saveLegacy(
         const LegacySpiData(
           base: Spi(id: 'b', name: 'b'),
-          ssh: legacy.SshCredential(ip: '10.0.0.50'),
+          ssh: LegacySshCredential(ip: '10.0.0.50'),
         ),
       );
       final bastionNode = RouteIds.sshNode('b');
       Stores.server.saveLegacy(
         const LegacySpiData(
           base: Spi(id: 'target', name: 'target'),
-          ssh: legacy.SshCredential(ip: '10.0.0.60', jumpIds: ['b']),
+          ssh: LegacySshCredential(ip: '10.0.0.60', jumpIds: ['b']),
         ),
       );
       Stores.setting.sshKnownHostFingerprints.put({
@@ -506,7 +508,7 @@ void main() {
       Stores.server.saveLegacy(
         const LegacySpiData(
           base: Spi(id: 'b', name: 'b'),
-          ssh: legacy.SshCredential(ip: '10.0.0.51', jumpIds: ['j']),
+          ssh: LegacySshCredential(ip: '10.0.0.51', jumpIds: ['j']),
         ),
       );
       await settled();
@@ -519,7 +521,7 @@ void main() {
     Stores.server.saveLegacy(
       const LegacySpiData(
         base: Spi(id: 's', name: 's'),
-        ssh: legacy.SshCredential(ip: '10.0.0.1'),
+        ssh: LegacySshCredential(ip: '10.0.0.1'),
       ),
     );
     final nodeId = RouteIds.sshNode('s');
@@ -530,7 +532,7 @@ void main() {
     Stores.server.saveLegacy(
       const LegacySpiData(
         base: Spi(id: 's', name: 's'),
-        ssh: legacy.SshCredential(ip: '10.0.0.1'),
+        ssh: LegacySshCredential(ip: '10.0.0.1'),
       ),
     );
     expect(PendingRefs.nodeViaOf(SqliteDb.instance, nodeId), isNull);
@@ -540,7 +542,7 @@ void main() {
     Stores.server.saveLegacy(
       const LegacySpiData(
         base: Spi(id: 's', name: 's'),
-        ssh: legacy.SshCredential(ip: '10.0.0.1'),
+        ssh: LegacySshCredential(ip: '10.0.0.1'),
         monitorHttp: MonitorHttpCredential(addr: 'https://10.0.0.1:3770', pwd: 'a'),
       ),
     );
@@ -554,7 +556,7 @@ void main() {
     Stores.server.saveLegacy(
       const LegacySpiData(
         base: Spi(id: 's', name: 's'),
-        ssh: legacy.SshCredential(ip: '10.0.0.1'),
+        ssh: LegacySshCredential(ip: '10.0.0.1'),
         monitorHttp: MonitorHttpCredential(addr: 'https://10.0.0.1:3770', pwd: 'b'),
       ),
     );
@@ -1229,7 +1231,7 @@ void main() {
   test('LegacySpi.liftData does not create an empty TailcatNode for disabled empty-IP SSH records and preserves credentials', () {
     const data = LegacySpiData(
       base: Spi(id: 'srv-mon-only', name: 'MonitorOnly'),
-      ssh: legacy.SshCredential(
+      ssh: LegacySshCredential(
         ip: '',
         port: 22,
         user: 'ops',
@@ -1363,5 +1365,231 @@ void main() {
     );
     expect(Stores.node.fetch().any((n) => n.id == incoming.id), isFalse);
     expect(Stores.node.fetchOneRaw(incoming.id), isNull);
+  });
+
+  group('polymorphic NodeStore.merge teardown and shared node_cleanup helpers', () {
+    test(
+      'NodeStore.merge deletion fires SSH and Monitor cleanup hooks and clears pending refs',
+      () async {
+        final forgottenSsh = <(String nodeId, bool stamp)>[];
+        final droppedMonitor = <(String nodeId, String? oldEndpoint)>[];
+        final prevForget = StoreHooks.forgetHostKeyFingerprints;
+        final prevDrop = StoreHooks.dropMonitorDevicesForNode;
+        StoreHooks.forgetHostKeyFingerprints =
+            (nodeId, {bool stamp = true, bool Function()? onlyIf}) async {
+              if (onlyIf == null || onlyIf()) {
+                forgottenSsh.add((nodeId, stamp));
+              }
+            };
+        StoreHooks.dropMonitorDevicesForNode =
+            (nodeId, {String? keepEndpoint, String? oldEndpoint}) async {
+              droppedMonitor.add((nodeId, oldEndpoint));
+            };
+        addTearDown(() {
+          StoreHooks.forgetHostKeyFingerprints = prevForget;
+          StoreHooks.dropMonitorDevicesForNode = prevDrop;
+        });
+
+        Stores.credential.put(
+          const SshCredential(id: 'c-ssh', name: 'ssh', user: 'root'),
+        );
+        Stores.credential.put(
+          const MonitorCredential(id: 'c-mon', name: 'mon', pwd: 'pw'),
+        );
+        Stores.node.put(
+          const SshNode(
+            id: 'n-ssh',
+            name: 'ssh-node',
+            host: '10.0.0.10',
+            credentialId: 'c-ssh',
+          ),
+        );
+        Stores.node.put(
+          MonitorNode(
+            id: 'n-mon',
+            name: 'mon-node',
+            url: Uri.parse('https://10.0.0.10:3770'),
+            credentialId: 'c-mon',
+          ),
+        );
+        PendingRefs.setNodeVia(SqliteDb.instance, 'n-ssh', 'missing-hop');
+
+        final ts = Stores.node.timestamps.values.reduce((a, b) => a > b ? a : b) + 10;
+        Stores.node.merge(
+          {
+            EntityStore.lastModKey: {'n-ssh': ts, 'n-mon': ts},
+          },
+          force: false,
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        expect(Stores.node.fetchOneRaw('n-ssh'), isNull);
+        expect(Stores.node.fetchOneRaw('n-mon'), isNull);
+        expect(Stores.node.pendingViaOf('n-ssh'), isNull);
+        expect(forgottenSsh, [('n-ssh', false)]);
+        expect(droppedMonitor, [('n-mon', 'https://10.0.0.10:3770')]);
+      },
+    );
+
+    test(
+      'NodeCleanupTargets and deleteRowWithNodeCleanup handle all NodeKind values and unknown null safely',
+      () {
+        Stores.credential.put(
+          const SshCredential(id: 'c-clean', name: 'clean-ssh', user: 'root'),
+        );
+        Stores.node.put(
+          const SshNode(
+            id: 'n-clean-ssh',
+            name: 'clean-ssh',
+            host: '10.0.0.11',
+            credentialId: 'c-clean',
+          ),
+        );
+        Stores.node.put(
+          const ProxyNode(
+            id: 'n-clean-proxy',
+            name: 'clean-proxy',
+            type: ProxyType.socks5,
+            host: '127.0.0.1',
+            port: 1080,
+          ),
+        );
+
+        final targets = NodeCleanupTargets()
+          ..add(id: 'x-unknown', kind: null)
+          ..add(id: 'x-proxy', kind: NodeKind.proxy)
+          ..add(id: 'x-local', kind: NodeKind.local);
+        expect(targets.isEmpty, isTrue);
+
+        final fromSsh = deleteRowWithNodeCleanup(
+          SqliteDb.instance,
+          table: 'node',
+          id: 'n-clean-ssh',
+        );
+        expect(fromSsh.sshNodeIds, {'n-clean-ssh'});
+        expect(fromSsh.monitorNodes, isEmpty);
+        expect(Stores.node.hasRawId('n-clean-ssh'), isFalse);
+
+        final fromProxy = deleteRowWithNodeCleanup(
+          SqliteDb.instance,
+          table: 'node',
+          id: 'n-clean-proxy',
+        );
+        expect(fromProxy.isEmpty, isTrue);
+        expect(Stores.node.hasRawId('n-clean-proxy'), isFalse);
+      },
+    );
+
+    test(
+      'log-sync delete and HeldRows.purgeUnreferenced share node_cleanup without synthesizing competing tombstones',
+      () async {
+        final forgottenSsh = <(String nodeId, bool stamp)>[];
+        final droppedMonitor = <(String nodeId, String? oldEndpoint)>[];
+        final prevForget = StoreHooks.forgetHostKeyFingerprints;
+        final prevDrop = StoreHooks.dropMonitorDevicesForNode;
+        StoreHooks.forgetHostKeyFingerprints =
+            (nodeId, {bool stamp = true, bool Function()? onlyIf}) async {
+              if (onlyIf == null || onlyIf()) {
+                forgottenSsh.add((nodeId, stamp));
+              }
+            };
+        StoreHooks.dropMonitorDevicesForNode =
+            (nodeId, {String? keepEndpoint, String? oldEndpoint}) async {
+              droppedMonitor.add((nodeId, oldEndpoint));
+            };
+        addTearDown(() {
+          StoreHooks.forgetHostKeyFingerprints = prevForget;
+          StoreHooks.dropMonitorDevicesForNode = prevDrop;
+        });
+
+        Stores.server.saveWithOwned(
+          const Spi(
+            id: 's-sync-del',
+            name: 'SyncDel',
+            routes: [
+              ServerRoute(nodeId: 'n-sd-ssh'),
+              ServerRoute(nodeId: 'n-sd-mon'),
+            ],
+          ),
+          credentials: const [
+            SshCredential(id: 'c-sd-ssh', ownerServerId: 's-sync-del', user: 'root'),
+            MonitorCredential(id: 'c-sd-mon', ownerServerId: 's-sync-del', pwd: 'pw'),
+          ],
+          nodes: [
+            const SshNode(
+              id: 'n-sd-ssh',
+              ownerServerId: 's-sync-del',
+              host: '10.0.0.21',
+              credentialId: 'c-sd-ssh',
+            ),
+            MonitorNode(
+              id: 'n-sd-mon',
+              ownerServerId: 's-sync-del',
+              url: Uri.parse('https://10.0.0.21:3770'),
+              credentialId: 'c-sd-mon',
+            ),
+          ],
+        );
+
+        final h = syncStampOf(ms: BigInt.from(1700000001000), device: BigInt.one);
+        EntityRecords.instance.write([(c: 'server', id: 's-sync-del', h: h, d: null)]);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(Stores.server.hasRawId('s-sync-del'), isFalse);
+        expect(forgottenSsh, [('n-sd-ssh', false)]);
+        expect(droppedMonitor, [('n-sd-mon', 'https://10.0.0.21:3770')]);
+        // Log-sync server delete must not synthesize competing node tombstones
+        // (each owned node carries its own peer log-sync op).
+        expect(
+          SqliteDb.instance.select(
+            "SELECT 1 FROM tombstone WHERE tbl = 'node' AND row_id IN ('n-sd-ssh', 'n-sd-mon');",
+          ),
+          isEmpty,
+        );
+
+        // Held shared node purged via HeldRows.purgeUnreferenced also fires cleanup.
+        forgottenSsh.clear();
+        Stores.credential.put(
+          const SshCredential(id: 'c-held', name: 'held-c', user: 'root'),
+        );
+        Stores.node.put(
+          const SshNode(
+            id: 'n-held',
+            name: 'held-n',
+            host: '10.0.0.22',
+            credentialId: 'c-held',
+          ),
+        );
+        HeldRows.markHeld(SqliteDb.instance, 'node', 'n-held');
+        expect(HeldRows.purgeUnreferenced(SqliteDb.instance), contains('node'));
+        await Future<void>.delayed(Duration.zero);
+        expect(forgottenSsh, [('n-held', false)]);
+      },
+    );
+
+    test(
+      'PendingRefs.pendingTailscaleAccountsByNodeId parses NodeKind and ignores non-tailscale or unknown kinds',
+      () {
+        PendingRefs.setPendingNode(SqliteDb.instance, 'ts-valid', {
+          'id': 'ts-valid',
+          'kind': NodeKind.tailscale.name,
+          'accountId': 'acc-1',
+        });
+        PendingRefs.setPendingNode(SqliteDb.instance, 'ssh-other', {
+          'id': 'ssh-other',
+          'kind': NodeKind.ssh.name,
+          'accountId': 'acc-ignored',
+        });
+        PendingRefs.setPendingNode(SqliteDb.instance, 'unknown-kind', {
+          'id': 'unknown-kind',
+          'kind': 'future_kind',
+          'accountId': 'acc-ignored-2',
+        });
+        expect(
+          Stores.node.pendingTailscaleAccountsByNodeId(),
+          {'ts-valid': 'acc-1'},
+        );
+      },
+    );
   });
 }

@@ -26,10 +26,11 @@ import 'dart:typed_data';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:server_box/core/monitor/terminal.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
+import 'package:server_box/core/ssh/shell_backend.dart';
 import 'package:server_box/data/file/transfer.dart';
+import 'package:server_box/data/file/transfer_refs.dart';
 import 'package:server_box/data/file/transfer_status.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/server/port_forward.dart';
@@ -42,6 +43,7 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/provider/server/try_limiter.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/monitor_terminal.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 
@@ -983,7 +985,7 @@ void main() {
         final done = Completer<bool>();
         final status = FileTransferStatus(
           job: FileTransfer(
-            from: SshFileRef.forServer(spi, srcFile.path),
+            from: TransferRefs.sshForServer(spi, srcFile.path),
             to: LocalFileRef(dstPath),
           ),
           completer: done,
@@ -1045,7 +1047,6 @@ void main() {
         sshProxy.reset();
         final client = (await RouteDialService.dialSsh(
           targetSpi,
-          timeout: const Duration(seconds: 5),
           knownHostFingerprints: {
             hostKeyStorageKeyForNode('${jumpSpi.id}:ssh', 'ssh-ed25519'):
                 sshd.hostFingerprint,
@@ -1055,6 +1056,7 @@ void main() {
                 targetSshd.hostFingerprint,
           },
           hostCertAuthorities: const [],
+          options: const RouteDialOptions(timeout: Duration(seconds: 5)),
         )).client;
         addTearDown(client.close);
 

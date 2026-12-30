@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
-import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
@@ -14,10 +13,11 @@ import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
-import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/terminal.dart';
+import 'package:server_box/data/terminal/snippet_runner.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
+import 'package:server_box/view/page/ssh/present_server.dart';
 import 'package:server_box/view/page/ssh/widget/mosh_status_banner.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_header.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
@@ -85,9 +85,7 @@ final class _SnippetFlowSheetState extends ConsumerState<_SnippetFlowSheet> {
   List<({String key, String value})> _substitutions = const [];
 
   TerminalSession? _session;
-  MonitorAccess? _granted;
-  MonitorCapabilities? _agentCapabilities;
-  ServerTransport? _activeTransport;
+  PresentServerTerminalHints? _hints;
   final _running = ValueNotifier<bool>(false);
   final _elapsed = ValueNotifier<Duration>(Duration.zero);
   final _runStatus = ValueNotifier<_RunStatus>(_RunStatus.connecting);
@@ -210,25 +208,19 @@ final class _SnippetFlowSheetState extends ConsumerState<_SnippetFlowSheet> {
     _stopwatch.reset();
     _session?.close();
 
-    final server = ref.read(serverProvider(widget.spi.id));
-    final session = TerminalSession(source: ServerSource(widget.spi))
-      ..adopt(
-        server.client,
-        granted: server.agentAccess,
-        agentCapabilities: server.agentCapabilities,
-        activeTransport: server.activeTransport,
-        viaHop: server.clientViaHop,
-        activeRouteNodeId: server.activeRouteNodeId,
-      );
+    final gen = ++_runGeneration;
+    final hints = ref.presentServerTerminalHints(
+      widget.spi,
+      isActive: () => mounted && gen == _runGeneration,
+    );
+    final session = TerminalSession(source: ServerSource(widget.spi));
+    hints.adoptInto(session);
 
-    _granted = server.agentAccess;
-    _agentCapabilities = server.agentCapabilities;
-    _activeTransport = server.activeTransport;
+    _hints = hints;
     _session = session;
     _elapsed.value = Duration.zero;
     _runStatus.value = _RunStatus.connecting;
     _running.value = false;
-    _runGeneration += 1;
     setState(() => _step = _SnippetStep.run);
   }
 
@@ -416,9 +408,7 @@ final class _SnippetFlowSheetState extends ConsumerState<_SnippetFlowSheet> {
                 else
                   Consumer(
                     builder: (context, ref, _) {
-                      final conn = ref.watch(
-                        serverProvider(widget.spi.id).select((s) => s.conn),
-                      );
+                      final conn = ref.watchPresentServerConn(widget.spi.id);
                       final dotColor = switch (conn) {
                         ServerConn.connected || ServerConn.loading =>
                           context.isDark
@@ -929,7 +919,10 @@ final class _SnippetFlowSheetState extends ConsumerState<_SnippetFlowSheet> {
   Widget _buildRunBody(BuildContext context) {
     final session = _session;
     final snippet = _selected;
-    if (session == null || snippet == null) return UIs.placeholder;
+    final hints = _hints;
+    if (session == null || snippet == null || hints == null) {
+      return UIs.placeholder;
+    }
     final gen = _runGeneration;
     return Padding(
       padding: const EdgeInsets.fromLTRB(11, 11, 11, 11),
@@ -938,21 +931,11 @@ final class _SnippetFlowSheetState extends ConsumerState<_SnippetFlowSheet> {
         session: session,
         snippet: snippet,
         spi: widget.spi,
-        granted: _granted,
-        agentCapabilities: _agentCapabilities,
-        activeTransport: _activeTransport,
-        onAgentCapabilities: (caps) {
-          if (!mounted || gen != _runGeneration) return;
-          ref
-              .read(serverProvider(widget.spi.id).notifier)
-              .recordAgentCapabilities(widget.spi, caps);
-        },
-        onTransportConnected: (transport) {
-          if (!mounted || gen != _runGeneration) return;
-          ref
-              .read(serverProvider(widget.spi.id).notifier)
-              .recordActiveTransport(widget.spi, transport);
-        },
+        granted: hints.granted,
+        agentCapabilities: hints.agentCapabilities,
+        activeTransport: hints.activeTransport,
+        onAgentCapabilities: hints.onAgentCapabilities,
+        onTransportConnected: hints.onTransportConnected,
         running: _running,
         fillWidth: true,
         onFailed: () {
@@ -1079,19 +1062,12 @@ Future<TerminalSession?> showSnippetRun(
   required Spi spi,
   required Snippet snippet,
 }) async {
-  final server = ref.read(serverProvider(spi.id));
-  final granted = server.agentAccess;
-  final agentCapabilities = server.agentCapabilities;
-  final activeTransport = server.activeTransport;
-  final session = TerminalSession(source: ServerSource(spi))
-    ..adopt(
-      server.client,
-      granted: granted,
-      agentCapabilities: agentCapabilities,
-      activeTransport: activeTransport,
-      viaHop: server.clientViaHop,
-      activeRouteNodeId: server.activeRouteNodeId,
-    );
+  final hints = ref.presentServerTerminalHints(
+    spi,
+    isActive: () => context.mounted,
+  );
+  final session = TerminalSession(source: ServerSource(spi));
+  hints.adoptInto(session);
 
   // Whether there is a shell to carry on with: none until one is bound, and
   // none once it has ended. Disposed with the dialog, whose button listens to
@@ -1107,21 +1083,11 @@ Future<TerminalSession?> showSnippetRun(
         session: session,
         snippet: snippet,
         spi: spi,
-        granted: granted,
-        agentCapabilities: agentCapabilities,
-        activeTransport: activeTransport,
-        onAgentCapabilities: (caps) {
-          if (!context.mounted) return;
-          ref
-              .read(serverProvider(spi.id).notifier)
-              .recordAgentCapabilities(spi, caps);
-        },
-        onTransportConnected: (transport) {
-          if (!context.mounted) return;
-          ref
-              .read(serverProvider(spi.id).notifier)
-              .recordActiveTransport(spi, transport);
-        },
+        granted: hints.granted,
+        agentCapabilities: hints.agentCapabilities,
+        activeTransport: hints.activeTransport,
+        onAgentCapabilities: hints.onAgentCapabilities,
+        onTransportConnected: hints.onTransportConnected,
         running: running,
       ),
     ),
@@ -1170,9 +1136,7 @@ class SnippetRunPage extends ConsumerStatefulWidget {
 }
 
 class _SnippetRunPageState extends ConsumerState<SnippetRunPage> {
-  late final MonitorAccess? _granted;
-  late final MonitorCapabilities? _agentCapabilities;
-  late final ServerTransport? _activeTransport;
+  late final PresentServerTerminalHints _hints;
   late final TerminalSession _session;
   final _running = ValueNotifier(false);
 
@@ -1184,19 +1148,12 @@ class _SnippetRunPageState extends ConsumerState<SnippetRunPage> {
   @override
   void initState() {
     super.initState();
-    final server = ref.read(serverProvider(widget.args.spi.id));
-    _granted = server.agentAccess;
-    _agentCapabilities = server.agentCapabilities;
-    _activeTransport = server.activeTransport;
-    _session = TerminalSession(source: ServerSource(widget.args.spi))
-      ..adopt(
-        server.client,
-        granted: _granted,
-        agentCapabilities: _agentCapabilities,
-        activeTransport: _activeTransport,
-        viaHop: server.clientViaHop,
-        activeRouteNodeId: server.activeRouteNodeId,
-      );
+    _hints = ref.presentServerTerminalHints(
+      widget.args.spi,
+      isActive: () => mounted,
+    );
+    _session = TerminalSession(source: ServerSource(widget.args.spi));
+    _hints.adoptInto(_session);
   }
 
   @override
@@ -1248,21 +1205,11 @@ class _SnippetRunPageState extends ConsumerState<SnippetRunPage> {
         session: _session,
         snippet: widget.args.snippet,
         spi: widget.args.spi,
-        granted: _granted,
-        agentCapabilities: _agentCapabilities,
-        activeTransport: _activeTransport,
-        onAgentCapabilities: (caps) {
-          if (!mounted) return;
-          ref
-              .read(serverProvider(widget.args.spi.id).notifier)
-              .recordAgentCapabilities(widget.args.spi, caps);
-        },
-        onTransportConnected: (transport) {
-          if (!mounted) return;
-          ref
-              .read(serverProvider(widget.args.spi.id).notifier)
-              .recordActiveTransport(widget.args.spi, transport);
-        },
+        granted: _hints.granted,
+        agentCapabilities: _hints.agentCapabilities,
+        activeTransport: _hints.activeTransport,
+        onAgentCapabilities: _hints.onAgentCapabilities,
+        onTransportConnected: _hints.onTransportConnected,
         running: _running,
         expand: true,
       ),
@@ -1300,7 +1247,11 @@ class _SnippetRunView extends StatefulWidget {
   final MonitorCapabilities? agentCapabilities;
   final ServerTransport? activeTransport;
   final void Function(MonitorCapabilities caps)? onAgentCapabilities;
-  final void Function(ServerTransport transport)? onTransportConnected;
+  final void Function(
+    ServerTransport transport, {
+    Set<ServerTransport> excluded,
+  })?
+  onTransportConnected;
   final ValueNotifier<bool> running;
 
   /// Take whatever room there is, rather than the box a dialog can afford.
@@ -1360,61 +1311,16 @@ class _SnippetRunViewState extends State<_SnippetRunView> {
   /// it is where the same failure would appear in a tab.
   Future<void> _run() async {
     try {
-      final adopted = _sess.backend != null;
-      if (!adopted) {
-        _sess.writeLn(l10n.waitConnection);
-        await _sess.connect(
-          granted: widget.granted,
-          agentCapabilities: widget.agentCapabilities,
-          activeTransport: widget.activeTransport,
-          context: mounted ? context : null,
-          onAgentCapabilities: widget.onAgentCapabilities,
-          onTransportConnected: widget.onTransportConnected,
-        );
-      }
-
-      ShellSession? shell;
-      try {
-        shell = await _sess.openShell();
-      } catch (e) {
-        // Dismissing closes the session; nothing else stops this setup.
-        if (_sess.isClosed) rethrow;
-        // If opening a shell fails (whether on an adopted backend or a newly
-        // connected Monitor backend whose PTY request failed), exclude the
-        // failed transport and fall back to the remaining configured transport.
-        final failedTransport = _sess.backendTransport;
-        if (SpiRouteQuery.fallbackTransportOf(widget.spi) == null ||
-            isTransportFailoverBlocked(e) ||
-            failedTransport == null) {
-          rethrow;
-        }
-        // Check whether a borrowed SSH client still responds before dropping
-        // the backend so a single refused shell channel does not close the
-        // poller's live shared connection.
-        final currentBackend = _sess.backend;
-        var backendAlive = false;
-        if (currentBackend != null && !currentBackend.isClosed) {
-          try {
-            await currentBackend.ping().timeout(const Duration(seconds: 2));
-            backendAlive = true;
-          } catch (_) {
-            backendAlive = false;
-          }
-        }
-        if (_sess.isClosed) rethrow;
-        _sess.dropBackend(alive: backendAlive);
-        _sess.writeLn(l10n.waitConnection);
-        await _sess.connect(
-          granted: widget.granted,
-          agentCapabilities: widget.agentCapabilities,
-          activeTransport: widget.activeTransport,
-          excludeTransports: {failedTransport},
-          context: mounted ? context : null,
-          onAgentCapabilities: widget.onAgentCapabilities,
-          onTransportConnected: widget.onTransportConnected,
-        );
-        shell = await _sess.openShell();
-      }
+      final shell = await _sess.runWithBackendFailover<ShellSession?>(
+        granted: widget.granted,
+        agentCapabilities: widget.agentCapabilities,
+        activeTransport: widget.activeTransport,
+        context: () => mounted ? context : null,
+        onAgentCapabilities: widget.onAgentCapabilities,
+        onTransportConnected: widget.onTransportConnected,
+        onConnecting: () => _sess.writeLn(l10n.waitConnection),
+        action: () => _sess.openShell(),
+      );
       if (shell == null) {
         _sess.writeLn(libL10n.fail);
         _failed();

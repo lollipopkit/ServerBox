@@ -50,9 +50,26 @@ class EnumNamesMigration extends SchemaMigration {
 
     final sort = store.get<Object>(sortKey);
     if (sort is int) {
-      _write(store, sortKey, ServerSortField.fromStored(sort).name);
+      _write(store, sortKey, _legacySortFieldName(sort));
     }
   }
+
+  /// Frozen v23 `ServerSortField` index order so historical v23 migrations
+  /// decode integer indices locally without keeping an index fallback on
+  /// [ServerSortField.fromStored].
+  static const _legacySortFieldNames = [
+    'manual',
+    'name',
+    'status',
+    'cpu',
+    'alert',
+    'uptime',
+  ];
+
+  static String _legacySortFieldName(int index) =>
+      index >= 0 && index < _legacySortFieldNames.length
+          ? _legacySortFieldNames[index]
+          : ServerSortField.manual.name;
 
   static bool _sameList(Object? stored, List<String> names) {
     if (stored is Map &&

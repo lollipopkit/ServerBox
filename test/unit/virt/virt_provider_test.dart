@@ -21,9 +21,11 @@ import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/virt/virt.dart';
 import 'package:server_box/data/model/virt/virt_backup.dart';
 import 'package:server_box/data/model/virt/virt_console.dart';
+import 'package:server_box/data/model/virt/virt_create.dart';
 import 'package:server_box/data/model/virt/virt_hardware.dart';
 import 'package:server_box/data/model/virt/virt_manage.dart';
 import 'package:server_box/data/model/virt/virt_resources.dart';
+import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/provider/virt/backend.dart';
 import 'package:server_box/data/provider/virt/pve_backend.dart';
@@ -35,6 +37,7 @@ import 'package:server_box/view/page/virt/console_connect.dart';
 
 import '../../helpers/route_fixture.dart';
 import '../../helpers/rust_lib_helper.dart';
+import '../../helpers/test_db.dart';
 
 const _dir = 'crates/sbm_virt/tests/fixtures/libvirt';
 
@@ -88,15 +91,9 @@ void main() {
 
   tearDownAll(() async => tempDir.delete(recursive: true));
 
-  setUp(() async {
-    SqliteDb.openInMemory();
-    await Stores.init();
-  });
+  setUp(() => openTestDb(initStores: true));
 
-  tearDown(() async {
-    await getIt.reset();
-    await SqliteDb.close();
-  });
+  tearDown(closeTestDb);
 
   ProviderContainer container(
     Map<String, _Exec> execs, {
@@ -701,31 +698,52 @@ void main() {
     await c.read(virtNetworksProvider('kvm').future);
   });
 
-  test('a host off screen is not read on a timer, and at once on the way back',
-      () async {
-    _seedSpi('kvm');
-    Stores.setting.serverStatusUpdateInterval.put(1);
-    final exec = _Exec((_) => _ok(_overview()));
-    final c = container({'kvm': exec});
-    final provider = virtHostProvider('kvm');
-    final sub = c.listen(provider, (_, _) {});
-    addTearDown(sub.close);
-    await _until(() => c.read(provider).data != null);
-    var read = exec.calls.length;
-    await _until(() => exec.calls.length > read);
+  testWidgets(
+    'a host off screen is not read on a timer, and at once on the way back',
+    (tester) async {
+      _seedSpi('kvm');
+      Stores.setting.serverStatusUpdateInterval.put(2);
+      final exec = _Exec((_) => _ok(_overview()));
+      final c = container({'kvm': exec});
+      final provider = virtHostProvider('kvm');
+      final sub = c.listen(provider, (_, _) {});
+      addTearDown(sub.close);
 
-    sub.pause();
-    await _until(() => !c.read(provider).loading);
-    read = exec.calls.length;
-    await Future<void>.delayed(const Duration(milliseconds: 1500));
-    expect(exec.calls, hasLength(read));
+      Future<void> waitFor(bool Function() done) async {
+        for (var i = 0; i < 200; i++) {
+          await tester.pump(Duration.zero);
+          if (done()) return;
+          await tester.runAsync(() => pumpEventQueue(times: 1));
+        }
+        fail('timed out');
+      }
 
-    sub.resume();
-    await Future<void>.delayed(const Duration(milliseconds: 200));
-    expect(exec.calls.length, greaterThan(read));
-    read = exec.calls.length;
-    await _until(() => exec.calls.length > read);
-  });
+      int samples() => c.read(provider).samples[_run]?.length ?? 0;
+
+      await waitFor(() => c.read(provider).data != null);
+      var count = samples();
+
+      await tester.pump(const Duration(seconds: 2));
+      await waitFor(() => samples() > count);
+
+      sub.pause();
+      await waitFor(() => !c.read(provider).loading);
+      final read = exec.calls.length;
+      await tester.pump(const Duration(seconds: 5));
+      await tester.runAsync(() => pumpEventQueue(times: 5));
+      await tester.pump();
+      expect(exec.calls, hasLength(read));
+
+      count = samples();
+      sub.resume();
+      await waitFor(() => samples() > count);
+      expect(exec.calls.length, greaterThan(read));
+
+      count = samples();
+      await tester.pump(const Duration(seconds: 2));
+      await waitFor(() => samples() > count);
+    },
+  );
 
   test('a guest\'s hardware read does not keep the host alive', () async {
     _seedSpi('kvm');
@@ -1163,15 +1181,129 @@ void main() {
       await expectLater(notifier.provideSudoPassword('secret'), throwsA(unsupported));
       expect(SudoPassword.typed('pve'), isNull);
     });
+
+    test('clone refreshes the host once via _copyOp instead of twice', () async {
+      _seedSpi('kvm');
+      var overviewCalls = 0;
+      final exec = _Exec((call) {
+        if (call.script.contains('vol-clone')) {
+          return _ok(_fixture('script_clone_volumes_full.txt'));
+        }
+        if (call.script.contains('define --file')) {
+          return _ok(_fixture('script_clone_define.txt'));
+        }
+        if (call.script.contains('pool-list')) {
+          return _ok(_fixture('script_storage.txt'));
+        }
+        if (call.script.contains("vol-dumpxml --pool 'images'")) {
+          return _ok(_fixture('script_volumes_images.txt'));
+        }
+        if (call.script.contains("vol-dumpxml --pool 'sbx-iso'")) {
+          return _ok(_fixture('script_volumes_sbx_iso.txt'));
+        }
+        if (call.script.contains('domstats')) {
+          overviewCalls++;
+          return _ok(_overviewStopped());
+        }
+        return _ok(_fixture('script_hardware_stopped.txt'));
+      });
+      final c = container({'kvm': exec});
+      final provider = virtHostProvider('kvm');
+      final sub = c.listen(provider, (_, _) {});
+      addTearDown(sub.close);
+      await _until(() => c.read(provider).data != null);
+      expect(overviewCalls, 1);
+      expect(c.read(provider).samples[_run], hasLength(1));
+
+      final id = await c
+          .read(provider.notifier)
+          .clone(_run, const VirtCloneRequest(name: 'sbcl-full'));
+      expect(id, 'b0352bd8-52ad-4cf7-875c-7ceb45b0d751');
+      // 1 initial load + 1 internal load() in LibvirtBackend.clone + 1 refresh()
+      // from _copyOp's after hook (not 2 refreshes).
+      expect(overviewCalls, 3);
+      expect(c.read(provider).samples[_run], hasLength(2));
+    });
+
+    test(
+      'rebuild during hanging refresh starts new generation immediately and isolates refreshing state',
+      () async {
+        final spi = _seedSpi('kvm');
+        final gate1 = Completer<void>();
+        final gate2 = Completer<void>();
+        var loads = 0;
+        final exec = _Exec((call) async {
+          loads++;
+          if (loads == 1) {
+            await gate1.future;
+          } else if (loads == 2) {
+            await gate2.future;
+          }
+          return _ok(_overview());
+        });
+        final c = container({'kvm': exec});
+        final provider = virtHostProvider('kvm');
+        final sub = c.listen(provider, (_, _) {});
+        addTearDown(sub.close);
+        await _until(() => loads == 1);
+
+        // Queue a follow-up refresh on generation 1 (_again / _againDone).
+        var gen1AgainDone = false;
+        final gen1Again = c
+            .read(provider.notifier)
+            .refresh()
+            .whenComplete(() => gen1AgainDone = true);
+
+        // Trigger a rebuild while generation 1's load is still hanging.
+        Stores.server.update(spi, spi.copyWith(name: 'kvm-rebuilt'));
+        c.invalidate(serversProvider);
+
+        // Stale waiter from generation 1 completes without hanging, and
+        // generation 2 starts its own load immediately without waiting for gate1.
+        await gen1Again.timeout(const Duration(seconds: 2));
+        expect(gen1AgainDone, isTrue);
+        await _until(() => loads == 2);
+        expect(c.read(provider).loading, isTrue);
+
+        // Completing stale generation 1 must not clear generation 2's
+        // _refreshingGeneration or overwrite generation 2's loading state.
+        gate1.complete();
+        await pumpEventQueue();
+        expect(c.read(provider).loading, isTrue);
+        expect(c.read(provider).data, isNull);
+
+        // Auto-refresh on generation 2 must still see generation 2 as refreshing.
+        await c.read(provider.notifier).refresh(auto: true);
+        expect(loads, 2);
+
+        gate2.complete();
+        await _until(() => c.read(provider).data != null);
+        expect(c.read(provider).loading, isFalse);
+      },
+    );
+
+    test('history returns empty when provider disposes during await', () async {
+      _seedSpi('kvm');
+      final c = container({'kvm': _Exec((_) => _ok(_overview()))});
+      final provider = virtHostProvider('kvm');
+      final sub = c.listen(provider, (_, _) {});
+      await _until(() => c.read(provider).data != null);
+
+      final historyFuture = c.read(provider.notifier).history(_run);
+      sub.close();
+      c.dispose();
+
+      expect(await historyFuture, isEmpty);
+    });
   });
 }
 
 Future<void> _until(bool Function() done) async {
-  final deadline = DateTime.now().add(const Duration(seconds: 5));
-  while (!done()) {
-    if (DateTime.now().isAfter(deadline)) fail('timed out');
-    await Future<void>.delayed(const Duration(milliseconds: 5));
+  for (var i = 0; i < 200; i++) {
+    if (done()) return;
+    await pumpEventQueue(times: 1);
   }
+  fail('timed out');
 }
 
 ExecResult _ok(String stdout) =>

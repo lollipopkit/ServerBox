@@ -5,6 +5,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart';
 import 'package:server_box/core/diag.dart';
 import 'package:server_box/core/lkc.dart';
+import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/core/service/report_filter.dart';
 import 'package:server_box/core/sync/backup_restore.dart';
 import 'package:server_box/core/sync/category.dart';
@@ -13,7 +14,6 @@ import 'package:server_box/core/sync/lkc.dart';
 import 'package:server_box/core/sync/lkc_log.dart';
 import 'package:server_box/core/sync/lkc_prefs.dart';
 import 'package:server_box/core/sync/remotes.dart';
-import 'package:server_box/data/model/app/bak/backup.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
 import 'package:server_box/data/model/app/bak/backup_reader.dart';
 import 'package:server_box/data/model/app/error.dart';
@@ -21,6 +21,23 @@ import 'package:server_box/data/res/misc.dart';
 import 'package:server_box/data/store/schema.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/store/sync_recorder.dart';
+import 'package:server_box/data/store/sync_records.dart';
+
+/// Installs all app sync record handlers (entity tables, files, themes,
+/// skills, and plugin state) and registers [SyncCategory] definitions.
+///
+/// Kept in `lib/core/sync/` so `lib/data/store/sync_records.dart` stays
+/// independent of `lib/core/plugin/`.
+void installAppSyncRecords() {
+  ServerSyncRecords.install();
+  SyncRecords.kinds[PluginBackup.syncCollection] = PluginBackup.syncKind;
+  final baseAfterRead = SyncRecords.afterRead;
+  SyncRecords.afterRead = (carries) async {
+    if (baseAfterRead != null) await baseAfterRead(carries);
+    if (carries(PluginBackup.syncCollection)) await PluginBackup.retry();
+  };
+  SyncCategory.define();
+}
 
 final bakSync = BakSyncer._();
 
@@ -223,26 +240,26 @@ final class BakSyncer extends SyncIface<MergeableBackup, Object?> {
     return MergeableBackup(_normalizeSyncPayload(payload));
   }
 
-  static Object _parse(Uint8List plain) => BackupReader.fromBytes(plain).$1;
+  static BackupPayload _parse(Uint8List plain) => BackupReader.fromBytes(plain).$1;
 
   /// [payload] without what this device does not sync.
-  static Object _normalizeSyncPayload(Object payload) {
-    return switch (payload) {
-      final BackupV2 backup => backup.only(SyncCategory.onNow),
-      final BackupV1 backup when !SyncCategory.settings.on => BackupV1(
-        version: backup.version,
-        date: backup.date,
-        spis: backup.spis,
-        snippets: backup.snippets,
-        keys: backup.keys,
-        container: backup.container,
-        history: backup.history,
-        settings: null,
-        lastModTime: backup.lastModTime,
-      ),
-      _ => payload,
-    };
-  }
+  static BackupPayload _normalizeSyncPayload(BackupPayload payload) =>
+      switch (payload) {
+        final BackupV2 backup => backup.only(SyncCategory.onNow),
+        final BackupV1 backup => SyncCategory.settings.on
+            ? backup
+            : BackupV1(
+                version: backup.version,
+                date: backup.date,
+                spis: backup.spis,
+                snippets: backup.snippets,
+                keys: backup.keys,
+                container: backup.container,
+                history: backup.history,
+                settings: null,
+                lastModTime: backup.lastModTime,
+              ),
+      };
 
   /// Calls [onEdit] on each local edit to a synced kv store
   /// (`SyncedStores.byName`) or synced entity store (`Stores.syncedEntities`).
@@ -267,7 +284,7 @@ final class BakSyncer extends SyncIface<MergeableBackup, Object?> {
   @override
   bool lacks(MergeableBackup downloaded) => switch (downloaded.payload) {
     final BackupV2 v2 => v2.lacksLocal(categories: SyncCategory.onNow),
-    _ => true,
+    BackupV1() => true,
   };
 
   /// Refuses to upload after a failed read of newer remote data, and waits for

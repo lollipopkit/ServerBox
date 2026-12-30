@@ -427,7 +427,7 @@ void main() {
       for (var i = 0; i < 12; i++) {
         await tester.pump(const Duration(seconds: 1));
       }
-      await container.read(remoteDesktopSessionsProvider.notifier).close(id);
+      container.read(remoteDesktopSessionsProvider.notifier).close(id);
       await settle(tester);
     });
   });
@@ -1168,7 +1168,7 @@ void main() {
         container.read(remoteDesktopSessionsProvider).consoles,
         contains(id),
       );
-      await container.read(remoteDesktopSessionsProvider.notifier).close(id);
+      container.read(remoteDesktopSessionsProvider.notifier).close(id);
       await settle(tester);
     });
 

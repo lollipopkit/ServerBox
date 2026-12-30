@@ -10,12 +10,9 @@ import 'package:server_box/core/service/known_identifiers.dart';
 import 'package:server_box/core/service/native_exit.dart';
 import 'package:server_box/core/service/report_filter.dart';
 import 'package:server_box/core/tailscale/manager.dart';
-import 'package:server_box/data/file/backend/ssh.dart';
+import 'package:server_box/data/model/file/file_issue.dart' show SftpUnavailable;
 import 'package:server_box/data/res/build_data.dart';
-import 'package:server_box/data/store/credential.dart';
-import 'package:server_box/data/store/node.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/data/store/tailscale_account.dart';
 
 /// The text a user pastes into an issue after a crash.
 ///
@@ -108,18 +105,19 @@ abstract final class CrashReport {
     build: BuildData.build,
     os: '${Pfs.type.name} ${Platform.operatingSystemVersion}',
     locale: Platform.localeName,
-    identifiers: KnownIdentifiers.of(
-      Stores.server.fetch(),
-      nodes: getIt.isRegistered<NodeStore>() ? Stores.node.fetch() : const [],
-      credentials: getIt.isRegistered<CredentialStore>()
-          ? Stores.credential.fetch()
-          : const [],
-      bmcTargets: Stores.bmcTarget.fetch(),
-      tailscaleAccounts: getIt.isRegistered<TailscaleAccountStore>()
-          ? Stores.tailscaleAccount.fetch()
-          : const [],
-      tailscaleStates: TailscaleManager.shared.currentStates,
-    ),
+    identifiers: Stores.isRegistered
+        ? KnownIdentifiers.of(
+            Stores.server.fetch(),
+            nodes: Stores.node.fetch(),
+            credentials: Stores.credential.fetch(),
+            bmcTargets: Stores.bmcTarget.fetch(),
+            tailscaleAccounts: Stores.tailscaleAccount.fetch(),
+            tailscaleStates: TailscaleManager.shared.currentStates,
+          )
+        : KnownIdentifiers.of(
+            const [],
+            tailscaleStates: TailscaleManager.shared.currentStates,
+          ),
     previousExit: NativeExitReport.shared.lastExit,
     previousExitTrace: NativeExitReport.shared.lastExitTrace,
   );

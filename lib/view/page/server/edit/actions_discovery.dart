@@ -53,9 +53,9 @@ extension _Discovery on _ServerEditPageState {
         final cur = _routeDraft.value;
         final credId = RouteDraftState.newId();
         final nodeId = RouteDraftState.newId();
-        final ownedCreds = Map<String, rc.Credential>.from(
+        final ownedCreds = Map<String, Credential>.from(
           cur.ownedCredentials,
-        )..[credId] = rc.SshCredential(
+        )..[credId] = SshCredential(
           id: credId,
           ownerServerId: _serverId,
           user: found.userKnown ? ssh.user : 'root',
@@ -91,7 +91,7 @@ extension _Discovery on _ServerEditPageState {
         if (cred.identityAgent case final agent?) {
           _simpleHiddenIdentityAgent = agent;
           _useAgent.value = true;
-          _identityAgentCtrl.text = agent == rc.SshCredential.authSock ? '' : agent;
+          _identityAgentCtrl.text = agent == SshCredential.authSock ? '' : agent;
         }
         if (cred.forwardAgent) _forwardAgent.value = true;
       }
@@ -107,7 +107,7 @@ extension _Discovery on _ServerEditPageState {
         : _materializeSimpleDraftLenient();
     String? viaNodeId;
     final ownedNodes = Map<String, Node>.from(baseDraft.ownedNodes);
-    final ownedCreds = Map<String, rc.Credential>.from(
+    final ownedCreds = Map<String, Credential>.from(
       baseDraft.ownedCredentials,
     );
     final pendingTs = Map<String, TailscaleNode>.from(
@@ -172,7 +172,7 @@ extension _Discovery on _ServerEditPageState {
           final ({
             Spi spi,
             List<Node> nodes,
-            List<rc.Credential> credentials,
+            List<Credential> credentials,
             List<TailscaleNode> sharedTailscaleNodes,
           }) server;
           try {
@@ -180,7 +180,7 @@ extension _Discovery on _ServerEditPageState {
               hop,
               resolvedJumpNodes: plan.jumpNodeOverrides[hop.id],
             );
-          } on StateError {
+          } on SshDiscoveryRouteException {
             if (mounted) {
               Toast.error(libL10n.fail, body: l10n.routeErrMissingNode);
             }
@@ -284,7 +284,7 @@ extension _Discovery on _ServerEditPageState {
 
     final credId = RouteDraftState.newId();
     final nodeId = RouteDraftState.newId();
-    ownedCreds[credId] = rc.SshCredential(
+    ownedCreds[credId] = SshCredential(
       id: credId,
       ownerServerId: _serverId,
       user: found.userKnown ? ssh.user : 'root',
@@ -378,7 +378,7 @@ extension _Discovery on _ServerEditPageState {
       _routeDraft.value = RouteDraftState(
         routes: [ServerRoute(nodeId: nodeId)],
         ownedCredentials: {
-          credId: rc.SshCredential(
+          credId: SshCredential(
             id: credId,
             ownerServerId: _serverId,
             user: draft.user?.selfNotEmptyOrNull ?? 'root',

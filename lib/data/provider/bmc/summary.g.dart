@@ -74,7 +74,7 @@ final class BmcSummaryNotifierProvider
 }
 
 String _$bmcSummaryNotifierHash() =>
-    r'2957b52e6b5a755f36c7a499e7cdde7bf5c0d760';
+    r'fe3793bcc06e291ce64cd5623c407cc7038312b4';
 
 /// Lightweight list-card BMC poller.
 ///

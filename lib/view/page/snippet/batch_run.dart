@@ -1,29 +1,18 @@
 import 'dart:async';
-import 'dart:convert';
 
-import 'package:dartssh2/dartssh2.dart'
-    show SSHChannelOpenError, SSHChannelRequestError;
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/monitor/detached_run.dart';
-import 'package:server_box/core/monitor/terminal.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
-import 'package:server_box/core/utils/transport_failover.dart';
-import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/app/tab.dart';
-import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/snippet.dart';
-import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
 import 'package:server_box/data/provider/server/all.dart';
-import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/terminal.dart';
-import 'package:server_box/data/terminal/persistent_shell.dart';
-import 'package:server_box/data/terminal/terminal_session.dart';
-import 'package:server_box/data/terminal/terminal_source.dart';
+import 'package:server_box/data/terminal/snippet_batch_runner.dart';
+import 'package:server_box/data/terminal/snippet_batch_utils.dart';
 import 'package:server_box/view/page/ssh/present_server.dart';
 import 'package:server_box/view/page/ssh/snippet_run.dart';
 import 'package:server_box/view/page/ssh/widget/mosh_status_banner.dart';
@@ -31,213 +20,7 @@ import 'package:server_box/view/page/ssh/widget/terminal_header.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
 import 'package:server_box/view/widget/server_picker.dart';
 import 'package:server_box/view/widget/terminal_look_scope.dart';
-import 'package:xterm_plus/core.dart' show ProgramStatusRecords;
 import 'package:xterm_plus/ui.dart' hide TerminalThemes;
-
-/// Whether [error] from `SSHClient.execute` proves the remote side refused to
-/// open or launch the exec channel before running the command.
-@visibleForTesting
-bool isPreLaunchExecRefusal(Object error) =>
-    error is SSHChannelOpenError || error is SSHChannelRequestError;
-
-final _ptyMultiOrControlRe = RegExp(r'[\x00-\x08\x0A-\x1F\x7F]');
-
-/// Whether typing [snippet] into a PTY submits a single non-macro command line
-/// whose OSC 133 start/finish marks unambiguously correspond to the whole step.
-///
-/// Snippets with control macros (`${enter}`, `${sleep}`, `${ctrl+...}`) or
-/// embedded newlines/control characters can queue multiple commands or feed
-/// stdin to an interactive program, so an early OSC 133 finish mark cannot
-/// prove the entire snippet succeeded.
-@visibleForTesting
-bool canObserveSinglePtyCommand(Snippet snippet, Spi spi) {
-  if (snippet.hasControlMacros) return false;
-  final expanded = snippet.fmtWithSpi(spi);
-  if (expanded.trim().isEmpty) return false;
-  return !_ptyMultiOrControlRe.hasMatch(expanded);
-}
-
-/// Bounded wait for a remote shell to emit an OSC 133 start/finish mark after
-/// input is written to a PTY.
-///
-/// Shells that already emitted an OSC 133 mark earlier in the session get a
-/// slightly wider window to tolerate higher RTT; shells with no prior mark
-/// fall back to `sentUnconfirmed` promptly.
-final class Osc133StepWaitPolicy {
-  const Osc133StepWaitPolicy({
-    this.probeStartGrace = const Duration(milliseconds: 1200),
-    this.knownStartGrace = const Duration(milliseconds: 2500),
-  });
-
-  final Duration probeStartGrace;
-  final Duration knownStartGrace;
-
-  Duration startGrace({required bool hasShellIntegration}) =>
-      hasShellIntegration ? knownStartGrace : probeStartGrace;
-}
-
-/// Observes OSC 133 shell-integration marks on [shellStatus] around a PTY
-/// step [sendInput].
-///
-/// When [expectSingleCommand] is false (interactive macros or multi-line PTY
-/// input) or another command is already running in [shellStatus] when the step
-/// begins, returns [BatchStepOutcome.sentUnconfirmed] once [sendInput]
-/// completes so an earlier command's finish mark can never be mistaken for
-/// completion of the final command.
-@visibleForTesting
-Future<({BatchStepOutcome outcome, int? exitCode})> observeOsc133PtyStep({
-  required ProgramStatusRecords shellStatus,
-  required Future<void> Function() sendInput,
-  required Future<void> shellDone,
-  required Future<void> cancelled,
-  required bool Function() isAlive,
-  bool expectSingleCommand = true,
-  Osc133StepWaitPolicy policy = const Osc133StepWaitPolicy(),
-}) async {
-  var aborted = false;
-  final abortCompleter = Completer<void>();
-  void markAborted() {
-    aborted = true;
-    if (!abortCompleter.isCompleted) abortCompleter.complete();
-  }
-
-  unawaited(
-    shellDone.then((_) => markAborted(), onError: (_, _) => markAborted()),
-  );
-  unawaited(
-    cancelled.then((_) => markAborted(), onError: (_, _) => markAborted()),
-  );
-
-  bool stillAlive() => !aborted && isAlive();
-
-  var lastCommand = shellStatus.command;
-  final priorCommandRunning = lastCommand?.running ?? false;
-
-  // Multi-command / macro snippets or a shell already busy running a prior
-  // command cannot safely map the next OSC 133;D mark to completion of the
-  // final command written by [sendInput].
-  if (!expectSingleCommand || priorCommandRunning) {
-    await Future.any([sendInput(), abortCompleter.future]);
-    if (!stillAlive()) {
-      return (outcome: BatchStepOutcome.failed, exitCode: null);
-    }
-    return (outcome: BatchStepOutcome.sentUnconfirmed, exitCode: null);
-  }
-
-  var hasShellIntegration = lastCommand != null;
-  var commandRunning = false;
-  var sawFinished = false;
-  int? lastExitCode;
-
-  Completer<void>? startWaiter;
-  Completer<void>? finishWaiter;
-
-  void onShellStatus() {
-    final cmd = shellStatus.command;
-    if (identical(cmd, lastCommand)) return;
-    lastCommand = cmd;
-    if (cmd == null) return;
-    hasShellIntegration = true;
-    if (cmd.running) {
-      commandRunning = true;
-      sawFinished = false;
-      if (startWaiter != null && !startWaiter.isCompleted) {
-        startWaiter.complete();
-      }
-    } else if (commandRunning) {
-      // Only accept 133;D after observing a 133;C start mark for this step so
-      // stray initial-prompt or prior-step finish marks are never misattributed.
-      commandRunning = false;
-      sawFinished = true;
-      lastExitCode = cmd.exitCode;
-      if (finishWaiter != null && !finishWaiter.isCompleted) {
-        finishWaiter.complete();
-      }
-    }
-  }
-
-  shellStatus.addListener(onShellStatus);
-  try {
-    await Future.any([sendInput(), abortCompleter.future]);
-    if (!stillAlive()) {
-      return (outcome: BatchStepOutcome.failed, exitCode: null);
-    }
-
-    // Remote shells emit OSC 133;C only after receiving Enter over the
-    // network. Wait up to the bounded grace window before assuming the shell
-    // has no OSC 133 integration.
-    if (!commandRunning && !sawFinished) {
-      final waiter = startWaiter = Completer<void>();
-      final graceTimedOut = Completer<void>();
-      final startTimer = Timer(
-        policy.startGrace(hasShellIntegration: hasShellIntegration),
-        () {
-          if (!graceTimedOut.isCompleted) graceTimedOut.complete();
-        },
-      );
-      try {
-        await Future.any([
-          waiter.future,
-          abortCompleter.future,
-          graceTimedOut.future,
-        ]);
-      } finally {
-        startTimer.cancel();
-        startWaiter = null;
-      }
-      if (!stillAlive()) {
-        return (outcome: BatchStepOutcome.failed, exitCode: null);
-      }
-    }
-
-    // Once OSC 133 reported the command as running, wait until it finishes
-    // (or the shell exits / the run is cancelled).
-    if (commandRunning) {
-      final waiter = finishWaiter = Completer<void>();
-      try {
-        await Future.any([waiter.future, abortCompleter.future]);
-      } finally {
-        finishWaiter = null;
-      }
-      if (!stillAlive()) {
-        return (outcome: BatchStepOutcome.failed, exitCode: null);
-      }
-    }
-
-    if (sawFinished) {
-      final code = lastExitCode;
-      if (code == null) {
-        return (outcome: BatchStepOutcome.sentUnconfirmed, exitCode: null);
-      }
-      return (
-        outcome: code == 0 ? BatchStepOutcome.ok : BatchStepOutcome.failed,
-        exitCode: code,
-      );
-    }
-    return (outcome: BatchStepOutcome.sentUnconfirmed, exitCode: null);
-  } finally {
-    shellStatus.removeListener(onShellStatus);
-  }
-}
-
-/// Outcome of executing a single snippet step on one host.
-@visibleForTesting
-enum BatchStepOutcome { ok, sentUnconfirmed, failed }
-
-/// Strips ANSI CSI/OSC escape sequences and C0 control bytes (keeping CR/LF/TAB)
-/// for clean single-line status previews.
-final _ansiAndC0Re = RegExp(
-  r'\x1B(?:\][^\x07\x1B]*(?:\x07|\x1B\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])|[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]',
-);
-
-/// Strips ANSI escapes and non-printable C0 control bytes from terminal text.
-String stripTerminalAnsi(String raw) => raw.replaceAll(_ansiAndC0Re, '');
-
-/// Redacts [secret] (e.g. a server's password) from preview text.
-String redactSecretText(String text, String? secret) {
-  if (secret == null || secret.isEmpty) return text;
-  return text.replaceAll(secret, '••••');
-}
 
 /// Picks one or more target servers and runs [snippets] on them.
 ///
@@ -288,29 +71,6 @@ Future<void> launchSnippetsRun(
       ),
     ),
   );
-}
-
-/// Validates [snippets] against every server in [servers], returning the first
-/// failing snippet index and error message per server id.
-Map<String, ({int stepIndex, String message})> validateSnippetBatchMatrix(
-  List<Snippet> snippets,
-  List<Spi> servers,
-) {
-  final errors = <String, ({int stepIndex, String message})>{};
-  for (final spi in servers) {
-    for (var i = 0; i < snippets.length; i++) {
-      try {
-        snippets[i].previewWithSpi(spi);
-      } on SnippetException catch (e) {
-        errors[spi.id] = (stepIndex: i, message: e.message);
-        break;
-      } catch (e) {
-        errors[spi.id] = (stepIndex: i, message: e.toString());
-        break;
-      }
-    }
-  }
-  return errors;
 }
 
 Future<({bool stopOnError})?> _showBatchConfirmSheet(
@@ -534,64 +294,7 @@ final class SnippetBatchRunPageArgs {
   final bool stopOnError;
 }
 
-enum _BatchHostStatus { queued, running, done, failed }
-
-enum _BatchStepStatus { queued, running, ok, sent, failed, skipped }
-
 enum _BatchFilter { all, running, done, failed }
-
-/// One step's input, its own object so that a snippet still waiting out a
-/// `${sleep}` answers for the step that typed it and no later one.
-final class _StepInput {
-  /// Whether all of it reached the shell.
-  bool typed = false;
-}
-
-final class _HostBatchRun {
-  _HostBatchRun({
-    required this.spi,
-    required int stepCount,
-  }) : stepStates = List<_BatchStepStatus>.filled(
-         stepCount,
-         _BatchStepStatus.queued,
-       );
-
-  final Spi spi;
-  TerminalSession? session;
-  _BatchHostStatus status = _BatchHostStatus.queued;
-  int stepIndex = 0;
-  final List<_BatchStepStatus> stepStates;
-  Duration elapsed = Duration.zero;
-  String lastLine = '';
-  bool handedOver = false;
-  bool handingOver = false;
-  String? handedOverText;
-  bool cancelled = false;
-  int generation = 0;
-  final Stopwatch stopwatch = Stopwatch();
-  VoidCallback? cancelActiveStep;
-
-  /// The running step's input.
-  var stepInput = _StepInput();
-
-  void cancelStep() {
-    final cancel = cancelActiveStep;
-    cancelActiveStep = null;
-    cancel?.call();
-  }
-
-  void closeSessionIfOwned({bool defer = false}) {
-    cancelStep();
-    final old = session;
-    session = null;
-    if (old == null || handedOver) return;
-    if (defer) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => old.close());
-    } else {
-      old.close();
-    }
-  }
-}
 
 /// Runs one or more snippets sequentially across multiple servers with bounded
 /// concurrency, live status filtering, per-host terminal output, and handoff.
@@ -611,13 +314,41 @@ class SnippetBatchRunPage extends ConsumerStatefulWidget {
 }
 
 class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
-  static const _maxConcurrent = 4;
   static const _wideBreakpoint = 720.0;
 
-  late final Map<String, _HostBatchRun> _runs = {
-    for (final spi in widget.args.servers)
-      spi.id: _HostBatchRun(spi: spi, stepCount: widget.args.snippets.length),
-  };
+  late final SnippetBatchRunner _runner = SnippetBatchRunner(
+    snippets: widget.args.snippets,
+    servers: widget.args.servers,
+    stopOnError: widget.args.stopOnError,
+    labels: SnippetBatchLabels(
+      queued: l10n.snippetBatchQueued,
+      waitConnection: l10n.waitConnection,
+      fail: libL10n.fail,
+      sent: l10n.snippetBatchSent,
+      stop: libL10n.stop,
+    ),
+    onChanged: () {
+      if (mounted) setState(() {});
+    },
+    deferCloseSession: (old) =>
+        WidgetsBinding.instance.addPostFrameCallback((_) => old.close()),
+    onBeforeRestartHost: (id) => _controllers[id]?.clearSelection(),
+    resolveHostHints: (spi, {required isActive}) {
+      final hints = ref.presentServerTerminalHints(
+        spi,
+        isActive: () => mounted && isActive(),
+      );
+      return SnippetBatchHostHints(
+        granted: hints.granted,
+        agentCapabilities: hints.agentCapabilities,
+        activeTransport: hints.activeTransport,
+        adopt: hints.adoptInto,
+        onAgentCapabilities: hints.onAgentCapabilities,
+        onTransportConnected: hints.onTransportConnected,
+        connectContext: () => mounted ? context : null,
+      );
+    },
+  );
 
   final _controllers = <String, TerminalController>{};
   final _focusNodes = <String, FocusNode>{};
@@ -627,9 +358,6 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
   late String? _activeServerId = widget.args.servers.firstOrNull?.id;
   _BatchFilter _filter = _BatchFilter.all;
   bool _mobileShowDetail = false;
-  bool _running = false;
-  int _batchEpoch = 0;
-  Timer? _elapsedTicker;
 
   @override
   void initState() {
@@ -642,19 +370,14 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
     }
     if (widget.args.servers.isNotEmpty && widget.args.snippets.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_startHosts(widget.args.servers));
+        if (mounted) unawaited(_runner.startHosts(widget.args.servers));
       });
     }
   }
 
   @override
   void dispose() {
-    _elapsedTicker?.cancel();
-    for (final run in _runs.values) {
-      run.cancelled = true;
-      run.stopwatch.stop();
-      run.closeSessionIfOwned();
-    }
+    _runner.dispose();
     for (final c in _controllers.values) {
       c.dispose();
     }
@@ -667,723 +390,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
     super.dispose();
   }
 
-  /// Whether any host is still running or waiting for its turn.
-  bool get _anyUnfinished => _runs.values.any(
-    (r) =>
-        r.status == _BatchHostStatus.running ||
-        r.status == _BatchHostStatus.queued,
-  );
-
-  void _ensureTicker() {
-    _elapsedTicker ??= Timer.periodic(const Duration(milliseconds: 250), (_) {
-      if (!mounted) return;
-      var anyRunning = false;
-      for (final run in _runs.values) {
-        if (run.stopwatch.isRunning) {
-          run.elapsed = run.stopwatch.elapsed;
-          anyRunning = true;
-        }
-      }
-      if (!anyRunning) {
-        _elapsedTicker?.cancel();
-        _elapsedTicker = null;
-      }
-      setState(() {});
-    });
-  }
-
-  Future<void> _startHosts(List<Spi> targets) async {
-    if (targets.isEmpty || widget.args.snippets.isEmpty) return;
-    final epoch = ++_batchEpoch;
-    final errors = validateSnippetBatchMatrix(widget.args.snippets, targets);
-
-    final queue = <_HostBatchRun>[];
-    for (final spi in targets) {
-      final run = _runs[spi.id];
-      if (run == null) continue;
-      // Defer closing the previous session until after the frame so any
-      // mounted TerminalView / MoshStatusBanner detaches before disposal.
-      run.closeSessionIfOwned(defer: true);
-      _controllers[spi.id]?.clearSelection();
-      run.handedOver = false;
-      run.handingOver = false;
-      run.handedOverText = null;
-      run.cancelled = false;
-      run.generation += 1;
-      run.stepIndex = 0;
-      run.stopwatch
-        ..stop()
-        ..reset();
-      run.elapsed = Duration.zero;
-      for (var i = 0; i < run.stepStates.length; i++) {
-        run.stepStates[i] = _BatchStepStatus.queued;
-      }
-
-      final session = TerminalSession(source: ServerSource(spi));
-      run.session = session;
-
-      final validationErr = errors[spi.id];
-      if (validationErr != null) {
-        run.status = _BatchHostStatus.failed;
-        run.stepIndex = validationErr.stepIndex;
-        for (var i = 0; i < run.stepStates.length; i++) {
-          run.stepStates[i] = i == validationErr.stepIndex
-              ? _BatchStepStatus.failed
-              : _BatchStepStatus.skipped;
-        }
-        run.lastLine = validationErr.message;
-        session.writeLn('${libL10n.fail}: ${validationErr.message}');
-      } else {
-        run.status = _BatchHostStatus.queued;
-        run.lastLine = l10n.snippetBatchQueued;
-        queue.add(run);
-      }
-    }
-
-    setState(() => _running = queue.isNotEmpty);
-    if (queue.isEmpty) return;
-    _ensureTicker();
-
-    var cursor = 0;
-    Future<void> worker() async {
-      while (mounted && _batchEpoch == epoch) {
-        if (cursor >= queue.length) return;
-        final run = queue[cursor++];
-        if (run.cancelled || _batchEpoch != epoch) return;
-        await _executeHost(run, epoch: epoch, gen: run.generation);
-      }
-    }
-
-    final workerCount =
-        queue.length < _maxConcurrent ? queue.length : _maxConcurrent;
-    await Future.wait([for (var i = 0; i < workerCount; i++) worker()]);
-    if (!mounted || _batchEpoch != epoch) return;
-    setState(() {
-      _running = _anyUnfinished;
-    });
-  }
-
-  Future<void> _executeHost(
-    _HostBatchRun run, {
-    required int epoch,
-    required int gen,
-  }) async {
-    final session = run.session;
-    if (session == null || session.isClosed) return;
-    final secretPwd = SpiRouteQuery.primarySshCredentialOf(run.spi)?.pwd;
-
-    bool isActive() =>
-        mounted &&
-        !run.cancelled &&
-        !run.handedOver &&
-        run.generation == gen &&
-        _batchEpoch == epoch &&
-        !session.isClosed;
-
-    void refresh() {
-      if (mounted) setState(() {});
-    }
-
-    run.status = _BatchHostStatus.running;
-    run.lastLine = l10n.waitConnection;
-    run.stopwatch
-      ..reset()
-      ..start();
-    refresh();
-
-    final server = ref.readPresentServer(run.spi.id);
-    final granted = server?.agentAccess;
-    final agentCapabilities = server?.agentCapabilities;
-    final activeTransport = server?.activeTransport;
-    final fallbackTransport = SpiRouteQuery.fallbackTransportOf(run.spi);
-
-    session.adopt(
-      server?.client,
-      granted: granted,
-      agentCapabilities: agentCapabilities,
-      activeTransport: activeTransport,
-      viaHop: server?.clientViaHop ?? false,
-      activeRouteNodeId: server?.activeRouteNodeId,
-    );
-    var usedAdoptedBackend = session.backend != null;
-
-    void onAgentCaps(MonitorCapabilities caps) {
-      if (!isActive() || ref.readPresentServer(run.spi.id) == null) return;
-      ref
-          .read(serverProvider(run.spi.id).notifier)
-          .recordAgentCapabilities(run.spi, caps);
-    }
-
-    void onTransport(
-      ServerTransport transport, {
-      Set<ServerTransport> excluded = const {},
-    }) {
-      if (!isActive() || ref.readPresentServer(run.spi.id) == null) return;
-      ref
-          .read(serverProvider(run.spi.id).notifier)
-          .recordActiveTransport(
-            run.spi,
-            transport,
-            primaryFailed:
-                transport == fallbackTransport &&
-                (excluded.isNotEmpty || activeTransport != fallbackTransport),
-          );
-    }
-
-    /// Establishes a healthy backend connection, failing over across configured
-    /// transports only BEFORE a command is dispatched so non-idempotent scripts
-    /// are never executed twice.
-    Future<void> ensureReachableBackend({
-      bool checkAdoptedHealth = false,
-    }) async {
-      final excluded = <ServerTransport>{};
-      while (true) {
-        try {
-          if (session.backend == null || session.backend!.isClosed) {
-            session.writeLn(l10n.waitConnection);
-            await session.connect(
-              granted: granted,
-              agentCapabilities: agentCapabilities,
-              activeTransport: activeTransport,
-              excludeTransports: excluded,
-              context: mounted ? context : null,
-              onAgentCapabilities: onAgentCaps,
-              onTransportConnected: (t) =>
-                  onTransport(t, excluded: excluded),
-            );
-            usedAdoptedBackend = false;
-            return;
-          }
-          if (checkAdoptedHealth && usedAdoptedBackend) {
-            await session.backend!.ping().timeout(const Duration(seconds: 2));
-          }
-          return;
-        } catch (e) {
-          if (!isActive() ||
-              isTransportFailoverBlocked(e) ||
-              e is TimeoutException ||
-              (e is MonitorHttpErr &&
-                  e.type == MonitorHttpErrType.invalidResponse)) {
-            rethrow;
-          }
-          final failedTransport = session.backendTransport;
-          if (usedAdoptedBackend) {
-            usedAdoptedBackend = false;
-            session.dropBackend(alive: false);
-            continue;
-          }
-          if (fallbackTransport != null &&
-              failedTransport != null &&
-              excluded.add(failedTransport)) {
-            final remaining = SpiRouteQuery.orderedTransportsOf(
-              run.spi,
-              allowed: const {
-                ServerTransport.ssh,
-                ServerTransport.monitorHttp,
-              }.difference(excluded),
-            );
-            if (remaining.isNotEmpty) {
-              session.dropBackend(alive: false);
-              continue;
-            }
-          }
-          rethrow;
-        }
-      }
-    }
-
-    /// Runs a pre-execution channel setup ([action], e.g. `openShell` or SSH
-    /// `execute` channel open). Retries once on a fresh dedicated connection
-    /// only when an adopted shared backend fails with a retryable error
-    /// ([canRetryError] restricts `execute` to explicit pre-launch refusals so
-    /// a post-send disconnect never dispatches a non-idempotent command twice).
-    Future<T> openChannelRecoveringAdopted<T>(
-      Future<T> Function() action, {
-      bool Function(Object error)? canRetryError,
-    }) async {
-      await ensureReachableBackend();
-      try {
-        return await action();
-      } catch (e) {
-        if (!isActive() ||
-            !usedAdoptedBackend ||
-            isTransportFailoverBlocked(e) ||
-            (canRetryError != null && !canRetryError(e))) {
-          rethrow;
-        }
-        var backendAlive = false;
-        final current = session.backend;
-        if (current != null && !current.isClosed) {
-          try {
-            await current.ping().timeout(const Duration(seconds: 2));
-            backendAlive = true;
-          } catch (_) {
-            backendAlive = false;
-          }
-        }
-        if (!isActive()) rethrow;
-        usedAdoptedBackend = false;
-        session.dropBackend(alive: backendAlive);
-        await ensureReachableBackend();
-        if (!isActive()) throw const TerminalSessionClosed();
-        return await action();
-      }
-    }
-
-    try {
-      await ensureReachableBackend(checkAdoptedHealth: true);
-      if (!isActive()) return;
-
-      ShellSession? ptyShell;
-      Future<ShellSession?> ensurePtyShell() async {
-        if (ptyShell != null && identical(session.foreground, ptyShell)) {
-          return ptyShell;
-        }
-        final opened = await openChannelRecoveringAdopted(
-          () => session.openShell(),
-        );
-        if (opened == null || !isActive()) {
-          opened?.close();
-          return null;
-        }
-        _bindForegroundPreservingOutput(session, opened);
-        ptyShell = opened;
-        await _waitForInitialPrompt(run, session, opened, isActive);
-        return isActive() ? opened : null;
-      }
-
-      var anyStepFailed = false;
-      for (var i = 0; i < widget.args.snippets.length; i++) {
-        if (!isActive()) return;
-        final snippet = widget.args.snippets[i];
-        run.stepIndex = i;
-        run.stepStates[i] = _BatchStepStatus.running;
-        run.stepInput = _StepInput();
-        run.lastLine = snippet.name;
-        refresh();
-
-        if (widget.args.snippets.length > 1) {
-          session.writeLn('\r\n# [${i + 1}/${widget.args.snippets.length}] ${snippet.name}');
-        }
-
-        final ({BatchStepOutcome outcome, int? exitCode}) stepResult;
-        if (!snippet.hasControlMacros &&
-            (session.canExec || session.backend is MonitorShellBackend)) {
-          stepResult = await _runNonInteractiveStep(
-            run: run,
-            session: session,
-            snippet: snippet,
-            secretPwd: secretPwd,
-            openChannelRecoveringAdopted: openChannelRecoveringAdopted,
-            ensureReachableBackend: ensureReachableBackend,
-            isActive: isActive,
-          );
-        } else {
-          final shell = await ensurePtyShell();
-          if (shell == null) {
-            if (!isActive()) return;
-            session.writeLn(libL10n.fail);
-            _markHostFailed(run, libL10n.fail);
-            return;
-          }
-          stepResult = await _runInteractivePtyStep(
-            run: run,
-            session: session,
-            shell: shell,
-            snippet: snippet,
-            secretPwd: secretPwd,
-            isActive: isActive,
-          );
-        }
-
-        if (!isActive()) return;
-
-        switch (stepResult.outcome) {
-          case BatchStepOutcome.ok:
-            run.stepStates[i] = _BatchStepStatus.ok;
-          case BatchStepOutcome.sentUnconfirmed:
-            run.stepStates[i] = _BatchStepStatus.sent;
-            // Without an observable completion/exit signal, avoid typing
-            // subsequent snippets into an interactive command still running
-            // when stop-on-error is enabled. Mark the host failed so skipped
-            // steps are not reported as a full success and remain retryable.
-            if (widget.args.stopOnError &&
-                i + 1 < widget.args.snippets.length) {
-              anyStepFailed = true;
-              for (var k = i + 1; k < run.stepStates.length; k++) {
-                run.stepStates[k] = _BatchStepStatus.skipped;
-              }
-              run.lastLine = l10n.snippetBatchSent;
-              refresh();
-              i = widget.args.snippets.length;
-              break;
-            }
-          case BatchStepOutcome.failed:
-            anyStepFailed = true;
-            run.stepStates[i] = _BatchStepStatus.failed;
-            if (stepResult.exitCode != null) {
-              run.lastLine = 'exit ${stepResult.exitCode}';
-            }
-            if (widget.args.stopOnError) {
-              for (var k = i + 1; k < run.stepStates.length; k++) {
-                run.stepStates[k] = _BatchStepStatus.skipped;
-              }
-              refresh();
-              i = widget.args.snippets.length;
-              break;
-            }
-        }
-        refresh();
-      }
-
-      if (!isActive()) return;
-      run.stopwatch.stop();
-      run.elapsed = run.stopwatch.elapsed;
-      run.status = anyStepFailed
-          ? _BatchHostStatus.failed
-          : _BatchHostStatus.done;
-      refresh();
-    } on TerminalSessionClosed {
-      return;
-    } catch (e, st) {
-      Loggers.app.warning('Batch snippet run failed on ${run.spi.name}', e, st);
-      if (!isActive()) return;
-      final safeErr = redactSecretText('$e', secretPwd);
-      session.writeLn('${libL10n.fail}: $safeErr');
-      _markHostFailed(run, safeErr);
-    }
-  }
-
-  void _markHostFailed(_HostBatchRun run, String reason) {
-    run.stopwatch.stop();
-    run.elapsed = run.stopwatch.elapsed;
-    run.status = _BatchHostStatus.failed;
-    if (run.stepIndex < run.stepStates.length &&
-        run.stepStates[run.stepIndex] != _BatchStepStatus.ok) {
-      run.stepStates[run.stepIndex] = _BatchStepStatus.failed;
-    }
-    for (var k = run.stepIndex + 1; k < run.stepStates.length; k++) {
-      if (run.stepStates[k] == _BatchStepStatus.queued) {
-        run.stepStates[k] = _BatchStepStatus.skipped;
-      }
-    }
-    run.lastLine = reason;
-    if (mounted) setState(() {});
-  }
-
-  void _updatePreviewLine(
-    _HostBatchRun run,
-    String rawText,
-    String? secretPwd,
-  ) {
-    final clean = stripTerminalAnsi(rawText);
-    for (final rawLine in clean.split(RegExp(r'[\r\n]+')).reversed) {
-      final trimmed = rawLine.trim();
-      if (trimmed.isEmpty) continue;
-      run.lastLine = redactSecretText(trimmed, secretPwd);
-      return;
-    }
-  }
-
-  void _writeNormalizedToTerminal(TerminalSession session, String text) {
-    if (text.isEmpty) return;
-    final normalized = text.replaceAll('\r\n', '\n').replaceAll('\n', '\r\n');
-    session.terminal.write(normalized);
-  }
-
-  /// Binds [shell] as foreground while preserving any prior scrollback output
-  /// written by earlier non-interactive steps (`bindForeground` clears buffer).
-  String _bindForegroundPreservingOutput(
-    TerminalSession session,
-    ShellSession shell,
-  ) {
-    final priorOutput = session.terminal.buffer.getText().trimRight();
-    session.bindForeground(shell);
-    if (priorOutput.isNotEmpty) {
-      _writeNormalizedToTerminal(session, '$priorOutput\r\n');
-    }
-    return priorOutput;
-  }
-
-  /// Runs a non-interactive snippet using the active transport's native
-  /// execution API without retrying after a command has been dispatched.
-  Future<({BatchStepOutcome outcome, int? exitCode})> _runNonInteractiveStep({
-    required _HostBatchRun run,
-    required TerminalSession session,
-    required Snippet snippet,
-    required String? secretPwd,
-    required Future<T> Function<T>(
-      Future<T> Function(), {
-      bool Function(Object error)? canRetryError,
-    })
-    openChannelRecoveringAdopted,
-    required Future<void> Function({bool checkAdoptedHealth})
-    ensureReachableBackend,
-    required bool Function() isActive,
-  }) async {
-    final expanded = snippet.fmtWithSpi(run.spi);
-    final cancelled = Completer<void>();
-    ShellSession? activeExecShell;
-    run.cancelActiveStep = () {
-      activeExecShell?.close();
-      if (!cancelled.isCompleted) cancelled.complete();
-    };
-
-    try {
-      await ensureReachableBackend();
-      if (!isActive() || cancelled.isCompleted) {
-        return (outcome: BatchStepOutcome.failed, exitCode: null);
-      }
-
-      // What a step prints, on the terminal and in the preview, as it comes.
-      ({void Function(List<int> bytes) add, void Function() close}) outputWriter() {
-        final text = StringBuffer();
-        final decoder = const Utf8Decoder(
-          allowMalformed: true,
-        ).startChunkedConversion(StringConversionSink.fromStringSink(text));
-        void write() {
-          final printed = text.toString();
-          text.clear();
-          if (printed.isEmpty || !isActive()) return;
-          _writeNormalizedToTerminal(session, printed);
-          _updatePreviewLine(run, printed, secretPwd);
-        }
-
-        return (
-          add: (bytes) {
-            decoder.add(bytes);
-            write();
-          },
-          close: () {
-            decoder.close();
-            write();
-          },
-        );
-      }
-
-      if (session.backend case final MonitorShellBackend monitor) {
-        // Dispatch exactly once: never re-run a Monitor exec across transports
-        // once the request has been sent to the agent.
-        final output = outputWriter();
-        int? code;
-        try {
-          code = await Future.any([
-            monitor.runScript(expanded, onOutput: output.add, cancel: cancelled.future),
-            cancelled.future.then((_) => null),
-          ]);
-          output.close();
-        } on DetachedRunUnavailable {
-          // A machine without `sh`: one command, as long as its agent lets it.
-          final outcome = await Future.any<PersistentShellCommandResult?>([
-            monitor.runExec(expanded, keepTruncated: true),
-            cancelled.future.then((_) => null),
-          ]);
-          if (outcome != null && outcome.output.isNotEmpty && isActive()) {
-            _writeNormalizedToTerminal(session, '${outcome.output}\n');
-            _updatePreviewLine(run, outcome.output, secretPwd);
-          }
-          code = outcome?.exitCode;
-        }
-        if (cancelled.isCompleted || !isActive()) {
-          return (outcome: BatchStepOutcome.failed, exitCode: null);
-        }
-        return (
-          outcome: code == 0 ? BatchStepOutcome.ok : BatchStepOutcome.failed,
-          exitCode: code,
-        );
-      }
-
-      final execShell = await openChannelRecoveringAdopted(
-        () => session.execute(expanded),
-        canRetryError: isPreLaunchExecRefusal,
-      );
-      if (execShell == null || !isActive() || cancelled.isCompleted) {
-        execShell?.close();
-        return (outcome: BatchStepOutcome.failed, exitCode: null);
-      }
-
-      activeExecShell = execShell;
-      final subs = <StreamSubscription<List<int>>>[];
-      final streamDrains = <Future<void>>[];
-
-      void listenStream(Stream<List<int>>? stream) {
-        if (stream == null) return;
-        final drained = Completer<void>();
-        streamDrains.add(drained.future);
-        final output = outputWriter();
-        subs.add(
-          stream.listen(
-            output.add,
-            onDone: () {
-              output.close();
-              if (!drained.isCompleted) drained.complete();
-            },
-            onError: (Object e, StackTrace st) {
-              Loggers.app.info('Batch exec stream error: $e');
-              if (!drained.isCompleted) drained.complete();
-            },
-            cancelOnError: false,
-          ),
-        );
-      }
-
-      listenStream(execShell.stdout);
-      listenStream(execShell.stderr);
-
-      try {
-        await Future.any([execShell.done, cancelled.future]);
-        if (!isActive() || cancelled.isCompleted) {
-          return (outcome: BatchStepOutcome.failed, exitCode: null);
-        }
-        // Let buffered stdout/stderr chunks finish flushing before cancelling.
-        if (streamDrains.isNotEmpty) {
-          await Future.wait(streamDrains)
-              .timeout(const Duration(milliseconds: 250), onTimeout: () => []);
-        }
-        if (!isActive()) {
-          return (outcome: BatchStepOutcome.failed, exitCode: null);
-        }
-        if (execShell is SshShellSession) {
-          // Null exitCode means the channel died or was killed by a signal.
-          final code = execShell.exitCode;
-          return (
-            outcome: code == 0 ? BatchStepOutcome.ok : BatchStepOutcome.failed,
-            exitCode: code,
-          );
-        }
-        return (outcome: BatchStepOutcome.sentUnconfirmed, exitCode: null);
-      } finally {
-        for (final sub in subs) {
-          unawaited(sub.cancel());
-        }
-      }
-    } finally {
-      run.cancelActiveStep = null;
-    }
-  }
-
-  Future<void> _waitForInitialPrompt(
-    _HostBatchRun run,
-    TerminalSession session,
-    ShellSession shell,
-    bool Function() isActive,
-  ) async {
-    final gotOutput = Completer<void>();
-    void onChunk(String data) {
-      if (!gotOutput.isCompleted && data.isNotEmpty) {
-        gotOutput.complete();
-      }
-    }
-
-    run.cancelActiveStep = () {
-      if (!gotOutput.isCompleted) gotOutput.complete();
-    };
-    session.addOutputListener(onChunk);
-    try {
-      await Future.any([
-        gotOutput.future,
-        shell.done,
-        Future<void>.delayed(const Duration(milliseconds: 800)),
-      ]);
-      if (isActive()) {
-        await Future<void>.delayed(const Duration(milliseconds: 120));
-      }
-    } finally {
-      run.cancelActiveStep = null;
-      session.removeOutputListener(onChunk);
-    }
-  }
-
-  /// Runs an interactive/macro snippet (or a PTY-only transport like Mosh)
-  /// through `snippet.runInTerm`.
-  ///
-  /// Uses OSC 133 shell integration when available to observe completion and
-  /// exit status; otherwise reports [BatchStepOutcome.sentUnconfirmed] rather
-  /// than fabricating a zero exit code.
-  Future<({BatchStepOutcome outcome, int? exitCode})> _runInteractivePtyStep({
-    required _HostBatchRun run,
-    required TerminalSession session,
-    required ShellSession shell,
-    required Snippet snippet,
-    required String? secretPwd,
-    required bool Function() isActive,
-  }) async {
-    final cancelled = Completer<void>();
-    final input = run.stepInput;
-
-    void onOutput(String chunk) {
-      if (!isActive()) return;
-      _updatePreviewLine(run, chunk, secretPwd);
-    }
-
-    run.cancelActiveStep = () {
-      if (!cancelled.isCompleted) cancelled.complete();
-    };
-    session.addOutputListener(onOutput);
-    try {
-      final singleCommand = canObserveSinglePtyCommand(snippet, run.spi);
-      return await observeOsc133PtyStep(
-        shellStatus: session.status.shell,
-        sendInput: () async {
-          input.typed = await snippet.runInTerm(
-            session.terminal,
-            run.spi,
-            autoEnter: true,
-            typeWith: session.typeAsApp,
-            alive: () => isActive() && identical(session.foreground, shell),
-          );
-        },
-        shellDone: shell.done,
-        cancelled: cancelled.future,
-        isAlive: () =>
-            isActive() &&
-            !cancelled.isCompleted &&
-            identical(session.foreground, shell),
-        expectSingleCommand: singleCommand,
-      );
-    } finally {
-      run.cancelActiveStep = null;
-      session.removeOutputListener(onOutput);
-    }
-  }
-
-  void _stopAll() {
-    _batchEpoch += 1;
-    for (final run in _runs.values) {
-      if (run.status == _BatchHostStatus.running ||
-          run.status == _BatchHostStatus.queued) {
-        final wasRunning = run.status == _BatchHostStatus.running;
-        run.cancelled = true;
-        run.stopwatch.stop();
-        run.elapsed = run.stopwatch.elapsed;
-        run.cancelStep();
-        final session = run.session;
-        if (session != null && !run.handedOver) {
-          if (wasRunning && session.foreground != null) {
-            session.sendTyped('\x03');
-            session.writeLn('^C');
-          } else {
-            // Snapshot output and defer closing until after this frame so any
-            // mounted TerminalView / MoshStatusBanner detaches cleanly.
-            run.handedOverText = session.terminal.buffer.getText().trimRight();
-            run.closeSessionIfOwned(defer: true);
-          }
-        }
-        run.status = _BatchHostStatus.failed;
-        for (var k = 0; k < run.stepStates.length; k++) {
-          if (run.stepStates[k] == _BatchStepStatus.running) {
-            run.stepStates[k] = _BatchStepStatus.failed;
-          } else if (run.stepStates[k] == _BatchStepStatus.queued) {
-            run.stepStates[k] = _BatchStepStatus.skipped;
-          }
-        }
-        run.lastLine = libL10n.stop;
-      }
-    }
-    setState(() => _running = false);
-  }
-
-  void _copyOutput(_HostBatchRun run) {
+  void _copyOutput(HostBatchRun run) {
     final text =
         run.handedOverText ?? run.session?.terminal.buffer.getText().trimRight();
     if (text == null || text.isEmpty) {
@@ -1394,116 +401,31 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
     Toast.success(libL10n.success);
   }
 
-  Future<void> _continueInTerminal(_HostBatchRun run) async {
-    final session = run.session;
-    if (session == null ||
-        session.isClosed ||
-        run.handedOver ||
-        run.handingOver) {
+  Future<void> _continueInTerminal(HostBatchRun run) async {
+    final (:session, :error) = await _runner.prepareHandoff(run);
+    if (!mounted) {
+      session?.close();
       return;
     }
-    final wasRunning = run.status == _BatchHostStatus.running;
-    final gen = run.generation;
-    // Snapshot prior output before bindForeground clears the terminal buffer,
-    // and stop any background step so nothing races with shell handoff.
-    var priorOutput = session.terminal.buffer.getText().trimRight();
-    run.handingOver = true;
-    run.cancelled = true;
-    run.stopwatch.stop();
-    run.elapsed = run.stopwatch.elapsed;
-    run.cancelStep();
-    setState(() {});
+    if (error != null) {
+      Toast.error(error);
+    }
+    if (session == null) return;
 
-    String? handoffFailure;
-    try {
-      // If this host used non-interactive exec channels, open an interactive
-      // shell on the existing backend and replay scrollback into it.
-      if (session.foreground == null) {
-        if (session.backend == null || session.backend!.isClosed) {
-          handoffFailure = libL10n.fail;
-          return;
-        }
-        final shell = await session.openShell();
-        if (!mounted ||
-            run.generation != gen ||
-            !identical(run.session, session) ||
-            session.isClosed ||
-            run.handedOver) {
-          shell?.close();
-          return;
-        }
-        if (shell == null) {
-          handoffFailure = libL10n.fail;
-          Toast.error(libL10n.fail);
-          return;
-        }
-        priorOutput = _bindForegroundPreservingOutput(session, shell);
-      }
-      if (!mounted ||
-          run.generation != gen ||
-          !identical(run.session, session) ||
-          session.isClosed ||
-          session.foreground == null) {
-        handoffFailure = libL10n.fail;
-        return;
-      }
-
-      run.handedOverText = priorOutput;
-      run.handedOver = true;
-      // Detach immediately so this page never mounts a second TerminalView on
-      // the handed-over session or touches its notifiers after it is closed.
-      run.session = null;
-      if (run.status == _BatchHostStatus.running) {
-        run.status = _BatchHostStatus.done;
-        for (var k = 0; k < run.stepStates.length; k++) {
-          run.stepStates[k] = switch (run.stepStates[k]) {
-            _BatchStepStatus.running =>
-              run.stepInput.typed ? _BatchStepStatus.sent : _BatchStepStatus.failed,
-            _BatchStepStatus.queued => _BatchStepStatus.skipped,
-            final settled => settled,
-          };
-        }
-      }
-
-      ref
-          .read(terminalRequestsProvider.notifier)
-          .add(run.spi, session: session);
-      ref.read(homeTabRequestProvider.notifier).go(AppTab.ssh);
-      if (_anyUnfinished) {
-        // Leaving would end every other host's run with this page: the
-        // terminal is on the tab under it once they finish.
-        run.handingOver = false;
-        setState(() {});
-        Toast.success(libL10n.success);
-      } else {
-        context.pop();
-      }
-    } catch (e) {
-      handoffFailure = '$e';
-      if (mounted &&
-          run.generation == gen &&
-          identical(run.session, session) &&
-          !session.isClosed) {
-        Toast.error('$e');
-      }
-    } finally {
-      if (!run.handedOver && run.generation == gen) {
-        run.handingOver = false;
-        if (wasRunning && run.status == _BatchHostStatus.running) {
-          _markHostFailed(run, handoffFailure ?? libL10n.fail);
-        }
-        if (mounted) {
-          setState(() {
-            _running = _anyUnfinished;
-          });
-        }
-      }
+    ref.read(terminalRequestsProvider.notifier).add(run.spi, session: session);
+    ref.read(homeTabRequestProvider.notifier).go(AppTab.ssh);
+    if (_runner.anyUnfinished) {
+      // Leaving would end every other host's run with this page: the
+      // terminal is on the tab under it once they finish.
+      Toast.success(libL10n.success);
+    } else {
+      context.pop();
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final allRuns = [for (final spi in widget.args.servers) _runs[spi.id]!];
+    final allRuns = _runner.orderedRuns;
     if (allRuns.isEmpty || widget.args.snippets.isEmpty) {
       return Scaffold(
         appBar: CustomAppBar(title: Text(libL10n.snippet)),
@@ -1516,15 +438,15 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
     final runningCount = allRuns
         .where(
           (r) =>
-              r.status == _BatchHostStatus.running ||
-              r.status == _BatchHostStatus.queued,
+              r.status == BatchHostStatus.running ||
+              r.status == BatchHostStatus.queued,
         )
         .length;
     final doneCount = allRuns
-        .where((r) => r.status == _BatchHostStatus.done)
+        .where((r) => r.status == BatchHostStatus.done)
         .length;
     final failedCount = allRuns
-        .where((r) => r.status == _BatchHostStatus.failed)
+        .where((r) => r.status == BatchHostStatus.failed)
         .length;
     final finishedRatio = (doneCount + failedCount) / allRuns.length;
 
@@ -1539,16 +461,16 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
       for (final r in allRuns)
         if (effectiveFilter == _BatchFilter.all ||
             (effectiveFilter == _BatchFilter.running &&
-                (r.status == _BatchHostStatus.running ||
-                    r.status == _BatchHostStatus.queued)) ||
+                (r.status == BatchHostStatus.running ||
+                    r.status == BatchHostStatus.queued)) ||
             (effectiveFilter == _BatchFilter.done &&
-                r.status == _BatchHostStatus.done) ||
+                r.status == BatchHostStatus.done) ||
             (effectiveFilter == _BatchFilter.failed &&
-                r.status == _BatchHostStatus.failed))
+                r.status == BatchHostStatus.failed))
           r,
     ];
     final activeRun =
-        (_activeServerId == null ? null : _runs[_activeServerId]) ??
+        (_activeServerId == null ? null : _runner.runs[_activeServerId]) ??
         allRuns.first;
 
     return LayoutBuilder(
@@ -1598,7 +520,9 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
               children: [
                 if (!showMobileDetail) ...[
                   LinearProgressIndicator(
-                    value: _running && finishedRatio == 0 ? null : finishedRatio,
+                    value: _runner.isRunning && finishedRatio == 0
+                        ? null
+                        : finishedRatio,
                     minHeight: 2.5,
                   ),
                   _buildFilterBar(
@@ -1654,12 +578,12 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
 
   List<Widget> _buildGlobalActions(int failedCount) {
     final scheme = Theme.of(context).colorScheme;
-    if (_running) {
+    if (_runner.isRunning) {
       return [
         Padding(
           padding: const EdgeInsetsDirectional.only(end: 8),
           child: FilledButton.tonalIcon(
-            onPressed: _stopAll,
+            onPressed: _runner.stopAll,
             style: FilledButton.styleFrom(
               foregroundColor: scheme.error,
               visualDensity: VisualDensity.compact,
@@ -1677,35 +601,35 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
           onTap: () {
             final failedServers = [
               for (final spi in widget.args.servers)
-                if (_runs[spi.id]?.status == _BatchHostStatus.failed) spi,
+                if (_runner.runs[spi.id]?.status == BatchHostStatus.failed) spi,
             ];
-            unawaited(_startHosts(failedServers));
+            unawaited(_runner.startHosts(failedServers));
           },
         ),
       Btn.icon(
         text: l10n.snippetRunAgain,
         icon: const Icon(Icons.refresh_rounded, size: 19),
-        onTap: () => unawaited(_startHosts(widget.args.servers)),
+        onTap: () => unawaited(_runner.startHosts(widget.args.servers)),
       ),
       const SizedBox(width: 4),
     ];
   }
 
-  List<Widget> _buildDetailActions(_HostBatchRun run) {
+  List<Widget> _buildDetailActions(HostBatchRun run) {
     final sess = run.session;
     final canContinue =
         !run.handedOver &&
         !run.handingOver &&
-        run.status != _BatchHostStatus.queued &&
+        run.status != BatchHostStatus.queued &&
         sess != null &&
         !sess.isClosed &&
         (sess.foreground != null ||
             (sess.backend != null && !sess.backend!.isClosed));
     return [
-      if (!_running && run.status == _BatchHostStatus.failed)
+      if (!_runner.isRunning && run.status == BatchHostStatus.failed)
         Btn.text(
           text: libL10n.retry,
-          onTap: () => unawaited(_startHosts([run.spi])),
+          onTap: () => unawaited(_runner.startHosts([run.spi])),
         ),
       Btn.icon(
         text: libL10n.copy,
@@ -1766,7 +690,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
   }
 
   Widget _buildHostList(
-    List<_HostBatchRun> runs, {
+    List<HostBatchRun> runs, {
     required String activeId,
     required bool wide,
   }) {
@@ -1864,7 +788,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
                       overflow: TextOverflow.ellipsis,
                       style: UIs.text11Grey.copyWith(
                         fontFamily: 'monospace',
-                        color: run.status == _BatchHostStatus.failed
+                        color: run.status == BatchHostStatus.failed
                             ? scheme.error
                             : null,
                       ),
@@ -1879,7 +803,7 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
     );
   }
 
-  Widget _buildDetailPane(_HostBatchRun run, {required bool wide}) {
+  Widget _buildDetailPane(HostBatchRun run, {required bool wide}) {
     final addr = SpiRouteQuery.displayAddrOf(run.spi);
     final rawSession = run.session;
     final session =
@@ -2058,14 +982,14 @@ class _SnippetBatchRunPageState extends ConsumerState<SnippetBatchRunPage> {
     );
   }
 
-  Color _statusColor(BuildContext context, _BatchHostStatus status) {
+  Color _statusColor(BuildContext context, BatchHostStatus status) {
     final scheme = Theme.of(context).colorScheme;
     return switch (status) {
-      _BatchHostStatus.queued => scheme.outline,
-      _BatchHostStatus.running => scheme.primary,
-      _BatchHostStatus.done =>
+      BatchHostStatus.queued => scheme.outline,
+      BatchHostStatus.running => scheme.primary,
+      BatchHostStatus.done =>
         context.isDark ? const Color(0xFF4ADE80) : const Color(0xFF15803D),
-      _BatchHostStatus.failed => scheme.error,
+      BatchHostStatus.failed => scheme.error,
     };
   }
 }
@@ -2142,31 +1066,31 @@ class _StepStatusPill extends StatelessWidget {
 
   final int index;
   final String name;
-  final _BatchStepStatus status;
+  final BatchStepStatus status;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final dark = context.isDark;
     final (bg, fg) = switch (status) {
-      _BatchStepStatus.ok => (
+      BatchStepStatus.ok => (
         const Color(0xFF22C55E).withValues(alpha: dark ? 0.16 : 0.12),
         dark ? const Color(0xFF4ADE80) : const Color(0xFF15803D),
       ),
-      _BatchStepStatus.sent => (
+      BatchStepStatus.sent => (
         scheme.tertiaryContainer,
         scheme.onTertiaryContainer,
       ),
-      _BatchStepStatus.running => (scheme.secondaryContainer, scheme.primary),
-      _BatchStepStatus.failed => (
+      BatchStepStatus.running => (scheme.secondaryContainer, scheme.primary),
+      BatchStepStatus.failed => (
         scheme.errorContainer,
         scheme.onErrorContainer,
       ),
-      _BatchStepStatus.skipped => (
+      BatchStepStatus.skipped => (
         scheme.surfaceContainer,
         scheme.outline,
       ),
-      _BatchStepStatus.queued => (
+      BatchStepStatus.queued => (
         scheme.surfaceContainer,
         scheme.onSurfaceVariant,
       ),
@@ -2179,9 +1103,9 @@ class _StepStatusPill extends StatelessWidget {
       ),
       child: Text(
         switch (status) {
-          _BatchStepStatus.skipped =>
+          BatchStepStatus.skipped =>
             '$index. $name · ${l10n.snippetBatchSkipped}',
-          _BatchStepStatus.sent => '$index. $name · ${l10n.snippetBatchSent}',
+          BatchStepStatus.sent => '$index. $name · ${l10n.snippetBatchSent}',
           _ => '$index. $name',
         },
         style: TextStyle(

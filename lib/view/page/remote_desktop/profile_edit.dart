@@ -4,10 +4,10 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/route/server_capabilities.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/utils/app_auth.dart';
 import 'package:server_box/data/model/app/tab.dart';
-import 'package:server_box/data/model/server/capabilities.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/remote_desktop.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -750,7 +750,7 @@ extension _Widgets on _RemoteDesktopProfileEditPageState {
 }
 
 bool _canRelayDesktop(Spi spi) =>
-    ServerCapabilities.ofSpi(spi, granted: MonitorAccess.granted).tcpRelay;
+    SpiCapabilities.ofSpi(spi, granted: MonitorAccess.granted).tcpRelay;
 
 // --- Actions ---
 
@@ -817,10 +817,10 @@ extension _Actions on _RemoteDesktopProfileEditPageState {
       actions: Btnx.cancelOk,
     );
     if (confirmed != true || !mounted) return;
-    await ref
+    ref
         .read(remoteDesktopSessionsProvider.notifier)
         .closeForProfile(profile.id);
-    ref.read(allRemoteDesktopProfilesProvider.notifier).delete(profile);
+    ref.read(allRemoteDesktopProfilesProvider.notifier).delete(profile.id);
     if (profile.serverId case final sid?) {
       ref.invalidate(remoteDesktopProfilesProvider(sid));
     }
@@ -847,8 +847,7 @@ extension _Actions on _RemoteDesktopProfileEditPageState {
         .read(remoteDesktopSessionsProvider)
         .sessions
         .containsKey(profile.id)) {
-      await sessions.close(profile.id);
-      if (!mounted) return;
+      sessions.close(profile.id);
     }
 
     try {
@@ -977,8 +976,7 @@ Future<bool> openRemoteDesktop(
       }
       return true;
     }
-    await sessions.close(profile.id);
-    if (!context.mounted) return false;
+    sessions.close(profile.id);
   }
   var password = sessionPassword?.isNotEmpty == true
       ? sessionPassword

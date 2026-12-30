@@ -99,9 +99,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart' as riverpod show Provider;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pointycastle/export.dart' show DESedeEngine, KeyParameter;
-import 'package:server_box/core/monitor/terminal.dart';
+import 'package:server_box/core/route/server_tcp.dart';
 import 'package:server_box/core/utils/privileged_exec.dart';
-import 'package:server_box/core/utils/server_tcp.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
@@ -121,6 +120,7 @@ import 'package:server_box/data/provider/virt/libvirt_backend.dart';
 import 'package:server_box/data/provider/virt/pve_backend.dart';
 import 'package:server_box/data/provider/virt/virt.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/monitor_terminal.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/src/rust/api/remote_desktop.dart' as ffi;
 import 'package:server_box/view/page/virt/console_connect.dart';
@@ -128,6 +128,7 @@ import 'package:server_box/view/page/virt/console_connect.dart';
 import '../helpers/route_fixture.dart';
 import '../helpers/rust_lib_helper.dart';
 import '../helpers/ssh_e2e.dart';
+import '../helpers/test_db.dart';
 import '../helpers/tunnel_client.dart';
 
 Future<void> main() async {
@@ -157,12 +158,10 @@ Future<void> main() async {
     await initRustLibForTest();
     tempDir = await Directory.systemTemp.createTemp('sbm-virt-monitor-');
     Paths.doc = tempDir.path;
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await openTestDb(initStores: true);
   });
   tearDownAll(() async {
-    await getIt.reset();
-    await SqliteDb.close();
+    await closeTestDb();
     await tempDir.delete(recursive: true);
   });
 

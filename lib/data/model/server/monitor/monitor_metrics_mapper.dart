@@ -275,17 +275,7 @@ void _applyConn(ServerStatus ss, MonitorMetrics m) {
     ss.tcp = Conn(maxConn: conn.maxConn, fail: conn.fail);
   }
   if (m.tcpStates case final states?) {
-    final parsed = <({String state, int count})>[];
-    for (final pair in states) {
-      if (pair.length < 2) continue;
-      final state = pair[0]?.toString();
-      final raw = pair[1];
-      final count = raw is num ? raw.toInt() : int.tryParse('$raw');
-      if (state != null && state.isNotEmpty && count != null && count > 0) {
-        parsed.add((state: state, count: count));
-      }
-    }
-    ss.tcpStates = parsed;
+    ss.tcpStates = states;
   }
 }
 
@@ -320,17 +310,7 @@ void _applyMore(ServerStatus ss, MonitorMetrics m) {
           pair[0]: pair[1],
     };
   }
-  if (m.ifaceSpeeds case final rawSpeeds?) {
-    final speeds = <String, int>{};
-    for (final pair in rawSpeeds) {
-      if (pair.length < 2) continue;
-      final iface = pair[0]?.toString();
-      final raw = pair[1];
-      final mbps = raw is num ? raw.toInt() : int.tryParse('$raw');
-      if (iface != null && iface.isNotEmpty && mbps != null && mbps > 0) {
-        speeds[iface] = mbps;
-      }
-    }
+  if (m.ifaceSpeeds case final speeds?) {
     ss.ifaceSpeeds = speeds;
   }
   if (m.loadAvg case final load? when load.length == 3) {

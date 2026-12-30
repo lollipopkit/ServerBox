@@ -49,7 +49,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(openTestDb);
-  tearDown(SqliteDb.close);
+  tearDown(closeTestDb);
 
   test('is registered at its own step', () {
     expect(const DropAgentConversationsMigration().from, 31);

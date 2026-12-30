@@ -60,10 +60,7 @@ class _FakeServerNotifier extends ServerNotifier {
   ServerState build(String id) => _state;
 
   @override
-  Future<CommandExec> ensureScriptExec({
-    VoidCallback? onSshDial,
-    bool unattended = false,
-  }) async {
+  Future<CommandExec> ensureScriptExec({VoidCallback? onSshDial}) async {
     ensureCalls++;
     await reached;
     return _exec;

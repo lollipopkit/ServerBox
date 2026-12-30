@@ -204,7 +204,7 @@ final class ServerConnections {
   Future<void> _refreshEach(List<String> ids) =>
       _refreshes.refresh(ids, laneOf: _laneFor);
 
-  Future<void> startAutoRefresh() async {
+  void startAutoRefresh() {
     stopAutoRefresh();
     final rawDuration = Stores.setting.serverStatusUpdateInterval.fetch();
     final duration = normalizeServerStatusRefreshSeconds(rawDuration);

@@ -997,3 +997,29 @@ String _formatHostPort(String host, int port) {
   final needsBrackets = trimmed.contains(':') && !trimmed.startsWith('[');
   return needsBrackets ? '[$trimmed]:$port' : '$trimmed:$port';
 }
+
+/// Checks whether a host literal or IP address falls in Tailscale's address
+/// space (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`, or `*.ts.net`).
+bool isTailnetHost(String rawHost) {
+  var host = ProxyNode.stripBrackets(rawHost).toLowerCase();
+  if (host.endsWith('.')) host = host.substring(0, host.length - 1);
+  if (host.isEmpty) return false;
+  if (host == 'ts.net' || host.endsWith('.ts.net')) return true;
+  final addr = InternetAddress.tryParse(host.split('%').first);
+  if (addr == null) return false;
+  final bytes = addr.rawAddress;
+  if (addr.type == InternetAddressType.IPv4 && bytes.length == 4) {
+    // 100.64.0.0/10 -> first octet 100, top 2 bits of second octet == 01 (64..127)
+    return bytes[0] == 100 && (bytes[1] & 0xC0) == 64;
+  }
+  if (addr.type == InternetAddressType.IPv6 && bytes.length == 16) {
+    // fd7a:115c:a1e0::/48
+    return bytes[0] == 0xfd &&
+        bytes[1] == 0x7a &&
+        bytes[2] == 0x11 &&
+        bytes[3] == 0x5c &&
+        bytes[4] == 0xa1 &&
+        bytes[5] == 0xe0;
+  }
+  return false;
+}

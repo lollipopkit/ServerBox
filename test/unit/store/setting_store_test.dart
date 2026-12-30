@@ -242,6 +242,7 @@ void main() {
         'fgService': true,
         'noNotiPerm': true,
         'showDistIcon': true,
+        'bundledThemesSeeded': ['default'],
         'featureIntroVer': 1,
         'serverPageSortBy': 'uptime',
         'serverPageSortAsc': false,
@@ -256,6 +257,8 @@ void main() {
       expect(store.get<bool>('fgService'), isNull);
       expect(store.get<bool>('noNotiPerm'), isNull);
       expect(store.get<bool>('showDistIcon'), isNull);
+      expect(store.get<Object>('bundledThemesSeeded'), isNull);
+      expect(SettingStore.deviceLocalKeys, isNot(contains('bundledThemesSeeded')));
       expect(store.get<int>('featureIntroVer'), isNull);
       expect(store.get<String>('serverPageSortBy'), isNull);
       expect(store.get<bool>('serverPageSortAsc'), isNull);

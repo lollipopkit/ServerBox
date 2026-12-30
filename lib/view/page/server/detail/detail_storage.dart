@@ -6,8 +6,8 @@ import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/status/disk.dart';
 import 'package:server_box/data/provider/server/reading_fmt.dart';
 import 'package:server_box/data/res/chart_palette.dart';
-import 'package:server_box/view/page/server/card/style.dart';
 import 'package:server_box/view/widget/built_from.dart';
+import 'package:server_box/view/widget/chart/mini_charts.dart';
 
 /// High-density filesystem mount row with usage bar and live R/W throughput.
 class DetailMountRow extends StatelessWidget {

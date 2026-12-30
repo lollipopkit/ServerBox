@@ -128,7 +128,7 @@ final class _AgentHistorySearchNotifier
   Future<void> _searchRemote(String needle, bool Function() current) async {
     await Future<void>.delayed(_typingPause);
     if (!current()) return;
-    await RemoteAgentTasks.search(
+    await ref.read(remoteAgentTasksProvider.notifier).search(
       needle,
       onAnswer: (serverId, hits) {
         if (current()) state = state.copyWith(remoteFound: {...?state.remoteFound, serverId: hits});
@@ -262,33 +262,25 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
     _search,
     Chats.openChanges,
     Chats.runningChanges,
-    if (_withRemote) ...[
-      RemoteAgentTasks.tasks,
-      RemoteAgentTasks.more,
-      RemoteAgentTasks.loading,
-      RemoteAgentTasks.selected,
-      AgentHistorySource.shown,
-    ],
+    if (_withRemote) AgentHistorySource.shown,
   ]);
 
-  bool _followingRemote = false;
+  RemoteAgentTasksState? _currentRemote() =>
+      _withRemote ? ref.read(remoteAgentTasksProvider) : null;
 
   @override
   void initState() {
     super.initState();
     _search.addListener(_searchChanged);
-    if (_withRemote) {
-      _followingRemote = true;
-      RemoteAgentTasks.follow();
-    }
-    _lastMore = _withRemote ? RemoteAgentTasks.more.value : const {};
+    final remote = _currentRemote();
+    _lastMore = remote?.more ?? const {};
     _listenable = _buildListenable();
     _listenable.addListener(_onSourcesChanged);
     _searchSub = ref.listenManual(
       _agentHistorySearchProvider(_stateKey),
-      (_, next) => _syncRows(next),
+      (_, next) => _syncRows(next, remote: _currentRemote()),
     );
-    _syncRows(const _AgentHistorySearchState());
+    _syncRows(const _AgentHistorySearchState(), remote: remote);
   }
 
   @override
@@ -312,30 +304,18 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
     _clearArrivingScheduled = false;
     _loadMoreCheckScheduled = false;
     _lastScrollMetrics = null;
-    _lastMore = _withRemote ? RemoteAgentTasks.more.value : const {};
+    final remote = _currentRemote();
+    _lastMore = remote?.more ?? const {};
     _lastUnread = const [];
-    if (_withRemote != _followingRemote) {
-      final gen = _generation;
-      scheduleMicrotask(() {
-        if (!mounted || _generation != gen) return;
-        if (_withRemote && !_followingRemote) {
-          _followingRemote = true;
-          RemoteAgentTasks.follow();
-        } else if (!_withRemote && _followingRemote) {
-          _followingRemote = false;
-          RemoteAgentTasks.unfollow();
-        }
-      });
-    }
     if (_search.needle.isNotEmpty) {
       final gen = _generation;
       scheduleMicrotask(() {
         if (!mounted || _generation != gen) return;
         _searchChanged();
       });
-      _syncRows(const _AgentHistorySearchState());
+      _syncRows(const _AgentHistorySearchState(), remote: remote);
     } else {
-      _syncRows(ref.read(_agentHistorySearchProvider(_stateKey)));
+      _syncRows(ref.read(_agentHistorySearchProvider(_stateKey)), remote: remote);
     }
   }
 
@@ -346,21 +326,24 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
     _listenable.removeListener(_onSourcesChanged);
     _search.removeListener(_searchChanged);
     _search.dispose();
-    if (_followingRemote) {
-      _followingRemote = false;
-      RemoteAgentTasks.unfollow();
-    }
     super.dispose();
   }
 
   void _onSourcesChanged() {
     if (!mounted) return;
-    _syncRows(ref.read(_agentHistorySearchProvider(_stateKey)));
+    _syncRows(
+      ref.read(_agentHistorySearchProvider(_stateKey)),
+      remote: _currentRemote(),
+    );
   }
 
-  void _syncRows(_AgentHistorySearchState searchState) {
+  void _syncRows(
+    _AgentHistorySearchState searchState, {
+    required RemoteAgentTasksState? remote,
+  }) {
     final view = _computeVisibleRows(
       searchState,
+      remote: remote,
       untitledTitle: _untitledTitle,
     );
     var arrived = false;
@@ -391,8 +374,8 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
         _primed = true;
       });
     }
-    if (_withRemote) {
-      final moreNow = RemoteAgentTasks.more.value;
+    if (remote != null) {
+      final moreNow = remote.more;
       final moreChanged = !identical(_lastMore, moreNow);
       final unreadChanged = !listEquals(_lastUnread, view.unread);
       _lastMore = moreNow;
@@ -430,17 +413,16 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
   }
 
   void _maybeLoadMore([ScrollMetrics? metrics]) {
-    if (!_withRemote ||
-        _search.needle.isNotEmpty ||
-        RemoteAgentTasks.more.value.isEmpty) {
-      return;
-    }
+    if (!_withRemote || _search.needle.isNotEmpty) return;
+    final remote = ref.read(remoteAgentTasksProvider);
+    if (remote.more.isEmpty) return;
     final current = metrics ?? _lastScrollMetrics;
     if (current == null || current.extentAfter > _loadMoreThreshold) return;
-    final remoteServers = RemoteAgentTasks.servers();
+    final remoteServers = remote.servers;
     final source = _activeSource(_localChats(), remoteServers);
-    for (final id in _unreadRemoteServers(remoteServers, source)) {
-      unawaited(RemoteAgentTasks.loadMore(id));
+    final notifier = ref.read(remoteAgentTasksProvider.notifier);
+    for (final id in _unreadRemoteServers(remoteServers, source, remote)) {
+      unawaited(notifier.loadMore(id));
     }
   }
 
@@ -507,7 +489,7 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
   }
 
   Future<void> _deleteRemote(
-    RemoteTaskRef ref,
+    RemoteTaskRef taskRef,
     String title,
     String server, {
     required Set<String>? expectedAgent,
@@ -530,11 +512,10 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
     );
     if (confirmed != true || !mounted) return;
     try {
-      await RemoteAgentTasks.run(
-        ref.serverId,
-        (c) => c.agentDelete(ref.flowId),
+      await ref.read(remoteAgentTasksProvider.notifier).run(
+        taskRef.serverId,
+        (c) => c.agentDelete(taskRef.flowId),
         expectedAgentEndpoints: expectedAgent,
-        throwOnAgentSwitch: true,
       );
     } on RemoteAgentSwitchedException {
       if (mounted) Toast.show(context.l10n.agentRemoteGone);
@@ -544,7 +525,7 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
   }
 
   Future<void> _stopRemote(
-    RemoteTaskRef ref, {
+    RemoteTaskRef taskRef, {
     required Set<String>? expectedAgent,
   }) async {
     if (expectedAgent == null) {
@@ -552,11 +533,10 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
       return;
     }
     try {
-      await RemoteAgentTasks.run(
-        ref.serverId,
-        (c) => c.agentStop(ref.flowId),
+      await ref.read(remoteAgentTasksProvider.notifier).run(
+        taskRef.serverId,
+        (c) => c.agentStop(taskRef.flowId),
         expectedAgentEndpoints: expectedAgent,
-        throwOnAgentSwitch: true,
       );
     } on RemoteAgentSwitchedException {
       if (mounted) Toast.show(context.l10n.agentRemoteGone);
@@ -812,12 +792,13 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
   List<String> _unreadRemoteServers(
     List<({String id, String name})> remoteServers,
     String? source,
+    RemoteAgentTasksState? remote,
   ) {
-    if (!_withRemote || _search.needle.isNotEmpty) return const [];
+    if (remote == null || _search.needle.isNotEmpty) return const [];
     return [
       for (final server in remoteServers)
         if ((source == null || source == server.id) &&
-            RemoteAgentTasks.more.value.containsKey(server.id))
+            remote.more.containsKey(server.id))
           server.id,
     ];
   }
@@ -833,15 +814,17 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
   })
   _computeVisibleRows(
     _AgentHistorySearchState searchState, {
+    required RemoteAgentTasksState? remote,
     String? untitledTitle,
   }) {
     final chats = _localChats();
     final needle = _search.needle;
     final found = searchState.found;
     final remoteFound = searchState.remoteFound;
-    final remoteServers = _withRemote
-        ? RemoteAgentTasks.servers()
-        : const <({String id, String name})>[];
+    final remoteServers = remote?.servers ?? const <({String id, String name})>[];
+    final remoteNotifier = remote != null
+        ? ref.read(remoteAgentTasksProvider.notifier)
+        : null;
     final source = _activeSource(chats, remoteServers);
     final rows = <_Row>[
       for (final chat in chats)
@@ -865,24 +848,24 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
                 ),
             ],
             _ => [
-              for (final f in RemoteAgentTasks.tasks.value[server.id] ??
+              for (final f in remote?.tasks[server.id] ??
                   const <MonitorAgentFlow>[])
                 if (needle.isEmpty || f.title.toLowerCase().contains(needle))
                   _RemoteRow(
                     server.id,
                     server.name,
                     f,
-                    RemoteAgentTasks.agentEndpointsOf(server.id),
+                    remoteNotifier?.agentEndpointsOf(server.id),
                   ),
             ],
           },
     ]..sort((a, b) => b.at.compareTo(a.at));
     // A server with pages not read yet may have tasks between the rows
     // shown: nothing older than its oldest read is shown until they are.
-    final unread = _unreadRemoteServers(remoteServers, source);
+    final unread = _unreadRemoteServers(remoteServers, source, remote);
     DateTime? horizon;
     for (final id in unread) {
-      final oldest = RemoteAgentTasks.tasks.value[id]?.lastOrNull?.updatedAt;
+      final oldest = remote?.tasks[id]?.lastOrNull?.updatedAt;
       if (oldest != null && (horizon == null || oldest.isAfter(horizon))) {
         horizon = oldest;
       }
@@ -936,6 +919,18 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
     final theme = Theme.of(context);
     final current = AgentChats.of(_scope);
     final searchState = ref.watch(_agentHistorySearchProvider(_stateKey));
+    final RemoteAgentTasksState? remote;
+    if (_withRemote) {
+      remote = ref.watch(remoteAgentTasksProvider);
+      ref.listen(remoteAgentTasksProvider, (_, next) {
+        _syncRows(
+          ref.read(_agentHistorySearchProvider(_stateKey)),
+          remote: next,
+        );
+      });
+    } else {
+      remote = null;
+    }
     final untitledTitle = context.l10n.askAiUntitledConversation;
     // The same rail as the terminal and file tabs: a right-aligned row of
     // actions, a heading with a rule running to the edge, and one line per
@@ -946,6 +941,7 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
       builder: (context, _) {
         final view = _computeVisibleRows(
           searchState,
+          remote: remote,
           untitledTitle: untitledTitle,
         );
         final chats = view.chats;
@@ -958,8 +954,9 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
         final unread = view.unread;
         final visibleLocal = [for (final r in rows) if (r is _LocalRow) r.chat];
         final busy = chats.any(_running);
+        final remoteLoadingSet = remote?.loading ?? const <String>{};
         final remoteLoading = remoteServers.any(
-          (s) => (source == null || source == s.id) && RemoteAgentTasks.loading.value.contains(s.id),
+          (s) => (source == null || source == s.id) && remoteLoadingSet.contains(s.id),
         );
 
         final actions = [
@@ -1067,7 +1064,7 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
                   return _Arrive(
                     key: ValueKey(row.key),
                     animate: _arriving.contains(row.key),
-                    child: _tile(row, current.value, theme),
+                    child: _tile(row, current.value, remote?.selected, theme),
                   );
                 }
                 return const Padding(
@@ -1082,7 +1079,7 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
     );
   }
 
-  Widget _tile(_Row row, String? current, ThemeData theme) {
+  Widget _tile(_Row row, String? current, RemoteTaskRef? selectedRemote, ThemeData theme) {
     return switch (row) {
       _LocalRow(:final chat) => SideBarTile(
         title: _titleOf(chat),
@@ -1101,7 +1098,7 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
           ),
           null => null,
         },
-        selected: RemoteAgentTasks.selected.value == null && chat.id == current,
+        selected: selectedRemote == null && chat.id == current,
         onTap: () {
           // Opened here, even when the chat's scope is a terminal: the
           // app-wide Agent is the place that lists them all.
@@ -1123,11 +1120,11 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
           server,
           style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
         ),
-        selected: RemoteAgentTasks.selected.value == (serverId: serverId, flowId: flow.id),
+        selected: selectedRemote == (serverId: serverId, flowId: flow.id),
         onTap: () {
           // Off this device's chat first: picking that clears a task.
           AgentChats.startNew(_scope);
-          RemoteAgentTasks.select(
+          ref.read(remoteAgentTasksProvider.notifier).select(
             (serverId: serverId, flowId: flow.id),
             agentEndpoints: agentEndpoints,
           );

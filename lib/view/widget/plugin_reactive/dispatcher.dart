@@ -1,19 +1,16 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
-import 'package:server_box/data/provider/plugin/plugin_store.dart';
-import 'package:server_box/view/widget/plugin_image.dart';
+import 'package:server_box/data/provider/plugin/reactive_ui_store.dart';
 import 'package:server_box/view/widget/plugin_reactive/collections.dart';
 import 'package:server_box/view/widget/plugin_reactive/controls.dart';
 import 'package:server_box/view/widget/plugin_reactive/display.dart';
+import 'package:server_box/view/widget/plugin_reactive/primitives.dart';
 import 'package:server_box/view/widget/plugin_reactive/scopes.dart';
-import 'package:server_box/view/widget/plugin_ui.dart';
-import 'package:server_box/view/widget/surface_widgets.dart';
 
 /// Sliver-aware dispatcher for top-level scrollable plugin pages.
 ///
@@ -45,7 +42,10 @@ final class ReactiveSliverNode extends StatelessWidget {
         : BoundSliverSequence(
             sessionId: sessionId,
             nodes: children,
-            gap: clampReactiveSpacing(spacing, fallback: 10),
+            gap: clampPluginUiSpacing(
+              spacing,
+              fallback: kPluginUiColumnSpacing,
+            ),
             userBusy: userBusy,
             dispatch: dispatch,
             bottomSpacing: bottomSpacing,
@@ -54,7 +54,7 @@ final class ReactiveSliverNode extends StatelessWidget {
     PluginUiCond() => BoundSliverSequence(
       sessionId: sessionId,
       nodes: [node],
-      gap: 10,
+      gap: kPluginUiColumnSpacing,
       userBusy: userBusy,
       dispatch: dispatch,
       bottomSpacing: bottomSpacing,
@@ -208,235 +208,69 @@ final class ReactiveNode extends StatelessWidget {
     required this.dispatch,
   });
 
+  Widget _buildChild(BuildContext _, PluginUiNode child) => ReactiveNode(
+    sessionId: sessionId,
+    node: child,
+    userBusy: userBusy,
+    dispatch: dispatch,
+  );
+
+  Widget _buildListTile(BuildContext context, PluginUiListTile tile) {
+    final scope = PluginTargetScope.scopeOf(context);
+    final hasAction = tile.action != null || tile.actionId != null;
+    return PluginUiListTileWidget(
+      title: tile.title,
+      subtitle: tile.subtitle,
+      leadingIcon: tile.leadingIcon,
+      leadingImage: tile.leadingImage,
+      trailingText: tile.trailingText,
+      showChevron: hasAction,
+      pluginId: scope?.pluginId,
+      pluginGeneration: scope?.pluginGeneration,
+      allowNetwork: scope?.allowNetwork ?? false,
+      httpAllow: scope?.httpAllow ?? const <String>[],
+      onTap: tile.action != null
+          ? () => unawaited(dispatch(tile.action!))
+          : (tile.actionId != null
+                ? () => unawaited(
+                    dispatch(PluginUiActionRemote(action: tile.actionId!)),
+                  )
+                : null),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => switch (node) {
-    PluginUiColumn(:final spacing, :final children) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      spacing: clampReactiveSpacing(spacing, fallback: 10),
-      children: [
-        for (final c in children)
-          ReactiveNode(
-            sessionId: sessionId,
-            node: c,
-            userBusy: userBusy,
-            dispatch: dispatch,
-          ),
-      ],
+    PluginUiColumn(:final spacing, :final children) => PluginUiColumnLayout(
+      spacing: spacing,
+      children: [for (final c in children) _buildChild(context, c)],
     ),
     PluginUiRow(:final spacing, :final justify, :final children) =>
-      justify == null && !children.any(rowShouldExpand)
-          ? Wrap(
-              spacing: clampReactiveSpacing(spacing, fallback: 8),
-              runSpacing: clampReactiveSpacing(spacing, fallback: 8),
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                for (final c in children)
-                  ReactiveNode(
-                    sessionId: sessionId,
-                    node: c,
-                    userBusy: userBusy,
-                    dispatch: dispatch,
-                  ),
-              ],
-            )
-          : Row(
-              mainAxisAlignment: switch (justify) {
-                'between' => MainAxisAlignment.spaceBetween,
-                'end' => MainAxisAlignment.end,
-                _ => MainAxisAlignment.start,
-              },
-              crossAxisAlignment: CrossAxisAlignment.center,
-              spacing: clampReactiveSpacing(spacing, fallback: 8),
-              children: [
-                for (final c in children)
-                  if (rowShouldExpand(c))
-                    Expanded(
-                      child: ReactiveNode(
-                        sessionId: sessionId,
-                        node: c,
-                        userBusy: userBusy,
-                        dispatch: dispatch,
-                      ),
-                    )
-                  else if (children.any(rowShouldExpand) &&
-                      (c is PluginUiButton ||
-                          c is PluginUiBadge ||
-                          c is PluginUiSort))
-                    ReactiveNode(
-                      sessionId: sessionId,
-                      node: c,
-                      userBusy: userBusy,
-                      dispatch: dispatch,
-                    )
-                  else
-                    Flexible(
-                      child: ReactiveNode(
-                        sessionId: sessionId,
-                        node: c,
-                        userBusy: userBusy,
-                        dispatch: dispatch,
-                      ),
-                    ),
-              ],
-            ),
+      PluginUiRowLayout(
+        spacing: spacing,
+        justify: justify,
+        nodes: children,
+        itemBuilder: _buildChild,
+      ),
     PluginUiGrid(:final columns, :final spacing, :final children) =>
-      LayoutBuilder(
-        builder: (_, constraints) {
-          final gap = clampReactiveSpacing(spacing, fallback: 8);
-          final maxW = constraints.maxWidth.isFinite
-              ? constraints.maxWidth
-              : 360.0;
-          final hasFormControls = children.any(
-            (c) => c is PluginUiInput || c is PluginUiSelect,
-          );
-          final cols = hasFormControls && maxW < 420
-              ? 1
-              : columns.clamp(1, 6);
-          final rawW = (maxW - gap * (cols - 1)) / cols;
-          final itemW = math.max(0.0, rawW - 0.5);
-          return Wrap(
-            spacing: gap,
-            runSpacing: gap,
-            children: [
-              for (final c in children)
-                SizedBox(
-                  width: itemW,
-                  child: ReactiveNode(
-                    sessionId: sessionId,
-                    node: c,
-                    userBusy: userBusy,
-                    dispatch: dispatch,
-                  ),
-                ),
-            ],
-          );
-        },
+      PluginUiGridLayout(
+        columns: columns,
+        spacing: spacing,
+        nodes: children,
+        itemBuilder: _buildChild,
       ),
-    PluginUiCard(:final title, :final subtitle, :final children) => CardX(
-      radius: kSurfaceCardRadius,
-      child: PluginCardScope(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 13),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            spacing: 8,
-            children: [
-              if (title != null && title.isNotEmpty)
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              if (subtitle != null && subtitle.isNotEmpty)
-                Text(subtitle, style: UIs.text12Grey),
-              for (final c in children)
-                ReactiveNode(
-                  sessionId: sessionId,
-                  node: c,
-                  userBusy: userBusy,
-                  dispatch: dispatch,
-                ),
-            ],
-          ),
-        ),
+    PluginUiCard(:final title, :final subtitle, :final children) =>
+      PluginUiCardShell(
+        title: title,
+        subtitle: subtitle,
+        children: [for (final c in children) _buildChild(context, c)],
       ),
-    ),
-    PluginUiSettingsGroup(:final title, :final children) => () {
-      final hairline = Hairline.color(context);
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        spacing: title != null && title.isNotEmpty ? 6 : 0,
-        children: [
-          if (title != null && title.isNotEmpty)
-            SectionHeader(label: title),
-          CardX(
-            radius: kSurfaceCardRadius,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (var i = 0; i < children.length; i++) ...[
-                  if (i > 0)
-                    Divider(
-                      height: Hairline.thickness,
-                      thickness: Hairline.thickness,
-                      color: hairline,
-                    ),
-                  ReactiveNode(
-                    sessionId: sessionId,
-                    node: children[i],
-                    userBusy: userBusy,
-                    dispatch: dispatch,
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      );
-    }(),
-    PluginUiListTile(
-      :final title,
-      :final subtitle,
-      :final leadingIcon,
-      :final leadingImage,
-      :final trailingText,
-      :final actionId,
-      :final action,
-    ) =>
-      () {
-        final scope = PluginTargetScope.scopeOf(context);
-        final allowNetwork = scope?.allowNetwork ?? false;
-        final httpAllow = scope?.httpAllow ?? const <String>[];
-        final hasValidLeadingImage =
-            leadingImage != null &&
-            parsePluginUiImageSrc(
-                  leadingImage,
-                  allowNetwork: allowNetwork,
-                  httpAllow: httpAllow,
-                ) !=
-                null;
-        return ListTile(
-          leading: hasValidLeadingImage
-              ? PluginImageWidget(
-                  src: leadingImage,
-                  pluginId: scope?.pluginId,
-                  pluginGeneration: scope?.pluginGeneration,
-                  allowNetwork: allowNetwork,
-                  httpAllow: httpAllow,
-                  alt: title,
-                  width: 28,
-                  height: 28,
-                  fit: BoxFit.cover,
-                  radius: 6,
-                  fallback: leadingIcon != null
-                      ? Icon(resolvePluginUiIcon(leadingIcon))
-                      : null,
-                )
-              : leadingIcon != null
-              ? Icon(resolvePluginUiIcon(leadingIcon))
-              : null,
-          title: Text(title),
-          subtitle: subtitle != null ? Text(subtitle) : null,
-          trailing: trailingText != null
-              ? Text(trailingText, style: UIs.text12Grey)
-              : (action != null || actionId != null
-                    ? const Icon(Icons.chevron_right)
-                    : null),
-          onTap: action != null
-              ? () => unawaited(dispatch(action))
-              : (actionId != null
-                    ? () => unawaited(
-                        dispatch(PluginUiActionRemote(action: actionId)),
-                      )
-                    : null),
-        );
-      }(),
+    PluginUiSettingsGroup(:final title, :final children) =>
+      PluginUiSettingsGroupShell(
+        title: title,
+        children: [for (final c in children) _buildChild(context, c)],
+      ),
+    final PluginUiListTile tile => _buildListTile(context, tile),
     final PluginUiKvRow n => BoundKvRow(sessionId: sessionId, node: n),
     final PluginUiStat n => BoundStat(sessionId: sessionId, node: n),
     final PluginUiBadge n => BoundBadge(sessionId: sessionId, node: n),
@@ -456,53 +290,10 @@ final class ReactiveNode extends StatelessWidget {
       node: n,
       dispatch: dispatch,
     ),
-    PluginUiTable(:final columns, :final rows) => columns.isEmpty
-        ? const SizedBox.shrink()
-        : CardX(
-            radius: kSurfaceCardRadius,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: DataTable(
-                headingRowHeight: 34,
-                dataRowMinHeight: 36,
-                dataRowMaxHeight: 46,
-                horizontalMargin: 15,
-                columnSpacing: 18,
-                dividerThickness: 0.7,
-                columns: [
-                  for (final col in columns)
-                    DataColumn(
-                      label: Text(
-                        col.toUpperCase(),
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.5,
-                          color: Theme.of(context).colorScheme.outline,
-                        ),
-                      ),
-                    ),
-                ],
-                rows: [
-                  for (final row in rows)
-                    DataRow(
-                      cells: [
-                        for (var i = 0; i < columns.length; i++)
-                          DataCell(
-                            Text(
-                              i < row.length ? row[i] : '',
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontFeatures: [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                ],
-              ),
-            ),
-          ),
+    PluginUiTable(:final columns, :final rows) => PluginUiTableWidget(
+      columns: columns,
+      rows: rows,
+    ),
     final PluginUiTabs n => BoundTabs(
       sessionId: sessionId,
       node: n,
@@ -618,10 +409,7 @@ final class BoundCond extends ConsumerWidget {
         dispatch: dispatch,
       );
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      spacing: 10,
+    return PluginUiColumnLayout(
       children: [
         for (final child in branch)
           ReactiveNode(
@@ -656,39 +444,19 @@ final class BoundExpand extends ConsumerWidget {
                   ?.toString() ??
               node.subtitle)
         : node.subtitle;
-    return CardX(
-      radius: kSurfaceCardRadius,
-      child: ExpandTile(
-        leading: node.icon != null
-            ? Icon(
-                resolvePluginUiIcon(node.icon!),
-                size: 18,
-                color: UIs.textGrey.color,
-              )
-            : null,
-        title: Text(
-          node.title,
-          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-        ),
-        subtitle: subtitle != null && subtitle.isNotEmpty
-            ? Text(
-                subtitle,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: UIs.text12Grey,
-              )
-            : null,
-        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 13),
-        children: [
-          for (final c in node.children)
-            ReactiveNode(
-              sessionId: sessionId,
-              node: c,
-              userBusy: userBusy,
-              dispatch: dispatch,
-            ),
-        ],
-      ),
+    return PluginUiExpandShell(
+      title: node.title,
+      subtitle: subtitle,
+      icon: node.icon,
+      children: [
+        for (final c in node.children)
+          ReactiveNode(
+            sessionId: sessionId,
+            node: c,
+            userBusy: userBusy,
+            dispatch: dispatch,
+          ),
+      ],
     );
   }
 }

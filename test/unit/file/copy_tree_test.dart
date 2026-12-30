@@ -1277,6 +1277,121 @@ void main() {
       },
     );
   });
+
+  group('FileBackend.runPinned', () {
+    test('default implementation invokes action with this directly', () async {
+      final backend = _PinTrackingBackend(delegate: const LocalFileBackend());
+      FileBackend? seen;
+      final res = await const LocalFileBackend().runPinned((pinned) async {
+        seen = pinned;
+        return 42;
+      });
+      expect(res, 42);
+      expect(seen, isA<LocalFileBackend>());
+      expect(backend.pinCalls, 0);
+    });
+
+    test('runCopy and commitStagedTree route operations through overridden runPinned', () async {
+      final srcDir = Directory(at('pin-src'))..createSync();
+      File('${srcDir.path}/a.txt').writeAsStringSync('hello-pinned');
+      final dstPath = at('pin-dst');
+
+      final src = _PinTrackingBackend(delegate: const LocalFileBackend());
+      final dst = _PinTrackingBackend(delegate: const LocalFileBackend());
+
+      final plan = await planCopy(src, srcDir.path, dstPath, isDir: true);
+      await runCopy(plan, src, dst, onProgress: (_) {});
+
+      expect(src.pinCalls, 1);
+      // Once for runCopy and once for commitStagedTree on the pinned handle.
+      expect(dst.pinCalls, greaterThanOrEqualTo(1));
+      expect(src.readsOnPinned, 1);
+      expect(dst.writesOnPinned, 1);
+      expect(File('$dstPath/a.txt').readAsStringSync(), 'hello-pinned');
+
+      // When source and dest are the same backend instance, runCopy pins once
+      // and passes the single pinned handle to both sides.
+      final same = _PinTrackingBackend(delegate: const LocalFileBackend());
+      final dstSame = at('pin-same');
+      final samePlan = await planCopy(same, srcDir.path, dstSame, isDir: true);
+      await runCopy(samePlan, same, same, onProgress: (_) {});
+      expect(same.pinCalls, 1);
+      expect(File('$dstSame/a.txt').readAsStringSync(), 'hello-pinned');
+    });
+  });
+}
+
+final class _PinTrackingBackend extends _TestBackend {
+  _PinTrackingBackend({
+    required this.delegate,
+    this.isPinned = false,
+    this.root,
+  });
+
+  final FileBackend delegate;
+  final bool isPinned;
+  final _PinTrackingBackend? root;
+  int pinCalls = 0;
+  int readsOnPinned = 0;
+  int writesOnPinned = 0;
+
+  _PinTrackingBackend get _owner => root ?? this;
+
+  @override
+  FileBackendTraits get traits => delegate.traits;
+
+  @override
+  Future<T> runPinned<T>(Future<T> Function(FileBackend pinned) action) {
+    if (isPinned) return action(this);
+    _owner.pinCalls++;
+    return action(
+      _PinTrackingBackend(delegate: delegate, isPinned: true, root: _owner),
+    );
+  }
+
+  @override
+  Future<List<FileEntry>> list(String path) => delegate.list(path);
+
+  @override
+  Future<FileEntry?> stat(String path, {bool followLinks = false}) =>
+      delegate.stat(path, followLinks: followLinks);
+
+  @override
+  Future<void> mkdir(String path) => delegate.mkdir(path);
+
+  @override
+  Future<void> remove(String path, {bool recursive = false}) =>
+      delegate.remove(path, recursive: recursive);
+
+  @override
+  Future<void> rename(String from, String to, {bool replace = true}) =>
+      delegate.rename(from, to, replace: replace);
+
+  @override
+  Stream<List<int>> read(String path, {int offset = 0}) {
+    if (isPinned) _owner.readsOnPinned++;
+    return delegate.read(path, offset: offset);
+  }
+
+  @override
+  Future<void> write(
+    String path,
+    Stream<List<int>> Function() open, {
+    int? size,
+    void Function(String staging)? onStaging,
+    void Function(FileEntry entry)? onWrittenEntry,
+    bool replace = true,
+  }) {
+    if (isPinned) _owner.writesOnPinned++;
+    return delegate.write(
+      path,
+      open,
+      size: size,
+      onStaging: onStaging,
+      onWrittenEntry: onWrittenEntry,
+      replace: replace,
+    );
+  }
 }
 
 extension _Follow<T> on Stream<T> {
@@ -1286,7 +1401,7 @@ extension _Follow<T> on Stream<T> {
   }
 }
 
-abstract class _TestBackend implements FileBackend {
+abstract class _TestBackend extends FileBackend {
   @override
   FileBackendTraits get traits => const FileBackendTraits();
 

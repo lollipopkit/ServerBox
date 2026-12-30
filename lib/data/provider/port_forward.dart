@@ -8,25 +8,24 @@ import 'package:server_box/core/diag.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/monitor/listener.dart';
 import 'package:server_box/core/monitor/tunnel.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
+import 'package:server_box/core/route/server_capabilities.dart';
+import 'package:server_box/core/route/server_tcp.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/service/port_forward_keep_alive.dart';
 import 'package:server_box/core/ssh/local_tunnel.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/tcp_connect.dart';
 import 'package:server_box/core/utils/cancel_scope.dart';
-import 'package:server_box/core/utils/server_tcp.dart';
-import 'package:server_box/core/utils/tcp_connect.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/app/menu/server_func.dart';
 import 'package:server_box/data/model/route/node.dart';
-import 'package:server_box/data/model/server/capabilities.dart';
 import 'package:server_box/data/model/server/port_forward.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/provider/server/tcp_dialer.dart';
-import 'package:server_box/data/store/server.dart' show ServerChangedConcurrently;
 import 'package:server_box/data/store/stores.dart';
 
 part 'port_forward.g.dart';
@@ -35,18 +34,18 @@ part 'port_forward.g.dart';
 /// connection dialled from the server per connection; [listen] a remote one,
 /// the server listening.
 ///
-/// Asked of [ServerCapabilities.forwardsOf], so a server carrying both
+/// Asked of [SpiCapabilities.forwardsOf], so a server carrying both
 /// transports can fail over across SSH and the agent in either direction. An
 /// agent-only server that has not answered yet is given the benefit of the
 /// doubt: it refuses for itself, and a forward started before the first poll
 /// should not fail on an answer nobody has heard.
 ({bool relay, bool listen}) portForwardKinds(ServerState server) {
-  final caps = ServerCapabilities.forwardsOf(
+  final caps = SpiCapabilities.forwardsOf(
     server.spi,
     granted: server.agentAccess,
   );
   final unknown =
-      ServerCapabilities.forwardsViaAgent(server.spi) && server.agentAccess == null;
+      SpiCapabilities.forwardsViaAgent(server.spi) && server.agentAccess == null;
   return (
     relay: caps.tcpRelay || unknown,
     listen: caps.remoteListen || unknown,
@@ -85,7 +84,7 @@ class PortForwardNotifier extends _$PortForwardNotifier {
   var _clearing = false;
   var _renaming = false;
 
-  /// Set once, by [dispose], and never unset.
+  /// Set once, by [_dispose], and never unset.
   var _disposed = false;
 
   static const _remoteReclaimWait = Duration(seconds: 2);
@@ -110,7 +109,7 @@ class PortForwardNotifier extends _$PortForwardNotifier {
       unawaited(storeSub.cancel());
       unregisterDelete();
       unregisterRename();
-      dispose();
+      _dispose();
     });
     ref.listen(serverProvider(serverId), (prev, next) {
       if (prev != null && prev.spi.name != next.spi.name && _forwards.isNotEmpty) {
@@ -283,7 +282,7 @@ class PortForwardNotifier extends _$PortForwardNotifier {
   Future<SSHClient> _connectedClient() =>
       ref.read(serverProvider(_serverId).notifier).ensureShellClient();
 
-  void dispose() {
+  void _dispose() {
     // Permanent, and not [_clearing]: a clear running underneath ends with a
     // `finally` that puts that flag back.
     _disposed = true;

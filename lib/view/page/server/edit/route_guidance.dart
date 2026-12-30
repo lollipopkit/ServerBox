@@ -5,37 +5,32 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
-import 'package:server_box/core/tailscale/manager.dart';
-import 'package:server_box/core/tailscale/tailcat_addr.dart';
 import 'package:server_box/data/model/app/error.dart';
-import 'package:server_box/data/model/route/legacy_spi.dart'
-    show isTailnetHost;
+import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_ids.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/model/server/ssh_proxy.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/tailscale_account.dart';
-import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/view/page/edit_args.dart' show RouteQuickAction;
 import 'package:server_box/view/page/route/node_kind_ui.dart';
 import 'package:server_box/view/page/route/nodes_page.dart'
     show SharedNodeEditArgs, SharedNodeEditPage;
-import 'package:server_box/view/page/server/edit/edit_args.dart'
-    show RouteQuickAction;
+import 'package:server_box/view/page/route/route_draft.dart';
 import 'package:server_box/view/page/server/edit/host_route_hint.dart';
 import 'package:server_box/view/page/server/edit/route_canvas_layout.dart';
-import 'package:server_box/view/page/server/edit/route_draft.dart';
 import 'package:server_box/view/page/server/edit/route_item_sheets.dart'
-    show pickThroughServerHopSheet;
-import 'package:server_box/view/page/server/edit/tailcat_qr.dart' as tailcat_qr;
+    show
+        pickThroughServerHopSheet,
+        showCloudflareHopSheet,
+        showCommandHopSheet,
+        showTailcatHopSheet;
 import 'package:server_box/view/page/tailscale/edit.dart';
-import 'package:server_box/view/widget/cloudflare_node_fields.dart';
 
-export 'package:server_box/view/page/server/edit/edit_args.dart'
-    show RouteQuickAction;
+export 'package:server_box/view/page/edit_args.dart' show RouteQuickAction;
 
 /// Tabs in the on-demand routing topology guide sheet.
 enum RouteGuideTab { jump, proxy, tailscale, multiRoute }
@@ -46,7 +41,7 @@ enum RouteGuideTab { jump, proxy, tailscale, multiRoute }
 /// Tailscale CGNAT (`100.64.0.0/10`) and Tailscale ULA (`fd7a:115c:a1e0::/48`)
 /// return `false` so Tailscale addresses stay classified by [isTailnetHost].
 bool isPrivateLanHost(String raw) {
-  final stripped = SshProxy.stripBrackets(raw.trim()).split('%').first;
+  final stripped = ProxyNode.stripBrackets(raw.trim()).split('%').first;
   if (stripped.isEmpty) return false;
   if (isTailnetHost(stripped)) return false;
   final addr = InternetAddress.tryParse(stripped);
@@ -243,7 +238,7 @@ bool _wouldCreateViaCycle({
         node?.via ??
         (clearedPendingViaNodeIds.contains(cur)
             ? null
-            : PendingRefs.nodeViaOf(Stores.node.db, cur));
+            : Stores.node.pendingViaOf(cur));
   }
   return cur != null;
 }
@@ -264,10 +259,361 @@ bool _isHopReferencedByOtherRoute({
           nodesById[cur]?.via ??
           (draft.clearedPendingViaNodeIds.contains(cur)
               ? null
-              : PendingRefs.nodeViaOf(Stores.node.db, cur));
+              : Stores.node.pendingViaOf(cur));
     }
   }
   return false;
+}
+
+typedef _HopPickContext = ({
+  String serverId,
+  RouteDraftState draft,
+  NodeKind destKind,
+  String? targetNodeId,
+  String? targetHost,
+  String? effectiveCurrentVia,
+  String? currentTsAccountId,
+  Map<String, Node> initialStoreNodes,
+  Map<String, Node> mergedNodes,
+  Map<String, Credential> storeCreds,
+  List<TailscaleAccount> tsAccounts,
+});
+
+Map<String, Node> _readFreshStoreNodes() => {
+  for (final n in Stores.node.fetch()) n.id: n,
+};
+
+bool _canCarryHop(NodeKind hopKind, NodeKind destKind) => switch (destKind) {
+  NodeKind.proxy =>
+    hopKind != NodeKind.local &&
+        hopKind != NodeKind.tailcat &&
+        hopKind != NodeKind.command &&
+        hopKind != NodeKind.cloudflare,
+  _ => RouteCanvasLayout.canHopCarry(hopKind, destKind),
+};
+
+bool _wouldCycleWith(
+  _HopPickContext ctx,
+  String candidateId, [
+  Map<String, Node>? freshNodes,
+]) {
+  final nodes = freshNodes == null
+      ? ctx.mergedNodes
+      : ctx.draft
+            .mergedMaps(
+              serverId: ctx.serverId,
+              storeNodes: freshNodes,
+              storeCreds: ctx.storeCreds,
+            )
+            .nodesById;
+  return _wouldCreateViaCycle(
+    targetNodeId: ctx.targetNodeId,
+    candidateViaId: candidateId,
+    nodesById: nodes,
+    clearedPendingViaNodeIds: ctx.draft.clearedPendingViaNodeIds,
+  );
+}
+
+bool _rejectIfCycle(
+  _HopPickContext ctx,
+  String candidateId, {
+  Map<String, Node>? freshNodes,
+}) {
+  if (!_wouldCycleWith(ctx, candidateId, freshNodes ?? _readFreshStoreNodes())) {
+    return false;
+  }
+  Toast.error(l10n.routeErrViaCycle);
+  return true;
+}
+
+bool _canEditOwnedHopInPlace<T extends Node>(
+  _HopPickContext ctx,
+  Node? existing,
+) =>
+    existing is T &&
+    existing.isOwned &&
+    existing.ownerServerId == ctx.serverId &&
+    !_isHopReferencedByOtherRoute(
+      draft: ctx.draft,
+      hopId: existing.id,
+      excludeNodeId: ctx.targetNodeId,
+      nodesById: ctx.mergedNodes,
+    );
+
+RouteHopPickUpdated _stageTailscaleResult(
+  _HopPickContext ctx,
+  TailscaleAccount account,
+) {
+  final freshNodes = _readFreshStoreNodes();
+  final freshMerged = ctx.draft.mergedMaps(
+    serverId: ctx.serverId,
+    storeNodes: freshNodes,
+    storeCreds: ctx.storeCreds,
+  );
+  final staged = stageTailscaleHopInDraft(
+    draft: ctx.draft,
+    account: account,
+    mergedNodes: freshMerged.nodesById,
+    storeNodes: freshNodes,
+  );
+  return RouteHopPickUpdated(draft: staged.draft, viaNodeId: staged.nodeId);
+}
+
+Future<RouteHopPickResult?> _pickProxyHop(
+  BuildContext context,
+  _HopPickContext ctx,
+) async {
+  final sharedProxies = [
+    for (final n in ctx.initialStoreNodes.values)
+      if (n.isShared && n is ProxyNode && !_wouldCycleWith(ctx, n.id)) n,
+  ]..sort((a, b) => (a.name ?? '').compareTo(b.name ?? ''));
+  if (sharedProxies.isEmpty) {
+    final created = await SharedNodeEditPage.route.go(
+      context,
+      args: const SharedNodeEditArgs(
+        initialKind: NodeKind.proxy,
+        lockKind: true,
+      ),
+    );
+    if (created is ProxyNode && context.mounted) {
+      if (_rejectIfCycle(ctx, created.id)) return null;
+      return RouteHopPickUpdated(draft: ctx.draft, viaNodeId: created.id);
+    }
+    return null;
+  }
+  final picked = await showRowsSheet<_PickOrAdd<Node>>(
+    context,
+    title: l10n.sshProxy,
+    rows: (sheetCtx) => [
+      for (final p in sharedProxies)
+        SheetChoiceTile(
+          icon: Icons.alt_route,
+          title: p.name ?? p.derivedLabel(),
+          subtitle: p.derivedLabel(),
+          selected: p.id == ctx.effectiveCurrentVia,
+          onTap: () => sheetCtx.popSheet(_PickedValue<Node>(p)),
+        ),
+    ],
+    actions: (sheetCtx) => [
+      Btn.text(
+        text: libL10n.add,
+        onTap: () => sheetCtx.popSheet(const _AddNewValue<Node>()),
+      ),
+    ],
+  );
+  if (picked == null || !context.mounted) return null;
+  final Node? chosen = switch (picked) {
+    _PickedValue<Node>(:final value) => value,
+    _AddNewValue<Node>() => await () async {
+      final created = await SharedNodeEditPage.route.go(
+        context,
+        args: const SharedNodeEditArgs(
+          initialKind: NodeKind.proxy,
+          lockKind: true,
+        ),
+      );
+      return created is ProxyNode ? created : null;
+    }(),
+  };
+  if (chosen == null || !context.mounted) return null;
+  if (_rejectIfCycle(ctx, chosen.id)) return null;
+  return RouteHopPickUpdated(draft: ctx.draft, viaNodeId: chosen.id);
+}
+
+Future<RouteHopPickResult?> _pickTailscaleHop(
+  BuildContext context,
+  _HopPickContext ctx,
+) async {
+  TailscaleAccount? chosen;
+  if (ctx.tsAccounts.isEmpty) {
+    chosen = await TailscaleAccountEditPage.route.go(context);
+  } else {
+    final picked = await showRowsSheet<_PickOrAdd<TailscaleAccount>>(
+      context,
+      title: l10n.routeHopThisDeviceTailscale,
+      rows: (sheetCtx) => [
+        for (final acc in ctx.tsAccounts)
+          SheetChoiceTile(
+            icon: Icons.hub_outlined,
+            title: acc.name,
+            subtitle: acc.controlHostLabel,
+            selected: acc.id == ctx.currentTsAccountId,
+            onTap: () => sheetCtx.popSheet(_PickedValue<TailscaleAccount>(acc)),
+          ),
+      ],
+      actions: (sheetCtx) => [
+        Btn.text(
+          text: libL10n.add,
+          onTap: () =>
+              sheetCtx.popSheet(const _AddNewValue<TailscaleAccount>()),
+        ),
+      ],
+    );
+    if (picked == null || !context.mounted) return null;
+    chosen = switch (picked) {
+      _PickedValue<TailscaleAccount>(:final value) => value,
+      _AddNewValue<TailscaleAccount>() =>
+        await TailscaleAccountEditPage.route.go(context),
+    };
+  }
+  if (chosen == null || !context.mounted) return null;
+  return _stageTailscaleResult(ctx, chosen);
+}
+
+Future<RouteHopPickResult?> _editCloudflareHop(
+  BuildContext context,
+  _HopPickContext ctx,
+) async {
+  final existing = ctx.effectiveCurrentVia == null
+      ? null
+      : ctx.mergedNodes[ctx.effectiveCurrentVia];
+  final existingCf = existing is CloudflareNode ? existing : null;
+  final result = await showCloudflareHopSheet(
+    context,
+    existing: existingCf,
+    fallbackHost: ctx.targetHost ?? '',
+  );
+  if (result == null || !context.mounted) return null;
+  final editInPlace = _canEditOwnedHopInPlace<CloudflareNode>(ctx, existingCf);
+  if (result.keepPending && !editInPlace) {
+    Toast.show(l10n.routeErrPendingRef);
+    return null;
+  }
+  final nodeId = editInPlace && !result.droppedPending
+      ? existingCf!.id
+      : RouteDraftState.newId();
+  final cfNode = CloudflareNode(
+    id: nodeId,
+    ownerServerId: ctx.serverId,
+    hostname: result.hostname,
+    credentialId: result.credentialId,
+  );
+  return RouteHopPickUpdated(
+    draft: ctx.draft.copyWith(
+      ownedNodes: {...ctx.draft.ownedNodes, nodeId: cfNode},
+    ),
+    viaNodeId: nodeId,
+  );
+}
+
+Future<RouteHopPickResult?> _editTailcatHop(
+  BuildContext context,
+  _HopPickContext ctx,
+) async {
+  final existing = ctx.effectiveCurrentVia == null
+      ? null
+      : ctx.mergedNodes[ctx.effectiveCurrentVia];
+  final existingTc = existing is TailcatNode ? existing : null;
+  final result = await showTailcatHopSheet(context, existing: existingTc);
+  if (result == null || !context.mounted) return null;
+  final editInPlace = _canEditOwnedHopInPlace<TailcatNode>(ctx, existingTc);
+  final nodeId = editInPlace ? existingTc!.id : RouteDraftState.newId();
+  final tcNode = TailcatNode(
+    id: nodeId,
+    ownerServerId: ctx.serverId,
+    address: result.address,
+    derpMapUrl: result.derpMapUrl,
+  );
+  return RouteHopPickUpdated(
+    draft: ctx.draft.copyWith(
+      ownedNodes: {...ctx.draft.ownedNodes, nodeId: tcNode},
+    ),
+    viaNodeId: nodeId,
+    overrideSshHost: TailcatNode.displayHost,
+  );
+}
+
+Future<RouteHopPickResult?> _editCommandHop(
+  BuildContext context,
+  _HopPickContext ctx,
+) async {
+  final existing = ctx.effectiveCurrentVia == null
+      ? null
+      : ctx.mergedNodes[ctx.effectiveCurrentVia];
+  final existingCmd = existing is CommandNode ? existing : null;
+  final command = await showCommandHopSheet(
+    context,
+    initialCommand: existingCmd?.command ?? '',
+  );
+  if (command == null || !context.mounted) return null;
+  final editInPlace = _canEditOwnedHopInPlace<CommandNode>(ctx, existingCmd);
+  final nodeId = editInPlace ? existingCmd!.id : RouteDraftState.newId();
+  final cmdNode = CommandNode(
+    id: nodeId,
+    ownerServerId: ctx.serverId,
+    command: command,
+  );
+  // Preserve ProxyCommand trust policy: only auto-approve when the user
+  // actually authored/modified the command or it was already approved.
+  final commandChanged =
+      existingCmd == null || existingCmd.command.trim() != command;
+  final wasApproved =
+      existingCmd != null &&
+      ProxyCommandTrust.isApproved(existingCmd.id, existingCmd.command);
+  final wasAuthoredThisSession =
+      existingCmd != null &&
+      ctx.draft.authoredProxyCommands[existingCmd.id]?.trim() ==
+          existingCmd.command.trim();
+  final authored = {...ctx.draft.authoredProxyCommands}..remove(nodeId);
+  if (commandChanged || wasApproved || wasAuthoredThisSession) {
+    authored[nodeId] = command;
+  }
+  return RouteHopPickUpdated(
+    draft: ctx.draft.copyWith(
+      ownedNodes: {...ctx.draft.ownedNodes, nodeId: cmdNode},
+      authoredProxyCommands: authored,
+    ),
+    viaNodeId: nodeId,
+  );
+}
+
+Future<RouteHopPickResult?> _pickSharedNodeHop(
+  BuildContext context,
+  _HopPickContext ctx,
+) async {
+  final candidates = [
+    for (final n in ctx.initialStoreNodes.values)
+      if (n.isShared &&
+          n is! LocalNode &&
+          n is! TailscaleNode &&
+          _canCarryHop(n.kind, ctx.destKind) &&
+          !_wouldCycleWith(ctx, n.id))
+        n,
+  ]..sort((a, b) => (a.name ?? '').compareTo(b.name ?? ''));
+  if (candidates.isEmpty) {
+    final created = await SharedNodeEditPage.route.go(context);
+    if (created != null &&
+        created.isShared &&
+        created is! LocalNode &&
+        created is! TailscaleNode &&
+        _canCarryHop(created.kind, ctx.destKind) &&
+        context.mounted) {
+      if (_rejectIfCycle(ctx, created.id)) return null;
+      return RouteHopPickUpdated(
+        draft: ctx.draft,
+        viaNodeId: created.id,
+        overrideSshHost: created is TailcatNode
+            ? TailcatNode.displayHost
+            : null,
+      );
+    }
+    return null;
+  }
+  final picked = await context.showPickSingleSheet<Node>(
+    title: l10n.sharedNodes,
+    items: candidates,
+    display: (n) => '${n.name ?? n.derivedLabel()} (${nodeKindLabel(n.kind)})',
+    initial: candidates.firstWhereOrNull(
+      (n) => n.id == ctx.effectiveCurrentVia,
+    ),
+  );
+  if (picked == null || !context.mounted) return null;
+  if (_rejectIfCycle(ctx, picked.id)) return null;
+  return RouteHopPickUpdated(
+    draft: ctx.draft,
+    viaNodeId: picked.id,
+    overrideSshHost: picked is TailcatNode ? TailcatNode.displayHost : null,
+  );
 }
 
 /// Shared structured hop picker used by Simple mode's "Route via" entry,
@@ -290,11 +636,7 @@ Future<RouteHopPickResult?> pickRouteHopForNode(
   RouteQuickAction? directAction,
   List<Node> extraCanvasHops = const [],
 }) async {
-  Map<String, Node> readFreshStoreNodes() => {
-    for (final n in Stores.node.fetch()) n.id: n,
-  };
-
-  final initialStoreNodes = readFreshStoreNodes();
+  final initialStoreNodes = _readFreshStoreNodes();
   final storeCreds = {
     for (final c in ref.read(routeCredentialsProvider)) c.id: c,
   };
@@ -313,46 +655,31 @@ Future<RouteHopPickResult?> pickRouteHopForNode(
       currentViaId ??
       (targetNodeId != null &&
               !workingDraft.clearedPendingViaNodeIds.contains(targetNodeId)
-          ? PendingRefs.nodeViaOf(Stores.node.db, targetNodeId)
+          ? Stores.node.pendingViaOf(targetNodeId)
           : null);
   final effectiveCurrentVia = resolvedCurrentVia == null
       ? null
       : (rekeyed.keyRemap[resolvedCurrentVia] ?? resolvedCurrentVia);
-
-  bool wouldCycleWith(String candidateId, [Map<String, Node>? freshNodes]) {
-    final nodes = freshNodes == null
-        ? merged.nodesById
-        : workingDraft
-              .mergedMaps(
-                serverId: serverId,
-                storeNodes: freshNodes,
-                storeCreds: storeCreds,
-              )
-              .nodesById;
-    return _wouldCreateViaCycle(
-      targetNodeId: targetNodeId,
-      candidateViaId: candidateId,
-      nodesById: nodes,
-      clearedPendingViaNodeIds: workingDraft.clearedPendingViaNodeIds,
-    );
-  }
-
-  bool canCarry(NodeKind hopKind) => switch (destKind) {
-    NodeKind.proxy =>
-      hopKind != NodeKind.local &&
-          hopKind != NodeKind.tailcat &&
-          hopKind != NodeKind.command &&
-          hopKind != NodeKind.cloudflare,
-    _ => RouteCanvasLayout.canHopCarry(hopKind, destKind),
-  };
-
-  final isSsh = destKind == NodeKind.ssh;
   final currentViaNode = effectiveCurrentVia == null
       ? null
       : merged.nodesById[effectiveCurrentVia];
   final currentTsAccountId = currentViaNode is TailscaleNode
       ? currentViaNode.accountId
       : null;
+
+  final pickCtx = (
+    serverId: serverId,
+    draft: workingDraft,
+    destKind: destKind,
+    targetNodeId: targetNodeId,
+    targetHost: targetHost,
+    effectiveCurrentVia: effectiveCurrentVia,
+    currentTsAccountId: currentTsAccountId,
+    initialStoreNodes: initialStoreNodes,
+    mergedNodes: merged.nodesById,
+    storeCreds: storeCreds,
+    tsAccounts: tsAccounts,
+  );
 
   Future<RouteHopPickResult?> runSelection(_HopSheetSelection sel) async {
     switch (sel.kind) {
@@ -363,11 +690,8 @@ Future<RouteHopPickResult?> pickRouteHopForNode(
       case _QuickHopChoice.existingNode:
         final id = sel.nodeId;
         if (id == null) return null;
-        final freshNodes = readFreshStoreNodes();
-        if (wouldCycleWith(id, freshNodes)) {
-          Toast.error(l10n.routeErrViaCycle);
-          return null;
-        }
+        final freshNodes = _readFreshStoreNodes();
+        if (_rejectIfCycle(pickCtx, id, freshNodes: freshNodes)) return null;
         final hopNode = merged.nodesById[id] ?? freshNodes[id];
         return RouteHopPickUpdated(
           draft: workingDraft,
@@ -379,22 +703,7 @@ Future<RouteHopPickResult?> pickRouteHopForNode(
       case _QuickHopChoice.existingTailscale:
         final acc = sel.tailscaleAccount;
         if (acc == null) return null;
-        final freshNodes = readFreshStoreNodes();
-        final freshMerged = workingDraft.mergedMaps(
-          serverId: serverId,
-          storeNodes: freshNodes,
-          storeCreds: storeCreds,
-        );
-        final staged = stageTailscaleHopInDraft(
-          draft: workingDraft,
-          account: acc,
-          mergedNodes: freshMerged.nodesById,
-          storeNodes: freshNodes,
-        );
-        return RouteHopPickUpdated(
-          draft: staged.draft,
-          viaNodeId: staged.nodeId,
-        );
+        return _stageTailscaleResult(pickCtx, acc);
       case _QuickHopChoice.throughServer:
         final picked = await pickThroughServerHopSheet(
           context,
@@ -403,449 +712,20 @@ Future<RouteHopPickResult?> pickRouteHopForNode(
           currentViaId: effectiveCurrentVia,
         );
         if (picked == null || !context.mounted) return null;
-        if (wouldCycleWith(picked, readFreshStoreNodes())) {
-          Toast.error(l10n.routeErrViaCycle);
-          return null;
-        }
+        if (_rejectIfCycle(pickCtx, picked)) return null;
         return RouteHopPickUpdated(draft: workingDraft, viaNodeId: picked);
       case _QuickHopChoice.proxy:
-        final sharedProxies = [
-          for (final n in initialStoreNodes.values)
-            if (n.isShared && n is ProxyNode && !wouldCycleWith(n.id)) n,
-        ]..sort((a, b) => (a.name ?? '').compareTo(b.name ?? ''));
-        if (sharedProxies.isEmpty) {
-          final created = await SharedNodeEditPage.route.go(
-            context,
-            args: const SharedNodeEditArgs(
-              initialKind: NodeKind.proxy,
-              lockKind: true,
-            ),
-          );
-          if (created is ProxyNode && context.mounted) {
-            if (wouldCycleWith(created.id, readFreshStoreNodes())) {
-              Toast.error(l10n.routeErrViaCycle);
-              return null;
-            }
-            return RouteHopPickUpdated(
-              draft: workingDraft,
-              viaNodeId: created.id,
-            );
-          }
-          return null;
-        }
-        final picked = await showRowsSheet<_PickOrAdd<Node>>(
-          context,
-          title: l10n.sshProxy,
-          rows: (sheetCtx) => [
-            for (final p in sharedProxies)
-              SheetChoiceTile(
-                icon: Icons.alt_route,
-                title: p.name ?? p.derivedLabel(),
-                subtitle: p.derivedLabel(),
-                selected: p.id == effectiveCurrentVia,
-                onTap: () => sheetCtx.popSheet(_PickedValue<Node>(p)),
-              ),
-          ],
-          actions: (sheetCtx) => [
-            Btn.text(
-              text: libL10n.add,
-              onTap: () => sheetCtx.popSheet(const _AddNewValue<Node>()),
-            ),
-          ],
-        );
-        if (picked == null || !context.mounted) return null;
-        final Node? chosen = switch (picked) {
-          _PickedValue<Node>(:final value) => value,
-          _AddNewValue<Node>() => await () async {
-            final created = await SharedNodeEditPage.route.go(
-              context,
-              args: const SharedNodeEditArgs(
-                initialKind: NodeKind.proxy,
-                lockKind: true,
-              ),
-            );
-            return created is ProxyNode ? created : null;
-          }(),
-        };
-        if (chosen == null || !context.mounted) return null;
-        if (wouldCycleWith(chosen.id, readFreshStoreNodes())) {
-          Toast.error(l10n.routeErrViaCycle);
-          return null;
-        }
-        return RouteHopPickUpdated(draft: workingDraft, viaNodeId: chosen.id);
+        return _pickProxyHop(context, pickCtx);
       case _QuickHopChoice.tailscale:
-        TailscaleAccount? chosen;
-        if (tsAccounts.isEmpty) {
-          chosen = await TailscaleAccountEditPage.route.go(context);
-        } else {
-          final picked = await showRowsSheet<_PickOrAdd<TailscaleAccount>>(
-            context,
-            title: l10n.routeHopThisDeviceTailscale,
-            rows: (sheetCtx) => [
-              for (final acc in tsAccounts)
-                SheetChoiceTile(
-                  icon: Icons.hub_outlined,
-                  title: acc.name,
-                  subtitle: acc.controlHostLabel,
-                  selected: acc.id == currentTsAccountId,
-                  onTap: () =>
-                      sheetCtx.popSheet(_PickedValue<TailscaleAccount>(acc)),
-                ),
-            ],
-            actions: (sheetCtx) => [
-              Btn.text(
-                text: libL10n.add,
-                onTap: () =>
-                    sheetCtx.popSheet(const _AddNewValue<TailscaleAccount>()),
-              ),
-            ],
-          );
-          if (picked == null || !context.mounted) return null;
-          chosen = switch (picked) {
-            _PickedValue<TailscaleAccount>(:final value) => value,
-            _AddNewValue<TailscaleAccount>() =>
-              await TailscaleAccountEditPage.route.go(context),
-          };
-        }
-        if (chosen == null || !context.mounted) return null;
-        final freshNodes = readFreshStoreNodes();
-        final freshMerged = workingDraft.mergedMaps(
-          serverId: serverId,
-          storeNodes: freshNodes,
-          storeCreds: storeCreds,
-        );
-        final staged = stageTailscaleHopInDraft(
-          draft: workingDraft,
-          account: chosen,
-          mergedNodes: freshMerged.nodesById,
-          storeNodes: freshNodes,
-        );
-        return RouteHopPickUpdated(
-          draft: staged.draft,
-          viaNodeId: staged.nodeId,
-        );
+        return _pickTailscaleHop(context, pickCtx);
       case _QuickHopChoice.cloudflare:
-        final existing = effectiveCurrentVia == null
-            ? null
-            : merged.nodesById[effectiveCurrentVia];
-        final hostCtrl = TextEditingController(
-          text: existing is CloudflareNode ? (existing.hostname ?? '') : '',
-        );
-        var credentialId = existing is CloudflareNode
-            ? existing.credentialId
-            : null;
-        final pendingCred = existing is CloudflareNode
-            ? PendingRefs.nodeCredOf(Stores.node.db, existing.id)
-            : null;
-        var keepPending = pendingCred != null && credentialId == null;
-        final result = await context
-            .showSheet<({String? hostname, String? credentialId})>(
-              title: l10n.cloudflareSignInTitle,
-              childBuilder: (sheetCtx) => DisposeWith(
-                notifiers: [hostCtrl],
-                child: StatefulBuilder(
-                  builder: (ctx, setSheetState) => CloudflareNodeFields(
-                    hostCtrl: hostCtrl,
-                    credentialId: credentialId,
-                    pendingCredentialId: keepPending ? pendingCred : null,
-                    fallbackHost: targetHost ?? '',
-                    onCredentialChanged: (id) => setSheetState(() {
-                      credentialId = id;
-                      keepPending = false;
-                    }),
-                  ),
-                ),
-              ),
-              actions: [
-                Btn.cancel(),
-                Btn.ok(
-                  onTap: () {
-                    final cfHost = hostCtrl.text.trim();
-                    context.popSheet((
-                      hostname: cfHost.isEmpty ? null : cfHost,
-                      credentialId: credentialId,
-                    ));
-                  },
-                ),
-              ],
-            );
-        if (result == null || !context.mounted) return null;
-        final droppedPending =
-            pendingCred != null && !keepPending && result.credentialId == null;
-        final editInPlace =
-            existing is CloudflareNode &&
-            existing.isOwned &&
-            existing.ownerServerId == serverId &&
-            !_isHopReferencedByOtherRoute(
-              draft: workingDraft,
-              hopId: existing.id,
-              excludeNodeId: targetNodeId,
-              nodesById: merged.nodesById,
-            );
-        if (keepPending && !editInPlace) {
-          Toast.show(l10n.routeErrPendingRef);
-          return null;
-        }
-        final nodeId = editInPlace && !droppedPending
-            ? existing.id
-            : RouteDraftState.newId();
-        final cfNode = CloudflareNode(
-          id: nodeId,
-          ownerServerId: serverId,
-          hostname: result.hostname,
-          credentialId: result.credentialId,
-        );
-        return RouteHopPickUpdated(
-          draft: workingDraft.copyWith(
-            ownedNodes: {...workingDraft.ownedNodes, nodeId: cfNode},
-          ),
-          viaNodeId: nodeId,
-        );
+        return _editCloudflareHop(context, pickCtx);
       case _QuickHopChoice.tailcat:
-        final existing = effectiveCurrentVia == null
-            ? null
-            : merged.nodesById[effectiveCurrentVia];
-        final addrCtrl = TextEditingController(
-          text: existing is TailcatNode ? existing.address : '',
-        );
-        final derpCtrl = TextEditingController(
-          text: existing is TailcatNode ? (existing.derpMapUrl ?? '') : '',
-        );
-        final canScan = tailcat_qr.canScanTailcatQr;
-        final addrInput = Input(
-          controller: addrCtrl,
-          label: l10n.tailcatAddress,
-          icon: Icons.qr_code_2,
-          hint: 'tc...',
-          noWrap: canScan,
-        );
-        final result = await context
-            .showSheet<({String address, String? derpMapUrl})>(
-              title: l10n.sshRouteTailcat,
-              child: DisposeWith(
-                notifiers: [addrCtrl, derpCtrl],
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (canScan)
-                      CardX(
-                        clipBehavior: Clip.antiAlias,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 13,
-                            vertical: 3,
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(child: addrInput),
-                              Builder(
-                                builder: (sheetCtx) => Btn.icon(
-                                  text: l10n.tailcatScanQr,
-                                  icon: const Icon(Icons.qr_code_scanner),
-                                  onTap: () async {
-                                    final parsed =
-                                        await tailcat_qr.scanTailcatQr(
-                                          sheetCtx,
-                                        );
-                                    if (!sheetCtx.mounted || parsed == null) {
-                                      return;
-                                    }
-                                    addrCtrl.text = parsed;
-                                  },
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    else
-                      addrInput,
-                    Input(
-                      controller: derpCtrl,
-                      label: l10n.tailcatDerpMapUrl,
-                      icon: Icons.map_outlined,
-                      hint: 'https://...',
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                Btn.cancel(),
-                Btn.ok(
-                  onTap: () {
-                    final addr = addrCtrl.text.trim();
-                    if (!TailscaleManager.shared.verifyTailcatAddressIfAvailable(
-                      addr,
-                    )) {
-                      Toast.show(l10n.tailcatAddressInvalid);
-                      return;
-                    }
-                    final derp = derpCtrl.text.trim();
-                    if (derp.isNotEmpty &&
-                        !TailcatAddress.isValidDerpMapUrl(derp)) {
-                      Toast.show(l10n.tailcatDerpMapUrlInvalid);
-                      return;
-                    }
-                    context.popSheet((
-                      address: addr,
-                      derpMapUrl: derp.isEmpty ? null : derp,
-                    ));
-                  },
-                ),
-              ],
-            );
-        if (result == null || !context.mounted) return null;
-        final editInPlace =
-            existing is TailcatNode &&
-            existing.isOwned &&
-            existing.ownerServerId == serverId &&
-            !_isHopReferencedByOtherRoute(
-              draft: workingDraft,
-              hopId: existing.id,
-              excludeNodeId: targetNodeId,
-              nodesById: merged.nodesById,
-            );
-        final nodeId = editInPlace ? existing.id : RouteDraftState.newId();
-        final tcNode = TailcatNode(
-          id: nodeId,
-          ownerServerId: serverId,
-          address: result.address,
-          derpMapUrl: result.derpMapUrl,
-        );
-        return RouteHopPickUpdated(
-          draft: workingDraft.copyWith(
-            ownedNodes: {...workingDraft.ownedNodes, nodeId: tcNode},
-          ),
-          viaNodeId: nodeId,
-          overrideSshHost: TailcatNode.displayHost,
-        );
+        return _editTailcatHop(context, pickCtx);
       case _QuickHopChoice.command:
-        final existing = effectiveCurrentVia == null
-            ? null
-            : merged.nodesById[effectiveCurrentVia];
-        final cmdCtrl = TextEditingController(
-          text: existing is CommandNode ? existing.command : '',
-        );
-        final command = await context.showSheet<String>(
-          title: l10n.sshRouteCommand,
-          child: DisposeWith(
-            notifiers: [cmdCtrl],
-            child: Input(
-              controller: cmdCtrl,
-              label: 'ProxyCommand',
-              icon: Icons.code,
-              hint: 'nc -X connect -x proxy:8080 %h %p',
-              maxLines: 3,
-            ),
-          ),
-          actions: [
-            Btn.cancel(),
-            Btn.ok(
-              onTap: () {
-                final cmd = cmdCtrl.text.trim();
-                if (cmd.isEmpty) {
-                  Toast.show('${libL10n.empty}: ProxyCommand');
-                  return;
-                }
-                context.popSheet(cmd);
-              },
-            ),
-          ],
-        );
-        if (command == null || !context.mounted) return null;
-        final editInPlace =
-            existing is CommandNode &&
-            existing.isOwned &&
-            existing.ownerServerId == serverId &&
-            !_isHopReferencedByOtherRoute(
-              draft: workingDraft,
-              hopId: existing.id,
-              excludeNodeId: targetNodeId,
-              nodesById: merged.nodesById,
-            );
-        final nodeId = editInPlace ? existing.id : RouteDraftState.newId();
-        final cmdNode = CommandNode(
-          id: nodeId,
-          ownerServerId: serverId,
-          command: command,
-        );
-        // Preserve ProxyCommand trust policy: only auto-approve when the user
-        // actually authored/modified the command or it was already approved.
-        final commandChanged =
-            existing is! CommandNode || existing.command.trim() != command;
-        final wasApproved =
-            existing is CommandNode &&
-            ProxyCommandTrust.isApproved(existing.id, existing.command);
-        final wasAuthoredThisSession =
-            existing is CommandNode &&
-            workingDraft.authoredProxyCommands[existing.id]?.trim() ==
-                existing.command.trim();
-        final authored = {...workingDraft.authoredProxyCommands}
-          ..remove(nodeId);
-        if (commandChanged || wasApproved || wasAuthoredThisSession) {
-          authored[nodeId] = command;
-        }
-        return RouteHopPickUpdated(
-          draft: workingDraft.copyWith(
-            ownedNodes: {...workingDraft.ownedNodes, nodeId: cmdNode},
-            authoredProxyCommands: authored,
-          ),
-          viaNodeId: nodeId,
-        );
+        return _editCommandHop(context, pickCtx);
       case _QuickHopChoice.sharedNode:
-        final candidates = [
-          for (final n in initialStoreNodes.values)
-            if (n.isShared &&
-                n is! LocalNode &&
-                n is! TailscaleNode &&
-                canCarry(n.kind) &&
-                !wouldCycleWith(n.id))
-              n,
-        ]..sort((a, b) => (a.name ?? '').compareTo(b.name ?? ''));
-        if (candidates.isEmpty) {
-          final created = await SharedNodeEditPage.route.go(context);
-          if (created != null &&
-              created.isShared &&
-              created is! LocalNode &&
-              created is! TailscaleNode &&
-              canCarry(created.kind) &&
-              context.mounted) {
-            if (wouldCycleWith(created.id, readFreshStoreNodes())) {
-              Toast.error(l10n.routeErrViaCycle);
-              return null;
-            }
-            return RouteHopPickUpdated(
-              draft: workingDraft,
-              viaNodeId: created.id,
-              overrideSshHost: created is TailcatNode
-                  ? TailcatNode.displayHost
-                  : null,
-            );
-          }
-          return null;
-        }
-        final picked = await context.showPickSingleSheet<Node>(
-          title: l10n.sharedNodes,
-          items: candidates,
-          display: (n) =>
-              '${n.name ?? n.derivedLabel()} (${nodeKindLabel(n.kind)})',
-          initial: candidates.firstWhereOrNull(
-            (n) => n.id == effectiveCurrentVia,
-          ),
-        );
-        if (picked == null || !context.mounted) return null;
-        if (wouldCycleWith(picked.id, readFreshStoreNodes())) {
-          Toast.error(l10n.routeErrViaCycle);
-          return null;
-        }
-        return RouteHopPickUpdated(
-          draft: workingDraft,
-          viaNodeId: picked.id,
-          overrideSshHost: picked is TailcatNode
-              ? TailcatNode.displayHost
-              : null,
-        );
+        return _pickSharedNodeHop(context, pickCtx);
     }
   }
 
@@ -866,18 +746,19 @@ Future<RouteHopPickResult?> pickRouteHopForNode(
     if (mapped != null) return runSelection(mapped);
   }
 
+  final isSsh = destKind == NodeKind.ssh;
   // Show up to 3 shared proxies and 2 Tailscale accounts at the top for 1-tap
   // reuse, deduplicated against any canvas hops already shown.
   final topSharedProxies = ([
     for (final n in initialStoreNodes.values)
-      if (n.isShared && n is ProxyNode && !wouldCycleWith(n.id)) n,
+      if (n.isShared && n is ProxyNode && !_wouldCycleWith(pickCtx, n.id)) n,
   ]..sort((a, b) => (a.name ?? '').compareTo(b.name ?? ''))).take(3).toList();
   final shownProxyIds = {for (final p in topSharedProxies) p.id};
 
   final visibleCanvasHops = [
     for (final h in extraCanvasHops)
-      if (!wouldCycleWith(h.id) &&
-          canCarry(h.kind) &&
+      if (!_wouldCycleWith(pickCtx, h.id) &&
+          _canCarryHop(h.kind, destKind) &&
           !shownProxyIds.contains(h.id))
         h,
   ];
@@ -1049,7 +930,7 @@ Future<RouteDraftState?> applyRouteHopPickToNode(
   final pendingVia =
       (targetNode.via == null &&
           !currentDraft.clearedPendingViaNodeIds.contains(targetNode.id))
-      ? PendingRefs.nodeViaOf(Stores.node.db, targetNode.id)
+      ? Stores.node.pendingViaOf(targetNode.id)
       : null;
   final effectiveCurrentVia = targetNode.via ?? pendingVia;
 
@@ -1126,7 +1007,7 @@ Future<RouteDraftState?> applyRouteHopPickToNode(
             onTap: () {
               final h = hostCtrl.text.trim();
               if (h.isEmpty ||
-                  !SshProxy.isValidHost(SshProxy.stripBrackets(h))) {
+                  !ProxyNode.isValidHost(ProxyNode.stripBrackets(h))) {
                 Toast.show(l10n.invalidHostFormat);
                 return;
               }

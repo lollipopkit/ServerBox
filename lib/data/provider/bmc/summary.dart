@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import 'package:server_box/core/utils/app_foreground.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
 import 'package:server_box/data/provider/bmc/bmc.dart';
 import 'package:server_box/data/provider/bmc/endpoint.dart';
@@ -158,20 +159,22 @@ class BmcSummaryNotifier extends _$BmcSummaryNotifier {
     _user = endpoint.user;
     _password = endpoint.password;
 
-    final binding = WidgetsBinding.instance;
-    if (binding.lifecycleState == AppLifecycleState.paused ||
-        binding.lifecycleState == AppLifecycleState.hidden) {
-      _paused = true;
+    _paused = !isAppForeground();
+    void onForeground() {
+      if (_paused && ref.mounted && _generation == buildGen) {
+        _paused = false;
+        _poll();
+      }
     }
+
+    void onBackground() => _paused = true;
+
     _lifecycle = AppLifecycleListener(
-      onPause: () => _paused = true,
-      onHide: () => _paused = true,
-      onResume: () {
-        if (_paused && ref.mounted && _generation == buildGen) {
-          _paused = false;
-          _poll();
-        }
-      },
+      onShow: onForeground,
+      onResume: onForeground,
+      onHide: onBackground,
+      onPause: onBackground,
+      onDetach: onBackground,
     );
 
     if (!_paused) {
@@ -184,7 +187,12 @@ class BmcSummaryNotifier extends _$BmcSummaryNotifier {
       );
     }
     _timer = Timer.periodic(_summaryPollInterval, (_) {
-      if (!_paused && ref.mounted && _generation == buildGen) _poll();
+      if (!_paused &&
+          isAppForeground() &&
+          ref.mounted &&
+          _generation == buildGen) {
+        _poll();
+      }
     });
 
     return BmcSummaryState(isBusy: !_paused, isPowering: _powering);
@@ -217,7 +225,7 @@ class BmcSummaryNotifier extends _$BmcSummaryNotifier {
         if (!ref.mounted ||
             generation != _generation ||
             seq != _refreshSeq ||
-            (!force && _paused)) {
+            (!force && (_paused || !isAppForeground()))) {
           return null;
         }
         if (testReadSummary case final hook?) {
@@ -252,7 +260,7 @@ class BmcSummaryNotifier extends _$BmcSummaryNotifier {
             generation == _generation &&
             seq == _refreshSeq &&
             !force &&
-            _paused &&
+            (_paused || !isAppForeground()) &&
             state.isBusy) {
           state = state.copyWith(isBusy: false);
         }

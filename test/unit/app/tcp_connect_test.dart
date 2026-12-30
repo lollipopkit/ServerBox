@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:server_box/core/utils/tcp_connect.dart';
+import 'package:server_box/core/transport/tcp_connect.dart';
 
 void main() {
   group('normalizeConnectSocketException', () {

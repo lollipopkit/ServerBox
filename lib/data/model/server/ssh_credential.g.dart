@@ -6,8 +6,8 @@ part of 'ssh_credential.dart';
 // JsonSerializableGenerator
 // **************************************************************************
 
-SshCredential _$SshCredentialFromJson(Map<String, dynamic> json) =>
-    SshCredential(
+LegacySshCredential _$LegacySshCredentialFromJson(Map<String, dynamic> json) =>
+    LegacySshCredential(
       ip: json['ip'] as String,
       port: (json['port'] as num?)?.toInt() ?? 22,
       user: json['user'] as String? ?? 'root',
@@ -51,31 +51,32 @@ SshCredential _$SshCredentialFromJson(Map<String, dynamic> json) =>
           MoshPrediction.adaptive,
     );
 
-Map<String, dynamic> _$SshCredentialToJson(SshCredential instance) =>
-    <String, dynamic>{
-      'ip': instance.ip,
-      'port': instance.port,
-      'user': instance.user,
-      'pwd': ?instance.pwd,
-      'keyIds': ?instance.keyIds,
-      'identityFiles': ?instance.identityFiles,
-      'identityAgent': ?instance.identityAgent,
-      'forwardAgent': instance.forwardAgent,
-      'controlPath': ?instance.controlPath,
-      'alterUrl': ?instance.alterUrl,
-      'jumpIds': ?instance.jumpIds,
-      'proxyId': ?instance.proxyId,
-      'tailscaleAccountId': ?instance.tailscaleAccountId,
-      'proxyCommand': ?instance.proxyCommand,
-      'tailcatAddress': ?instance.tailcatAddress,
-      'tailcatDerpMapUrl': ?instance.tailcatDerpMapUrl,
-      'fileTransport': _$SshFileTransportEnumMap[instance.fileTransport]!,
-      'allowLegacyAlgorithms': instance.allowLegacyAlgorithms,
-      'moshEnabled': instance.moshEnabled,
-      'moshPort': ?instance.moshPort,
-      'moshServerPath': ?instance.moshServerPath,
-      'moshPrediction': _$MoshPredictionEnumMap[instance.moshPrediction]!,
-    };
+Map<String, dynamic> _$LegacySshCredentialToJson(
+  LegacySshCredential instance,
+) => <String, dynamic>{
+  'ip': instance.ip,
+  'port': instance.port,
+  'user': instance.user,
+  'pwd': ?instance.pwd,
+  'keyIds': ?instance.keyIds,
+  'identityFiles': ?instance.identityFiles,
+  'identityAgent': ?instance.identityAgent,
+  'forwardAgent': instance.forwardAgent,
+  'controlPath': ?instance.controlPath,
+  'alterUrl': ?instance.alterUrl,
+  'jumpIds': ?instance.jumpIds,
+  'proxyId': ?instance.proxyId,
+  'tailscaleAccountId': ?instance.tailscaleAccountId,
+  'proxyCommand': ?instance.proxyCommand,
+  'tailcatAddress': ?instance.tailcatAddress,
+  'tailcatDerpMapUrl': ?instance.tailcatDerpMapUrl,
+  'fileTransport': _$SshFileTransportEnumMap[instance.fileTransport]!,
+  'allowLegacyAlgorithms': instance.allowLegacyAlgorithms,
+  'moshEnabled': instance.moshEnabled,
+  'moshPort': ?instance.moshPort,
+  'moshServerPath': ?instance.moshServerPath,
+  'moshPrediction': _$MoshPredictionEnumMap[instance.moshPrediction]!,
+};
 
 const _$SshFileTransportEnumMap = {
   SshFileTransport.sftp: 'sftp',

@@ -4,7 +4,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/server/monitor/monitor_http_credential.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/model/server/ssh_credential.dart' as legacy;
+import 'package:server_box/data/model/server/ssh_credential.dart';
 import 'package:server_box/data/store/migrations/m034_identity_files.dart';
 import 'package:server_box/data/store/migrations/m052_server_routes.dart';
 import 'package:server_box/data/store/schema.dart';
@@ -356,7 +356,7 @@ class KvToTablesMigration extends SchemaMigration {
         proxyExists: (_) => false,
         tailscaleAccountName: (_) => null,
         // A jump an earlier, interrupted run of this step already wrote.
-        storedJumpNodes: (jumpId) => LegacySpi.dialableSshNodeIds([
+        storedJumpNodes: (jumpId) => ServerRoute.dialableSshNodeIds([
           for (final r in _db.select(
             'SELECT sr.node_id, sr.enabled FROM server_route sr '
             'JOIN node n ON n.id = sr.node_id '
@@ -499,7 +499,7 @@ class KvToTablesMigration extends SchemaMigration {
             name: v['name'] as String? ?? id,
           ),
           ssh: hasSsh
-              ? legacy.SshCredential(
+              ? LegacySshCredential(
                   ip: sshIp,
                   port: (ssh?['port'] as num?)?.toInt() ?? 22,
                   user: (ssh?['user'] as String?) ?? 'root',

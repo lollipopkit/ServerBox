@@ -3,10 +3,23 @@ import 'package:flutter/foundation.dart' show VoidCallback, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
+import 'package:server_box/data/model/server/tailscale_account.dart';
+
+/// Why a server's connection was closed locally.
+enum ServerCloseReason {
+  /// Closed by the user or the app.
+  closed,
+
+  /// Closed because the server configuration was edited.
+  edited,
+}
 
 typedef ServerLifecycleHook = Future<void> Function(String serverId);
 typedef ServerRenameHook = Future<void> Function(String oldId, String newId);
+typedef ServerRenamedSyncHook = void Function(String oldId, String newId);
+typedef ServerClearDataHook = Future<void> Function(String serverId);
+typedef TailscaleAccountDeletedHook =
+    Future<void> Function(TailscaleAccount account);
 typedef ServerRefreshHandler =
     Future<void> Function({Spi? spi, bool onlyFailed, bool approveCommands});
 typedef ServerInventoryChangedHook =
@@ -29,7 +42,7 @@ typedef ServerFailedHook = void Function({
 });
 typedef ServerClosedHook = void Function({
   required String serverId,
-  required ffi_plugin.PluginDisconnectReason reason,
+  required ServerCloseReason reason,
 });
 typedef ServerDepsInvalidatedHook = void Function(String? serverId);
 typedef ServerLifecycleBinder = void Function(
@@ -82,6 +95,10 @@ final class ServerLifecycle {
   final List<ServerLifecycleHook> _beforeDelete = [];
   final List<ServerRenameHook> _beforeRename = [];
   final List<VoidCallback> _onTopologyChanged = [];
+  final List<VoidCallback> _onBmcChanged = [];
+  final List<ServerRenamedSyncHook> _onServerRenamed = [];
+  final List<ServerClearDataHook> _onClearServerData = [];
+  final List<TailscaleAccountDeletedHook> _onTailscaleAccountDeleted = [];
   final List<ServerInventoryChangedHook> _onServersChanged = [];
   final List<ServerDataMigrateHook> _onServerDataMigrate = [];
   final List<ServerRouteChangedHook> _onServerRouteChanged = [];
@@ -130,6 +147,26 @@ final class ServerLifecycle {
   void Function() onTopologyChanged(VoidCallback listener) {
     _onTopologyChanged.add(listener);
     return () => _onTopologyChanged.remove(listener);
+  }
+
+  void Function() onBmcChanged(VoidCallback listener) {
+    _onBmcChanged.add(listener);
+    return () => _onBmcChanged.remove(listener);
+  }
+
+  void Function() onServerRenamed(ServerRenamedSyncHook listener) {
+    _onServerRenamed.add(listener);
+    return () => _onServerRenamed.remove(listener);
+  }
+
+  void Function() onClearServerData(ServerClearDataHook hook) {
+    _onClearServerData.add(hook);
+    return () => _onClearServerData.remove(hook);
+  }
+
+  void Function() onTailscaleAccountDeleted(TailscaleAccountDeletedHook hook) {
+    _onTailscaleAccountDeleted.add(hook);
+    return () => _onTailscaleAccountDeleted.remove(hook);
   }
 
   void Function() onServersChanged(ServerInventoryChangedHook listener) {
@@ -202,6 +239,46 @@ final class ServerLifecycle {
     }
   }
 
+  /// Notifies BMC target providers to reload after a linked server mutation.
+  void notifyBmcChanged() {
+    for (final listener in List<VoidCallback>.of(_onBmcChanged)) {
+      listener();
+    }
+  }
+
+  /// Notifies synchronous subscribers (such as workspaces) that a server id
+  /// was renamed from [oldId] to [newId].
+  void notifyServerRenamed(String oldId, String newId) {
+    for (final listener in List<ServerRenamedSyncHook>.of(_onServerRenamed)) {
+      listener(oldId, newId);
+    }
+  }
+
+  /// Runs asynchronous best-effort auxiliary data cleanup hooks for deleted
+  /// [serverId] (such as terminal Agent chats), isolating failures per hook.
+  Future<void> clearServerData(String serverId) async {
+    for (final hook in List<ServerClearDataHook>.of(_onClearServerData)) {
+      try {
+        await hook(serverId);
+      } catch (e, s) {
+        Loggers.app.warning('Clear auxiliary data hook for server $serverId', e, s);
+      }
+    }
+  }
+
+  /// Invokes all Tailscale-account deletion hooks synchronously up to their
+  /// first suspension point and completes once all returned futures settle.
+  Future<void> notifyTailscaleAccountDeleted(TailscaleAccount account) {
+    final futures = <Future<void>>[
+      for (final hook in List<TailscaleAccountDeletedHook>.of(
+        _onTailscaleAccountDeleted,
+      ))
+        hook(account),
+    ];
+    if (futures.isEmpty) return Future<void>.value();
+    return Future.wait(futures).then((_) {});
+  }
+
   /// Notifies subscribers of server inventory additions/removals.
   void notifyServersChanged({
     List<String> added = const [],
@@ -238,7 +315,11 @@ final class ServerLifecycle {
   /// Notifies subscribers that [serverId] is being permanently deleted.
   void notifyServerDeleted(String serverId) {
     for (final listener in List<ServerDeletedHook>.of(_onServerDeleted)) {
-      listener(serverId);
+      try {
+        listener(serverId);
+      } catch (e, s) {
+        Loggers.app.warning('Run server deleted listener for $serverId', e, s);
+      }
     }
   }
 
@@ -271,7 +352,7 @@ final class ServerLifecycle {
   /// Notifies subscribers that [serverId]'s connection was closed locally.
   void notifyServerClosed({
     required String serverId,
-    required ffi_plugin.PluginDisconnectReason reason,
+    required ServerCloseReason reason,
   }) {
     for (final listener in List<ServerClosedHook>.of(_onServerClosed)) {
       listener(serverId: serverId, reason: reason);
@@ -313,6 +394,10 @@ final class ServerLifecycle {
     _beforeDelete.clear();
     _beforeRename.clear();
     _onTopologyChanged.clear();
+    _onBmcChanged.clear();
+    _onServerRenamed.clear();
+    _onClearServerData.clear();
+    _onTailscaleAccountDeleted.clear();
     _onServersChanged.clear();
     _onServerDataMigrate.clear();
     _onServerRouteChanged.clear();

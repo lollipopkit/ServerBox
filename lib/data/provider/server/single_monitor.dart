@@ -74,9 +74,11 @@ mixin _MonitorStatus on _ScriptStatus {
         spi,
         preferNodeId: state.activeRouteNodeId,
         cancel: dialCancel,
-        timeout: _timeout,
-        unattended: unattended,
-        allowProxyCommandPrompt: allowPrompt,
+        options: RouteDialOptions(
+          timeout: _timeout,
+          unattended: unattended,
+          allowProxyCommandPrompt: allowPrompt,
+        ),
       );
       try {
         var lease = await acquire();
@@ -283,15 +285,16 @@ mixin _MonitorStatus on _ScriptStatus {
           logMessage: 'Get status via monitor for ${spi.name} awaits approval',
         );
       }
-      final err = e is MonitorHttpErr
-          ? e
+      final err = primary is MonitorHttpErr
+          ? primary
           : MonitorHttpErr(
               type: MonitorHttpErrType.unknown,
-              message: e.toString(),
+              message: primary.toString(),
+              cause: primary,
             );
       return _RefreshFailed(
         err: err,
-        cause: e,
+        cause: primary,
         stack: s,
         logMessage: 'Get status via monitor for ${spi.name} failed',
       );

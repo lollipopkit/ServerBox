@@ -60,7 +60,7 @@ final class RemoteDesktopProfilesProvider
 }
 
 String _$remoteDesktopProfilesHash() =>
-    r'e6e27708c2378e4dfd9f63cd441fab8a972fc390';
+    r'4a21e1683456167f9f639eca66b3147ee6ce52d4';
 
 final class RemoteDesktopProfilesFamily extends $Family
     with
@@ -167,7 +167,7 @@ final class RemoteDesktopSessionsProvider
 }
 
 String _$remoteDesktopSessionsHash() =>
-    r'c67c2c77e73f09831fde1501426f4b48ac20ed70';
+    r'12b6b8d1f0d22179f30a8bc822e45300d646ae15';
 
 /// Every remote desktop session there is — the remote desktop tab's and the
 /// consoles other pages show — and their connections.

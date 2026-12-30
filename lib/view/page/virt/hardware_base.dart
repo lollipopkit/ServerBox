@@ -98,22 +98,6 @@ final class _HwBaseNotifier extends Notifier<_HwBaseState> {
   void bumpPane() => state = state.copyWith(paneRev: state.paneRev + 1);
 }
 
-final _removeDiskDeleteProvider = NotifierProvider.autoDispose
-    .family<_RemoveDiskDeleteNotifier, bool, Object>(
-      _RemoveDiskDeleteNotifier.new,
-    );
-
-final class _RemoveDiskDeleteNotifier extends Notifier<bool> {
-  _RemoveDiskDeleteNotifier(this.key);
-
-  final Object key;
-
-  @override
-  bool build() => false;
-
-  void set(bool value) => state = value;
-}
-
 final _macEditTextProvider = NotifierProvider.autoDispose
     .family<_MacEditTextNotifier, String, (Object, String)>(
       _MacEditTextNotifier.new,
@@ -410,38 +394,29 @@ Future<({bool confirmed, bool deleteVolume})> showVirtRemoveDiskSheet(
   String guestName,
 ) async {
   final cdrom = d.kind == VirtHwDiskKind.cdrom;
-  final stateKey = Object();
   var delete = false;
   final ok = await context.showSheet<bool>(
     title: libL10n.attention,
-    child: ProviderScope(
-      child: Consumer(
-        builder: (context, ref, _) {
-          final checked = ref.watch(_removeDiskDeleteProvider(stateKey));
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(l10n.virtHwRemoveDiskAsk(d.key, guestName)),
-              if (!cdrom && d.source != null)
-                CheckboxListTile(
-                  key: const ValueKey('hw:disk:delete-volume'),
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  value: checked,
-                  title: Text(l10n.virtHwDeleteVolume),
-                  subtitle: Text(d.source!, style: UIs.text12Grey),
-                  onChanged: (v) {
-                    delete = v ?? false;
-                    ref
-                        .read(_removeDiskDeleteProvider(stateKey).notifier)
-                        .set(delete);
-                  },
-                ),
-            ],
-          );
-        },
-      ),
+    child: StatefulBuilder(
+      builder: (context, setSheetState) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(l10n.virtHwRemoveDiskAsk(d.key, guestName)),
+            if (!cdrom && d.source != null)
+              CheckboxListTile(
+                key: const ValueKey('hw:disk:delete-volume'),
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: delete,
+                title: Text(l10n.virtHwDeleteVolume),
+                subtitle: Text(d.source!, style: UIs.text12Grey),
+                onChanged: (v) => setSheetState(() => delete = v ?? false),
+              ),
+          ],
+        );
+      },
     ),
     actions: Btnx.cancelRedOk,
   );

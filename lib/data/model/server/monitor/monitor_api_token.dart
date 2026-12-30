@@ -22,11 +22,13 @@ class MonitorMcpCommandPolicy {
 
   static MonitorMcpCommandPolicy fromJson(Object? raw) {
     if (raw is! Map) return const MonitorMcpCommandPolicy();
-    final map = raw.cast<String, dynamic>();
+    final mode = raw['mode'];
+    final allow = raw['allow'];
+    final deny = raw['deny'];
     return MonitorMcpCommandPolicy(
-      mode: map['mode'] as String? ?? modeAllowAll,
-      allow: (map['allow'] as List?)?.whereType<String>().toList() ?? const [],
-      deny: (map['deny'] as List?)?.whereType<String>().toList() ?? const [],
+      mode: mode is String ? mode : modeAllowAll,
+      allow: allow is List ? allow.whereType<String>().toList() : const [],
+      deny: deny is List ? deny.whereType<String>().toList() : const [],
     );
   }
 }
@@ -43,16 +45,19 @@ class MonitorMcpPolicy {
   final MonitorMcpCommandPolicy commands;
   final List<String> configScopes;
 
-  static MonitorMcpPolicy fromJson(Map<String, dynamic> json) =>
-      MonitorMcpPolicy(
-        scopes:
-            (json['scopes'] as List?)?.whereType<String>().toList() ??
-            MonitorApiToken.allScopes,
-        commands: MonitorMcpCommandPolicy.fromJson(json['commands']),
-        configScopes:
-            (json['config_scopes'] as List?)?.whereType<String>().toList() ??
-            MonitorApiToken.allScopes,
-      );
+  static MonitorMcpPolicy fromJson(Map<String, dynamic> json) {
+    final scopes = json['scopes'];
+    final configScopes = json['config_scopes'];
+    return MonitorMcpPolicy(
+      scopes: scopes is List
+          ? scopes.whereType<String>().toList()
+          : MonitorApiToken.allScopes,
+      commands: MonitorMcpCommandPolicy.fromJson(json['commands']),
+      configScopes: configScopes is List
+          ? configScopes.whereType<String>().toList()
+          : MonitorApiToken.allScopes,
+    );
+  }
 }
 
 /// An API token an MCP client signs in to a Monitor with
@@ -101,20 +106,43 @@ class MonitorApiToken {
     scopePower,
   ];
 
-  static MonitorApiToken fromJson(Map<String, dynamic> json) => MonitorApiToken(
-    id: json['id'] as int,
-    name: json['name'] as String? ?? '',
-    scopes: (json['scopes'] as List?)?.whereType<String>().toList() ?? const [],
-    commands: MonitorMcpCommandPolicy.fromJson(json['commands']),
-    createdAt: json['created_at'] as String? ?? '',
-    expiresAt: json['expires_at'] as String? ?? '',
-    expired: json['expired'] as bool? ?? false,
-    lastUsedAt: json['last_used_at'] as String?,
-    lastUsedIp: json['last_used_ip'] as String?,
-  );
+  static MonitorApiToken fromJson(Map<String, dynamic> json) {
+    final rawId = json['id'];
+    if (rawId is! int) {
+      throw FormatException('Invalid MonitorApiToken id: $rawId');
+    }
+    final name = json['name'];
+    final scopes = json['scopes'];
+    final createdAt = json['created_at'];
+    final expiresAt = json['expires_at'];
+    final expired = json['expired'];
+    final lastUsedAt = json['last_used_at'];
+    final lastUsedIp = json['last_used_ip'];
+    return MonitorApiToken(
+      id: rawId,
+      name: name is String ? name : '',
+      scopes: scopes is List ? scopes.whereType<String>().toList() : const [],
+      commands: MonitorMcpCommandPolicy.fromJson(json['commands']),
+      createdAt: createdAt is String ? createdAt : '',
+      expiresAt: expiresAt is String ? expiresAt : '',
+      expired: expired is bool && expired,
+      lastUsedAt: lastUsedAt is String ? lastUsedAt : null,
+      lastUsedIp: lastUsedIp is String ? lastUsedIp : null,
+    );
+  }
 
-  static List<MonitorApiToken> listFrom(Object? data) => [
-    for (final row in (data as List? ?? const []).whereType<Map<Object?, Object?>>())
-      MonitorApiToken.fromJson(row.cast<String, dynamic>()),
-  ];
+  static List<MonitorApiToken> listFrom(Object? data) {
+    if (data is! List) return const [];
+    final out = <MonitorApiToken>[];
+    for (final row in data) {
+      if (row is! Map) continue;
+      final normalized = <String, dynamic>{
+        for (final entry in row.entries)
+          if (entry.key case final String k) k: entry.value,
+      };
+      if (normalized['id'] is! int) continue;
+      out.add(MonitorApiToken.fromJson(normalized));
+    }
+    return out;
+  }
 }

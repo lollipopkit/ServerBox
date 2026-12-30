@@ -96,14 +96,18 @@ final class _RemoteComposerNotifier extends Notifier<_RemoteComposerStateData> {
       state = state.copyWith(choices: null, model: null, thinking: null);
     }
     try {
-      final c = await RemoteAgentTasks.run(
+      final result = await ref.read(remoteAgentTasksProvider.notifier).run(
         serverId,
         (client) => client.agentChoices(),
       );
       if (!ref.mounted || seq != _choicesSeq || _activeServerId != serverId) {
         return;
       }
-      if (c != null) state = state.copyWith(choices: c);
+      if (result case RemoteAgentRan(:final value)) {
+        state = state.copyWith(choices: value);
+      }
+    } on RemoteAgentSwitchedException {
+      return;
     } catch (e) {
       Loggers.app.warning('Agent choices of $serverId', e);
     }
@@ -301,23 +305,26 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
 
   /// The mode the server's new tasks start in: `bypass` only where the
   /// server allows it.
-  static LlmPermissionMode _effectiveMode(({LlmPermissionMode defaultMode, bool bypassAllowed}) server) =>
+  static LlmPermissionMode _effectiveMode(RemoteAgentMode server) =>
       server.defaultMode == LlmPermissionMode.bypass && !server.bypassAllowed ? LlmPermissionMode.manual : server.defaultMode;
 
   /// Makes [mode] the one the server's new tasks start in, as its
   /// permissions page does.
   Future<void> _pickMode(LlmPermissionMode mode) async {
     final serverId = widget.serverId;
-    if (!RemoteAgentTasks.hasServer(serverId) || _st.savingMode) return;
+    final remote = ref.read(remoteAgentTasksProvider.notifier);
+    if (!remote.hasServer(serverId) || _st.savingMode) return;
     _notifier.setSavingMode(true);
     try {
-      await RemoteAgentTasks.run(serverId, (client) async {
+      await remote.run(serverId, (client) async {
         final view = await client.agentPermissions();
         final saved = await client.saveAgentPermissions(
           view.permissions.copyWith(defaultMode: mode),
         );
-        RemoteAgentTasks.setDefaultMode(serverId, saved.permissions.mode);
+        remote.setDefaultMode(serverId, saved.permissions.mode);
       });
+    } on RemoteAgentSwitchedException {
+      if (mounted) Toast.show(context.l10n.agentRemoteGone);
     } catch (e) {
       if (mounted) context.showErrSheet(e);
     } finally {
@@ -355,8 +362,9 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
   Future<void> _send() async {
     final st = _st;
     final text = _text.text.trim();
+    final remote = ref.read(remoteAgentTasksProvider.notifier);
     if ((text.isEmpty && st.files.isEmpty) ||
-        !RemoteAgentTasks.hasServer(widget.serverId) ||
+        !remote.hasServer(widget.serverId) ||
         st.sending ||
         widget.blocked ||
         _holdNewTask(st)) {
@@ -377,17 +385,16 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
       if (files.isEmpty) {
         ids = const <String>[];
       } else {
-        final uploaded = await RemoteAgentTasks.run(
+        final uploaded = await remote.run(
           widget.serverId,
           (client) async => [
             for (final f in files) await client.agentUpload(File(f)),
           ],
           expectedAgentEndpoints: widget.expectedAgentEndpoints,
           onAgentEndpoints: (eps) => uploadAgentEndpoints = eps,
-          throwOnAgentSwitch: true,
         );
-        if (uploaded == null) return;
-        ids = uploaded;
+        if (uploaded is! RemoteAgentRan<List<String>>) return;
+        ids = uploaded.value;
       }
       sent = await widget.onSend((
         text: text,
@@ -411,18 +418,22 @@ class _RemoteComposerState extends ConsumerState<RemoteComposer> {
   @override
   Widget build(BuildContext context) {
     final st = ref.watch(_remoteComposerProvider(_id));
+    // Only a new task takes a mode: a task keeps the one it began in.
+    final server = ref.watch(
+      remoteAgentTasksProvider.select(
+        (s) => widget.flow == null ? s.modes[widget.serverId] : null,
+      ),
+    );
+    final mode = server == null ? null : _effectiveMode(server);
     final scheme = Theme.of(context).colorScheme;
     final blocked = widget.blocked;
     final holdNewTask = _holdNewTask(st);
     final effectiveModel = _effectiveModel(st);
     final effectiveThinking = _effectiveThinking(st);
     return ListenableBuilder(
-      listenable: Listenable.merge([_text, RemoteAgentTasks.modes]),
+      listenable: _text,
       builder: (context, _) {
         final empty = _text.text.isEmpty && st.files.isEmpty;
-        // Only a new task takes a mode: a task keeps the one it began in.
-        final server = widget.flow == null ? RemoteAgentTasks.modes.value[widget.serverId] : null;
-        final mode = server == null ? null : _effectiveMode(server);
         return ComposerBox(
           controller: _text,
           enabled: !blocked,

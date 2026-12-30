@@ -26,6 +26,7 @@ import 'package:webdav_client_plus/webdav_client_plus.dart';
 
 import '../helpers/rust_lib_helper.dart';
 import '../helpers/ssh_e2e.dart';
+import '../helpers/test_db.dart';
 
 const _password = 'e2e-backup-password';
 
@@ -49,12 +50,10 @@ void main() {
   /// backup password in the keychain (the sync key is read from the remote).
   Future<String> becomeDevice() async {
     if (SqliteDb.isOpen) {
-      await getIt.reset();
-      await SqliteDb.close();
+      await closeTestDb();
     }
     FlutterSecureStorage.setMockInitialValues({SecureStoreProps.bakPwd.key: _password});
-    SqliteDb.openInMemory();
-    await Stores.init();
+    await openTestDb(initStores: true);
     SyncRecorder.resetForTest();
     SyncedStores.install();
     // What launch sets up, per device: its keys read anew, its records.
@@ -90,8 +89,7 @@ void main() {
 
   tearDownAll(() async {
     await removeOurs();
-    await getIt.reset();
-    await SqliteDb.close();
+    await closeTestDb();
     await dir.delete(recursive: true);
   });
 

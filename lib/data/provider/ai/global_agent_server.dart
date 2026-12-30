@@ -58,18 +58,20 @@ extension GlobalAgentServerTools on GlobalAgentToolService {
         final dialed = await RouteDialService.dialGraph(
           draft.graph,
           allowed: const {NodeKind.ssh},
-          timeout: RouteDialService.resolveTimeout(),
           hostCertAuthorities: loadHostCertAuthorities(),
-          onKeyboardInteractive: (server, request, cancel) =>
-              KeyboardInteractiveAuth.handle(server, request, cancel: cancel),
-          // Wraps rather than replaces the default, which is what writes the
-          // key to storage. Only called when the user was actually asked, so a
-          // host already known reports no fingerprint.
-          onHostKeyAccepted: (storageKey, hex) async {
-            fingerprint = hex;
-            await persistHostKeyFingerprint(storageKey, hex);
-          },
-          returnHostKeyMismatchDirectly: false,
+          options: RouteDialOptions(
+            timeout: RouteDialService.resolveTimeout(),
+            onKeyboardInteractive: (server, request, cancel) =>
+                KeyboardInteractiveAuth.handle(server, request, cancel: cancel),
+            // Wraps rather than replaces the default, which is what writes the
+            // key to storage. Only called when the user was actually asked, so a
+            // host already known reports no fingerprint.
+            onHostKeyAccepted: (storageKey, hex) async {
+              fingerprint = hex;
+              await persistHostKeyFingerprint(storageKey, hex);
+            },
+            returnHostKeyMismatchDirectly: false,
+          ),
         );
         conn = dialed.connection as SshConnection;
         unawaited(conn.client.done.catchError((_) {}).whenComplete(conn.release));

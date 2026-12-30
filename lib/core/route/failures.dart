@@ -3,16 +3,20 @@ import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:server_box/core/cloudflare/errors.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/ssh/disconnect.dart';
 import 'package:server_box/core/ssh/key_unlock.dart' show PrivateKeyChangedException;
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/tailscale/errors.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/route_transport.dart'
+    show ProxyDenialException;
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/server_route.dart';
-import 'package:server_box/data/store/server.dart' show ServerChangedConcurrently;
+
+export 'package:server_box/core/transport/route_transport.dart'
+    show ProxyDenialException;
 
 /// Protocol-level stage at which a hop ran or failed.
 enum DialStage {
@@ -61,19 +65,6 @@ enum DialFailureClass {
   /// Missing/pending reference, `ServerChangedConcurrently`, or incompatible
   /// agent protocol -> stop, never fall back.
   configuration,
-}
-
-/// Typed exception thrown by `ProxySocket` / `ProxyNodeDialer` when the proxy
-/// explicitly denies authentication or forbids tunneling (SOCKS5 auth failure,
-/// HTTP 407 / 403).
-final class ProxyDenialException implements Exception {
-  const ProxyDenialException(this.message, {this.cause});
-
-  final String message;
-  final Object? cause;
-
-  @override
-  String toString() => 'ProxyDenialException: $message';
 }
 
 /// Typed exception thrown when a route has a missing, held, cyclic, or
@@ -276,7 +267,13 @@ DialFailureClass classifyDialFailure(
         return DialFailureClass.configuration;
       }
       return DialFailureClass.unreachable;
-    case MonitorHttpErr(:final type):
+    case MonitorHttpErr(:final type, :final cause):
+      if ((type == MonitorHttpErrType.net ||
+              type == MonitorHttpErrType.unknown) &&
+          cause != null) {
+        final inner = classifyDialFailure(cause, fromProxy: fromProxy);
+        if (inner != DialFailureClass.unreachable) return inner;
+      }
       return switch (type) {
         MonitorHttpErrType.certChanged =>
           DialFailureClass.verificationMismatch,

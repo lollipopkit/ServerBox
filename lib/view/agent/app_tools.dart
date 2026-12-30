@@ -9,6 +9,7 @@ import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/server/remote_desktop.dart';
 import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/model/virt/virt.dart';
+import 'package:server_box/data/provider/ai/tool_helpers.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
 import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/remote_desktop.dart';
@@ -18,7 +19,6 @@ import 'package:server_box/data/provider/snippet.dart';
 import 'package:server_box/data/provider/virt/virt.dart';
 import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/agent/tool_helpers.dart';
 
 /// Tools over the app's own features, each its own switch: the snippets, the
 /// virtualization hosts it has loaded, remote desktop. Server-reaching tools
@@ -237,7 +237,7 @@ final class SnippetTool extends ToolFunc {
         return LlmToolResult.text('Updated ${next.name} (${next.id}).');
       case 'delete':
         final old = _find(args);
-        _notifier.delete(old);
+        _notifier.delete(old.id);
         return LlmToolResult.text('Deleted ${old.name} (${old.id}).');
       default:
         throw const LlmException('action is one of list, add, update, delete');
@@ -497,7 +497,7 @@ final class RemoteDesktopTool extends ToolFunc {
         final p = _profile(args);
         // No tracker, no session: nothing to close.
         if (c.read(remoteDesktopSessionsProvider.exists)) {
-          await c.read(remoteDesktopSessionsProvider.notifier).closeForProfile(p.id);
+          c.read(remoteDesktopSessionsProvider.notifier).closeForProfile(p.id);
         }
         return LlmToolResult.text('Closed ${p.name}.');
       default:

@@ -27,12 +27,12 @@ import 'package:server_box/core/service/watch_sync.dart';
 import 'package:server_box/core/service/widget_sync.dart';
 import 'package:server_box/core/ssh/key_passphrase.dart';
 import 'package:server_box/core/ssh/native_crypto.dart';
-import 'package:server_box/core/ssh/tailcat_license.dart';
-import 'package:server_box/core/sync/category.dart';
+import 'package:server_box/core/store_hooks.dart';
 import 'package:server_box/core/sync/file_log.dart';
 import 'package:server_box/core/sync/lkc_log.dart';
 import 'package:server_box/core/sync/remotes.dart';
 import 'package:server_box/core/sync/sync.dart';
+import 'package:server_box/core/tailscale/tailcat_license.dart';
 import 'package:server_box/core/tty.dart';
 import 'package:server_box/core/utils/sandbox_import.dart';
 import 'package:server_box/core/utils/store_recovery.dart';
@@ -44,6 +44,7 @@ import 'package:server_box/data/provider/app_mcp/app_mcp.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart'
     show installPluginBridges;
 import 'package:server_box/data/provider/server/connections.dart';
+import 'package:server_box/data/provider/server_lifecycle_binders.dart';
 import 'package:server_box/data/provider/store_reload.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/data/res/misc.dart';
@@ -51,11 +52,9 @@ import 'package:server_box/data/res/terminal.dart';
 import 'package:server_box/data/store/migrations/all.dart';
 import 'package:server_box/data/store/migrations/build_features.dart';
 import 'package:server_box/data/store/migrations/m003_hive_to_sqlite.dart';
-import 'package:server_box/data/store/migrations/m055_drop_benchmark_run.dart';
 import 'package:server_box/data/store/schema.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/store/sync_recorder.dart';
-import 'package:server_box/data/store/sync_records.dart';
 import 'package:server_box/data/store/sync_skills.dart';
 import 'package:server_box/data/store/sync_themes.dart';
 import 'package:server_box/data/store/tables.dart';
@@ -201,10 +200,13 @@ Future<void> initApp(
   // dialog is refused.
   installHostKeySheet();
   installProxyCommandSheet();
-  // Before anything restores or syncs, let providers reload what it rewrote.
+  // Before anything restores or syncs, wire store cleanup/invalidation hooks
+  // and let providers reload what it rewrote.
+  installStoreHooks();
   installStoreReload();
   installAppRoutes();
   installPluginBridges();
+  installServerLifecycleBinders();
   // Registers the ServerLifecycle refresh handler so ServersNotifier mutations
   // can trigger refreshes without depending on ServerConnections directly.
   container.read(serverConnectionsProvider);
@@ -317,7 +319,6 @@ Future<void> initApp(
   registerDistMarkLicenses();
   registerTailcatLicense();
   await _initData(
-    enableCloudSync: enableCloudSync,
     fromImport: imported == SandboxImportResult.imported,
   );
 
@@ -413,12 +414,11 @@ Future<bool> _askKeyLost(StoreUnreadableException e) async {
 }
 
 Future<void> _initData({
-  bool enableCloudSync = true,
   required bool fromImport,
 }) async {
   await _openStores(fromImport: fromImport);
 
-  await _migrateStorage(enableCloudSync: enableCloudSync);
+  await _migrateStorage();
   await SyncRemotes.adopt();
   await SyncRemotes.dropRetired();
 
@@ -583,6 +583,9 @@ void _startBackgroundServices({bool enableCloudSync = true}) {
             bakFileName: Miscs.bakFileName,
             inBackground: isDesktop,
           ).start();
+          if (bakSync.remoteStorage case final LkcRemoteStorage rs) {
+            _startInheritLegacyRemote(rs);
+          }
         }).catchError((Object e, StackTrace st) {
           Loggers.app.warning('LK Cloud sync start', e, st);
         }),
@@ -590,6 +593,9 @@ void _startBackgroundServices({bool enableCloudSync = true}) {
     }
     BakSyncer.watchEdits(() => bakSync.syncSoon());
     fileLog.init();
+    if (SyncRemotes.fileRemote case final rs?) {
+      _startInheritLegacyRemote(rs);
+    }
     SyncSkills.follow();
     SyncThemes.follow();
   }
@@ -653,8 +659,23 @@ void _startBackgroundServices({bool enableCloudSync = true}) {
   }
 }
 
+/// Pick up sync history written under the pre-v3 remote filename after
+/// `SyncRemotes.adopt()` and `initThemeHost()` have completed. Runs at most
+/// once per remote and is best-effort — see [BakSyncer.inheritLegacyRemote].
+void _startInheritLegacyRemote(RemoteStorage<Object?> rs) {
+  unawaited(
+    (() async {
+      try {
+        await bakSync.inheritLegacyRemote(rs);
+      } catch (e, s) {
+        Loggers.app.warning('inheritLegacyRemote failed', e, s);
+      }
+    })(),
+  );
+}
+
 /// The storage layout brought up to this build's, before any provider loads.
-Future<void> _migrateStorage({bool enableCloudSync = true}) async {
+Future<void> _migrateStorage() async {
   // Storage layout first: it must finish before anything decodes a record as
   // its current type. Throws SchemaTooNewException when the data was written
   // by a newer build — that must not be swallowed, since continuing would let
@@ -666,10 +687,6 @@ Future<void> _migrateStorage({bool enableCloudSync = true}) async {
   // behind on a database it then declined to touch — so a downgrade destroyed
   // exactly the settings the refusal exists to protect.
   await SchemaVersion.migrate(kSchemaMigrations);
-  // TODO: remove once no pre-merge `plugin-system` dev builds remain.
-  if (!SchemaVersion.readsAhead) {
-    await DropBenchmarkRunMigration.repairSkippedNodeMigrations();
-  }
   Diag.tag(SbDiagTag.schema, '${SchemaVersion.current}');
   SyncedStores.install();
   // TODO: remove with `StoreCredentials.adoptKeychain`.
@@ -677,8 +694,7 @@ Future<void> _migrateStorage({bool enableCloudSync = true}) async {
   // What the syncs carry and how, before any runs; the shipped key files say
   // this label.
   SyncKeyring.init(label: 'ServerBox sync key');
-  ServerSyncRecords.install();
-  SyncCategory.define();
+  installAppSyncRecords();
 
   migrateBuildFeatures(BuildData.build);
 
@@ -689,20 +705,6 @@ Future<void> _migrateStorage({bool enableCloudSync = true}) async {
   // it in any case — an empty `Spi.id` has nowhere to live once the id is a
   // primary key, and mapping the old private key ids would have turned an
   // `IdentityFile` path into a null before anything could recognise it.
-
-  // Pick up sync history written under the pre-v3 remote filename. Runs at
-  // most once per remote and is best-effort — see `inheritLegacyRemote`.
-  if (enableCloudSync) {
-    unawaited(
-      (() async {
-        try {
-          await bakSync.inheritLegacyRemote();
-        } catch (e, s) {
-          Loggers.app.warning('inheritLegacyRemote failed', e, s);
-        }
-      })(),
-    );
-  }
 }
 
 Future<void> _initWindow({required bool startMinimized}) async {

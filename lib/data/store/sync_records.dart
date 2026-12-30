@@ -1,19 +1,15 @@
-import 'dart:async';
-
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart' show listEquals, setEquals;
-import 'package:server_box/core/monitor/monitor_login_devices.dart';
-import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_ids.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/ssh_proxy.dart';
-import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/store/entity_store.dart';
+import 'package:server_box/data/store/local_sync_state.dart';
+import 'package:server_box/data/store/node_cleanup.dart';
 import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/picked_files.dart';
-import 'package:server_box/data/store/server_dependents.dart';
 import 'package:server_box/data/store/store_invalidation.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/store/sync_skills.dart';
@@ -53,20 +49,8 @@ abstract final class ServerSyncRecords {
 
   /// Tells the app what other devices' ops changed, as a backup's merge does.
   static void _announce(List<SyncOp> won, Set<String> written) {
-    final keysBefore = EntityRecords.instance._keysBefore;
-    EntityRecords.instance._keysBefore = null;
-    final tailscaleAccountsBefore =
-        EntityRecords.instance._tailscaleAccountsBefore;
-    EntityRecords.instance._tailscaleAccountsBefore = null;
-    final credentialsBefore = EntityRecords.instance._credentialsBefore;
-    EntityRecords.instance._credentialsBefore = null;
-    final nodesBefore = EntityRecords.instance._nodesBefore;
-    EntityRecords.instance._nodesBefore = null;
-    final pendingNodeViasBefore = EntityRecords.instance._pendingNodeViasBefore;
-    EntityRecords.instance._pendingNodeViasBefore = null;
-    final pendingNodeCredsBefore =
-        EntityRecords.instance._pendingNodeCredsBefore;
-    EntityRecords.instance._pendingNodeCredsBefore = null;
+    final before = EntityRecords.instance._before;
+    EntityRecords.instance._before = null;
     // The preset may have come before or after its theme.
     if (won.any((op) => op.c == SyncThemes.c) || written.contains('kv:${Stores.setting.name}')) SyncThemes.reselect();
     final servers = written.contains(Stores.server.table);
@@ -77,27 +61,28 @@ abstract final class ServerSyncRecords {
               op.c == 'kv:${Stores.setting.name}' &&
               op.id == Stores.setting.serverOrder.key,
         );
-    final credentials = written.contains(Stores.credential.table);
-    final nodes = written.contains(Stores.node.table);
     StoreInvalidation.after(
-      servers: servers,
-      serverOrder: serverOrder,
-      credentials: credentials,
-      nodes: nodes,
-      keys: written.contains(Stores.key.table),
-      tailscale: written.contains(Stores.tailscaleAccount.table),
-      creds: written.contains(Stores.bmcCredential.table),
-      bmcTargets: written.contains(Stores.bmcTarget.table),
-      snippets: written.contains(Stores.snippet.table),
-      forwards: written.contains(Stores.portForward.table),
-      remoteDesktops: written.contains(Stores.remoteDesktop.table),
-      containers: servers,
-      keysBefore: keysBefore,
-      tailscaleAccountsBefore: tailscaleAccountsBefore,
-      credentialsBefore: credentialsBefore,
-      nodesBefore: nodesBefore,
-      pendingNodeViasBefore: pendingNodeViasBefore,
-      pendingNodeCredsBefore: pendingNodeCredsBefore,
+      {
+        if (servers) InvalidatedStore.servers,
+        if (serverOrder) InvalidatedStore.serverOrder,
+        if (written.contains(Stores.credential.table))
+          InvalidatedStore.routeCredentials,
+        if (written.contains(Stores.node.table)) InvalidatedStore.nodes,
+        if (written.contains(Stores.key.table)) InvalidatedStore.keys,
+        if (written.contains(Stores.tailscaleAccount.table))
+          InvalidatedStore.tailscaleAccounts,
+        if (written.contains(Stores.bmcCredential.table))
+          InvalidatedStore.bmcCredentials,
+        if (written.contains(Stores.bmcTarget.table))
+          InvalidatedStore.bmcTargets,
+        if (written.contains(Stores.snippet.table)) InvalidatedStore.snippets,
+        if (written.contains(Stores.portForward.table))
+          InvalidatedStore.portForwards,
+        if (written.contains(Stores.remoteDesktop.table))
+          InvalidatedStore.remoteDesktops,
+        if (servers) InvalidatedStore.containers,
+      },
+      before: before,
       fromSync: true,
     );
   }
@@ -113,20 +98,10 @@ final class EntityRecords implements SyncTableRecords {
 
   static final instance = EntityRecords._();
 
-  /// The private keys before a write that touched them: whose passphrases go
-  /// with them ([ServerSyncRecords._announce]).
-  List<String>? _keysBefore;
-
-  /// The Tailscale accounts before a write that touched them, so sync reload
-  /// can mark removed accounts deleted even without an active UI handle.
-  List<TailscaleAccount>? _tailscaleAccountsBefore;
-
-  /// Pre-write snapshots of credentials and nodes so [StoreReload] can detect
-  /// changed route topology even when the route providers were never built.
-  List<route.Credential>? _credentialsBefore;
-  List<Node>? _nodesBefore;
-  Map<String, String>? _pendingNodeViasBefore;
-  Map<String, String>? _pendingNodeCredsBefore;
+  /// Pre-write snapshot captured before a sync batch mutates stores so
+  /// [ServerSyncRecords._announce] can diff removed keys, Tailscale accounts,
+  /// and route topology even without active UI handles.
+  StoreBeforeSnapshot? _before;
 
   @override
   bool claims(String c) =>
@@ -183,11 +158,6 @@ final class EntityRecords implements SyncTableRecords {
   Set<String> write(List<SyncOp> ops) {
     final entities = Stores.syncedEntities;
     // This write's own: one that failed before left nothing for this one.
-    _keysBefore = ops.any((op) => op.c == Stores.key.table) ? [for (final k in Stores.key.fetch()) k.key] : null;
-    _tailscaleAccountsBefore =
-        ops.any((op) => op.c == Stores.tailscaleAccount.table)
-        ? Stores.tailscaleAccount.fetch()
-        : null;
     final touchesTopology = ops.any(
       (op) =>
           op.c == Stores.credential.table ||
@@ -195,14 +165,18 @@ final class EntityRecords implements SyncTableRecords {
           op.c == Stores.server.table ||
           op.c == _legacyProxyTable,
     );
-    _credentialsBefore = touchesTopology ? Stores.credential.fetch() : null;
-    _nodesBefore = touchesTopology ? Stores.node.fetch() : null;
-    _pendingNodeViasBefore = touchesTopology
-        ? PendingRefs.allNodeVias(Stores.node.db)
-        : null;
-    _pendingNodeCredsBefore = touchesTopology
-        ? PendingRefs.allNodeCreds(Stores.node.db)
-        : null;
+    _before = StoreBeforeSnapshot(
+      keys: ops.any((op) => op.c == Stores.key.table)
+          ? [for (final k in Stores.key.fetch()) k.key]
+          : null,
+      tailscaleAccounts: ops.any((op) => op.c == Stores.tailscaleAccount.table)
+          ? Stores.tailscaleAccount.fetch()
+          : null,
+      credentials: touchesTopology ? Stores.credential.fetch() : null,
+      nodes: touchesTopology ? Stores.node.fetch() : null,
+      pendingNodeVias: touchesTopology ? Stores.node.allPendingVias() : null,
+      pendingNodeCreds: touchesTopology ? Stores.node.allPendingCreds() : null,
+    );
 
     // Order parents before dependants within a batch to minimize pending hops,
     // and topologically order legacy server ops by `jumpIds` so jump hosts are
@@ -452,35 +426,17 @@ final class EntityRecords implements SyncTableRecords {
   static void _deleteOrHold(EntityStore<Object> store, String id) {
     final db = store.db;
     PendingRefs.clearForRecord(db, store.table, id);
-    final sshNodesToForget = <String>{};
-    final monitorNodesToDrop = <String, String?>{};
+    final NodeCleanupTargets cleanup;
     if (store.hasHeldColumn && HeldRows.isReferenced(db, store.table, id)) {
       HeldRows.markHeld(db, store.table, id);
+      cleanup = NodeCleanupTargets();
     } else {
-      if (store == Stores.node) {
-        final row = db
-            .select('SELECT kind, url FROM node WHERE id = ? LIMIT 1;', [id])
-            .firstOrNull;
-        if (row?['kind'] == 'ssh') sshNodesToForget.add(id);
-        if (row?['kind'] == 'monitor') {
-          monitorNodesToDrop[id] = row?['url'] as String?;
-        }
-      } else if (store == Stores.server) {
-        for (final row in db.select(
-          "SELECT id, kind, url FROM node WHERE owner_server_id = ? AND kind IN ('ssh', 'monitor');",
-          [id],
-        )) {
-          final nid = row['id'] as String;
-          if (row['kind'] == 'ssh') {
-            sshNodesToForget.add(nid);
-          } else {
-            monitorNodesToDrop[nid] = row['url'] as String?;
-          }
-        }
-      }
-      db.execute('DELETE FROM ${store.table} WHERE ${store.idColumn} = ?;', [
-        id,
-      ]);
+      cleanup = deleteRowWithNodeCleanup(
+        db,
+        table: store.table,
+        idColumn: store.idColumn,
+        id: id,
+      );
       if (store == Stores.server) {
         PendingRefs.clearForServer(db, id);
       } else if (store == Stores.node) {
@@ -488,24 +444,7 @@ final class EntityRecords implements SyncTableRecords {
       }
     }
     store.synced.tombstone(id);
-    if (sshNodesToForget.isNotEmpty) {
-      final sshSnapshot = Set<String>.of(sshNodesToForget);
-      afterStoreCommit(() {
-        for (final nid in sshSnapshot) {
-          ServerDependents.forgetHostKeysIfGone(nid, stamp: false);
-        }
-      });
-    }
-    if (monitorNodesToDrop.isNotEmpty) {
-      afterStoreCommit(() {
-        for (final entry in monitorNodesToDrop.entries) {
-          ServerDependents.dropMonitorDevicesIfGone(
-            entry.key,
-            oldEndpoint: entry.value,
-          );
-        }
-      });
-    }
+    cleanup.scheduleAfterCommit(stampHostKeys: false);
   }
 
   /// Writes one entity op; returns its deferred `writeLinks` callback, if any.
@@ -695,223 +634,268 @@ final class EntityRecords implements SyncTableRecords {
     );
     final db = SqliteDb.instance;
 
-    bool proxyExists(String proxyId) {
-      final mapped =
-          _aliasOf('node', proxyId) ??
-          _aliasOf(_legacyProxyTable, proxyId) ??
-          proxyId;
-      return db.select(
-        "SELECT 1 FROM node WHERE id = ? AND kind = 'proxy' AND held = 0;",
-        [mapped],
-      ).isNotEmpty;
-    }
-
-    String? tailscaleName(String accountId) {
-      final mapped = _aliasOf('tailscale_account', accountId) ?? accountId;
-      return db
-          .select(
-            'SELECT name FROM tailscale_account WHERE id = ? AND held = 0;',
-            [mapped],
-          )
-          .firstOrNull?['name'] as String?;
-    }
-
     final lifted = LegacySpi.liftData(
       legacyData,
       resolveJumpNodes: (jid) => _resolvedJumpSshNodeIds(db, jid),
-      proxyExists: proxyExists,
-      tailscaleAccountName: tailscaleName,
+      proxyExists: (proxyId) => _legacyProxyExists(db, proxyId),
+      tailscaleAccountName: (accountId) => _legacyTailscaleName(db, accountId),
     );
-
-    bool canWriteDerived(String table, String objId) {
-      // Never overwrite an object promoted to shared.
-      final shared = db.select(
-        'SELECT 1 FROM $table WHERE id = ? AND owner_server_id IS NULL AND held = 0;',
-        [objId],
-      ).isNotEmpty;
-      if (shared) return false;
-      // Respect per-object LWW (including tombstones). A replay replaces what
-      // the same op lifted earlier at its own HLC stamp.
-      final existingHlc =
-          SyncRecorder.stampsOf([(table, objId)])[(table, objId)] ?? '';
-      if (existingHlc.isNotEmpty) {
-        final order = op.h.compareTo(existingHlc);
-        if (replay ? order < 0 : order <= 0) {
-          return false;
-        }
-      }
-      final tombRow = db
-          .select(
-            'SELECT deleted_at FROM tombstone WHERE tbl = ? AND row_id = ?;',
-            [table, objId],
-          )
-          .firstOrNull;
-      if (tombRow != null) {
-        final deletedAt = tombRow['deleted_at'] as int? ?? 0;
-        final opMs = SyncRecorder.msOf(op.h);
-        if (replay ? opMs < deletedAt : opMs <= deletedAt) return false;
-      }
-      return true;
-    }
 
     final monitorNodesAfterTx = <String, String?>{};
     try {
-      runStoreTransaction(() {
-        final sshNodesBefore = Stores.server.sshNodeAddressesOf(serverId);
-        final canonicalSpi = lifted.spi;
-        Stores.server.write(canonicalSpi);
-        Stores.server.synced.stamp(serverId);
-        if (serverId != op.id) SyncRecorder.record(op.c, op.id);
-        Stores.server.dropCache();
-        if (!replay) {
-          Stores.container.restoreOne(
-            serverId,
-            envelope['container'] ?? const <String, Object?>{},
-            notify: false,
-          );
-          Stores.pve.restoreOne(serverId, envelope['pve'], notify: false);
-        }
-
-        for (final tsNode in lifted.sharedTailscaleNodes) {
-          final exists = db.select(
-            'SELECT 1 FROM node WHERE id = ? AND held = 0;',
-            [tsNode.id],
-          ).isNotEmpty;
-          if (!exists && canWriteDerived('node', tsNode.id)) {
-            final nodeMap = tsNode.toJson();
-            final y = _yieldName(Stores.node, 'node', tsNode.id, op.h, nodeMap);
-            if (y != null) {
-              final n = Stores.node.fromJson(nodeMap);
-              if (n != null) {
-                y();
-                Stores.node.write(n);
-                Stores.node.writeLinks(n);
-                Stores.node.synced.stamp(n.id);
-                touched.add(Stores.node.table);
-              }
-            }
-          }
-        }
-
-        for (final cred in lifted.credentials) {
-          if (!canWriteDerived('credential', cred.id)) continue;
-          Stores.credential.write(cred);
-          Stores.credential.writeLinks(cred);
-          Stores.credential.synced.stamp(cred.id);
-          touched.add(Stores.credential.table);
-        }
-
-        final writtenNodes = <Node>[];
-        for (final node in lifted.nodes) {
-          if (!canWriteDerived('node', node.id)) continue;
-          Stores.node.write(node);
-          writtenNodes.add(node);
-          touched.add(Stores.node.table);
-        }
-        final writtenNodeIds = {for (final node in writtenNodes) node.id};
-        for (final node in writtenNodes) {
-          Stores.node.writeLinks(node);
-          Stores.node.synced.stamp(node.id);
-        }
-
-        Stores.server.writeLinks(canonicalSpi);
-        // What the previous lift wrote and this one no longer routes through:
-        // removed at the op's own time, so every device lifting it agrees.
-        final cleaned = Stores.server.cleanupOrphanedOwned(
-          serverId,
-          at: SyncRecorder.msOf(op.h),
-          mayDelete: (table, id) {
-            final stamp =
-                SyncRecorder.stampsOf([(table, id)])[(table, id)] ?? '';
-            final order = op.h.compareTo(stamp);
-            // A replay replaces what the same op lifted before.
-            return replay ? order >= 0 : order > 0;
-          },
-        );
-        if (cleaned.nodesChanged) {
-          touched.add(Stores.node.table);
-          Stores.node.dropCache();
-        }
-        monitorNodesAfterTx.addAll(cleaned.monitorNodes);
-        if (cleaned.credentialsChanged) {
-          touched.add(Stores.credential.table);
-          Stores.credential.dropCache();
-        }
-        // Unstamped: a server op's lift must not advance the HLC stamp of
-        // `kv:setting:sshKnownHostFingerprints` and drop genuine host-key ops.
-        Stores.server.rehomeLiftedHostKeys(
-          serverId,
-          sshNodesBefore,
-          stamp: false,
-        );
-
-        for (final pts in lifted.pendingTailscaleNodes) {
-          if (lifted.pendingViaRefs.any(
-            (pvr) =>
-                pvr.targetNodeId == pts.id &&
-                writtenNodeIds.contains(pvr.nodeId),
-          )) {
-            PendingRefs.setPendingNode(db, pts.id, pts.toJson(), hlc: op.h);
-          }
-        }
-        for (final pvr in lifted.pendingViaRefs) {
-          // Respect per-node LWW: a node skipped by `canWriteDerived` (for
-          // example a newer edit that made it direct) must not have its old
-          // pending `via` restored on replay.
-          if (!writtenNodeIds.contains(pvr.nodeId)) continue;
-          // Do not create a dead pending link for a legacy ssh_proxy that
-          // already carries a winning tombstone on this device.
-          final deletedAsLegacyProxy =
-              db.select(
-                "SELECT 1 FROM sync_record WHERE c = 'ssh_proxy' AND id = ? LIMIT 1;",
-                [pvr.targetNodeId],
-              ).isNotEmpty &&
-              db.select(
-                "SELECT 1 FROM tombstone WHERE tbl IN ('node', 'ssh_proxy') AND row_id = ? LIMIT 1;",
-                [pvr.targetNodeId],
-              ).isNotEmpty;
-          if (!deletedAsLegacyProxy) {
-            PendingRefs.setNodeVia(db, pvr.nodeId, pvr.targetNodeId);
-          }
-        }
-        // Keep the op for replay until EVERY referenced jump server has
-        // settled dialable SSH nodes, so multi-jump and chained-jump targets
-        // converge identically regardless of arrival order.
-        final jumpIds = [
-          for (final jid in legacyData.resolvedJumpIds)
-            if (jid != serverId) jid,
-        ];
-        final resolvedJumpIds = [
-          for (final jid in jumpIds)
-            if (_resolvedJumpSshNodeIds(db, jid).isNotEmpty) jid,
-        ];
-        if (jumpIds.isNotEmpty && resolvedJumpIds.length < jumpIds.length) {
-          PendingRefs.setLegacyJumpServer(db, serverId, {
-            'c': op.c,
-            'id': op.id,
-            'h': op.h,
-            'spi': spiMap,
-            'jumpIds': jumpIds,
-            'resolvedJumpIds': resolvedJumpIds,
-          });
-        } else {
-          PendingRefs.clearLegacyJumpServer(db, serverId);
-        }
-      });
+      runStoreTransaction(
+        () => _writeLegacyServerInTx(
+          db: db,
+          op: op,
+          serverId: serverId,
+          spiMap: spiMap,
+          envelope: envelope,
+          legacyData: legacyData,
+          lifted: lifted,
+          touched: touched,
+          monitorNodesAfterTx: monitorNodesAfterTx,
+          replay: replay,
+        ),
+      );
     } on SqliteException catch (e) {
       Loggers.app.warning('Sync skipped legacy server/${op.id}', e);
       return null;
     }
-    if (monitorNodesAfterTx.isNotEmpty) {
-      afterStoreCommit(() {
-        for (final entry in monitorNodesAfterTx.entries) {
-          unawaited(
-            MonitorLoginDevices.dropForNode(entry.key, oldEndpoint: entry.value),
-          );
-        }
-      });
-    }
+    scheduleNodeCleanup(monitorNodes: monitorNodesAfterTx);
     return lifted.spi;
+  }
+
+  static bool _legacyProxyExists(Database db, String proxyId) {
+    final mapped =
+        _aliasOf('node', proxyId) ??
+        _aliasOf(_legacyProxyTable, proxyId) ??
+        proxyId;
+    return db.select(
+      "SELECT 1 FROM node WHERE id = ? AND kind = 'proxy' AND held = 0;",
+      [mapped],
+    ).isNotEmpty;
+  }
+
+  static String? _legacyTailscaleName(Database db, String accountId) {
+    final mapped = _aliasOf('tailscale_account', accountId) ?? accountId;
+    return db
+        .select(
+          'SELECT name FROM tailscale_account WHERE id = ? AND held = 0;',
+          [mapped],
+        )
+        .firstOrNull?['name'] as String?;
+  }
+
+  static bool _canWriteDerived(
+    Database db,
+    String table,
+    String objId, {
+    required String opHlc,
+    required bool replay,
+  }) {
+    // Never overwrite an object promoted to shared.
+    final shared = db.select(
+      'SELECT 1 FROM $table WHERE id = ? AND owner_server_id IS NULL AND held = 0;',
+      [objId],
+    ).isNotEmpty;
+    if (shared) return false;
+    // Respect per-object LWW (including tombstones). A replay replaces what
+    // the same op lifted earlier at its own HLC stamp.
+    final existingHlc =
+        SyncRecorder.stampsOf([(table, objId)])[(table, objId)] ?? '';
+    if (existingHlc.isNotEmpty) {
+      final order = opHlc.compareTo(existingHlc);
+      if (replay ? order < 0 : order <= 0) {
+        return false;
+      }
+    }
+    final tombRow = db
+        .select(
+          'SELECT deleted_at FROM tombstone WHERE tbl = ? AND row_id = ?;',
+          [table, objId],
+        )
+        .firstOrNull;
+    if (tombRow != null) {
+      final deletedAt = tombRow['deleted_at'] as int? ?? 0;
+      final opMs = SyncRecorder.msOf(opHlc);
+      if (replay ? opMs < deletedAt : opMs <= deletedAt) return false;
+    }
+    return true;
+  }
+
+  static void _writeLegacyServerInTx({
+    required Database db,
+    required SyncOp op,
+    required String serverId,
+    required Map<String, dynamic> spiMap,
+    required Map<Object?, Object?> envelope,
+    required LegacySpiData legacyData,
+    required LiftedServer lifted,
+    required Set<String> touched,
+    required Map<String, String?> monitorNodesAfterTx,
+    required bool replay,
+  }) {
+    final sshNodesBefore = Stores.server.sshNodeAddressesOf(serverId);
+    final canonicalSpi = lifted.spi;
+    Stores.server.write(canonicalSpi);
+    Stores.server.synced.stamp(serverId);
+    if (serverId != op.id) SyncRecorder.record(op.c, op.id);
+    Stores.server.dropCache();
+    if (!replay) {
+      Stores.container.restoreOne(
+        serverId,
+        envelope['container'] ?? const <String, Object?>{},
+        notify: false,
+      );
+      Stores.pve.restoreOne(serverId, envelope['pve'], notify: false);
+    }
+
+    for (final tsNode in lifted.sharedTailscaleNodes) {
+      final exists = db.select(
+        'SELECT 1 FROM node WHERE id = ? AND held = 0;',
+        [tsNode.id],
+      ).isNotEmpty;
+      if (!exists &&
+          _canWriteDerived(
+            db,
+            'node',
+            tsNode.id,
+            opHlc: op.h,
+            replay: replay,
+          )) {
+        final nodeMap = tsNode.toJson();
+        final y = _yieldName(Stores.node, 'node', tsNode.id, op.h, nodeMap);
+        if (y != null) {
+          final n = Stores.node.fromJson(nodeMap);
+          if (n != null) {
+            y();
+            Stores.node.write(n);
+            Stores.node.writeLinks(n);
+            Stores.node.synced.stamp(n.id);
+            touched.add(Stores.node.table);
+          }
+        }
+      }
+    }
+
+    for (final cred in lifted.credentials) {
+      if (!_canWriteDerived(
+        db,
+        'credential',
+        cred.id,
+        opHlc: op.h,
+        replay: replay,
+      )) {
+        continue;
+      }
+      Stores.credential.write(cred);
+      Stores.credential.writeLinks(cred);
+      Stores.credential.synced.stamp(cred.id);
+      touched.add(Stores.credential.table);
+    }
+
+    final writtenNodes = <Node>[];
+    for (final node in lifted.nodes) {
+      if (!_canWriteDerived(
+        db,
+        'node',
+        node.id,
+        opHlc: op.h,
+        replay: replay,
+      )) {
+        continue;
+      }
+      Stores.node.write(node);
+      writtenNodes.add(node);
+      touched.add(Stores.node.table);
+    }
+    final writtenNodeIds = {for (final node in writtenNodes) node.id};
+    for (final node in writtenNodes) {
+      Stores.node.writeLinks(node);
+      Stores.node.synced.stamp(node.id);
+    }
+
+    Stores.server.writeLinks(canonicalSpi);
+    // What the previous lift wrote and this one no longer routes through:
+    // removed at the op's own time, so every device lifting it agrees.
+    final cleaned = Stores.server.cleanupOrphanedOwned(
+      serverId,
+      at: SyncRecorder.msOf(op.h),
+      mayDelete: (table, id) {
+        final stamp = SyncRecorder.stampsOf([(table, id)])[(table, id)] ?? '';
+        final order = op.h.compareTo(stamp);
+        // A replay replaces what the same op lifted before.
+        return replay ? order >= 0 : order > 0;
+      },
+    );
+    if (cleaned.nodesChanged) {
+      touched.add(Stores.node.table);
+      Stores.node.dropCache();
+    }
+    monitorNodesAfterTx.addAll(cleaned.monitorNodes);
+    if (cleaned.credentialsChanged) {
+      touched.add(Stores.credential.table);
+      Stores.credential.dropCache();
+    }
+    // Unstamped: a server op's lift must not advance the HLC stamp of
+    // `kv:setting:sshKnownHostFingerprints` and drop genuine host-key ops.
+    Stores.server.rehomeLiftedHostKeys(
+      serverId,
+      sshNodesBefore,
+      stamp: false,
+    );
+
+    for (final pts in lifted.pendingTailscaleNodes) {
+      if (lifted.pendingViaRefs.any(
+        (pvr) =>
+            pvr.targetNodeId == pts.id && writtenNodeIds.contains(pvr.nodeId),
+      )) {
+        PendingRefs.setPendingNode(db, pts.id, pts.toJson(), hlc: op.h);
+      }
+    }
+    for (final pvr in lifted.pendingViaRefs) {
+      // Respect per-node LWW: a node skipped by `_canWriteDerived` (for
+      // example a newer edit that made it direct) must not have its old
+      // pending `via` restored on replay.
+      if (!writtenNodeIds.contains(pvr.nodeId)) continue;
+      // Do not create a dead pending link for a legacy ssh_proxy that
+      // already carries a winning tombstone on this device.
+      final deletedAsLegacyProxy =
+          db.select(
+            "SELECT 1 FROM sync_record WHERE c = 'ssh_proxy' AND id = ? LIMIT 1;",
+            [pvr.targetNodeId],
+          ).isNotEmpty &&
+          db.select(
+            "SELECT 1 FROM tombstone WHERE tbl IN ('node', 'ssh_proxy') AND row_id = ? LIMIT 1;",
+            [pvr.targetNodeId],
+          ).isNotEmpty;
+      if (!deletedAsLegacyProxy) {
+        PendingRefs.setNodeVia(db, pvr.nodeId, pvr.targetNodeId);
+      }
+    }
+    // Keep the op for replay until EVERY referenced jump server has
+    // settled dialable SSH nodes, so multi-jump and chained-jump targets
+    // converge identically regardless of arrival order.
+    final jumpIds = [
+      for (final jid in legacyData.resolvedJumpIds)
+        if (jid != serverId) jid,
+    ];
+    final resolvedJumpIds = [
+      for (final jid in jumpIds)
+        if (_resolvedJumpSshNodeIds(db, jid).isNotEmpty) jid,
+    ];
+    if (jumpIds.isNotEmpty && resolvedJumpIds.length < jumpIds.length) {
+      PendingRefs.setLegacyJumpServer(db, serverId, {
+        'c': op.c,
+        'id': op.id,
+        'h': op.h,
+        'spi': spiMap,
+        'jumpIds': jumpIds,
+        'resolvedJumpIds': resolvedJumpIds,
+      });
+    } else {
+      PendingRefs.clearLegacyJumpServer(db, serverId);
+    }
   }
 
   /// Returns [jumpServerId]'s dialable SSH node IDs only once [jumpServerId]
@@ -1115,8 +1099,8 @@ final class EntityRecords implements SyncTableRecords {
           return true;
         }
       }
-      final kind = map['kind'] as String?;
-      if (kind == 'ssh' || kind == 'monitor') {
+      final kind = NodeKind.tryFromName(map['kind']);
+      if (kind == NodeKind.ssh || kind == NodeKind.monitor) {
         final credId = map['credentialId'] as String?;
         if (credId == null ||
             db.select(
@@ -1124,12 +1108,12 @@ final class EntityRecords implements SyncTableRecords {
               'LEFT JOIN server s ON s.id = c.owner_server_id '
               'WHERE c.id = ? AND c.kind = ? AND c.held = 0 '
               '  AND (s.id IS NULL OR s.held = 0);',
-              [credId, kind],
+              [credId, kind!.name],
             ).isEmpty) {
           PendingRefs.setPendingNode(db, id, map, hlc: hlc);
           return true;
         }
-      } else if (kind == 'tailscale') {
+      } else if (kind == NodeKind.tailscale) {
         final accId = map['accountId'] as String?;
         if (accId == null ||
             db.select(
@@ -1305,294 +1289,352 @@ final class EntityRecords implements SyncTableRecords {
 
     while (progress) {
       progress = false;
-
-      // 1. Materialize pending credentials whose owner server has arrived.
-      for (final rec in PendingRefs.allPendingCredentials(db).values) {
-        if (_isSuperseded('credential', rec)) {
-          PendingRefs.clearPendingCredential(db, rec.id);
-          continue;
-        }
-        final map = Map<String, dynamic>.from(rec.data);
-        _rewriteAliasedIds('credential', map);
-        final ownerId = map['ownerServerId'] as String?;
-        if (ownerId != null &&
-            db.select('SELECT 1 FROM server WHERE id = ? AND held = 0;', [
-              ownerId,
-            ]).isEmpty) {
-          continue;
-        }
-        final yielded = _yieldName(
-          Stores.credential,
-          'credential',
-          rec.id,
-          rec.hlc ?? '',
-          map,
-        );
-        if (yielded == null) {
-          PendingRefs.clearPendingCredential(db, rec.id);
-          progress = true;
-          continue;
-        }
-        final item = Stores.credential.fromJson(map);
-        if (item == null) {
-          PendingRefs.clearPendingCredential(db, rec.id);
-          continue;
-        }
-        void apply() {
-          runStoreTransaction(() {
-            yielded();
-            Stores.credential.write(item);
-            Stores.credential.writeLinks(item);
-            Stores.credential.synced.stamp(item.id);
-            PendingRefs.clearPendingCredential(db, rec.id);
-          });
-        }
-
-        try {
-          if (rec.hlc case final h?) {
-            SyncRecorder.receiving(h, apply);
-          } else {
-            apply();
-          }
-          touched.add(Stores.credential.table);
-          progress = true;
-        } on SqliteException catch (e) {
-          Loggers.app.warning('Pending credential skipped ${rec.id}', e);
-        }
+      if (_resolvePendingCredentials(db, touched)) progress = true;
+      if (_resolvePendingNodes(
+        db,
+        touched,
+        extraCredAliases: extraCredAliases,
+        extraTailscaleAliases: extraTailscaleAliases,
+      )) {
+        progress = true;
       }
-
-      // 2. Materialize pending nodes whose required parents have arrived.
-      for (final rec in PendingRefs.allPendingNodes(db).values) {
-        if (_isSuperseded('node', rec)) {
-          PendingRefs.clearPendingNode(db, rec.id);
-          continue;
-        }
-        final map = Map<String, dynamic>.from(rec.data);
-        _rewriteAliasedIds('node', map);
-        if (map['accountId'] case final String aid) {
-          map['accountId'] = extraTailscaleAliases[aid] ?? aid;
-        }
-        if (map['credentialId'] case final String cid) {
-          map['credentialId'] = extraCredAliases[cid] ?? cid;
-        }
-        final ownerId = map['ownerServerId'] as String?;
-        if (ownerId != null &&
-            db.select('SELECT 1 FROM server WHERE id = ? AND held = 0;', [
-              ownerId,
-            ]).isEmpty) {
-          continue;
-        }
-        final kind = map['kind'] as String?;
-        if (kind == 'ssh' || kind == 'monitor') {
-          final cid = map['credentialId'] as String?;
-          if (cid == null ||
-              db.select(
-                'SELECT 1 FROM credential c '
-                'LEFT JOIN server s ON s.id = c.owner_server_id '
-                'WHERE c.id = ? AND c.kind = ? AND c.held = 0 '
-                '  AND (s.id IS NULL OR s.held = 0);',
-                [cid, kind],
-              ).isEmpty) {
-            continue;
-          }
-        } else if (kind == 'tailscale') {
-          final aid = map['accountId'] as String?;
-          if (aid == null ||
-              db.select(
-                'SELECT 1 FROM tailscale_account WHERE id = ? AND held = 0;',
-                [aid],
-              ).isEmpty) {
-            continue;
-          }
-        }
-
-        final yielded = _yieldName(
-          Stores.node,
-          'node',
-          rec.id,
-          rec.hlc ?? '',
-          map,
-        );
-        if (yielded == null) {
-          PendingRefs.clearPendingNode(db, rec.id);
-          progress = true;
-          continue;
-        }
-        final item = Stores.node.fromJson(map);
-        if (item == null) {
-          PendingRefs.clearPendingNode(db, rec.id);
-          continue;
-        }
-        void apply() {
-          runStoreTransaction(() {
-            yielded();
-            Stores.node.write(item);
-            Stores.node.writeLinks(item);
-            Stores.node.synced.stamp(item.id);
-            PendingRefs.clearPendingNode(db, rec.id);
-          });
-        }
-
-        try {
-          if (rec.hlc case final h?) {
-            SyncRecorder.receiving(h, apply);
-          } else {
-            apply();
-          }
-          touched.add(Stores.node.table);
-          progress = true;
-        } on SqliteException catch (e) {
-          Loggers.app.warning('Pending node skipped ${rec.id}', e);
-        }
+      if (_resolvePendingNodeVias(
+        db,
+        touched,
+        extraNodeAliases: extraNodeAliases,
+      )) {
+        progress = true;
       }
-
-      // 3. Resolve pending `node.via`.
-      for (final entry in PendingRefs.allNodeVias(db).entries) {
-        final nodeId = entry.key;
-        final rawTarget = entry.value;
-        final nodeExists = db.select(
-          'SELECT 1 FROM node WHERE id = ? AND held = 0;',
-          [nodeId],
-        ).isNotEmpty;
-        if (!nodeExists) {
-          PendingRefs.clearNodeVia(db, nodeId);
-          continue;
-        }
-        final resolved = _resolveTargetId(
-          db,
-          'node',
-          rawTarget,
-          extraNodeAliases,
-        );
-        if (resolved != null) {
-          db.execute('UPDATE node SET via = ? WHERE id = ?;', [
-            resolved,
-            nodeId,
-          ]);
-          PendingRefs.clearNodeVia(db, nodeId);
-          touched.add(Stores.node.table);
-          touched.add(Stores.server.table);
-          progress = true;
-        }
+      if (_resolvePendingNodeCreds(
+        db,
+        touched,
+        extraCredAliases: extraCredAliases,
+      )) {
+        progress = true;
       }
-
-      // 4. Resolve pending optional `credentialId`s (proxy, cloudflare).
-      for (final entry in PendingRefs.allNodeCreds(db).entries) {
-        final nodeId = entry.key;
-        final rawTarget = entry.value;
-        final nodeKind = NodeKind.tryFromName(
-          db
-              .select(
-                'SELECT kind FROM node WHERE id = ? AND held = 0;',
-                [nodeId],
-              )
-              .firstOrNull?['kind'],
-        );
-        final credKind = nodeKind != null && nodeKind.credentialOptional
-            ? nodeKind.credentialKind!.name
-            : null;
-        if (credKind == null) {
-          PendingRefs.clearNodeCred(db, nodeId);
-          continue;
-        }
-        final resolved = _resolveTargetId(
-          db,
-          'credential',
-          rawTarget,
-          extraCredAliases,
-          extraWhere: ' AND kind = ?',
-          extraArgs: [credKind],
-        );
-        if (resolved != null) {
-          db.execute(
-            'UPDATE node SET credential_id = ?, credential_kind = ? WHERE id = ?;',
-            [resolved, credKind, nodeId],
-          );
-          PendingRefs.clearNodeCred(db, nodeId);
-          touched.add(Stores.node.table);
-          progress = true;
-        }
+      if (_resolvePendingServerRoutes(
+        db,
+        touched,
+        extraNodeAliases: extraNodeAliases,
+      )) {
+        progress = true;
       }
-
-      // 5. Resolve pending `server_route` entries.
-      for (final entry in PendingRefs.allServerRoutes(db).entries) {
-        final serverId = entry.key;
-        final serverExists = db.select(
-          'SELECT 1 FROM server WHERE id = ? AND held = 0;',
-          [serverId],
-        ).isNotEmpty;
-        if (!serverExists) {
-          PendingRefs.clearServerRoutes(db, serverId);
-          continue;
-        }
-        final remaining = <PendingServerRoute>[];
-        var serverChanged = false;
-        for (final pr in entry.value) {
-          final resolved = _resolveTargetId(
-            db,
-            'node',
-            pr.nodeId,
-            extraNodeAliases,
-          );
-          if (resolved != null) {
-            db.execute(
-              'INSERT OR REPLACE INTO server_route (server_id, ord, node_id, enabled) '
-              'VALUES (?, ?, ?, ?);',
-              [serverId, pr.ord, resolved, pr.enabled ? 1 : 0],
-            );
-            serverChanged = true;
-          } else {
-            remaining.add(pr);
-          }
-        }
-        if (serverChanged) {
-          PendingRefs.setServerRoutes(db, serverId, remaining);
-          touched.add(Stores.server.table);
-          progress = true;
-        }
-      }
-
-      // 6. What names records in fields of its own (`credential_key`, …).
       if (_resolveLinks(touched)) progress = true;
-
-      // 7. The records of a server that has arrived.
-      for (final table in _ofServer) {
-        final store = Stores.syncedEntities[table]!;
-        for (final rec in PendingRefs.allPending(db, table).values) {
-          final rawServerId = rec.data['serverId'];
-          final serverId = rawServerId is String && rawServerId.isNotEmpty
-              ? (_aliasOf('server', rawServerId) ?? rawServerId)
-              : null;
-          final superseded = _isSuperseded(table, rec);
-          final serverHere =
-              serverId != null && PendingRefs.isHere(db, 'server', serverId);
-          final serverDeleted =
-              serverId != null && PendingRefs.isDeleted(db, 'server', serverId);
-          if (!superseded && serverId != null && !serverHere && !serverDeleted) {
-            continue;
-          }
-          PendingRefs.clearPending(db, table, rec.id);
-          final hlc = rec.hlc;
-          if (superseded || hlc == null || !serverHere) continue;
-          var materialized = false;
-          SyncRecorder.receiving(hlc, () {
-            final op = (c: table, id: rec.id, h: hlc, d: rec.data);
-            final writeLinks = _entity(store, op, touched);
-            if (writeLinks != null) {
-              writeLinks();
-              materialized = true;
-            }
-          });
-          if (materialized) {
-            store.dropCache();
-            touched.add(table);
-            progress = true;
-          }
-        }
-      }
+      if (_resolvePendingServerScoped(db, touched)) progress = true;
     }
 
     return touched;
+  }
+
+  static bool _materializePendingRecord<T extends Object>(
+    Database db,
+    EntityStore<T> store,
+    PendingRecord rec,
+    Map<String, dynamic> map, {
+    required Set<String> touched,
+  }) {
+    final yielded = _yieldName(
+      store,
+      store.table,
+      rec.id,
+      rec.hlc ?? '',
+      map,
+    );
+    if (yielded == null) {
+      PendingRefs.clearPending(db, store.table, rec.id);
+      return true;
+    }
+    final item = store.fromJson(map);
+    if (item == null) {
+      PendingRefs.clearPending(db, store.table, rec.id);
+      return false;
+    }
+    void apply() {
+      runStoreTransaction(() {
+        yielded();
+        store.write(item);
+        store.writeLinks(item);
+        store.synced.stamp(store.idOf(item));
+        PendingRefs.clearPending(db, store.table, rec.id);
+      });
+    }
+
+    try {
+      if (rec.hlc case final h?) {
+        SyncRecorder.receiving(h, apply);
+      } else {
+        apply();
+      }
+      touched.add(store.table);
+      return true;
+    } on SqliteException catch (e) {
+      Loggers.app.warning('Pending ${store.table} skipped ${rec.id}', e);
+      return false;
+    }
+  }
+
+  /// Stage 1: Materialize pending credentials whose owner server has arrived.
+  static bool _resolvePendingCredentials(Database db, Set<String> touched) {
+    var progress = false;
+    for (final rec in PendingRefs.allPendingCredentials(db).values) {
+      if (_isSuperseded('credential', rec)) {
+        PendingRefs.clearPendingCredential(db, rec.id);
+        continue;
+      }
+      final map = Map<String, dynamic>.from(rec.data);
+      _rewriteAliasedIds('credential', map);
+      final ownerId = map['ownerServerId'] as String?;
+      if (ownerId != null &&
+          db.select('SELECT 1 FROM server WHERE id = ? AND held = 0;', [
+            ownerId,
+          ]).isEmpty) {
+        continue;
+      }
+      if (_materializePendingRecord(
+        db,
+        Stores.credential,
+        rec,
+        map,
+        touched: touched,
+      )) {
+        progress = true;
+      }
+    }
+    return progress;
+  }
+
+  /// Stage 2: Materialize pending nodes whose required parents have arrived.
+  static bool _resolvePendingNodes(
+    Database db,
+    Set<String> touched, {
+    required Map<String, String> extraCredAliases,
+    required Map<String, String> extraTailscaleAliases,
+  }) {
+    var progress = false;
+    for (final rec in PendingRefs.allPendingNodes(db).values) {
+      if (_isSuperseded('node', rec)) {
+        PendingRefs.clearPendingNode(db, rec.id);
+        continue;
+      }
+      final map = Map<String, dynamic>.from(rec.data);
+      _rewriteAliasedIds('node', map);
+      if (map['accountId'] case final String aid) {
+        map['accountId'] = extraTailscaleAliases[aid] ?? aid;
+      }
+      if (map['credentialId'] case final String cid) {
+        map['credentialId'] = extraCredAliases[cid] ?? cid;
+      }
+      final ownerId = map['ownerServerId'] as String?;
+      if (ownerId != null &&
+          db.select('SELECT 1 FROM server WHERE id = ? AND held = 0;', [
+            ownerId,
+          ]).isEmpty) {
+        continue;
+      }
+      final kind = NodeKind.tryFromName(map['kind']);
+      if (kind == NodeKind.ssh || kind == NodeKind.monitor) {
+        final cid = map['credentialId'] as String?;
+        if (cid == null ||
+            db.select(
+              'SELECT 1 FROM credential c '
+              'LEFT JOIN server s ON s.id = c.owner_server_id '
+              'WHERE c.id = ? AND c.kind = ? AND c.held = 0 '
+              '  AND (s.id IS NULL OR s.held = 0);',
+              [cid, kind!.name],
+            ).isEmpty) {
+          continue;
+        }
+      } else if (kind == NodeKind.tailscale) {
+        final aid = map['accountId'] as String?;
+        if (aid == null ||
+            db.select(
+              'SELECT 1 FROM tailscale_account WHERE id = ? AND held = 0;',
+              [aid],
+            ).isEmpty) {
+          continue;
+        }
+      }
+      if (_materializePendingRecord(
+        db,
+        Stores.node,
+        rec,
+        map,
+        touched: touched,
+      )) {
+        progress = true;
+      }
+    }
+    return progress;
+  }
+
+  /// Stage 3: Resolve pending `node.via`.
+  static bool _resolvePendingNodeVias(
+    Database db,
+    Set<String> touched, {
+    required Map<String, String> extraNodeAliases,
+  }) {
+    var progress = false;
+    for (final entry in PendingRefs.allNodeVias(db).entries) {
+      final nodeId = entry.key;
+      final rawTarget = entry.value;
+      final nodeExists = db.select(
+        'SELECT 1 FROM node WHERE id = ? AND held = 0;',
+        [nodeId],
+      ).isNotEmpty;
+      if (!nodeExists) {
+        PendingRefs.clearNodeVia(db, nodeId);
+        continue;
+      }
+      final resolved = _resolveTargetId(
+        db,
+        'node',
+        rawTarget,
+        extraNodeAliases,
+      );
+      if (resolved != null) {
+        db.execute('UPDATE node SET via = ? WHERE id = ?;', [
+          resolved,
+          nodeId,
+        ]);
+        PendingRefs.clearNodeVia(db, nodeId);
+        touched.add(Stores.node.table);
+        touched.add(Stores.server.table);
+        progress = true;
+      }
+    }
+    return progress;
+  }
+
+  /// Stage 4: Resolve pending optional `credentialId`s (proxy, cloudflare).
+  static bool _resolvePendingNodeCreds(
+    Database db,
+    Set<String> touched, {
+    required Map<String, String> extraCredAliases,
+  }) {
+    var progress = false;
+    for (final entry in PendingRefs.allNodeCreds(db).entries) {
+      final nodeId = entry.key;
+      final rawTarget = entry.value;
+      final nodeKind = NodeKind.tryFromName(
+        db
+            .select(
+              'SELECT kind FROM node WHERE id = ? AND held = 0;',
+              [nodeId],
+            )
+            .firstOrNull?['kind'],
+      );
+      final credKind = nodeKind != null && nodeKind.credentialOptional
+          ? nodeKind.credentialKind!.name
+          : null;
+      if (credKind == null) {
+        PendingRefs.clearNodeCred(db, nodeId);
+        continue;
+      }
+      final resolved = _resolveTargetId(
+        db,
+        'credential',
+        rawTarget,
+        extraCredAliases,
+        extraWhere: ' AND kind = ?',
+        extraArgs: [credKind],
+      );
+      if (resolved != null) {
+        db.execute(
+          'UPDATE node SET credential_id = ?, credential_kind = ? WHERE id = ?;',
+          [resolved, credKind, nodeId],
+        );
+        PendingRefs.clearNodeCred(db, nodeId);
+        touched.add(Stores.node.table);
+        progress = true;
+      }
+    }
+    return progress;
+  }
+
+  /// Stage 5: Resolve pending `server_route` entries.
+  static bool _resolvePendingServerRoutes(
+    Database db,
+    Set<String> touched, {
+    required Map<String, String> extraNodeAliases,
+  }) {
+    var progress = false;
+    for (final entry in PendingRefs.allServerRoutes(db).entries) {
+      final serverId = entry.key;
+      final serverExists = db.select(
+        'SELECT 1 FROM server WHERE id = ? AND held = 0;',
+        [serverId],
+      ).isNotEmpty;
+      if (!serverExists) {
+        PendingRefs.clearServerRoutes(db, serverId);
+        continue;
+      }
+      final remaining = <PendingServerRoute>[];
+      var serverChanged = false;
+      for (final pr in entry.value) {
+        final resolved = _resolveTargetId(
+          db,
+          'node',
+          pr.nodeId,
+          extraNodeAliases,
+        );
+        if (resolved != null) {
+          db.execute(
+            'INSERT OR REPLACE INTO server_route (server_id, ord, node_id, enabled) '
+            'VALUES (?, ?, ?, ?);',
+            [serverId, pr.ord, resolved, pr.enabled ? 1 : 0],
+          );
+          serverChanged = true;
+        } else {
+          remaining.add(pr);
+        }
+      }
+      if (serverChanged) {
+        PendingRefs.setServerRoutes(db, serverId, remaining);
+        touched.add(Stores.server.table);
+        progress = true;
+      }
+    }
+    return progress;
+  }
+
+  /// Stage 7: Materialize server-scoped records whose parent server arrived.
+  static bool _resolvePendingServerScoped(Database db, Set<String> touched) {
+    var progress = false;
+    for (final table in _ofServer) {
+      final store = Stores.syncedEntities[table]!;
+      for (final rec in PendingRefs.allPending(db, table).values) {
+        final rawServerId = rec.data['serverId'];
+        final serverId = rawServerId is String && rawServerId.isNotEmpty
+            ? (_aliasOf('server', rawServerId) ?? rawServerId)
+            : null;
+        final superseded = _isSuperseded(table, rec);
+        final serverHere =
+            serverId != null && PendingRefs.isHere(db, 'server', serverId);
+        final serverDeleted =
+            serverId != null && PendingRefs.isDeleted(db, 'server', serverId);
+        if (!superseded && serverId != null && !serverHere && !serverDeleted) {
+          continue;
+        }
+        PendingRefs.clearPending(db, table, rec.id);
+        final hlc = rec.hlc;
+        if (superseded || hlc == null || !serverHere) continue;
+        var materialized = false;
+        SyncRecorder.receiving(hlc, () {
+          final op = (c: table, id: rec.id, h: hlc, d: rec.data);
+          final writeLinks = _entity(store, op, touched);
+          if (writeLinks != null) {
+            writeLinks();
+            materialized = true;
+          }
+        });
+        if (materialized) {
+          store.dropCache();
+          touched.add(table);
+          progress = true;
+        }
+      }
+    }
+    return progress;
   }
 
   static String? _resolveTargetId(
@@ -1696,21 +1738,14 @@ final class EntityRecords implements SyncTableRecords {
 
   /// The id this device holds another device's record [id] under, the same
   /// record made under two ids ([_yieldName]).
-  static String? _aliasOf(String c, String id) {
-    try {
-      return SqliteDb.instance
-              .select('SELECT v FROM sync_state WHERE k = ?;', ['alias:$c:$id'])
-              .firstOrNull?['v']
-          as String?;
-    } on SqliteException {
-      return null;
+  static String? _aliasOf(String c, String id) =>
+      LocalSyncState.readString('alias:$c:$id');
+
+  static void _alias(String c, String id, String local) {
+    if (!LocalSyncState.writeString('alias:$c:$id', local)) {
+      throw StateError('failed to persist sync alias alias:$c:$id');
     }
   }
-
-  static void _alias(String c, String id, String local) => SqliteDb.instance.execute(
-    'INSERT INTO sync_state (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v;',
-    ['alias:$c:$id', local],
-  );
 
   static String _suffixed(
     EntityStore<Object> store,

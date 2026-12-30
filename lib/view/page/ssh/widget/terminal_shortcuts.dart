@@ -10,9 +10,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_l10n;
-import 'package:server_box/core/monitor/terminal.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/mosh.dart';
+import 'package:server_box/core/ssh/shell_backend.dart';
 import 'package:server_box/core/utils/hardware_modifiers.dart';
 import 'package:server_box/data/file/backend/monitor.dart';
 import 'package:server_box/data/file/backend/scp.dart' show ScpShellException;
@@ -22,10 +22,11 @@ import 'package:server_box/data/model/app/error.dart'
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_issue.dart';
 import 'package:server_box/data/model/route/server_route.dart';
-import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/monitor_terminal.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
+import 'package:server_box/data/terminal/tmux/tmux_ids.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/src/rust/api/clipboard.dart';
 import 'package:server_box/src/rust/frb_generated.dart';
@@ -870,93 +871,225 @@ Future<void> pasteIntoTerminal({
     }
 
     if (session == null || !_canAttemptRemoteImagePaste(session)) return;
-    final expectedBackend = session.backend;
-    final expectedForeground = session.foreground;
-    final expectedTmuxPaneId = session.tmux.activePane?.id;
+    await _RemoteImagePaste(
+      termKey: termKey,
+      expectedTerminal: expectedTerminal,
+      liveState: liveState,
+      session: session,
+    ).run();
+  } finally {
+    _imagePasteInFlight[expectedTerminal] = null;
+  }
+}
 
-    bool sessionMatchesTarget() =>
-        !session.isClosed &&
-        identical(session.backend, expectedBackend) &&
-        identical(session.foreground, expectedForeground) &&
-        session.tmux.activePane?.id == expectedTmuxPaneId;
+enum _RemotePastePhase {
+  running,
+  progressToastShown,
+  succeeded,
+  cancelled,
+  failedWithErrorToast,
+  ended,
+}
 
+final class _RemoteImagePaste {
+  _RemoteImagePaste({
+    required this.termKey,
+    required this.expectedTerminal,
+    required this.liveState,
+    required this.session,
+  }) : _expectedBackend = session.backend,
+       _expectedForeground = session.foreground,
+       _expectedTmuxPaneId = session.tmux.activePane?.id,
+       _toastTag = 'remote-img-paste-${identityHashCode(expectedTerminal)}',
+       _totalTimeout = debugRemotePasteTimeoutOverride ?? _remotePasteTimeout,
+       _pruneTimeout = debugRemotePruneTimeoutOverride ?? _remotePruneTimeout,
+       _toastDelay =
+           debugRemotePasteToastDelayOverride ?? _remotePasteToastDelay;
+
+  final GlobalKey<TerminalViewState> termKey;
+  final Terminal expectedTerminal;
+  final TerminalViewState? Function() liveState;
+  final TerminalSession session;
+
+  final ShellBackend? _expectedBackend;
+  final ShellSession? _expectedForeground;
+  final TmuxPaneId? _expectedTmuxPaneId;
+  final String _toastTag;
+  final Duration _totalTimeout;
+  final Duration _pruneTimeout;
+  final Duration _toastDelay;
+
+  final _elapsed = Stopwatch();
+  final _cancel = RemoteImageUploadCancel();
+  final _userCancelled = Completer<void>();
+  final _dialCancelled = Completer<void>();
+
+  FileBackend? _remoteBackend;
+  Timer? _toastDelayTimer;
+  _RemotePastePhase _phase = _RemotePastePhase.running;
+  var _handedOffClose = false;
+  var _enteredMonitorExecute = false;
+
+  bool get _isTerminalPhase =>
+      _phase != _RemotePastePhase.running &&
+      _phase != _RemotePastePhase.progressToastShown;
+
+  bool _sessionMatchesTarget() =>
+      !session.isClosed &&
+      identical(session.backend, _expectedBackend) &&
+      identical(session.foreground, _expectedForeground) &&
+      session.tmux.activePane?.id == _expectedTmuxPaneId;
+
+  Duration _remainingBudget() {
+    final left = _totalTimeout - _elapsed.elapsed;
+    return left > Duration.zero ? left : Duration.zero;
+  }
+
+  void _requestCancel() {
+    if (_isTerminalPhase || _cancel.cancelled) return;
+    _cancel.cancelled = true;
+    if (_phase == _RemotePastePhase.progressToastShown) {
+      Toast.dismiss(_toastTag);
+    }
+    _phase = _RemotePastePhase.cancelled;
+    if (!_userCancelled.isCompleted) {
+      _userCancelled.complete();
+    }
+    if (!_enteredMonitorExecute && !_dialCancelled.isCompleted) {
+      _dialCancelled.complete();
+    }
+    final backend = _remoteBackend;
+    if (backend is MonitorFileBackend && !_enteredMonitorExecute) {
+      unawaited(backend.close().catchError((_) {}));
+    }
+  }
+
+  Future<void> _cleanupDirOn(FileBackend backend, String dirPath) async {
+    try {
+      await _awaitWithTimeout(
+        backend.remove(dirPath, recursive: true),
+        _pruneTimeout,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _cleanupCreatedDir(FileBackend? backend) async {
+    final createdDir = _cancel.createdDirPath;
+    if (createdDir == null || backend == null) return;
+    _cancel.createdDirPath = null;
+    await _cleanupDirOn(backend, createdDir);
+  }
+
+  Future<void> _executeOn(
+    FileBackend activeBackend,
+    Uint8List pngBytes,
+  ) async {
+    if (_cancel.cancelled) throw const _PasteUploadCancelled();
+    final budget = _remainingBudget();
+    if (budget <= Duration.zero) {
+      throw TimeoutException('Remote clipboard image upload timed out');
+    }
+    try {
+      final uploaded = await _awaitWithTimeout(
+        uploadRemoteClipboardImage(activeBackend, pngBytes, cancel: _cancel),
+        budget,
+        cancelSignal: _userCancelled.future,
+        onLateValue: (late) async {
+          if (late != null) {
+            await _cleanupDirOn(activeBackend, late.dirPath);
+          }
+        },
+      );
+      if (uploaded == null) return;
+
+      final target = liveState();
+      if (target == null || !_sessionMatchesTarget() || _cancel.cancelled) {
+        _cancel.createdDirPath = null;
+        await _cleanupDirOn(activeBackend, uploaded.dirPath);
+        return;
+      }
+
+      _cancel.createdDirPath = null;
+      _phase = _RemotePastePhase.succeeded;
+      _toastDelayTimer?.cancel();
+      // Always dismiss by tag so a fast retry clears any lingering error
+      // toast from a previous failed paste on this terminal.
+      Toast.dismiss(_toastTag);
+      session.typeAsApp(() => target.paste(uploaded.pastedPath));
+      if (identical(activeBackend, _remoteBackend)) {
+        final backendToClose = activeBackend;
+        _handedOffClose = true;
+        unawaited(
+          () async {
+            try {
+              await _pruneRemotePasteDirs(
+                backendToClose,
+                uploaded.baseDir,
+                keepDirName: uploaded.dirName,
+                referenceNow: uploaded.remoteNow,
+                timeout: _pruneTimeout,
+              );
+            } finally {
+              try {
+                await backendToClose.close();
+              } catch (_) {}
+            }
+          }(),
+        );
+      } else {
+        // Inside `MonitorFileBackend.runPinned`, finish bounded pruning before
+        // releasing the pinned lease so the prune stays on the exact same node.
+        await _pruneRemotePasteDirs(
+          activeBackend,
+          uploaded.baseDir,
+          keepDirName: uploaded.dirName,
+          referenceNow: uploaded.remoteNow,
+          timeout: _pruneTimeout,
+        );
+      }
+    } catch (_) {
+      _cancel.cancelled = true;
+      await _cleanupCreatedDir(activeBackend);
+      rethrow;
+    }
+  }
+
+  Future<void> run() async {
     final pngBytes = await _readClipboardImagePng();
     if (pngBytes == null || pngBytes.isEmpty) return;
 
     // Re-verify the captured terminal, session backend/foreground, and active
     // tmux pane after async PNG decoding so a reconnect or pane/node switch
     // during decoding never uploads clipboard bytes to a different host/pane.
-    if (liveState() == null || !sessionMatchesTarget()) return;
+    if (liveState() == null || !_sessionMatchesTarget()) return;
 
     final pasteCtx = termKey.currentContext;
     final strings = _resolvePasteL10n(pasteCtx);
     final cancelLabel = _resolvePasteCancelLabel(pasteCtx);
-    final toastTag = 'remote-img-paste-${identityHashCode(expectedTerminal)}';
     if (pngBytes.length > _maxRemotePasteImageBytes) {
       Toast.error(
         strings.terminalImageTooLarge(
           _maxRemotePasteImageBytes ~/ (1024 * 1024),
         ),
-        tag: toastTag,
+        tag: _toastTag,
       );
       return;
     }
 
-    final totalTimeout =
-        debugRemotePasteTimeoutOverride ?? _remotePasteTimeout;
-    final pruneTimeout =
-        debugRemotePruneTimeoutOverride ?? _remotePruneTimeout;
-    final toastDelay =
-        debugRemotePasteToastDelayOverride ?? _remotePasteToastDelay;
-    final elapsed = Stopwatch()..start();
-
-    Duration remainingBudget() {
-      final left = totalTimeout - elapsed.elapsed;
-      return left > Duration.zero ? left : Duration.zero;
-    }
-
-    FileBackend? remoteBackend;
-    final cancel = RemoteImageUploadCancel();
-    final userCancelled = Completer<void>();
-    final dialCancelled = Completer<void>();
-    var handedOffClose = false;
-    var finished = false;
-    var toastShown = false;
-    var errorToastShown = false;
-    var enteredMonitorExecute = false;
-
-    void requestCancel() {
-      if (finished || cancel.cancelled) return;
-      cancel.cancelled = true;
-      if (toastShown) {
-        toastShown = false;
-        Toast.dismiss(toastTag);
-      }
-      if (!userCancelled.isCompleted) {
-        userCancelled.complete();
-      }
-      if (!enteredMonitorExecute && !dialCancelled.isCompleted) {
-        dialCancelled.complete();
-      }
-      final backend = remoteBackend;
-      if (backend is MonitorFileBackend && !enteredMonitorExecute) {
-        unawaited(backend.close().catchError((_) {}));
-      }
-    }
-
+    _elapsed.start();
     // Avoid toast flicker on fast LAN/WSL uploads; show a persistent progress
-    // toast with Cancel only if the upload is still running past `toastDelay`.
-    final toastDelayTimer = Timer(toastDelay, () {
-      if (finished ||
-          cancel.cancelled ||
+    // toast with Cancel only if the upload is still running past `_toastDelay`.
+    _toastDelayTimer = Timer(_toastDelay, () {
+      if (_phase != _RemotePastePhase.running ||
+          _cancel.cancelled ||
           liveState() == null ||
-          !sessionMatchesTarget()) {
+          !_sessionMatchesTarget()) {
         return;
       }
-      toastShown = true;
+      _phase = _RemotePastePhase.progressToastShown;
       Toast.show(
         strings.terminalImageUploading,
-        tag: toastTag,
+        tag: _toastTag,
         level: ToastLevel.info,
         duration: Duration.zero,
         leading: const SizedLoading(
@@ -964,183 +1097,90 @@ Future<void> pasteIntoTerminal({
           padding: 0,
           builder: SizedLoading.circularBuilder,
         ),
-        action: ToastAction(label: cancelLabel, onTap: requestCancel),
+        action: ToastAction(label: cancelLabel, onTap: _requestCancel),
       );
     });
-
-    Future<void> cleanupDirOn(FileBackend backend, String dirPath) async {
-      try {
-        await _awaitWithTimeout(
-          backend.remove(dirPath, recursive: true),
-          pruneTimeout,
-        );
-      } catch (_) {}
-    }
-
-    Future<void> executeOn(FileBackend activeBackend) async {
-      if (cancel.cancelled) throw const _PasteUploadCancelled();
-      final budget = remainingBudget();
-      if (budget <= Duration.zero) {
-        throw TimeoutException('Remote clipboard image upload timed out');
-      }
-      try {
-        final uploaded = await _awaitWithTimeout(
-          uploadRemoteClipboardImage(activeBackend, pngBytes, cancel: cancel),
-          budget,
-          cancelSignal: userCancelled.future,
-          onLateValue: (late) async {
-            if (late != null) {
-              await cleanupDirOn(activeBackend, late.dirPath);
-            }
-          },
-        );
-        if (uploaded == null) return;
-
-        final target = liveState();
-        if (target == null || !sessionMatchesTarget() || cancel.cancelled) {
-          cancel.createdDirPath = null;
-          await cleanupDirOn(activeBackend, uploaded.dirPath);
-          return;
-        }
-
-        cancel.createdDirPath = null;
-        finished = true;
-        toastDelayTimer.cancel();
-        toastShown = false;
-        // Always dismiss by tag so a fast retry clears any lingering error
-        // toast from a previous failed paste on this terminal.
-        Toast.dismiss(toastTag);
-        session.typeAsApp(() => target.paste(uploaded.pastedPath));
-        if (identical(activeBackend, remoteBackend)) {
-          final backendToClose = activeBackend;
-          handedOffClose = true;
-          unawaited(
-            () async {
-              try {
-                await _pruneRemotePasteDirs(
-                  backendToClose,
-                  uploaded.baseDir,
-                  keepDirName: uploaded.dirName,
-                  referenceNow: uploaded.remoteNow,
-                  timeout: pruneTimeout,
-                );
-              } finally {
-                try {
-                  await backendToClose.close();
-                } catch (_) {}
-              }
-            }(),
-          );
-        } else {
-          // Inside `MonitorFileBackend.runPinned`, finish bounded pruning before
-          // releasing the pinned lease so the prune stays on the exact same node.
-          await _pruneRemotePasteDirs(
-            activeBackend,
-            uploaded.baseDir,
-            keepDirName: uploaded.dirName,
-            referenceNow: uploaded.remoteNow,
-            timeout: pruneTimeout,
-          );
-        }
-      } catch (_) {
-        cancel.cancelled = true;
-        final createdDir = cancel.createdDirPath;
-        if (createdDir != null) {
-          cancel.createdDirPath = null;
-          await cleanupDirOn(activeBackend, createdDir);
-        }
-        rethrow;
-      }
-    }
 
     try {
       final openFuture = _openRemoteFileBackendForSession(
         session,
-        timeout: totalTimeout,
+        timeout: _totalTimeout,
       );
-      remoteBackend = await _awaitWithTimeout(
+      _remoteBackend = await _awaitWithTimeout(
         openFuture,
-        remainingBudget(),
-        cancelSignal: userCancelled.future,
+        _remainingBudget(),
+        cancelSignal: _userCancelled.future,
         onLateValue: (late) async {
           await late?.close();
         },
       );
+      final remoteBackend = _remoteBackend;
       if (remoteBackend == null) return;
-      if (cancel.cancelled) throw const _PasteUploadCancelled();
+      if (_cancel.cancelled) throw const _PasteUploadCancelled();
 
       if (remoteBackend is MonitorFileBackend) {
-        final monitorBackend = remoteBackend;
-        final dialBudget = remainingBudget();
+        final dialBudget = _remainingBudget();
         if (dialBudget <= Duration.zero) {
           throw TimeoutException('Monitor file backend dial timed out');
         }
         final dialTimer = Timer(dialBudget, () {
-          if (!enteredMonitorExecute) {
-            unawaited(monitorBackend.close().catchError((_) {}));
+          if (!_enteredMonitorExecute) {
+            unawaited(remoteBackend.close().catchError((_) {}));
           }
         });
         try {
           await _awaitWithTimeout(
-            monitorBackend.runPinned((pinned) {
-              enteredMonitorExecute = true;
+            remoteBackend.runPinned((pinned) {
+              _enteredMonitorExecute = true;
               dialTimer.cancel();
-              return executeOn(pinned);
+              return _executeOn(pinned, pngBytes);
             }),
-            dialBudget + pruneTimeout * 2,
-            cancelSignal: dialCancelled.future,
+            dialBudget + _pruneTimeout * 2,
+            cancelSignal: _dialCancelled.future,
           );
         } finally {
           dialTimer.cancel();
         }
       } else {
-        await executeOn(remoteBackend);
+        await _executeOn(remoteBackend, pngBytes);
       }
     } on _PasteUploadCancelled {
       // User tapped Cancel on the progress toast; cleanup already ran in
-      // `executeOn` or below.
-      final createdDir = cancel.createdDirPath;
-      if (createdDir != null && remoteBackend != null) {
-        cancel.createdDirPath = null;
-        await cleanupDirOn(remoteBackend, createdDir);
-      }
+      // `_executeOn` or below.
+      await _cleanupCreatedDir(_remoteBackend);
     } catch (e, s) {
-      cancel.cancelled = true;
-      final createdDir = cancel.createdDirPath;
-      if (createdDir != null && remoteBackend != null) {
-        cancel.createdDirPath = null;
-        await cleanupDirOn(remoteBackend, createdDir);
-      }
+      _cancel.cancelled = true;
+      await _cleanupCreatedDir(_remoteBackend);
       // If the user cancelled while an underlying RPC (e.g. Monitor dial)
       // aborted first, treat it as a clean cancellation without warning logs
       // or an error toast.
-      if (userCancelled.isCompleted) return;
+      if (_userCancelled.isCompleted) return;
       Loggers.app.warning('Remote clipboard image paste failed', e, s);
       if (liveState() != null &&
-          session.tmux.activePane?.id == expectedTmuxPaneId) {
-        errorToastShown = true;
+          session.tmux.activePane?.id == _expectedTmuxPaneId) {
+        _phase = _RemotePastePhase.failedWithErrorToast;
         final isTimeout = classifyFileError(e) == FileIssue.timeout;
         Toast.error(
           isTimeout
               ? strings.terminalImageUploadTimeout
               : strings.terminalImageUploadFailed,
-          tag: toastTag,
+          tag: _toastTag,
         );
       }
     } finally {
-      finished = true;
-      toastDelayTimer.cancel();
-      if (toastShown && !errorToastShown) {
-        Toast.dismiss(toastTag);
+      _toastDelayTimer?.cancel();
+      if (_phase == _RemotePastePhase.progressToastShown) {
+        Toast.dismiss(_toastTag);
       }
-      if (!handedOffClose && remoteBackend != null) {
+      if (!_isTerminalPhase) {
+        _phase = _RemotePastePhase.ended;
+      }
+      if (!_handedOffClose && _remoteBackend != null) {
         try {
-          await remoteBackend.close();
+          await _remoteBackend!.close();
         } catch (_) {}
       }
     }
-  } finally {
-    _imagePasteInFlight[expectedTerminal] = null;
   }
 }
 

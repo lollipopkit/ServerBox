@@ -5,17 +5,19 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:dio/dio.dart' show DioException, DioExceptionType;
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:server_box/core/route/connection.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/failures.dart';
+import 'package:server_box/core/route/prompt_queue.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/ssh/auth.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
 import 'package:server_box/core/ssh/native_crypto.dart';
 import 'package:server_box/core/tailscale/bindings.dart';
 import 'package:server_box/core/tailscale/engine.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/data/file/backend/local.dart';
 import 'package:server_box/data/file/backend/monitor.dart';
 import 'package:server_box/data/file/backend/sftp.dart';
@@ -23,11 +25,14 @@ import 'package:server_box/data/file/backend/sftp_timeout.dart';
 import 'package:server_box/data/file/backend/ssh.dart';
 import 'package:server_box/data/file/backend/transfer_timeout.dart';
 import 'package:server_box/data/file/copy_tree.dart';
-import 'package:server_box/data/file/prompt_queue.dart';
 import 'package:server_box/data/file/transfer.dart';
+import 'package:server_box/data/model/app/error.dart'
+    show MonitorHttpErr, SSHErr;
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
-import 'package:server_box/data/model/route/node.dart' show NodeKind;
+import 'package:server_box/data/model/route/node.dart'
+    show CloudflareNode, MonitorNode, NodeKind, SshNode;
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/res/default.dart';
 import 'package:server_box/src/rust/frb_generated.dart';
@@ -96,11 +101,65 @@ class TransferHostKeyResponse {
   const TransferHostKeyResponse({required this.id, required this.accepted});
 }
 
+/// Typed notifications delivered from a transfer execution (worker isolate or
+/// inline copy) to [FileTransferStatus.onNotify].
+sealed class TransferEvent {
+  const TransferEvent();
+}
+
+/// Lifecycle stage transition (`preparing`, `connected`, `loading`, `finished`).
+final class TransferStageEvent extends TransferEvent {
+  const TransferStageEvent(this.stage);
+
+  final FileTransferStage stage;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TransferStageEvent && stage == other.stage;
+
+  @override
+  int get hashCode => stage.hashCode;
+
+  @override
+  String toString() => 'TransferStageEvent($stage)';
+}
+
+/// Incremental byte/percentage progress update.
+final class TransferProgressEvent extends TransferEvent {
+  const TransferProgressEvent(this.progress);
+
+  final FileTransferProgress progress;
+}
+
+/// Total expected transfer byte size.
+final class TransferSizeEvent extends TransferEvent {
+  const TransferSizeEvent(this.size);
+
+  final int size;
+}
+
+/// Elapsed transfer duration emitted upon completion.
+final class TransferSpentTimeEvent extends TransferEvent {
+  const TransferSpentTimeEvent(this.spentTime);
+
+  final Duration spentTime;
+}
+
+/// Terminal failure reported by a transfer execution.
+final class TransferFailedEvent extends TransferEvent {
+  const TransferFailedEvent(this.error);
+
+  final Object error;
+
+  @override
+  String toString() => '$error';
+}
+
 /// Where a transfer is parking its bytes until it can rename them into place.
 ///
 /// Sent so that a cancelled transfer — an isolate killed mid-flight, whose own
 /// cleanup never runs — leaves nothing behind on this device.
-class TransferStaging {
+final class TransferStaging extends TransferEvent {
   const TransferStaging(this.path);
 
   final String path;
@@ -108,7 +167,7 @@ class TransferStaging {
 
 /// What the tree being copied holds and its copy will not
 /// ([CopyPlan.skipped]).
-class TransferLeftOut {
+final class TransferLeftOut extends TransferEvent {
   const TransferLeftOut(this.paths);
 
   final List<String> paths;
@@ -189,21 +248,23 @@ Future<SSHClient> _connectSsh(
       creds.routeGraph,
       allowed: const {NodeKind.ssh},
       mode: creds.dialMode,
-      timeout: timeout,
       privateKeysByKeyId: creds.privateKeysByKeyId,
-      tailscaleStateRoot: creds.tailscaleStateRoot,
-      hostCertAuthorities: creds.hostCertAuthorities ?? const [],
-      onKeyboardInteractive: (server, request, cancel) =>
-          _requestKeyboardInteractive(mainSendPort, server, request, cancel),
-      onHostKeyPrompt: (info) => _requestHostKey(mainSendPort, info),
-      onHostKeyAccepted: (storageKey, fingerprint) {
-        mainSendPort.send(
-          TransferHostKeyAccepted(
-            storageKey: storageKey,
-            fingerprint: fingerprint,
-          ),
-        );
-      },
+      hostCertAuthorities: creds.hostCertAuthorities,
+      options: RouteDialOptions(
+        timeout: timeout,
+        tailscaleStateRoot: creds.tailscaleStateRoot,
+        onKeyboardInteractive: (server, request, cancel) =>
+            _requestKeyboardInteractive(mainSendPort, server, request, cancel),
+        onHostKeyPrompt: (info) => _requestHostKey(mainSendPort, info),
+        onHostKeyAccepted: (storageKey, fingerprint) {
+          mainSendPort.send(
+            TransferHostKeyAccepted(
+              storageKey: storageKey,
+              fingerprint: fingerprint,
+            ),
+          );
+        },
+      ),
     );
     final conn = result.connection as SshConnection;
     unawaited(conn.client.done.catchError((_) {}).whenComplete(conn.release));
@@ -327,7 +388,7 @@ Future<Isolate> _defaultSpawn(
 );
 
 class FileTransferWorker {
-  final void Function(Object event) onNotify;
+  final void Function(TransferEvent event) onNotify;
   final FileTransfer job;
 
   /// Answers a [TransferAside]: whether the tree may be moved aside.
@@ -454,7 +515,7 @@ class FileTransferWorker {
       Loggers.app.warning('Transfer worker isolate error', error, stackTrace);
       _terminalNotified = true;
       if (!ready.isCompleted) ready.complete(null);
-      onNotify(error);
+      onNotify(TransferFailedEvent(error));
     });
 
     exitPort.listen((dynamic _) {
@@ -476,7 +537,7 @@ class FileTransferWorker {
       if (!ready.isCompleted) ready.complete(null);
       if (!_terminalNotified) {
         _terminalNotified = true;
-        onNotify(const TransferWorkerExitedException());
+        onNotify(const TransferFailedEvent(TransferWorkerExitedException()));
       }
     });
 
@@ -593,22 +654,34 @@ class FileTransferWorker {
           accepted.fingerprint,
         );
         return;
+      case final TransferEvent event:
+        if (_isTerminalTransferEvent(event)) {
+          _terminalNotified = true;
+        }
+        onNotify(event);
+        return;
       default:
         if (data != null) {
-          if (data == FileTransferStage.finished ||
-              (data is! FileTransferStage &&
-                  data is! FileTransferProgress &&
-                  data is! int &&
-                  data is! Duration &&
-                  data is! TransferStaging &&
-                  data is! TransferLeftOut)) {
-            _terminalNotified = true;
-          }
-          onNotify(data as Object);
+          _terminalNotified = true;
+          onNotify(
+            TransferFailedEvent(
+              TransferWorkerException('unexpected worker message: $data'),
+            ),
+          );
         }
     }
   }
 }
+
+bool _isTerminalTransferEvent(TransferEvent event) => switch (event) {
+  TransferStageEvent(:final stage) => stage == FileTransferStage.finished,
+  TransferProgressEvent() ||
+  TransferSizeEvent() ||
+  TransferSpentTimeEvent() ||
+  TransferStaging() ||
+  TransferLeftOut() => false,
+  TransferDestinationFailure() || TransferFailedEvent() => true,
+};
 
 void _transferIsolateMain(SendPort mainSendPort) {
   NativeTailscaleEngine.connLifecyclePort = mainSendPort;
@@ -635,7 +708,9 @@ Future<void> isolateMessageHandler(
         await installNativeSshCrypto();
         // Said now rather than after the bytes, and only where it is needed.
         if (transferNeedsNativeLibrary(job) && !RustLib.instance.initialized) {
-          mainSendPort.send(const TransferNativeLibraryMissing());
+          mainSendPort.send(
+            const TransferFailedEvent(TransferNativeLibraryMissing()),
+          );
           return;
         }
         // The two pairs that already existed keep their own code: segmented
@@ -677,13 +752,39 @@ Future<void> isolateMessageHandler(
   }
 }
 
-/// Whether [job] reaches `sbm_ffi`: an SCP end runs its commands, and a
-/// commit onto this device without replacing (a tree's always is) is its
-/// no-replace rename.
+/// Whether any enabled SSH route in [graph] traverses a [MonitorNode] or
+/// [CloudflareNode] hop (both of which depend on `sbm_ffi`).
+bool _sshRouteGraphUsesNativeHops(RouteGraph graph) {
+  for (final route in graph.routes) {
+    if (!route.enabled) continue;
+    final dest = graph.nodes[route.nodeId];
+    if (dest is! SshNode) continue;
+    final visited = <String>{dest.id};
+    var hopId = dest.via;
+    while (hopId != null && visited.add(hopId)) {
+      final hop = graph.nodes[hopId];
+      if (hop == null) break;
+      if (hop is MonitorNode || hop is CloudflareNode) return true;
+      hopId = hop.via;
+    }
+  }
+  return false;
+}
+
+/// Whether [job] reaches `sbm_ffi`: an SCP end runs its commands, a Monitor
+/// endpoint or any enabled SSH route traversing a Monitor/Cloudflare hop uses
+/// native protocol/tunnel bindings, and a commit onto this device without
+/// replacing (a tree's always is) is its no-replace rename.
 @visibleForTesting
 bool transferNeedsNativeLibrary(FileTransfer job) =>
     [job.from, job.to].any(
-      (ref) => ref is SshFileRef && ref.transport == SshFileTransport.scp,
+      (ref) => switch (ref) {
+        MonitorFileRef() => true,
+        SshFileRef() =>
+          ref.transport == SshFileTransport.scp ||
+              _sshRouteGraphUsesNativeHops(ref.creds.routeGraph),
+        LocalFileRef() => false,
+      },
     ) ||
     (job.to is LocalFileRef && (!job.replace || job.isDir));
 
@@ -705,14 +806,14 @@ Future<void> _download(
   try {
     requireValidFileTargetPath(to.path, windows: Platform.isWindows);
 
-    mainSendPort.send(FileTransferStage.preparing);
+    mainSendPort.send(const TransferStageEvent(FileTransferStage.preparing));
     final watch = Stopwatch()..start();
     client = await _connectSsh(
       from.creds,
       mainSendPort,
       timeout: _connectTimeout(job),
     );
-    mainSendPort.send(FileTransferStage.connected);
+    mainSendPort.send(const TransferStageEvent(FileTransferStage.connected));
 
     await File(LocalFileBackend.nativePath(to.path)).parent.create(
       recursive: true,
@@ -742,8 +843,8 @@ Future<void> _download(
       throw FileSystemException('The server reported no size', from.path);
     }
 
-    mainSendPort.send(size);
-    mainSendPort.send(FileTransferStage.loading);
+    mainSendPort.send(TransferSizeEvent(size));
+    mainSendPort.send(const TransferStageEvent(FileTransferStage.loading));
     Loggers.app.info(
       'Transfer download started: ${from.path} (size=$size, '
       'chunk=$_sftpChunkSize, pending=$_sftpDownloadMaxPendingRequests)',
@@ -775,9 +876,11 @@ Future<void> _download(
         lastProgressUpdateMs = elapsedMs;
         final percent = size == 0 ? 0 : min(100, bytes / size * 100);
         mainSendPort.send(
-          FileTransferProgress(
-            percent: (percent * 10).roundToDouble() / 10,
-            transferredBytes: bytes,
+          TransferProgressEvent(
+            FileTransferProgress(
+              percent: (percent * 10).roundToDouble() / 10,
+              transferredBytes: bytes,
+            ),
           ),
         );
       }
@@ -909,10 +1012,10 @@ Future<void> _download(
       error,
       stackTrace,
     );
-    mainSendPort.send(error);
+    _sendTransferFailure(mainSendPort, error);
   } else if (spentTime != null) {
-    mainSendPort.send(spentTime);
-    mainSendPort.send(FileTransferStage.finished);
+    mainSendPort.send(TransferSpentTimeEvent(spentTime));
+    mainSendPort.send(const TransferStageEvent(FileTransferStage.finished));
   }
 }
 
@@ -982,23 +1085,25 @@ Future<void> _upload(
   try {
     requireValidFileTargetPath(to.path, windows: false);
 
-    mainSendPort.send(FileTransferStage.preparing);
+    mainSendPort.send(const TransferStageEvent(FileTransferStage.preparing));
     final watch = Stopwatch()..start();
     client = await _connectSsh(
       to.creds,
       mainSendPort,
       timeout: _connectTimeout(job),
     );
-    mainSendPort.send(FileTransferStage.connected);
+    mainSendPort.send(const TransferStageEvent(FileTransferStage.connected));
 
     final local = File(from.path);
     final initialStat = await local.stat();
     if (initialStat.type == FileSystemEntityType.notFound) {
-      mainSendPort.send(Exception('local file not exists'));
+      mainSendPort.send(
+        TransferFailedEvent(Exception('local file not exists')),
+      );
       return;
     }
     final localLen = initialStat.size;
-    mainSendPort.send(localLen);
+    mainSendPort.send(TransferSizeEvent(localLen));
     final localFile = local.openRead().cast<Uint8List>();
     final openedSftp = await withSftpSessionOpenTimeout(
       'open upload session',
@@ -1027,7 +1132,7 @@ Future<void> _upload(
       },
     );
     remoteFile = openedRemoteFile;
-    mainSendPort.send(FileTransferStage.loading);
+    mainSendPort.send(const TransferStageEvent(FileTransferStage.loading));
     Loggers.app.info(
       'Transfer upload started: ${to.path}, '
       'chunk=$_sftpChunkSize, maxBytes=$_sftpUploadMaxBytesOnTheWire',
@@ -1052,9 +1157,11 @@ Future<void> _upload(
         if (progress != lastProgress) {
           lastProgress = progress;
           mainSendPort.send(
-            FileTransferProgress(
-              percent: progress.toDouble(),
-              transferredBytes: total,
+            TransferProgressEvent(
+              FileTransferProgress(
+                percent: progress.toDouble(),
+                transferredBytes: total,
+              ),
             ),
           );
         }
@@ -1157,7 +1264,6 @@ Future<void> _upload(
       await _discardRemote(sftp, staging, _prepareTimeout(job));
     }
     await _closeSftpResources(
-      remoteFile: remoteFile,
       sftp: sftp,
       client: client,
       timeout: _prepareTimeout(job),
@@ -1170,17 +1276,17 @@ Future<void> _upload(
       error,
       stackTrace,
     );
-    mainSendPort.send(error);
+    _sendTransferFailure(mainSendPort, error);
   } else if (spentTime != null) {
-    mainSendPort.send(spentTime);
-    mainSendPort.send(FileTransferStage.finished);
+    mainSendPort.send(TransferSpentTimeEvent(spentTime));
+    mainSendPort.send(const TransferStageEvent(FileTransferStage.finished));
   }
 }
 
 /// Wraps a connection failure from opening the transfer's destination end in
 /// [_copy], so the main isolate reports the original error directly instead of
 /// pointlessly switching a healthy source endpoint to Monitor and retrying.
-final class TransferDestinationFailure {
+final class TransferDestinationFailure extends TransferEvent {
   const TransferDestinationFailure(this.error);
 
   final Object error;
@@ -1202,7 +1308,7 @@ Future<void> _copy(FileTransfer job, SendPort mainSendPort) async {
   Duration? spentTime;
 
   try {
-    mainSendPort.send(FileTransferStage.preparing);
+    mainSendPort.send(const TransferStageEvent(FileTransferStage.preparing));
     final watch = Stopwatch()..start();
 
     final source = await _openBackend(job, job.from, mainSendPort, closing);
@@ -1212,7 +1318,7 @@ Future<void> _copy(FileTransfer job, SendPort mainSendPort) async {
     } catch (e) {
       throw TransferDestinationFailure(e);
     }
-    mainSendPort.send(FileTransferStage.connected);
+    mainSendPort.send(const TransferStageEvent(FileTransferStage.connected));
 
     Future<void> executeWorkerCopy(
       FileBackend copySource,
@@ -1230,8 +1336,8 @@ Future<void> _copy(FileTransfer job, SendPort mainSendPort) async {
       );
       if (job.move) plan.requireWhole();
       mainSendPort.send(TransferLeftOut(plan.skipped));
-      mainSendPort.send(plan.totalBytes);
-      mainSendPort.send(FileTransferStage.loading);
+      mainSendPort.send(TransferSizeEvent(plan.totalBytes));
+      mainSendPort.send(const TransferStageEvent(FileTransferStage.loading));
 
       final intervalMs = Duration(
         seconds: job.progressUpdateIntervalSeconds,
@@ -1257,15 +1363,17 @@ Future<void> _copy(FileTransfer job, SendPort mainSendPort) async {
           if (elapsedMs - lastUpdateMs < intervalMs && !done) return;
           lastUpdateMs = elapsedMs;
           mainSendPort.send(
-            FileTransferProgress(
-              // Without a total there is no percentage, only bytes. Reported as
-              // zero rather than as a guess that would run past 100.
-              percent: total == 0
-                  ? 0
-                  : ((transferred / total * 100 * 10).roundToDouble() / 10)
-                        .clamp(0, 100)
-                        .toDouble(),
-              transferredBytes: transferred,
+            TransferProgressEvent(
+              FileTransferProgress(
+                // Without a total there is no percentage, only bytes. Reported as
+                // zero rather than as a guess that would run past 100.
+                percent: total == 0
+                    ? 0
+                    : ((transferred / total * 100 * 10).roundToDouble() / 10)
+                          .clamp(0, 100)
+                          .toDouble(),
+                transferredBytes: transferred,
+              ),
             ),
           );
         },
@@ -1279,17 +1387,9 @@ Future<void> _copy(FileTransfer job, SendPort mainSendPort) async {
       }
     }
 
-    if (source is MonitorFileBackend) {
-      final sameBackend = identical(source, dest);
-      await source.runPinned(
-        (pinnedSource) => executeWorkerCopy(
-          pinnedSource,
-          sameBackend ? pinnedSource : dest,
-        ),
-      );
-    } else {
-      await executeWorkerCopy(source, dest);
-    }
+    await source.runPinned(
+      (pinnedSource) => executeWorkerCopy(pinnedSource, dest),
+    );
 
     spentTime = watch.elapsed;
   } catch (e, s) {
@@ -1311,10 +1411,78 @@ Future<void> _copy(FileTransfer job, SendPort mainSendPort) async {
       error,
       stackTrace,
     );
-    mainSendPort.send(error);
+    _sendTransferFailure(mainSendPort, error);
   } else if (spentTime != null) {
-    mainSendPort.send(spentTime);
-    mainSendPort.send(FileTransferStage.finished);
+    mainSendPort.send(TransferSpentTimeEvent(spentTime));
+    mainSendPort.send(const TransferStageEvent(FileTransferStage.finished));
+  }
+}
+
+/// Strips unsendable payloads (notably [DioException], which captures
+/// `RequestOptions` closures and `CancelToken`s) before sending an error across
+/// a worker [SendPort], preserving typed [MonitorHttpErr]/[SSHErr] and
+/// [TimeoutException] causes so failover and error classifiers remain accurate.
+Object _sanitizeErrorForIsolate(Object error, {int depth = 0}) {
+  if (depth > 8) return Exception('$error');
+  return switch (error) {
+    MonitorHttpErr(
+      :final type,
+      :final message,
+      :final cert,
+      :final previousFingerprint,
+      :final nodeId,
+      :final cause,
+    ) =>
+      MonitorHttpErr(
+        type: type,
+        message: message,
+        cert: cert,
+        previousFingerprint: previousFingerprint,
+        nodeId: nodeId,
+        cause: cause == null
+            ? null
+            : _sanitizeCauseForIsolate(cause, depth: depth + 1),
+      ),
+    SSHErr(:final type, :final message, :final cause) => SSHErr(
+      type: type,
+      message: message,
+      cause: cause == null
+          ? null
+          : _sanitizeCauseForIsolate(cause, depth: depth + 1),
+    ),
+    DioException() =>
+      _sanitizeCauseForIsolate(error, depth: depth + 1) ?? Exception('$error'),
+    _ => error,
+  };
+}
+
+Object? _sanitizeCauseForIsolate(Object cause, {required int depth}) {
+  if (cause is DioException) {
+    if (cause.type == DioExceptionType.connectionTimeout ||
+        cause.type == DioExceptionType.sendTimeout ||
+        cause.type == DioExceptionType.receiveTimeout) {
+      return TimeoutException(cause.message ?? 'Timed out');
+    }
+    final inner = cause.error;
+    if (inner != null) {
+      return _sanitizeErrorForIsolate(inner, depth: depth + 1);
+    }
+    return null;
+  }
+  return _sanitizeErrorForIsolate(cause, depth: depth + 1);
+}
+
+void _sendTransferFailure(SendPort port, Object error) {
+  final TransferEvent event = error is TransferDestinationFailure
+      ? TransferDestinationFailure(_sanitizeErrorForIsolate(error.error))
+      : TransferFailedEvent(_sanitizeErrorForIsolate(error));
+  try {
+    port.send(event);
+  } on ArgumentError {
+    final fallback = error is TransferDestinationFailure
+        ? TransferDestinationFailure(Exception('${error.error}'))
+        : TransferFailedEvent(Exception('$error'));
+    port.send(fallback);
   }
 }
 
@@ -1344,26 +1512,28 @@ Future<FileBackend> _openBackend(
             effectiveGraph,
             allowed: const {NodeKind.monitor},
             mode: dialMode,
-            timeout: _connectTimeout(job),
             privateKeysByKeyId: ref.privateKeysByKeyId,
-            tailscaleStateRoot: ref.tailscaleStateRoot,
             hostCertAuthorities: ref.hostCertAuthorities,
-            onKeyboardInteractive: (server, request, cancel) =>
-                _requestKeyboardInteractive(
-                  mainSendPort,
-                  server,
-                  request,
-                  cancel,
-                ),
-            onHostKeyPrompt: (info) => _requestHostKey(mainSendPort, info),
-            onHostKeyAccepted: (storageKey, fingerprint) {
-              mainSendPort.send(
-                TransferHostKeyAccepted(
-                  storageKey: storageKey,
-                  fingerprint: fingerprint,
-                ),
-              );
-            },
+            options: RouteDialOptions(
+              timeout: _connectTimeout(job),
+              tailscaleStateRoot: ref.tailscaleStateRoot,
+              onKeyboardInteractive: (server, request, cancel) =>
+                  _requestKeyboardInteractive(
+                    mainSendPort,
+                    server,
+                    request,
+                    cancel,
+                  ),
+              onHostKeyPrompt: (info) => _requestHostKey(mainSendPort, info),
+              onHostKeyAccepted: (storageKey, fingerprint) {
+                mainSendPort.send(
+                  TransferHostKeyAccepted(
+                    storageKey: storageKey,
+                    fingerprint: fingerprint,
+                  ),
+                );
+              },
+            ),
           );
           backend = MonitorFileBackend.fromConnection(
             result.connection as MonitorConnection,
@@ -1446,7 +1616,7 @@ Future<void> _closeRemoteFile(SftpFile file, Duration timeout) async {
 }
 
 Future<void> _closeSftpResources({
-  required SftpFile? remoteFile,
+  SftpFile? remoteFile,
   required SftpClient? sftp,
   required SSHClient? client,
   required Duration timeout,

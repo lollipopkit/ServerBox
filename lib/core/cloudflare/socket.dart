@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:server_box/core/cloudflare/errors.dart';
-import 'package:server_box/core/route/route_transport.dart';
+import 'package:server_box/core/transport/route_transport.dart';
 import 'package:server_box/src/rust/api/cloudflare.dart';
 
 /// Minimal stream interface implemented by [FfiCloudflareStreamBackend] and

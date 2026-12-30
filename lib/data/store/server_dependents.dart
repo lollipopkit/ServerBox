@@ -1,4 +1,5 @@
-import 'package:server_box/data/store/node_cleanup.dart' as node_cleanup;
+import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/store/node_cleanup.dart';
 import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/store_tx.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -36,7 +37,7 @@ final class ServerDependents {
         ))
           (
             id: row['id'] as String,
-            kind: row['kind'] as String,
+            kind: NodeKind.tryFromName(row['kind']),
             url: row['url'] as String?,
             updatedAt: (row['updated_at'] as int?) ?? 0,
           ),
@@ -59,7 +60,8 @@ final class ServerDependents {
   final List<String> remoteDesktops;
 
   /// Owned route objects deleted with the server (`ON DELETE CASCADE`).
-  final List<({String id, String kind, String? url, int updatedAt})> ownedNodes;
+  final List<({String id, NodeKind? kind, String? url, int updatedAt})>
+  ownedNodes;
   final List<({String id, int updatedAt})> ownedCredentials;
 
   /// Lose the server from their auto-run list.
@@ -67,15 +69,6 @@ final class ServerDependents {
 
   /// Lose their link to the server.
   final List<({String id, int updatedAt})> bmcTargets;
-
-  /// Queues SSH host-key fingerprint removal for [nodeId] only if it is no
-  /// longer live when the queued write executes.
-  static void forgetHostKeysIfGone(String nodeId, {bool stamp = true}) =>
-      node_cleanup.forgetHostKeysIfGone(nodeId, stamp: stamp);
-
-  /// Drops stored Monitor login devices for [nodeId] if it is no longer live.
-  static void dropMonitorDevicesIfGone(String nodeId, {String? oldEndpoint}) =>
-      node_cleanup.dropMonitorDevicesIfGone(nodeId, oldEndpoint: oldEndpoint);
 
   /// Records the server's deletion on each dependent, for both syncs: a
   /// tombstone for what goes with it, a stamp for what loses a reference to it,
@@ -147,27 +140,11 @@ final class ServerDependents {
     }
     if (ownedNodes.isEmpty) return;
 
-    final sshNodes = <String>[
-      for (final n in ownedNodes)
-        if (n.kind == 'ssh') n.id,
-    ];
-    final monitorNodes = <String, String?>{
-      for (final n in ownedNodes)
-        if (n.kind == 'monitor') n.id: n.url,
-    };
-    if (sshNodes.isEmpty && monitorNodes.isEmpty) return;
-
-    afterStoreCommit(() {
-      for (final nid in sshNodes) {
-        node_cleanup.forgetHostKeysIfGone(nid, stamp: stampHostKeys);
-      }
-      for (final entry in monitorNodes.entries) {
-        node_cleanup.dropMonitorDevicesIfGone(
-          entry.key,
-          oldEndpoint: entry.value,
-        );
-      }
-    });
+    final cleanup = NodeCleanupTargets();
+    for (final n in ownedNodes) {
+      cleanup.add(id: n.id, kind: n.kind, url: n.url);
+    }
+    cleanup.scheduleAfterCommit(stampHostKeys: stampHostKeys);
   }
 
   static List<String> _ids(Database db, String sql, String serverId) => db

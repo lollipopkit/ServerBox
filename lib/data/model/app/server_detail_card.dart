@@ -4,25 +4,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/app/feature.dart';
 
-/// The cards the server detail page can draw.
+/// The configurable cards the server detail page can draw.
 ///
-/// `cpu`, `mem`, `swap`, `disk`, `net`, `smart`, `gpu`, and `battery` are no
-/// longer native detail cards (`smart` moved to `serverbox.storage`, `gpu` to
-/// `serverbox.gpu`, `battery` to `serverbox.battery`). The enum names stay because
-/// `detailCardDisabled` may still carry them from an older install.
-// TODO: Remove retired enum values (`smart`, `gpu`, `battery`, etc.) once legacy `detailCardDisabled` migration is complete.
+/// Legacy `detailCardDisabled` lists may still contain retired card names from
+/// older installs; lookups check `.contains(card.name)` so unknown names are
+/// ignored without migration.
 enum ServerDetailCards {
   about(Icons.info),
-  cpu(Icons.memory),
-  mem(Bootstrap.memory),
-  swap(Icons.swap_horiz),
-  gpu(Bootstrap.gpu_card),
-  disk(Bootstrap.device_hdd_fill),
-  smart(Icons.health_and_safety),
-  net(ZondIcons.network),
   sensor(MingCute.dashboard_4_line),
-  temp(FontAwesome.temperature_empty_solid),
-  battery(Icons.battery_full),
   pve(BoxIcons.bxs_dashboard),
   bmc(Icons.developer_board),
   webApps(Icons.apps),
@@ -34,16 +23,7 @@ enum ServerDetailCards {
 
   String get toStr => switch (this) {
     about => libL10n.about,
-    cpu => 'CPU',
-    mem => 'RAM',
-    swap => 'Swap',
-    gpu => 'GPU',
-    disk => libL10n.disk,
-    smart => l10n.diskHealth,
-    net => libL10n.net,
     sensor => libL10n.sensors,
-    temp => libL10n.temperature,
-    battery => libL10n.battery,
     pve => 'PVE',
     bmc => 'BMC',
     webApps => l10n.webApps,

@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/core/ssh_discovery/cloudflare.dart';
 import 'package:server_box/core/ssh_discovery/ssh_config.dart';
 import 'package:server_box/core/ssh_discovery/ssh_discovery.dart';
@@ -11,6 +13,7 @@ import 'package:server_box/core/tailscale/engine.dart';
 import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/core/tailscale/peers.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
+import 'package:server_box/generated/l10n/l10n_en.dart';
 
 import '../../helpers/rust_lib_helper.dart';
 
@@ -169,6 +172,115 @@ void main() {
         CloudflareDiscovery.hostsOf({'status': 'down'}, {'config': null}),
         isEmpty,
       );
+    });
+
+    test('hostsOf skips malformed ingress shapes and non-string fields safely', () {
+      expect(
+        CloudflareDiscovery.hostsOf({'name': 123, 'status': 456}, {
+          'config': {'ingress': 'not-a-list'},
+        }),
+        isEmpty,
+      );
+      final hosts = CloudflareDiscovery.hostsOf(
+        {'name': 123, 'status': 'healthy'},
+        {
+          'config': {
+            'ingress': [
+              'not-a-map',
+              {'hostname': 42, 'service': 'ssh://localhost:22'},
+              {'hostname': 'bad.example.com', 'service': 99},
+              {'hostname': 'ok.example.com', 'service': 'ssh://localhost:22'},
+            ],
+          },
+        },
+      );
+      expect(hosts.single.host, 'ok.example.com');
+      expect(hosts.single.detail, 'ssh://localhost:22');
+    });
+
+    test('discover throws SshDiscoveryException on invalid response shapes and skips malformed rows', () async {
+      app_locale.l10n = AppLocalizationsEn();
+
+      Dio stubDio(Object? Function(RequestOptions options) responder) {
+        final dio = Dio(BaseOptions(validateStatus: (_) => true));
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              handler.resolve(
+                Response<Object?>(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: responder(options),
+                ),
+              );
+            },
+          ),
+        );
+        return dio;
+      }
+
+      // Non-map body throws SshDiscoveryException (not TypeError).
+      await expectLater(
+        CloudflareDiscovery(stubDio((_) => 'html error page')).discover(input: 'tok'),
+        throwsA(isA<SshDiscoveryException>()),
+      );
+
+      // Malformed errors list still throws SshDiscoveryException cleanly.
+      await expectLater(
+        CloudflareDiscovery(
+          stubDio((_) => {'success': false, 'errors': ['bad', {'message': 42}]}),
+        ).discover(input: 'tok'),
+        throwsA(isA<SshDiscoveryException>()),
+      );
+
+      // Non-list result throws SshDiscoveryException.
+      await expectLater(
+        CloudflareDiscovery(
+          stubDio((_) => {'success': true, 'result': 'not-a-list'}),
+        ).discover(input: 'tok'),
+        throwsA(isA<SshDiscoveryException>()),
+      );
+
+      // Malformed account/tunnel rows are skipped while valid rows succeed.
+      final run = await CloudflareDiscovery(
+        stubDio((options) {
+          if (options.path.endsWith('/accounts')) {
+            return {
+              'success': true,
+              'result': [
+                'bad-account',
+                {'id': 123, 'name': 'numeric-id'},
+                {'id': 'acc-1', 'name': 'Prod'},
+              ],
+              'result_info': {'total_pages': '1'},
+            };
+          }
+          if (options.path.endsWith('/cfd_tunnel')) {
+            return {
+              'success': true,
+              'result': [
+                'bad-tunnel',
+                {'id': 456, 'name': 'num-tunnel'},
+                {'id': 'tun-1', 'name': 'edge', 'status': 'healthy'},
+              ],
+              'result_info': 'not-a-map',
+            };
+          }
+          return {
+            'success': true,
+            'result': {
+              'config': {
+                'ingress': [
+                  {'hostname': 'box.example.com', 'service': 'ssh://localhost:22'},
+                ],
+              },
+            },
+          };
+        }),
+      ).discover(input: 'tok');
+
+      expect(run.scope, 'Prod');
+      expect(run.hosts.single.host, 'box.example.com');
     });
   });
 

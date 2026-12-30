@@ -131,7 +131,10 @@ class UptimerDetail extends _$UptimerDetail {
       () => _api.fetchOutages(monitorId, range: range),
       'outages',
     );
-    final configF = ref.read(uptimerProvider.notifier).ensureConfig(monitorId);
+    final configF = ref
+        .read(uptimerProvider.notifier)
+        .ensureConfig(monitorId)
+        .then<void>((_) {}, onError: (_, _) {});
     final rootF = refreshRoot
         ? ref.read(uptimerProvider.notifier).refresh(force: true)
         : Future<void>.value();

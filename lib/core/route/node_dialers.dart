@@ -7,22 +7,23 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/core/cloudflare/manager.dart';
 import 'package:server_box/core/monitor/http.dart';
 import 'package:server_box/core/monitor/tunnel.dart';
-import 'package:server_box/core/route/dial_cancel.dart';
 import 'package:server_box/core/route/dial_context.dart';
 import 'package:server_box/core/route/dial_trace.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/route/hop_pool.dart';
 import 'package:server_box/core/route/overlay_dialers.dart';
-import 'package:server_box/core/route/route_transport.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/route/ssh_client_builder.dart';
 import 'package:server_box/core/route/tcp_proxy_dialers.dart';
 import 'package:server_box/core/ssh/control_master.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
+import 'package:server_box/core/ssh/route_transport_socket.dart';
 import 'package:server_box/core/tailscale/manager.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/route_transport.dart';
 import 'package:server_box/core/utils/late_value.dart';
 import 'package:server_box/data/model/app/error.dart';
-import 'package:server_box/data/model/route/credential.dart' as route;
+import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
@@ -112,89 +113,40 @@ class NodeDialerRegistry implements NodeDialerLookup {
   };
 }
 
-/// Opens a [RouteTransport] to [destination] by traversing its `via` chain from
-/// this device outward toward [destination].
-Future<RouteTransport> openTransportChainForNode(
-  Node destination, {
+/// Opens a [RouteTransport] carrying [target] through [viaNodeId]'s upstream
+/// hop chain without requiring [target] to exist as a synthetic node in
+/// [RouteDialContext.nodesById].
+Future<RouteTransport> openTransportViaHop({
+  required DialTarget target,
+  required String viaNodeId,
   required RouteDialContext context,
   required DialCancel cancel,
+  String? requesterId,
   Set<String> visited = const {},
   HopTraceCallback? onHopTrace,
 }) async {
   cancel.throwIfCancelled();
-  if (visited.contains(destination.id)) {
-    throw RouteConfigurationException(
-      'Cycle detected at node ${destination.id}',
-      nodeId: destination.id,
-    );
-  }
-  // The whole `via` chain, before any hop is dialed: an SSH or Monitor hop
+  // Walk the whole `via` chain before dialing any hop: an SSH or Monitor hop
   // opens its own upstream through a pool, which [visited] does not reach,
   // and a cycle there waits on its own in-flight entry for good. A route the
   // planner checked has none; a draft being edited (a certificate probe) may.
-  final chain = <String>{destination.id};
-  for (var id = destination.via; id != null; id = context.nodesById[id]?.via) {
+  final chain = <String>{...visited, ?requesterId};
+  for (var id = viaNodeId; ; ) {
     if (!chain.add(id)) {
       throw RouteConfigurationException('Cycle detected at node $id', nodeId: id);
     }
-  }
-  final nextVisited = {...visited, destination.id};
-  final registry = context.dialers ?? NodeDialerRegistry.shared;
-  final target = DialTarget.forNode(destination, context: context);
-
-  final viaId = destination.via;
-  if (viaId == null) {
-    final sw = Stopwatch()..start();
-    try {
-      final transport = await registry.directTcp.open(
-        destination,
-        next: target,
-        context: context,
-        cancel: cancel,
-      );
-      sw.stop();
-      onHopTrace?.call(
-        nodeId: destination.id,
-        kind: destination.kind,
-        stage: DialStage.transport,
-        durationMs: sw.elapsedMilliseconds,
-        succeeded: true,
-      );
-      return transport;
-    } catch (e, s) {
-      sw.stop();
-      final failureClass = e is NodeDialFailure
-          ? e.failureClass
-          : classifyDialFailure(e);
-      final stage = e is NodeDialFailure
-          ? (e.stage ?? DialStage.transport)
-          : DialStage.transport;
-      onHopTrace?.call(
-        nodeId: e is NodeDialFailure ? e.nodeId : destination.id,
-        kind: destination.kind,
-        stage: stage,
-        durationMs: sw.elapsedMilliseconds,
-        succeeded: false,
-        failureClass: failureClass,
-        error: e is NodeDialFailure ? e.error : e,
-      );
-      if (e is NodeDialFailure) rethrow;
-      throw NodeDialFailure(
-        nodeId: destination.id,
-        failureClass: failureClass,
-        error: e,
-        stackTrace: s,
-        credentialId: destination.credentialId,
-        stage: stage,
-      );
-    }
+    final nextId = context.nodesById[id]?.via;
+    if (nextId == null) break;
+    id = nextId;
   }
 
-  final hop = context.nodesById[viaId];
+  final hop = context.nodesById[viaNodeId];
   if (hop == null) {
     throw RouteConfigurationException(
-      'Missing hop node $viaId referenced by ${destination.id}',
-      nodeId: viaId,
+      requesterId != null
+          ? 'Missing hop node $viaNodeId referenced by $requesterId'
+          : 'Missing hop node $viaNodeId',
+      nodeId: viaNodeId,
     );
   }
 
@@ -202,6 +154,7 @@ Future<RouteTransport> openTransportChainForNode(
   // open connections through their own `MonitorHttpClient.transportOpener`)
   // and ControlMaster-backed direct SSH hops do not need a pre-opened upstream
   // transport here.
+  final nextVisited = {...visited, ?requesterId};
   RouteTransport? upstream;
   if (hop is ProxyNode && hop.via != null) {
     upstream = await openTransportChainForNode(
@@ -213,6 +166,7 @@ Future<RouteTransport> openTransportChainForNode(
     );
   }
 
+  final registry = context.dialers ?? NodeDialerRegistry.shared;
   final sw = Stopwatch()..start();
   try {
     final transport = await registry.dialerForHop(hop).open(
@@ -258,6 +212,83 @@ Future<RouteTransport> openTransportChainForNode(
       error: e,
       stackTrace: s,
       credentialId: hop.credentialId,
+      stage: stage,
+    );
+  }
+}
+
+/// Opens a [RouteTransport] to [destination] by traversing its `via` chain from
+/// this device outward toward [destination].
+Future<RouteTransport> openTransportChainForNode(
+  Node destination, {
+  required RouteDialContext context,
+  required DialCancel cancel,
+  Set<String> visited = const {},
+  HopTraceCallback? onHopTrace,
+}) async {
+  cancel.throwIfCancelled();
+  if (visited.contains(destination.id)) {
+    throw RouteConfigurationException(
+      'Cycle detected at node ${destination.id}',
+      nodeId: destination.id,
+    );
+  }
+  final target = DialTarget.forNode(destination, context: context);
+  final viaId = destination.via;
+  if (viaId != null) {
+    return openTransportViaHop(
+      target: target,
+      viaNodeId: viaId,
+      context: context,
+      cancel: cancel,
+      requesterId: destination.id,
+      visited: visited,
+      onHopTrace: onHopTrace,
+    );
+  }
+
+  final registry = context.dialers ?? NodeDialerRegistry.shared;
+  final sw = Stopwatch()..start();
+  try {
+    final transport = await registry.directTcp.open(
+      destination,
+      next: target,
+      context: context,
+      cancel: cancel,
+    );
+    sw.stop();
+    onHopTrace?.call(
+      nodeId: destination.id,
+      kind: destination.kind,
+      stage: DialStage.transport,
+      durationMs: sw.elapsedMilliseconds,
+      succeeded: true,
+    );
+    return transport;
+  } catch (e, s) {
+    sw.stop();
+    final failureClass = e is NodeDialFailure
+        ? e.failureClass
+        : classifyDialFailure(e);
+    final stage = e is NodeDialFailure
+        ? (e.stage ?? DialStage.transport)
+        : DialStage.transport;
+    onHopTrace?.call(
+      nodeId: e is NodeDialFailure ? e.nodeId : destination.id,
+      kind: destination.kind,
+      stage: stage,
+      durationMs: sw.elapsedMilliseconds,
+      succeeded: false,
+      failureClass: failureClass,
+      error: e is NodeDialFailure ? e.error : e,
+    );
+    if (e is NodeDialFailure) rethrow;
+    throw NodeDialFailure(
+      nodeId: destination.id,
+      failureClass: failureClass,
+      error: e,
+      stackTrace: s,
+      credentialId: destination.credentialId,
       stage: stage,
     );
   }
