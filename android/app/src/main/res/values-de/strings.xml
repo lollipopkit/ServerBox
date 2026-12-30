@@ -50,4 +50,5 @@
         <item quantity="one">…und %d weitere</item>
         <item quantity="other">…und %d weitere</item>
     </plurals>
+    <string name="documents_files_label">Dateien</string>
 </resources>

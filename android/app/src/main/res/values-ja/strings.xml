@@ -48,4 +48,5 @@
     <plurals name="notification_more">
         <item quantity="other">…他 %d 件</item>
     </plurals>
+    <string name="documents_files_label">ファイル</string>
 </resources>

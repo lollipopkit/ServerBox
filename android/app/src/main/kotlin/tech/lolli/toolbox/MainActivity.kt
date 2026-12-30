@@ -356,7 +356,18 @@ class MainActivity: FlutterFragmentActivity() {
                     "setAppLocale" -> {
                         AppLocale.set(this, method.arguments as? String ?: "")
                         val appContext = applicationContext
-                        runBackground { HomeWidget.publishPreviews(appContext) }
+                        runBackground {
+                            try {
+                                HomeWidget.publishPreviews(appContext)
+                            } catch (e: Exception) {
+                                android.util.Log.w("MainActivity", "Failed to publish widget previews: ${e.message}")
+                            }
+                            try {
+                                LinuxDocumentsProvider.notifyRootsChanged(appContext)
+                            } catch (e: Exception) {
+                                android.util.Log.w("MainActivity", "Failed to notify document roots: ${e.message}")
+                            }
+                        }
                         result.success(null)
                     }
                     "getAppIcon" -> {
@@ -424,6 +435,18 @@ class MainActivity: FlutterFragmentActivity() {
                     }
                     "linuxSystemsChanged" -> {
                         LinuxDocumentsProvider.notifyRootsChanged(this)
+                        result.success(null)
+                    }
+                    "fileProviderChanged" -> {
+                        val path = method.arguments as? String
+                        val appContext = applicationContext
+                        runBackground {
+                            try {
+                                LinuxDocumentsProvider.notifyFilesChanged(appContext, path)
+                            } catch (e: Exception) {
+                                android.util.Log.w("MainActivity", "Failed to notify document files: ${e.message}")
+                            }
+                        }
                         result.success(null)
                     }
                     "isServiceRunning" -> {

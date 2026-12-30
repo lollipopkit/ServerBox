@@ -45,4 +45,5 @@
         <item quantity="one">…və daha %d</item>
         <item quantity="other">…və daha %d</item>
     </plurals>
+    <string name="documents_files_label">Fayllar</string>
 </resources>

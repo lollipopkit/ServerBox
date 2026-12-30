@@ -85,11 +85,12 @@ abstract final class MethodChans {
     label: 'linuxSystemsChanged',
   );
 
-  /// Signals the iOS File Provider to re-enumerate `.rootContainer` and
-  /// `Files/` (or a specific directory under `Files/` when [path] is given).
+  /// Signals the system file provider (`ios/LinuxFiles` on iOS,
+  /// `LinuxDocumentsProvider` on Android) to refresh `Files` (or a specific
+  /// directory under `Paths.file` when [path] is given).
   static Future<void> fileProviderChanged({String? path}) => _invokeVoid(
     'fileProviderChanged',
-    supported: isIOS,
+    supported: isIOS || isAndroid,
     args: path,
     label: 'fileProviderChanged',
   );

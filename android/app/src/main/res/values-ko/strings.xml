@@ -48,4 +48,5 @@
     <plurals name="notification_more">
         <item quantity="other">…외 %d개</item>
     </plurals>
+    <string name="documents_files_label">파일</string>
 </resources>

@@ -273,7 +273,7 @@ Future<void> initApp(
         iosFilesApp: true,
         iosFileProviderAppGroup: Miscs.iosAppGroup,
       );
-      if (isIOS) {
+      if (isIOS || isAndroid) {
         LocalFileBackend.onMutated = (dir) =>
             unawaited(MethodChans.fileProviderChanged(path: dir));
         unawaited(MethodChans.fileProviderChanged());

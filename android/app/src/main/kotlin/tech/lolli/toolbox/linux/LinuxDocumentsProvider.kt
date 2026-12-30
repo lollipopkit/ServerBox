@@ -12,6 +12,7 @@ import android.provider.DocumentsProvider
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import android.util.Log
 import android.webkit.MimeTypeMap
 import tech.lolli.toolbox.R
 import tech.lolli.toolbox.incoming.IncomingFiles
@@ -19,13 +20,35 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.FileDescriptor
 import java.io.FileNotFoundException
+import java.util.UUID
 
 /** Pure policy helpers for [LinuxDocumentsProvider], extracted for JVM unit tests. */
 internal object LinuxDocumentsPolicy {
+    /**
+     * Reserved root ID for the app's local user files directory (`Paths.file`).
+     * Starts with `.` so it can never collide with an installed Linux system
+     * name (rejected by [isValidSystemName]).
+     */
+    const val FILES_ROOT_ID = ".files"
+
     private const val MAX_LABEL_BYTES = 256
     private const val MAX_MARKER_CHARS = 4096
+    private const val MAX_STAGING_ATTEMPTS = 64
     private const val S_IFMT = 0xF000
+    private const val S_IFDIR = 0x4000
     private const val S_IFREG = 0x8000
+
+    data class FileIdentity(val dev: Long, val ino: Long)
+
+    data class DocId(val rootId: String, val path: String) {
+        val isFiles: Boolean get() = isFilesRoot(rootId)
+        val encoded: String get() = "$rootId:$path"
+
+        fun parent(): DocId = DocId(rootId, GuestPath.parent(path))
+        fun child(name: String): DocId = DocId(rootId, GuestPath.child(path, name))
+    }
+
+    fun isFilesRoot(rootId: String): Boolean = rootId == FILES_ROOT_ID
 
     fun isValidSystemName(name: String): Boolean =
         name.isNotEmpty() &&
@@ -35,7 +58,77 @@ internal object LinuxDocumentsPolicy {
             !name.contains('\u0000') &&
             !name.contains(':')
 
+    fun isDirectoryMode(mode: Int): Boolean = (mode and S_IFMT) == S_IFDIR
+
     fun isRegularFileMode(mode: Int): Boolean = (mode and S_IFMT) == S_IFREG
+
+    fun parseDocumentId(documentId: String, isKnownSystem: (String) -> Boolean): DocId? {
+        val at = documentId.indexOf(':')
+        if (at <= 0) return null
+        val rootId = documentId.substring(0, at)
+        if (!isFilesRoot(rootId) && !isKnownSystem(rootId)) return null
+        val rawPath = documentId.substring(at + 1)
+        if (rawPath.contains('\u0000')) return null
+        return DocId(rootId, GuestPath.normalize(rawPath))
+    }
+
+    fun isProtectedMarker(doc: DocId, hostPath: String, rootPath: String, markerName: String): Boolean =
+        !doc.isFiles && hostPath == File(rootPath, markerName).path
+
+    /**
+     * Whether renaming [oldName] to [newName] is a case-only rename of the same
+     * inode on a case-insensitive filesystem (such as Android external storage
+     * FUSE/sdcardfs), rather than a collision with a distinct entry or hard link.
+     */
+    fun isCaseOnlySameFileRename(
+        oldName: String,
+        newName: String,
+        siblingNames: Iterable<String>,
+        oldId: FileIdentity?,
+        targetId: FileIdentity?,
+    ): Boolean =
+        oldName != newName &&
+            oldName.equals(newName, ignoreCase = true) &&
+            oldId != null &&
+            oldId == targetId &&
+            siblingNames.none { it == newName }
+
+    /**
+     * Maps local host directory paths under [rootPaths] (`Paths.file`, both
+     * lexical and symlink-resolved forms) to `.files:/...` document IDs from
+     * deepest directory up to `.files:/` so SAF clients refresh every affected
+     * ancestor directory.
+     */
+    fun filesDocumentIdsForPaths(
+        targetPaths: Iterable<String>,
+        rootPaths: Iterable<String>,
+    ): List<String> {
+        val normalizedRoots = rootPaths.mapNotNull(::normalizeHostPath).filter { it != "/" }.distinct()
+        val normalizedTargets = targetPaths.mapNotNull(::normalizeHostPath).distinct()
+        if (normalizedRoots.isEmpty() || normalizedTargets.isEmpty()) return emptyList()
+
+        val out = LinkedHashSet<String>()
+        for (base in normalizedRoots) {
+            for (target in normalizedTargets) {
+                if (target == base) {
+                    out.add(DocId(FILES_ROOT_ID, "/").encoded)
+                    continue
+                }
+                if (!target.startsWith("$base/")) continue
+                val parts = target.substring(base.length + 1).split('/').filter { it.isNotEmpty() }
+                for (count in parts.size downTo 1) {
+                    out.add(DocId(FILES_ROOT_ID, "/" + parts.take(count).joinToString("/")).encoded)
+                }
+                out.add(DocId(FILES_ROOT_ID, "/").encoded)
+            }
+        }
+        return out.toList()
+    }
+
+    private fun normalizeHostPath(path: String): String? {
+        if (!path.startsWith("/") || path.contains('\u0000')) return null
+        return GuestPath.normalize(path)
+    }
 
     fun checkName(name: String): String {
         val trimmed = name.trim()
@@ -91,25 +184,60 @@ internal object LinuxDocumentsPolicy {
 
     fun nextCandidateName(base: String, attempt: Int): String =
         if (attempt == 0) base else IncomingFiles.numberedName(base, attempt, IncomingFiles.MAX_NAME_BYTES)
+
+    /**
+     * Two-step rename through a sibling staging name for case-only renames on
+     * case-insensitive filesystems. If the second rename and rollback both
+     * fail, [onStranded] is invoked with the staging file before throwing so
+     * callers can refresh observers and log the recovery filename.
+     */
+    fun renameViaStaging(
+        source: File,
+        target: File,
+        parentDir: File,
+        exists: (String) -> Boolean,
+        rename: (File, File) -> Boolean = { from, to -> from.renameTo(to) },
+        nextStagingName: () -> String = { ".sb-rename-${UUID.randomUUID().toString().replace("-", "")}" },
+        onStranded: (File) -> Unit = {},
+    ) {
+        var staging: File? = null
+        for (attempt in 0 until MAX_STAGING_ATTEMPTS) {
+            val candidate = File(parentDir, nextStagingName())
+            if (!exists(candidate.path)) {
+                staging = candidate
+                break
+            }
+        }
+        val temp = staging ?: throw IllegalStateException("Could not allocate temporary rename target")
+        if (!rename(source, temp)) {
+            throw IllegalStateException("Could not rename to ${target.name}")
+        }
+        if (!rename(temp, target)) {
+            if (!rename(temp, source)) {
+                onStranded(temp)
+                throw IllegalStateException(
+                    "Could not rename to ${target.name}; rollback failed, file remains at ${temp.name}",
+                )
+            }
+            throw IllegalStateException("Could not rename to ${target.name}")
+        }
+    }
 }
 
 /**
- * Each installed Linux system as a root of the system file picker (#1583), so
- * files move between it and the rest of the phone without a network server.
+ * Exposes ServerBox's local files directory (`Paths.file`) and each installed
+ * Linux system (`filesDir/linux/<system>`) as roots of the system file picker
+ * and Files app (#1583), so files move between ServerBox and the rest of the
+ * phone without a network server or broad storage permissions.
  *
- * A system is a directory under `filesDir/linux` holding the marker the app
- * writes when it installs one — the layout `AndroidRootfs` scans. Its whole
- * tree is offered, `/` down, since that is where anything a user builds or
- * downloads inside it may be.
+ * Document IDs are `<rootId>:<path>`:
+ * - `.files:<path>` serves `Paths.file` (`getExternalFilesDir(null)/file`,
+ *   falling back to `app_flutter/file`, matching `fl_lib`'s `Paths.init`).
+ * - `<system>:<guest path>` serves an installed Linux rootfs under
+ *   `filesDir/linux/<system>` carrying the `.installed` marker.
  *
- * A document id is `<system>:<guest path>`. Every access resolves that path
- * with [GuestPath], so links inside the rootfs point where they point for the
- * guest, and neither a link nor a crafted id reaches anything outside it.
- *
- * Resolved, then used as a path: a guest process swapping a checked directory
- * for a link in between is not guarded against, and does not need to be. The
- * guest runs as this app's uid under proot, which is no sandbox (it has the
- * host's `/proc`), so it can already reach everything this provider can.
+ * Every access resolves paths with [GuestPath], so links stay confined to
+ * their root and neither a link nor a crafted ID reaches anything outside it.
  *
  * Only the system's picker can bind here: the manifest guards this provider
  * with `MANAGE_DOCUMENTS`, and another app gets a file only after the user
@@ -117,6 +245,7 @@ internal object LinuxDocumentsPolicy {
  */
 class LinuxDocumentsProvider : DocumentsProvider() {
     companion object {
+        private const val TAG = "LinuxDocumentsProvider"
         /** `LinuxProfile.marker`. */
         private const val MARKER = ".installed"
         private const val MAX_CREATE_ATTEMPTS = 10_000
@@ -143,17 +272,65 @@ class LinuxDocumentsProvider : DocumentsProvider() {
 
         private fun authority(context: Context) = "${context.packageName}.linux"
 
-        /** Tells the picker the list of systems changed. */
+        /**
+         * Matches `fl_lib`'s `Paths.file` on Android (`Paths._getDoc` +
+         * `fileInUserDocuments: false`): `getExternalFilesDir(null)/file`,
+         * falling back to Flutter's `app_flutter/file` when external storage is
+         * unavailable.
+         */
+        internal fun filesRootDir(context: Context): File {
+            val base = context.getExternalFilesDir(null)
+                ?: context.getDir("flutter", Context.MODE_PRIVATE)
+            return File(base, "file")
+        }
+
+        /** Tells the picker the list of roots changed. */
         fun notifyRootsChanged(context: Context) {
             context.contentResolver.notifyChange(
                 DocumentsContract.buildRootsUri(authority(context)),
                 null,
             )
         }
-    }
 
-    private data class Doc(val system: String, val path: String) {
-        val id get() = "$system:$path"
+        private fun isLinkPath(path: String): Boolean =
+            try {
+                OsConstants.S_ISLNK(Os.lstat(path).st_mode)
+            } catch (_: ErrnoException) {
+                false
+            }
+
+        /**
+         * Tells the system file manager that ServerBox's local files directory
+         * changed (at [rawPath] and its ancestors when given, or the files root
+         * and root list when null/blank).
+         */
+        fun notifyFilesChanged(context: Context, rawPath: String? = null) {
+            val cr = context.contentResolver
+            val auth = authority(context)
+            if (rawPath.isNullOrBlank()) {
+                cr.notifyChange(DocumentsContract.buildRootsUri(auth), null)
+                cr.notifyChange(
+                    DocumentsContract.buildChildDocumentsUri(
+                        auth,
+                        LinuxDocumentsPolicy.DocId(LinuxDocumentsPolicy.FILES_ROOT_ID, "/").encoded,
+                    ),
+                    null,
+                )
+                return
+            }
+            if (!rawPath.startsWith("/") || rawPath.contains('\u0000')) return
+            val rootDir = filesRootDir(context)
+            if (isLinkPath(rootDir.path)) return
+            val rootPaths = linkedSetOf(rootDir.absolutePath).apply {
+                runCatching { rootDir.canonicalPath }.getOrNull()?.let(::add)
+            }
+            val targetPaths = linkedSetOf(rawPath).apply {
+                runCatching { File(rawPath).canonicalPath }.getOrNull()?.let(::add)
+            }
+            for (docId in LinuxDocumentsPolicy.filesDocumentIdsForPaths(targetPaths, rootPaths)) {
+                cr.notifyChange(DocumentsContract.buildChildDocumentsUri(auth, docId), null)
+            }
+        }
     }
 
     private val mutationLock = Any()
@@ -166,6 +343,34 @@ class LinuxDocumentsProvider : DocumentsProvider() {
     override fun queryRoots(projection: Array<out String>?): Cursor {
         val cursor = MatrixCursor(projection ?: ROOT_PROJECTION)
         val ctx = context!!
+
+        // Always offer ServerBox's local files root (`Paths.file`) first.
+        val filesRoot = filesRootDir(ctx)
+        val filesAvailable = (
+            if (isDirectoryNoFollow(filesRoot.path)) {
+                filesRoot.usableSpace
+            } else {
+                filesRoot.parentFile?.usableSpace ?: 0L
+            }
+            ).takeIf { it > 0L }
+        cursor.newRow().apply {
+            add(Root.COLUMN_ROOT_ID, LinuxDocumentsPolicy.FILES_ROOT_ID)
+            add(
+                Root.COLUMN_FLAGS,
+                Root.FLAG_SUPPORTS_CREATE or
+                    Root.FLAG_SUPPORTS_IS_CHILD or
+                    Root.FLAG_LOCAL_ONLY,
+            )
+            add(Root.COLUMN_ICON, R.mipmap.ic_launcher)
+            add(Root.COLUMN_TITLE, ctx.getString(R.string.app_name))
+            add(Root.COLUMN_SUMMARY, ctx.getString(R.string.documents_files_label))
+            add(
+                Root.COLUMN_DOCUMENT_ID,
+                LinuxDocumentsPolicy.DocId(LinuxDocumentsPolicy.FILES_ROOT_ID, "/").encoded,
+            )
+            add(Root.COLUMN_AVAILABLE_BYTES, filesAvailable)
+        }
+
         for (system in systems()) {
             val root = File(container, system)
             cursor.newRow().apply {
@@ -179,8 +384,8 @@ class LinuxDocumentsProvider : DocumentsProvider() {
                 add(Root.COLUMN_ICON, R.mipmap.ic_launcher)
                 add(Root.COLUMN_TITLE, ctx.getString(R.string.app_name))
                 add(Root.COLUMN_SUMMARY, label(system))
-                add(Root.COLUMN_DOCUMENT_ID, Doc(system, "/").id)
-                add(Root.COLUMN_AVAILABLE_BYTES, root.usableSpace)
+                add(Root.COLUMN_DOCUMENT_ID, LinuxDocumentsPolicy.DocId(system, "/").encoded)
+                add(Root.COLUMN_AVAILABLE_BYTES, root.usableSpace.takeIf { it > 0L })
             }
         }
         cursor.setNotificationUri(
@@ -220,10 +425,11 @@ class LinuxDocumentsProvider : DocumentsProvider() {
 
     override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor {
         val doc = parse(documentId)
-        val raw = resolve(doc, followLast = false)
+        val rootPath = rootPathFor(doc, createFilesRootIfMissing = doc.path == "/")
+        val raw = resolve(doc, followLast = false, rootPath = rootPath)
         if (!exists(raw.path)) throw FileNotFoundException(documentId)
         val cursor = MatrixCursor(projection ?: DOCUMENT_PROJECTION)
-        addRow(cursor, doc, raw)
+        addRow(cursor, doc, raw, rootPath)
         return cursor
     }
 
@@ -233,19 +439,20 @@ class LinuxDocumentsProvider : DocumentsProvider() {
         sortOrder: String?,
     ): Cursor {
         val parent = parse(parentDocumentId)
-        val dir = resolve(parent, followLast = true)
-        if (!dir.isDirectory) throw FileNotFoundException(parentDocumentId)
+        val rootPath = rootPathFor(parent, createFilesRootIfMissing = parent.path == "/")
+        val dir = resolve(parent, followLast = true, rootPath = rootPath)
+        if (!isDirectoryNoFollow(dir.path)) throw FileNotFoundException(parentDocumentId)
         val cursor = MatrixCursor(projection ?: DOCUMENT_PROJECTION)
-        // The rootfs's own top, however it was reached: a link to `/` is one.
-        val atTop = dir.path == File(container, parent.system).path
+        // The root's own top, however it was reached: a link to `/` is one.
+        val atTop = dir.path == rootPath
         for (name in dir.list().orEmpty().sorted()) {
-            // The app's own bookkeeping, hidden from the guest's `ls` as well.
-            if (atTop && name == MARKER) continue
+            // The Linux rootfs's own bookkeeping, hidden from the guest's `ls` as well.
+            if (!parent.isFiles && atTop && name == MARKER) continue
             try {
-                val child = Doc(parent.system, GuestPath.child(parent.path, name))
-                val raw = resolve(child, followLast = false)
+                val child = parent.child(name)
+                val raw = resolve(child, followLast = false, rootPath = rootPath)
                 if (!exists(raw.path)) continue
-                addRow(cursor, child, raw)
+                addRow(cursor, child, raw, rootPath)
             } catch (_: FileNotFoundException) {
                 // Skip cyclic, unreadable, or marker-target entries instead of failing the directory.
             }
@@ -263,8 +470,6 @@ class LinuxDocumentsProvider : DocumentsProvider() {
         signal: CancellationSignal?,
     ): ParcelFileDescriptor {
         val doc = parse(documentId)
-        val raw = resolve(doc, followLast = false)
-        val file = resolve(doc, followLast = true)
         val pfdMode = ParcelFileDescriptor.parseMode(mode)
         val creates = (pfdMode and ParcelFileDescriptor.MODE_CREATE) != 0
         val truncates = (pfdMode and ParcelFileDescriptor.MODE_TRUNCATE) != 0
@@ -280,8 +485,15 @@ class LinuxDocumentsProvider : DocumentsProvider() {
         var didCreate = false
         val fd: FileDescriptor = try {
             if (creates) {
-                // Serialize create-mode opens with renameDocument so rename cannot overwrite a newly created target.
+                // Serialize create-mode resolution and open with renameDocument so rename
+                // cannot race a newly created target.
                 synchronized(mutationLock) {
+                    val rootPath = rootPathFor(
+                        doc,
+                        createFilesRootIfMissing = doc.path != "/" && GuestPath.parent(doc.path) == "/",
+                    )
+                    val raw = resolve(doc, followLast = false, rootPath = rootPath)
+                    val file = resolve(doc, followLast = true, rootPath = rootPath)
                     if (isLink(raw.path) && !exists(file.path)) {
                         throw FileNotFoundException("$documentId is a dangling link")
                     }
@@ -294,6 +506,8 @@ class LinuxDocumentsProvider : DocumentsProvider() {
                     }
                 }
             } else {
+                val rootPath = rootPathFor(doc, createFilesRootIfMissing = false)
+                val file = resolve(doc, followLast = true, rootPath = rootPath)
                 Os.open(file.path, baseFlags, 0)
             }
         } catch (e: ErrnoException) {
@@ -308,8 +522,8 @@ class LinuxDocumentsProvider : DocumentsProvider() {
                 Os.ftruncate(fd, 0L)
             }
             val pfd = ParcelFileDescriptor.dup(fd)
-            if (didCreate) {
-                notifyChildren(Doc(doc.system, GuestPath.parent(doc.path)))
+            if (didCreate || truncates) {
+                notifyChildren(doc.parent())
             }
             pfd
         } catch (e: ErrnoException) {
@@ -333,9 +547,11 @@ class LinuxDocumentsProvider : DocumentsProvider() {
         runCatching {
             val parent = parse(parentDocumentId)
             val doc = parse(documentId)
-            parent.system == doc.system && GuestPath.isWithin(
-                resolve(parent, followLast = true).path,
-                resolve(doc, followLast = true).path,
+            if (parent.rootId != doc.rootId) return@runCatching false
+            val rootPath = rootPathFor(parent, createFilesRootIfMissing = false)
+            GuestPath.isWithin(
+                resolve(parent, followLast = true, rootPath = rootPath).path,
+                resolve(doc, followLast = true, rootPath = rootPath).path,
             )
         }.getOrDefault(false)
 
@@ -345,15 +561,15 @@ class LinuxDocumentsProvider : DocumentsProvider() {
         displayName: String,
     ): String = synchronized(mutationLock) {
         val parent = parse(parentDocumentId)
-        val dir = resolve(parent, followLast = true)
-        if (!dir.isDirectory) throw FileNotFoundException(parentDocumentId)
+        val rootPath = rootPathFor(parent, createFilesRootIfMissing = parent.path == "/")
+        val dir = resolve(parent, followLast = true, rootPath = rootPath)
+        if (!isDirectoryNoFollow(dir.path)) throw FileNotFoundException(parentDocumentId)
         val base = LinuxDocumentsPolicy.checkName(displayName)
-        val markerPath = File(container, "${parent.system}/$MARKER").path
         var attempt = 0
         while (attempt < MAX_CREATE_ATTEMPTS) {
             val name = LinuxDocumentsPolicy.nextCandidateName(base, attempt)
             val target = File(dir, name)
-            if (target.path == markerPath || exists(target.path)) {
+            if (LinuxDocumentsPolicy.isProtectedMarker(parent, target.path, rootPath, MARKER) || exists(target.path)) {
                 attempt++
                 continue
             }
@@ -364,7 +580,7 @@ class LinuxDocumentsProvider : DocumentsProvider() {
             }
             if (created) {
                 notifyChildren(parent)
-                return@synchronized Doc(parent.system, GuestPath.child(parent.path, name)).id
+                return@synchronized parent.child(name).encoded
             }
             if (exists(target.path)) {
                 attempt++
@@ -378,55 +594,121 @@ class LinuxDocumentsProvider : DocumentsProvider() {
     override fun deleteDocument(documentId: String) = synchronized(mutationLock) {
         val doc = parse(documentId)
         if (doc.path == "/") throw UnsupportedOperationException("Cannot delete the root")
-        val target = resolve(doc, followLast = false)
+        val rootPath = rootPathFor(doc, createFilesRootIfMissing = false)
+        val target = resolve(doc, followLast = false, rootPath = rootPath)
         if (!exists(target.path)) throw FileNotFoundException(documentId)
         LinuxDocumentsPolicy.deleteTree(target, ::isLink, ::exists)
-        notifyChildren(Doc(doc.system, GuestPath.parent(doc.path)))
+        notifyChildren(doc.parent())
     }
 
     override fun renameDocument(documentId: String, displayName: String): String? = synchronized(mutationLock) {
         val doc = parse(documentId)
         if (doc.path == "/") throw UnsupportedOperationException("Cannot rename the root")
-        val file = resolve(doc, followLast = false)
+        val rootPath = rootPathFor(doc, createFilesRootIfMissing = false)
+        val file = resolve(doc, followLast = false, rootPath = rootPath)
         if (!exists(file.path)) throw FileNotFoundException(documentId)
         val name = LinuxDocumentsPolicy.checkName(displayName)
         // Return null for a no-op so Android keeps existing URI grants for the unchanged ID.
         if (name == file.name) return@synchronized null
-        val target = File(file.parentFile, name)
-        val markerPath = File(container, "${doc.system}/$MARKER").path
-        if (target.path == markerPath) throw IllegalArgumentException("Invalid name: $displayName")
-        if (exists(target.path)) throw IllegalStateException("$name already exists")
-        if (!file.renameTo(target)) throw IllegalStateException("Could not rename to $name")
-        val parent = Doc(doc.system, GuestPath.parent(doc.path))
+        val parentDir = file.parentFile ?: throw IllegalStateException("Cannot resolve parent directory")
+        val target = File(parentDir, name)
+        if (LinuxDocumentsPolicy.isProtectedMarker(doc, target.path, rootPath, MARKER)) {
+            throw IllegalArgumentException("Invalid name: $displayName")
+        }
+        val parent = doc.parent()
+        if (exists(target.path)) {
+            val isCaseOnlySameFile = LinuxDocumentsPolicy.isCaseOnlySameFileRename(
+                oldName = file.name,
+                newName = name,
+                siblingNames = parentDir.list().orEmpty().asIterable(),
+                oldId = fileIdentity(file.path),
+                targetId = fileIdentity(target.path),
+            )
+            if (!isCaseOnlySameFile) throw IllegalStateException("$name already exists")
+            LinuxDocumentsPolicy.renameViaStaging(
+                source = file,
+                target = target,
+                parentDir = parentDir,
+                exists = ::exists,
+                onStranded = { stranded ->
+                    Log.e(TAG, "Case-only rename rollback failed for ${doc.encoded}; file remains at ${stranded.name}")
+                    runCatching { notifyChildren(parent) }
+                },
+            )
+        } else if (!file.renameTo(target)) {
+            throw IllegalStateException("Could not rename to $name")
+        }
         notifyChildren(parent)
-        return@synchronized Doc(doc.system, GuestPath.child(parent.path, name)).id
+        return@synchronized parent.child(name).encoded
     }
 
     // --- Helpers ---
 
-    private fun parse(documentId: String): Doc {
-        val at = documentId.indexOf(':')
-        if (at <= 0) throw FileNotFoundException(documentId)
-        val system = documentId.substring(0, at)
-        if (!isSystem(system)) throw FileNotFoundException(documentId)
-        return Doc(system, GuestPath.normalize(documentId.substring(at + 1)))
+    private fun parse(documentId: String): LinuxDocumentsPolicy.DocId =
+        LinuxDocumentsPolicy.parseDocumentId(documentId, ::isSystem)
+            ?: throw FileNotFoundException(documentId)
+
+    private fun ensureFilesRoot(createIfMissing: Boolean): File {
+        val root = filesRootDir(context!!)
+        if (isLink(root.path)) {
+            throw FileNotFoundException("Files root cannot be a symlink")
+        }
+        if (isDirectoryNoFollow(root.path)) return root
+        if (!createIfMissing) throw FileNotFoundException("Files root does not exist")
+        return synchronized(mutationLock) {
+            if (isLink(root.path)) {
+                throw FileNotFoundException("Files root cannot be a symlink")
+            }
+            if (!exists(root.path)) {
+                root.mkdirs()
+            }
+            if (!isDirectoryNoFollow(root.path)) {
+                throw FileNotFoundException("Cannot create files root")
+            }
+            root
+        }
     }
 
-    private fun resolve(doc: Doc, followLast: Boolean): File {
-        val root = File(container, doc.system).path
-        val host = GuestPath.resolve(root, doc.path, followLast, ::readLink)
-            ?: throw FileNotFoundException("Too many links: ${doc.id}")
-        // The marker is the app's, however it is named — `/.installed`, or
-        // through a link to `/` — and deleting it uninstalls the system.
-        if (host == File(root, MARKER).path) throw FileNotFoundException(doc.id)
+    private fun rootPathFor(doc: LinuxDocumentsPolicy.DocId, createFilesRootIfMissing: Boolean): String =
+        if (doc.isFiles) {
+            ensureFilesRoot(createIfMissing = createFilesRootIfMissing).path
+        } else {
+            File(container, doc.rootId).path
+        }
+
+    private fun rootSummary(rootId: String): String =
+        if (LinuxDocumentsPolicy.isFilesRoot(rootId)) {
+            context!!.getString(R.string.documents_files_label)
+        } else {
+            label(rootId)
+        }
+
+    private fun resolve(
+        doc: LinuxDocumentsPolicy.DocId,
+        followLast: Boolean,
+        rootPath: String,
+    ): File {
+        val host = GuestPath.resolve(rootPath, doc.path, followLast, ::readLink)
+            ?: throw FileNotFoundException("Too many links: ${doc.encoded}")
+        // For Linux systems, the marker is the app's, however it is named —
+        // `/.installed`, or through a link to `/` — and deleting it uninstalls
+        // the system.
+        if (LinuxDocumentsPolicy.isProtectedMarker(doc, host, rootPath, MARKER)) {
+            throw FileNotFoundException(doc.encoded)
+        }
         return File(host)
     }
 
-    private fun addRow(cursor: MatrixCursor, doc: Doc, rawFile: File) {
+    private fun addRow(
+        cursor: MatrixCursor,
+        doc: LinuxDocumentsPolicy.DocId,
+        rawFile: File,
+        rootPath: String,
+    ) {
         // What a link points to is what the picker shows, so `/bin` opens as a
         // directory. A dangling link stays non-writable so the user can delete it
         // when browsing directly; tree grants still confine via `isChildDocument`.
-        val file = resolve(doc, followLast = true)
+        val file = resolve(doc, followLast = true, rootPath = rootPath)
         val targetStat = try {
             Os.lstat(file.path)
         } catch (_: ErrnoException) {
@@ -447,8 +729,8 @@ class LinuxDocumentsProvider : DocumentsProvider() {
                 Document.FLAG_SUPPORTS_RENAME
         }
         cursor.newRow().apply {
-            add(Document.COLUMN_DOCUMENT_ID, doc.id)
-            add(Document.COLUMN_DISPLAY_NAME, if (doc.path == "/") label(doc.system) else GuestPath.name(doc.path))
+            add(Document.COLUMN_DOCUMENT_ID, doc.encoded)
+            add(Document.COLUMN_DISPLAY_NAME, if (doc.path == "/") rootSummary(doc.rootId) else GuestPath.name(doc.path))
             add(Document.COLUMN_MIME_TYPE, if (isDir) Document.MIME_TYPE_DIR else mimeOf(doc.path))
             add(Document.COLUMN_LAST_MODIFIED, if (targetStat != null) file.lastModified() else rawFile.lastModified())
             add(Document.COLUMN_FLAGS, flags)
@@ -462,10 +744,10 @@ class LinuxDocumentsProvider : DocumentsProvider() {
             ?: "application/octet-stream"
     }
 
-    private fun childrenUri(parent: Doc) =
-        DocumentsContract.buildChildDocumentsUri(authority(context!!), parent.id)
+    private fun childrenUri(parent: LinuxDocumentsPolicy.DocId) =
+        DocumentsContract.buildChildDocumentsUri(authority(context!!), parent.encoded)
 
-    private fun notifyChildren(parent: Doc) {
+    private fun notifyChildren(parent: LinuxDocumentsPolicy.DocId) {
         context!!.contentResolver.notifyChange(childrenUri(parent), null)
     }
 
@@ -483,6 +765,13 @@ class LinuxDocumentsProvider : DocumentsProvider() {
         }
     }
 
+    private fun isDirectoryNoFollow(path: String): Boolean =
+        try {
+            LinuxDocumentsPolicy.isDirectoryMode(Os.lstat(path).st_mode)
+        } catch (_: ErrnoException) {
+            false
+        }
+
     private fun isRegularFileNoFollow(path: String): Boolean =
         try {
             LinuxDocumentsPolicy.isRegularFileMode(Os.lstat(path).st_mode)
@@ -490,12 +779,15 @@ class LinuxDocumentsProvider : DocumentsProvider() {
             false
         }
 
-    private fun isLink(path: String): Boolean =
+    private fun fileIdentity(path: String): LinuxDocumentsPolicy.FileIdentity? =
         try {
-            OsConstants.S_ISLNK(Os.lstat(path).st_mode)
+            val st = Os.lstat(path)
+            LinuxDocumentsPolicy.FileIdentity(st.st_dev, st.st_ino)
         } catch (_: ErrnoException) {
-            false
+            null
         }
+
+    private fun isLink(path: String): Boolean = isLinkPath(path)
 
     /** Whether anything is at [path], a dangling link included. */
     private fun exists(path: String): Boolean =

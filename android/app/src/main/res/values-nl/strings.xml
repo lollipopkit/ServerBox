@@ -50,4 +50,5 @@
         <item quantity="one">…en nog %d</item>
         <item quantity="other">…en nog %d</item>
     </plurals>
+    <string name="documents_files_label">Bestanden</string>
 </resources>

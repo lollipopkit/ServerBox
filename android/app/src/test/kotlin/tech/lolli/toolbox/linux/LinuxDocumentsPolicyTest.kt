@@ -2,9 +2,11 @@ package tech.lolli.toolbox.linux
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.BufferedReader
+import java.io.File
 import java.io.StringReader
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -17,6 +19,7 @@ class LinuxDocumentsPolicyTest {
         assertTrue(LinuxDocumentsPolicy.isValidSystemName("ubuntu-24.04"))
         assertFalse(LinuxDocumentsPolicy.isValidSystemName(""))
         assertFalse(LinuxDocumentsPolicy.isValidSystemName(".hidden"))
+        assertFalse(LinuxDocumentsPolicy.isValidSystemName(LinuxDocumentsPolicy.FILES_ROOT_ID))
         assertFalse(LinuxDocumentsPolicy.isValidSystemName(".."))
         assertFalse(LinuxDocumentsPolicy.isValidSystemName("a/b"))
         assertFalse(LinuxDocumentsPolicy.isValidSystemName("a\\b"))
@@ -25,7 +28,7 @@ class LinuxDocumentsPolicyTest {
     }
 
     @Test
-    fun checksRegularFileMode() {
+    fun checksFileAndDirectoryModes() {
         assertTrue(LinuxDocumentsPolicy.isRegularFileMode(0x81A4)) // S_IFREG | 0644
         assertFalse(LinuxDocumentsPolicy.isRegularFileMode(0x41ED)) // S_IFDIR | 0755
         assertFalse(LinuxDocumentsPolicy.isRegularFileMode(0x11A4)) // S_IFIFO | 0644
@@ -33,6 +36,192 @@ class LinuxDocumentsPolicyTest {
         assertFalse(LinuxDocumentsPolicy.isRegularFileMode(0x21A4)) // S_IFCHR | 0644
         assertFalse(LinuxDocumentsPolicy.isRegularFileMode(0x61A4)) // S_IFBLK | 0644
         assertFalse(LinuxDocumentsPolicy.isRegularFileMode(0xA1FF)) // S_IFLNK | 0777
+
+        assertTrue(LinuxDocumentsPolicy.isDirectoryMode(0x41ED)) // S_IFDIR | 0755
+        assertFalse(LinuxDocumentsPolicy.isDirectoryMode(0x81A4)) // S_IFREG | 0644
+        assertFalse(LinuxDocumentsPolicy.isDirectoryMode(0xA1FF)) // S_IFLNK | 0777
+    }
+
+    @Test
+    fun parsesFilesAndLinuxDocumentIds() {
+        val known = setOf("alpine")
+
+        val filesRoot = LinuxDocumentsPolicy.parseDocumentId(".files:/", known::contains)
+        assertEquals(LinuxDocumentsPolicy.DocId(".files", "/"), filesRoot)
+        assertTrue(filesRoot!!.isFiles)
+        assertEquals(".files:/", filesRoot.encoded)
+
+        val nested = LinuxDocumentsPolicy.parseDocumentId(".files:/sub/../notes/a.txt", known::contains)
+        assertEquals(LinuxDocumentsPolicy.DocId(".files", "/notes/a.txt"), nested)
+        assertEquals(LinuxDocumentsPolicy.DocId(".files", "/notes"), nested!!.parent())
+        assertEquals(LinuxDocumentsPolicy.DocId(".files", "/notes/a.txt/x"), nested.child("x"))
+
+        assertEquals(
+            LinuxDocumentsPolicy.DocId(".files", "/"),
+            LinuxDocumentsPolicy.parseDocumentId(".files:", known::contains),
+        )
+        assertEquals(
+            LinuxDocumentsPolicy.DocId(".files", "/a:b"),
+            LinuxDocumentsPolicy.parseDocumentId(".files:/a:b", known::contains),
+        )
+        assertEquals(
+            LinuxDocumentsPolicy.DocId(".files", "/etc/passwd"),
+            LinuxDocumentsPolicy.parseDocumentId(".files:/../../etc/passwd", known::contains),
+        )
+
+        val linuxDoc = LinuxDocumentsPolicy.parseDocumentId("alpine:/etc/hosts", known::contains)
+        assertEquals(LinuxDocumentsPolicy.DocId("alpine", "/etc/hosts"), linuxDoc)
+        assertFalse(linuxDoc!!.isFiles)
+
+        assertNull(LinuxDocumentsPolicy.parseDocumentId("", known::contains))
+        assertNull(LinuxDocumentsPolicy.parseDocumentId(".files", known::contains))
+        assertNull(LinuxDocumentsPolicy.parseDocumentId("no-colon", known::contains))
+        assertNull(LinuxDocumentsPolicy.parseDocumentId(":/root", known::contains))
+        assertNull(LinuxDocumentsPolicy.parseDocumentId("unknown:/etc", known::contains))
+        assertNull(LinuxDocumentsPolicy.parseDocumentId(".files:/a\u0000b", known::contains))
+    }
+
+    @Test
+    fun detectsCaseOnlySameInodeRenameWithoutMistakingHardLinks() {
+        val same = LinuxDocumentsPolicy.FileIdentity(dev = 1L, ino = 42L)
+        val other = LinuxDocumentsPolicy.FileIdentity(dev = 1L, ino = 99L)
+
+        // Case-insensitive FS: `notes.txt` and `Notes.txt` resolve to the same inode and directory lists only `notes.txt`.
+        assertTrue(
+            LinuxDocumentsPolicy.isCaseOnlySameFileRename(
+                oldName = "notes.txt",
+                newName = "Notes.txt",
+                siblingNames = listOf("notes.txt", "other.txt"),
+                oldId = same,
+                targetId = same,
+            ),
+        )
+        // Hard link on case-sensitive ext4: directory lists BOTH exact names even though inode matches.
+        assertFalse(
+            LinuxDocumentsPolicy.isCaseOnlySameFileRename(
+                oldName = "notes.txt",
+                newName = "Notes.txt",
+                siblingNames = listOf("notes.txt", "Notes.txt"),
+                oldId = same,
+                targetId = same,
+            ),
+        )
+        // Distinct files with different inodes or different names.
+        assertFalse(
+            LinuxDocumentsPolicy.isCaseOnlySameFileRename(
+                oldName = "notes.txt",
+                newName = "Notes.txt",
+                siblingNames = listOf("notes.txt"),
+                oldId = same,
+                targetId = other,
+            ),
+        )
+        assertFalse(
+            LinuxDocumentsPolicy.isCaseOnlySameFileRename(
+                oldName = "notes.txt",
+                newName = "notes.txt",
+                siblingNames = listOf("notes.txt"),
+                oldId = same,
+                targetId = same,
+            ),
+        )
+        assertFalse(
+            LinuxDocumentsPolicy.isCaseOnlySameFileRename(
+                oldName = "notes.txt",
+                newName = "other.txt",
+                siblingNames = listOf("notes.txt"),
+                oldId = same,
+                targetId = same,
+            ),
+        )
+    }
+
+    @Test
+    fun protectsInstalledMarkerOnlyForLinuxRoots() {
+        val linuxDoc = LinuxDocumentsPolicy.DocId("alpine", "/.installed")
+        val filesDoc = LinuxDocumentsPolicy.DocId(LinuxDocumentsPolicy.FILES_ROOT_ID, "/.installed")
+        assertTrue(
+            LinuxDocumentsPolicy.isProtectedMarker(
+                linuxDoc,
+                "/data/linux/alpine/.installed",
+                "/data/linux/alpine",
+                ".installed",
+            ),
+        )
+        assertFalse(
+            LinuxDocumentsPolicy.isProtectedMarker(
+                linuxDoc,
+                "/data/linux/alpine/sub/.installed",
+                "/data/linux/alpine",
+                ".installed",
+            ),
+        )
+        assertFalse(
+            LinuxDocumentsPolicy.isProtectedMarker(
+                filesDoc,
+                "/storage/emulated/0/Android/data/pkg/files/file/.installed",
+                "/storage/emulated/0/Android/data/pkg/files/file",
+                ".installed",
+            ),
+        )
+    }
+
+    @Test
+    fun mapsLocalPathsToFilesDocumentIdsAndAncestors() {
+        val roots = listOf(
+            "/storage/emulated/0/Android/data/tech.lolli.toolbox/files/file",
+            "/sdcard/Android/data/tech.lolli.toolbox/files/file",
+        )
+
+        assertEquals(
+            listOf(".files:/"),
+            LinuxDocumentsPolicy.filesDocumentIdsForPaths(
+                listOf("/storage/emulated/0/Android/data/tech.lolli.toolbox/files/file/"),
+                roots,
+            ),
+        )
+
+        assertEquals(
+            listOf(".files:/srv1/logs/2026", ".files:/srv1/logs", ".files:/srv1", ".files:/"),
+            LinuxDocumentsPolicy.filesDocumentIdsForPaths(
+                listOf("/sdcard/Android/data/tech.lolli.toolbox/files/file/srv1/logs/2026/"),
+                roots,
+            ),
+        )
+
+        // Lexical + canonical pair matching the same path must deduplicate cleanly.
+        assertEquals(
+            listOf(".files:/docs", ".files:/"),
+            LinuxDocumentsPolicy.filesDocumentIdsForPaths(
+                listOf(
+                    "/sdcard/Android/data/tech.lolli.toolbox/files/file/docs",
+                    "/storage/emulated/0/Android/data/tech.lolli.toolbox/files/file/docs",
+                ),
+                roots,
+            ),
+        )
+
+        // Sibling directories, parent Paths.doc, prefix collisions, relative paths, and NUL must be ignored.
+        for (outside in listOf(
+            "/storage/emulated/0/Android/data/tech.lolli.toolbox/files",
+            "/storage/emulated/0/Android/data/tech.lolli.toolbox/files/logs",
+            "/storage/emulated/0/Android/data/tech.lolli.toolbox/files/file2/a",
+            "/storage/emulated/0/Android/data/tech.lolli.toolbox/files/file/../logs",
+            "relative/path",
+            "",
+            "/storage/emulated/0/Android/data/tech.lolli.toolbox/files/file/a\u0000b",
+        )) {
+            assertEquals(
+                "Expected empty ids for $outside",
+                emptyList<String>(),
+                LinuxDocumentsPolicy.filesDocumentIdsForPaths(listOf(outside), roots),
+            )
+        }
+        // Root path "/" must never be treated as a valid files root.
+        assertEquals(
+            emptyList<String>(),
+            LinuxDocumentsPolicy.filesDocumentIdsForPaths(listOf("/etc/passwd"), listOf("/")),
+        )
     }
 
     @Test
@@ -110,5 +299,85 @@ class LinuxDocumentsPolicyTest {
             Files.deleteIfExists(outside)
             Files.deleteIfExists(temp)
         }
+    }
+
+    @Test
+    fun renameViaStagingHandlesSuccessRollbackAndStrandedFailure() {
+        val dir = File("/tmp/sb-rename-test")
+        val source = File(dir, "notes.txt")
+        val target = File(dir, "Notes.txt")
+
+        // Happy path: stops on first free staging candidate (skips busy-1, picks free-2).
+        val probed = mutableListOf<String>()
+        val ops = mutableListOf<Pair<String, String>>()
+        val names = ArrayDeque(listOf(".sb-rename-busy", ".sb-rename-free", ".sb-rename-unused"))
+        var stranded: File? = null
+        LinuxDocumentsPolicy.renameViaStaging(
+            source = source,
+            target = target,
+            parentDir = dir,
+            exists = { path ->
+                probed.add(File(path).name)
+                path.endsWith(".sb-rename-busy")
+            },
+            rename = { from, to ->
+                ops.add(from.name to to.name)
+                true
+            },
+            nextStagingName = { names.removeFirst() },
+            onStranded = { stranded = it },
+        )
+        assertEquals(listOf(".sb-rename-busy", ".sb-rename-free"), probed)
+        assertEquals(
+            listOf("notes.txt" to ".sb-rename-free", ".sb-rename-free" to "Notes.txt"),
+            ops,
+        )
+        assertNull(stranded)
+
+        // Step 2 fails and rollback succeeds: restores original name and does not trigger onStranded.
+        val rollbackOps = mutableListOf<Pair<String, String>>()
+        var rollbackStranded: File? = null
+        val rollbackErr = runCatching {
+            LinuxDocumentsPolicy.renameViaStaging(
+                source = source,
+                target = target,
+                parentDir = dir,
+                exists = { false },
+                rename = { from, to ->
+                    rollbackOps.add(from.name to to.name)
+                    to.name != "Notes.txt"
+                },
+                nextStagingName = { ".sb-rename-stage" },
+                onStranded = { rollbackStranded = it },
+            )
+        }.exceptionOrNull()
+        assertTrue(rollbackErr is IllegalStateException)
+        assertEquals(
+            listOf(
+                "notes.txt" to ".sb-rename-stage",
+                ".sb-rename-stage" to "Notes.txt",
+                ".sb-rename-stage" to "notes.txt",
+            ),
+            rollbackOps,
+        )
+        assertNull(rollbackStranded)
+        assertFalse(rollbackErr!!.message!!.contains("rollback failed"))
+
+        // Step 2 and rollback both fail: notifies onStranded and reports staging filename.
+        var strandedFile: File? = null
+        val strandedErr = runCatching {
+            LinuxDocumentsPolicy.renameViaStaging(
+                source = source,
+                target = target,
+                parentDir = dir,
+                exists = { false },
+                rename = { from, _ -> from.name == "notes.txt" },
+                nextStagingName = { ".sb-rename-keepme" },
+                onStranded = { strandedFile = it },
+            )
+        }.exceptionOrNull()
+        assertTrue(strandedErr is IllegalStateException)
+        assertEquals(".sb-rename-keepme", strandedFile?.name)
+        assertTrue(strandedErr!!.message!!.contains(".sb-rename-keepme"))
     }
 }

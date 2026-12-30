@@ -54,4 +54,5 @@
         <item quantity="many">…и ещё %d</item>
         <item quantity="other">…и ещё %d</item>
     </plurals>
+    <string name="documents_files_label">Файлы</string>
 </resources>

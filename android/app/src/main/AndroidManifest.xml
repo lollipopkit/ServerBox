@@ -283,8 +283,9 @@
                 android:value="true" />
         </service>
 
-        <!-- The Linux systems in the system file picker (#1583). Exported, as
-             a documents provider has to be, and guarded by MANAGE_DOCUMENTS,
+        <!-- ServerBox's local files (`Paths.file`) and installed Linux systems
+             in the system file manager and file picker (#1583). Exported, as a
+             documents provider has to be, and guarded by MANAGE_DOCUMENTS,
              which only the system's picker holds: another app reaches a file
              here only after the user picks it there. -->
         <provider
