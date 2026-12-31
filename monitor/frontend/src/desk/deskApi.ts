@@ -418,7 +418,8 @@ export const deskApi = {
 
   /// Whether the agent keeps a sudo password for this account (Agent mode's
   /// and the apps', 15 minutes).
-  sudoRemembered: (entry: ServerEntry) => requestFor<{ remembered: boolean }>(entry, '/apps/sudo', {}),
+  sudoRemembered: (entry: ServerEntry, signal?: AbortSignal) =>
+    requestFor<{ remembered: boolean }>(entry, '/apps/sudo', {}, signal),
 
   notifications: (entry: ServerEntry, limit = 80) =>
     requestFor<{ notifications: DeskNotification[]; unread: number }>(

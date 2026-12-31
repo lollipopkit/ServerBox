@@ -308,12 +308,17 @@ impl Event {
     }
 }
 
-/// The peer address as a string, for [`Event::remote_ip`].
-///
-/// The port is dropped: it identifies one connection, not a client, and
-/// keeping it would only make the column harder to group by.
-pub fn peer_ip(req: &HttpRequest) -> Option<String> {
-    req.peer_addr().map(|addr| addr.ip().to_canonical().to_string())
+/// Trusted-proxy-aware client address for [`Event::remote_ip`].
+pub fn client_ip(
+    req: &HttpRequest,
+    trusted_proxies: &crate::core::trusted_proxies::TrustedProxies,
+) -> Option<String> {
+    crate::core::trusted_proxies::client_ip(
+        req.peer_addr().map(|addr| addr.ip()),
+        req.headers(),
+        trusted_proxies,
+    )
+    .map(|ip| ip.to_string())
 }
 
 #[cfg(test)]

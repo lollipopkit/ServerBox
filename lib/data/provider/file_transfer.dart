@@ -119,14 +119,19 @@ class FileTransferNotifier extends _$FileTransferNotifier {
       ref.read(pluginHookDispatcherProvider).tell(
         container: ref.container,
         event: ffi.PluginHookEvent.transferFinished(
-          fromServer: ended.job.from.serverId,
-          toServer: ended.job.to.serverId,
+          fromServer: _transferServerId(ended.job.from),
+          toServer: _transferServerId(ended.job.to),
           directory: ended.job.isDir,
           ok: ok,
         ),
       ),
     );
   }
+
+  /// Local device endpoints report `null` (empty `server-id`) in transfer hooks,
+  /// even when [LocalFileRef.guardServerId] is set for `file-delete` guards.
+  String? _transferServerId(FileRef ref) =>
+      ref is LocalFileRef ? null : ref.serverId;
 
   Set<FileTransferStatus> _trackedTransfers() => {
     ..._transfers,

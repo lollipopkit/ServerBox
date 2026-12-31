@@ -14,7 +14,7 @@ use serde::Deserialize;
 
 use crate::api::authz::{self, error};
 use crate::api::server::{AppState, hash_password_off_worker, verify_login_password_off_worker};
-use crate::api::ws::audit::{Action, Event, Kind, Outcome, peer_ip};
+use crate::api::ws::audit::{Action, Event, Kind, Outcome, client_ip};
 use crate::db::accounts;
 use crate::utils::error::Result;
 
@@ -43,7 +43,7 @@ fn parse<T: serde::de::DeserializeOwned>(
 /// address: what the account did to the agent itself.
 pub(crate) async fn audit(req: &HttpRequest, state: &AppState, action: Action, detail: String) {
     Event::new(Kind::Admin, action, Outcome::Ok)
-        .remote_ip(peer_ip(req))
+        .remote_ip(client_ip(req, &state.trusted_proxies))
         .detail(detail)
         .record(&state.db)
         .await;

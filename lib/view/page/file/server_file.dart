@@ -303,8 +303,9 @@ class _LocalServerFilePage extends StatelessWidget {
         },
         extraActions: (_) => [transfersBarAction(context)],
         // This device's files are this device's, whichever page lists them:
-        // a transfer from here needs no server to reach them.
-        refOf: LocalFileRef.new,
+        // a transfer from here needs no server to reach them, while retaining
+        // `spi.id` so `file-delete` guards still cover Replace and Move.
+        refOf: (path) => LocalFileRef(path, guardServerId: spi.id),
         onOpenFile: (handle, entry, path) =>
             _open(context, handle, entry, path, forceEditor: false),
         deletionRefusal: (paths) =>

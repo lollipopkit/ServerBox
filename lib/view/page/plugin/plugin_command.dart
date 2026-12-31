@@ -174,6 +174,10 @@ Future<void> runPluginCommandOnServers(
   final (:plugin, :command) = offered;
   final container = ProviderScope.containerOf(context, listen: false);
   final service = container.read(pluginServiceProvider);
+  final expectedIdentities = {
+    for (final spi in servers)
+      spi.id: PluginService.targetIdentityFor(container, spi.id),
+  };
   recordPluginUsage(plugin.id);
   Map<String, Object?>? args;
   final asked = await _ask(
@@ -194,12 +198,50 @@ Future<void> runPluginCommandOnServers(
   );
   if (!asked || args == null || !context.mounted || LocalVault.isLocked) return;
 
-  // One password at a time, whichever servers want theirs.
+  // One password at a time, whichever servers want theirs, releasing queued
+  // waiters immediately if their server is cancelled or times out.
   late final PluginBatch batch;
-  Future<void> prompts = Future.value();
-  Future<String?> askSudo(Spi spi, PluginCancelHandle cancel, String? label) {
-    final answer = prompts.then((_) async {
-      if (cancel.isCancelled || !context.mounted) return null;
+  var sudoBusy = false;
+  final sudoWaiters = <Completer<bool>>[];
+  void releaseSudo() {
+    while (sudoWaiters.isNotEmpty) {
+      final next = sudoWaiters.removeAt(0);
+      if (!next.isCompleted) {
+        next.complete(true);
+        return;
+      }
+    }
+    sudoBusy = false;
+  }
+
+  Future<String?> askSudo(
+    Spi spi,
+    PluginCancelHandle cancel,
+    String? label,
+  ) async {
+    if (cancel.isCancelled || !context.mounted || LocalVault.isLocked) {
+      return null;
+    }
+    if (sudoBusy) {
+      final waiter = Completer<bool>();
+      sudoWaiters.add(waiter);
+      unawaited(
+        cancel.onCancel.then((_) {
+          if (!waiter.isCompleted) {
+            sudoWaiters.remove(waiter);
+            waiter.complete(false);
+          }
+        }),
+      );
+      final granted = await waiter.future;
+      if (!granted) return null;
+    } else {
+      sudoBusy = true;
+    }
+    try {
+      if (cancel.isCancelled || !context.mounted || LocalVault.isLocked) {
+        return null;
+      }
       final trimmedLabel = label?.trim();
       final sudoLabel =
           trimmedLabel == null ||
@@ -207,31 +249,43 @@ Future<void> runPluginCommandOnServers(
               trimmedLabel == spi.name
           ? spi.name
           : '${spi.name} · $trimmedLabel';
-      return _askBatchSudo(
+      return await _askBatchSudo(
         context,
         serverId: spi.id,
         label: sudoLabel,
         cancel: cancel,
         onCancelBatch: batch.cancel,
       );
-    });
-    prompts = answer.then((_) {}, onError: (_) {});
-    return answer;
+    } finally {
+      releaseSudo();
+    }
   }
 
   batch = PluginBatch(
     servers: servers,
     createCancelHandle: service.createCancelHandle,
-    runOn: (spi, cancel) => service.runCommand(
-      container: container,
-      pluginId: plugin.id,
-      command: command.id,
-      target: const ffi.PluginCommandTarget.server(),
-      args: args!,
-      serverId: spi.id,
-      cancel: cancel,
-      sudoPrompt: (_, label) => askSudo(spi, cancel, label),
-    ),
+    runOn: (spi, cancel) async {
+      if (LocalVault.isLocked) {
+        throw const ffi.PluginBridgeError.cancelled();
+      }
+      final expected = expectedIdentities[spi.id];
+      final current = PluginService.targetIdentityFor(container, spi.id);
+      if (current != expected) {
+        throw const ffi.PluginBridgeError.invalidArguments(
+          detail: PluginService.targetChangedErrorCode,
+        );
+      }
+      return service.runCommand(
+        container: container,
+        pluginId: plugin.id,
+        command: command.id,
+        target: const ffi.PluginCommandTarget.server(),
+        args: args!,
+        serverId: spi.id,
+        cancel: cancel,
+        sudoPrompt: (_, label) => askSudo(spi, cancel, label),
+      );
+    },
   );
 
   await showPluginBatchSheet(context, title: command.title, batch: batch);
@@ -329,15 +383,34 @@ Future<void> runPluginCommand(
   if (LocalVault.isLocked) return;
   final (:plugin, :command) = offered;
   final container = ProviderScope.containerOf(context, listen: false);
+  final expectedTargetIdentity = serverId != null
+      ? PluginService.targetIdentityFor(container, serverId)
+      : null;
   recordPluginUsage(plugin.id);
   ffi.PluginCommandAnswer_Done? done;
+  PluginCancelHandle? activeCancel;
+  var dismissed = false;
 
   Future<List<ffi.PluginSettingProblem>> run(Map<String, Object?> args) async {
-    if (!context.mounted || LocalVault.isLocked) return const [];
+    if (!context.mounted || LocalVault.isLocked || dismissed) {
+      throw const ffi.PluginBridgeError.cancelled();
+    }
+    if (serverId != null) {
+      final liveIdentity = PluginService.targetIdentityFor(container, serverId);
+      if (liveIdentity != expectedTargetIdentity) {
+        throw const ffi.PluginBridgeError.invalidArguments(
+          detail: PluginService.targetChangedErrorCode,
+        );
+      }
+    }
     final answer = await _underWay(
       context,
       container,
       command.title,
+      onCancelCreated: (cancel) {
+        activeCancel = cancel;
+        if (dismissed) cancel.cancel();
+      },
       (cancel, pauseForPrompt) => container
           .read(pluginServiceProvider)
           .runCommand(
@@ -349,14 +422,23 @@ Future<void> runPluginCommand(
             serverId: serverId,
             cancel: cancel,
             sudoPrompt: (serverId, label) => pauseForPrompt(
-              () => context.mounted
-                  ? SudoPassword.ask(context, serverId, label: label)
-                  : Future.value(),
+              () =>
+                  dismissed ||
+                      cancel.isCancelled ||
+                      LocalVault.isLocked ||
+                      !context.mounted
+                  ? Future.value()
+                  : SudoPassword.ask(context, serverId, label: label),
             ),
           ),
     );
+    activeCancel = null;
+    if (dismissed) throw const ffi.PluginBridgeError.cancelled();
     switch (answer) {
-      case ffi.PluginCommandAnswer_Refused(:final problems):
+      case ffi.PluginCommandAnswer_Refused(:final detail, :final problems):
+        if (problems.isEmpty) {
+          throw ffi.PluginBridgeError.invalidArguments(detail: detail);
+        }
         return problems;
       case ffi.PluginCommandAnswer_Done():
         done = answer;
@@ -364,9 +446,19 @@ Future<void> runPluginCommand(
     }
   }
 
-  await _ask(context, offered, run: run);
+  final ran = await _ask(
+    context,
+    offered,
+    run: run,
+    onDismissed: () {
+      dismissed = true;
+      activeCancel?.cancel();
+    },
+  );
   // Once the form is gone: a sheet raised over it would be what it pops.
-  if (done != null && context.mounted) _say(context, command.title, done!);
+  if (ran && done != null && context.mounted) {
+    _say(context, command.title, done!);
+  }
 }
 
 /// Asks for [offered]'s arguments, or whether to go on with one that destroys
@@ -376,6 +468,7 @@ Future<bool> _ask(
   BuildContext context,
   OfferedCommand offered, {
   String? note,
+  VoidCallback? onDismissed,
   required Future<List<ffi.PluginSettingProblem>> Function(
     Map<String, Object?> args,
   )
@@ -392,47 +485,79 @@ Future<bool> _ask(
       if (sure != true) return false;
     }
     try {
-      return (await run(const {})).isEmpty;
+      final problems = await run(const {});
+      if (problems.isNotEmpty) {
+        Toast.error(
+          command.title,
+          body: problems.map((p) => '${p.key}: ${p.error.name}').join('\n'),
+        );
+        return false;
+      }
+      return true;
     } on ffi.PluginBridgeError_Cancelled {
       return false;
     } on ffi.PluginBridgeError catch (e) {
       Toast.error(command.title, body: formatPluginBridgeError(e));
       return false;
+    } catch (e, s) {
+      Loggers.app.warning('Run plugin command ${command.id}', e, s);
+      Toast.error(command.title, body: '$e');
+      return false;
     }
   }
 
   final form = PluginSettingsForm(command.args, secrets: const {}, save: run);
+  VoidCallback? closeSheet;
+  var sheetClosed = false;
   var taken = false;
   Future<void> submit() async {
-    if (!await form.submit()) return;
+    if (sheetClosed) return;
+    if (!await form.submit() || sheetClosed) return;
     taken = true;
-    if (context.mounted) context.popSheet();
+    sheetClosed = true;
+    closeSheet?.call();
+    closeSheet = null;
   }
 
-  await context.showSheet<void>(
-    title: command.title,
-    child: DisposeWith(
-      notifiers: [form],
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final text in [?command.description, ?note])
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Text(text, style: UIs.text13Grey),
-              ),
-            PluginSettingsFields(form: form, onSubmit: submit),
-          ],
+  try {
+    await context.showSheet<void>(
+      title: command.title,
+      onShown: (close) {
+        if (sheetClosed) {
+          close();
+        } else {
+          closeSheet = close;
+        }
+      },
+      child: DisposeWith(
+        notifiers: [form],
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final text in [?command.description, ?note])
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text(text, style: UIs.text13Grey),
+                ),
+              PluginSettingsFields(form: form, onSubmit: submit),
+            ],
+          ),
         ),
       ),
-    ),
-    actions: [
-      Btn.cancel(),
-      Btn.ok(onTap: submit, red: command.destructive),
-    ],
-  );
+      actions: [
+        Btn.cancel(),
+        Btn.ok(onTap: submit, red: command.destructive),
+      ],
+    );
+  } finally {
+    if (!taken) {
+      sheetClosed = true;
+      onDismissed?.call();
+    }
+    closeSheet = null;
+  }
   return taken;
 }
 
@@ -540,9 +665,11 @@ Future<T> _underWay<T>(
     PluginCancelHandle cancel,
     Future<R> Function<R>(Future<R> Function() prompt) pauseForPrompt,
   )
-  work,
-) async {
+  work, {
+  void Function(PluginCancelHandle cancel)? onCancelCreated,
+}) async {
   final cancel = container.read(pluginServiceProvider).createCancelHandle();
+  onCancelCreated?.call(cancel);
   VoidCallback? close;
   Timer? slow;
   var finished = false;

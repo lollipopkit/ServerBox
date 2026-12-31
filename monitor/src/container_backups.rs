@@ -1193,8 +1193,12 @@ fn slug(label: &str) -> String {
     if s.is_empty() { "backup".into() } else { s.trim_end_matches('-').to_string() }
 }
 
-async fn audit(state: &AppState, outcome: Outcome, detail: String) {
-    Event::new(Kind::Machine, Action::Write, outcome).detail(detail).record(&state.db).await;
+async fn audit(state: &AppState, outcome: Outcome, remote_ip: Option<String>, detail: String) {
+    Event::new(Kind::Machine, Action::Write, outcome)
+        .remote_ip(remote_ip)
+        .detail(detail)
+        .record(&state.db)
+        .await;
 }
 
 /// A mount to archive.
@@ -1238,11 +1242,19 @@ impl BackupError {
 /// one is made); `None` for the settings'.
 /// Asks installed container guards before stopping any running container in
 /// [containers] for a backup or restore job.
-async fn guard_stop(state: &Arc<AppState>, containers: &[Inspected]) -> Result<(), Refusal> {
+async fn guard_stop(
+    state: &Arc<AppState>,
+    containers: &[Inspected],
+    remote_ip: Option<String>,
+) -> Result<(), Refusal> {
     for c in containers.iter().filter(|c| c.running) {
         let action = GuardedAction::Container(TargetAction { target: c.name.clone(), action: "stop".into() });
         if let Err(objections) = guards::check(state, &action).await {
-            audit(state, Outcome::Denied, format!("container stop {}: {}", c.name, guards::ids(&objections))).await;
+            Event::new(Kind::Machine, Action::Denied, Outcome::Denied)
+                .remote_ip(remote_ip)
+                .detail(format!("container stop {}: {}", c.name, guards::ids(&objections)))
+                .record(&state.db)
+                .await;
             return Err(Refusal { objections, ..refusal(409, "guarded") });
         }
     }
@@ -1255,8 +1267,11 @@ pub async fn back_up(
     whole_project: bool,
     stop: bool,
     keep: Option<u32>,
+    remote_ip: Option<String>,
 ) -> Result<Arc<Job>, Refusal> {
-    back_up_inner(state, ids, whole_project, stop, keep).await.map_err(BackupError::into_refusal)
+    back_up_inner(state, ids, whole_project, stop, keep, remote_ip)
+        .await
+        .map_err(BackupError::into_refusal)
 }
 
 async fn back_up_inner(
@@ -1265,6 +1280,7 @@ async fn back_up_inner(
     whole_project: bool,
     stop: bool,
     keep: Option<u32>,
+    remote_ip: Option<String>,
 ) -> Result<Arc<Job>, BackupError> {
     // A container's id or name: what the runtimes allow in one.
     if !ids.iter().all(|id| valid_container_id(id)) {
@@ -1353,7 +1369,7 @@ async fn back_up_inner(
                     job.finish(JobState::Failed, Some("removedWhenStopped".into()));
                     return Err(refusal(409, "removedWhenStopped").into());
                 }
-                if let Err(r) = guard_stop(state, &fresh).await {
+                if let Err(r) = guard_stop(state, &fresh, remote_ip.clone()).await {
                     job.finish(JobState::Failed, Some(r.error.into()));
                     return Err(r.into());
                 }
@@ -1422,7 +1438,7 @@ async fn back_up_inner(
         archives,
         skipped,
     };
-    audit(state, Outcome::Ok, format!("container backup {id} started")).await;
+    audit(state, Outcome::Ok, remote_ip, format!("container backup {id} started")).await;
     let (state, job2) = (state.clone(), job.clone());
     tokio::spawn(async move {
         let _job_guard = job_guard;
@@ -1503,7 +1519,11 @@ fn combine_backup_outcome(result: Result<(), StepError>, restarted: Result<(), S
 /// Writes backup [id] back into the volumes and folders it came from, its
 /// containers (those still there, by name) stopped meanwhile and started
 /// again if they ran.
-pub async fn restore(state: &Arc<AppState>, id: &str) -> Result<Arc<Job>, Refusal> {
+pub async fn restore(
+    state: &Arc<AppState>,
+    id: &str,
+    remote_ip: Option<String>,
+) -> Result<Arc<Job>, Refusal> {
     let backups = &state.container_backups;
     let meta = backups.meta(id).ok_or_else(|| refusal(404, "notFound"))?;
     let runtime = runtime(state).await?;
@@ -1562,7 +1582,7 @@ pub async fn restore(state: &Arc<AppState>, id: &str) -> Result<Arc<Job>, Refusa
         return Err(refusal(409, "removedWhenStopped"));
     }
     if !restore_archives.is_empty()
-        && let Err(r) = guard_stop(state, &present).await
+        && let Err(r) = guard_stop(state, &present, remote_ip.clone()).await
     {
         job.finish(JobState::Failed, Some(r.error.into()));
         return Err(r);
@@ -1580,7 +1600,7 @@ pub async fn restore(state: &Arc<AppState>, id: &str) -> Result<Arc<Job>, Refusa
     let end_helper = cb::end_helpers_command(runtime, &backups.owner);
     // If there are no archives to restore, avoid needlessly stopping containers.
     let down = (!replace.is_empty()).then(|| Down::of(runtime, running)).flatten();
-    audit(state, Outcome::Ok, format!("container backup {id} restore started")).await;
+    audit(state, Outcome::Ok, remote_ip, format!("container backup {id} restore started")).await;
     let (state, job2, id) = (state.clone(), job.clone(), id.to_string());
     tokio::spawn(async move {
         let _job_guard = job_guard;
@@ -1597,14 +1617,14 @@ async fn finish(state: &AppState, job: &Job, what: &str, result: Result<(), Step
     match result {
         Ok(()) => {
             job.finish(JobState::Succeeded, None);
-            audit(state, Outcome::Ok, format!("{what} done")).await;
+            audit(state, Outcome::Ok, None, format!("{what} done")).await;
         }
         Err(err) => {
             let msg = err.message();
             let job_state = if err.is_cancelled() { JobState::Cancelled } else { JobState::Failed };
             job.push(format!("✕ {msg}"));
             job.finish(job_state, Some(msg.clone()));
-            audit(state, Outcome::Error, format!("{what} failed: {msg}")).await;
+            audit(state, Outcome::Error, None, format!("{what} failed: {msg}")).await;
         }
     }
 }
@@ -2167,7 +2187,7 @@ async fn scheduled(state: &Arc<AppState>, s: &Schedule) -> ScheduledOutcome {
     if ids.is_empty() {
         return ScheduledOutcome::Failed("notFound".into());
     }
-    let job = match back_up_inner(state, &ids, s.project, s.stop, s.keep).await {
+    let job = match back_up_inner(state, &ids, s.project, s.stop, s.keep, None).await {
         Ok(job) => job,
         Err(BackupError::Busy | BackupError::NoRuntime) => return ScheduledOutcome::Deferred,
         Err(BackupError::Other(r)) => return ScheduledOutcome::Failed(r.error.to_string()),

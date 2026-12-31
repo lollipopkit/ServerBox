@@ -73,7 +73,7 @@
   <form id="reauth-form" class="space-y-[13px]" onsubmit={submit}>
     <p class="text-[13px] text-(--text-secondary)">{$LL.reauthBody()}</p>
     <Input label={$LL.currentPassword()} type="password" autocomplete="current-password" bind:value={password} />
-    {#if error}<p class="text-[13px] text-(--color-danger)" role="alert">{error}</p>{/if}
+    {#if error}<p class="whitespace-pre-line text-[13px] text-(--color-danger)" role="alert">{error}</p>{/if}
   </form>
   {#snippet actions()}
     <Button variant="secondary" type="button" onclick={dismiss}>{$LL.cancel()}</Button>

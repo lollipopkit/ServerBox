@@ -47,8 +47,11 @@ pub async fn read(state: &AppState, app_id: &str, key: &str, secret: bool) -> Re
         sqlx::query_scalar(stored).bind(app_id).bind(key).fetch_optional(&state.db).await.map_err(|e| unavailable(&e))?;
     let Some(stored) = stored else { return Ok(None) };
     if secret {
-        let clear = state.sealer.open(DESK_APP_SECRET, &stored).map_err(|e| unavailable(&e))?;
-        return Ok(Some(Value::String(clear)));
+        return Ok(state
+            .sealer
+            .open_or_none(DESK_APP_SECRET, Some(&stored))
+            .filter(|clear| !clear.is_empty())
+            .map(Value::String));
     }
     serde_json::from_str(&stored).map(Some).map_err(|e| unavailable(&e))
 }
@@ -69,20 +72,34 @@ struct Stored {
     secrets: BTreeSet<String>,
 }
 
-async fn stored(conn: &mut SqliteConnection, app_id: &str) -> Result<Stored, sqlx::Error> {
+async fn stored(conn: &mut SqliteConnection, sealer: &Sealer, app_id: &str) -> Result<Stored, sqlx::Error> {
     let values: Vec<(String, String)> =
         sqlx::query_as("SELECT key, value FROM desk_app_setting WHERE app_id = ?").bind(app_id).fetch_all(&mut *conn).await?;
-    let secrets: Vec<String> =
-        sqlx::query_scalar("SELECT key FROM desk_app_secret WHERE app_id = ?").bind(app_id).fetch_all(&mut *conn).await?;
+    let secret_rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT key, secret FROM desk_app_secret WHERE app_id = ?").bind(app_id).fetch_all(&mut *conn).await?;
+    let secrets = secret_rows
+        .into_iter()
+        .filter_map(|(k, sealed)| {
+            sealer
+                .open_or_none(DESK_APP_SECRET, Some(&sealed))
+                .filter(|clear| !clear.is_empty())
+                .map(|_| k)
+        })
+        .collect();
     Ok(Stored {
         values: values.into_iter().filter_map(|(k, v)| Some((k, serde_json::from_str(&v).ok()?))).collect(),
-        secrets: secrets.into_iter().collect(),
+        secrets,
     })
 }
 
 /// [defs], filled in with what [app_id] has set.
-pub async fn form(db: &SqlitePool, app_id: &str, defs: Vec<SettingDef>) -> Result<Vec<Field>, sqlx::Error> {
-    let stored = stored(&mut *db.acquire().await?, app_id).await?;
+pub async fn form(
+    db: &SqlitePool,
+    sealer: &Sealer,
+    app_id: &str,
+    defs: Vec<SettingDef>,
+) -> Result<Vec<Field>, sqlx::Error> {
+    let stored = stored(&mut *db.acquire().await?, sealer, app_id).await?;
     Ok(defs
         .into_iter()
         .map(|def| {
@@ -100,6 +117,10 @@ pub async fn form(db: &SqlitePool, app_id: &str, defs: Vec<SettingDef>) -> Resul
 pub enum SaveError {
     #[error("app not found")]
     NotFound,
+    /// A setting the caller expected to stay `secret` was downgraded to plain
+    /// in a newer installed manifest.
+    #[error("settings schema superseded")]
+    Superseded,
     /// By key; none for a key the app does not declare.
     #[error("{0:?}")]
     Refused(BTreeMap<String, Option<SettingError>>),
@@ -109,21 +130,24 @@ pub enum SaveError {
     Db(#[from] sqlx::Error),
 }
 
-/// Removes stored rows whose storage table no longer matches the manifest's
-/// `secret` classification (e.g. a setting changed from `string` to `secret` or
-/// back on upgrade), so stale plaintext values never linger in backups.
+/// Removes rows whose storage table no longer matches the manifest's `secret`
+/// classification (e.g. a key switched between `secret` and non-secret across
+/// versions or backup restore) without wiping keys omitted by an unapproved or
+/// rolled-back update.
 pub async fn scrub_mismatched(
     conn: &mut SqliteConnection,
     app_id: &str,
     defs: &[SettingDef],
 ) -> Result<(), sqlx::Error> {
     for def in defs {
-        let other = if def.is_secret() { "desk_app_setting" } else { "desk_app_secret" };
-        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {other} WHERE app_id = ? AND key = ?")))
-            .bind(app_id)
-            .bind(&def.key)
-            .execute(&mut *conn)
-            .await?;
+        let opposite = if def.is_secret() { "desk_app_setting" } else { "desk_app_secret" };
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM {opposite} WHERE app_id = ? AND key = ?"
+        )))
+        .bind(app_id)
+        .bind(&def.key)
+        .execute(&mut *conn)
+        .await?;
     }
     Ok(())
 }
@@ -131,12 +155,15 @@ pub async fn scrub_mismatched(
 /// Keeps [values] as the installed [app_id]'s settings, reading its current
 /// manifest inside the same `BEGIN IMMEDIATE` transaction so concurrent
 /// uninstalls or upgrades cannot leave orphan rows or validate against a stale
-/// schema.
+/// schema. When [expected_secret_keys] is supplied, rejects with
+/// [`SaveError::Superseded`] if any key being written is no longer declared
+/// `secret`.
 pub async fn save_installed(
     db: &SqlitePool,
     sealer: &Sealer,
     app_id: &str,
     values: Map<String, Value>,
+    expected_secret_keys: Option<&[String]>,
 ) -> Result<Vec<String>, SaveError> {
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let manifest: Option<String> =
@@ -145,6 +172,13 @@ pub async fn save_installed(
         return Err(SaveError::NotFound);
     };
     let defs = declared(&manifest);
+    if let Some(expected_secrets) = expected_secret_keys {
+        for key in expected_secrets {
+            if values.contains_key(key) && !defs.iter().any(|d| d.key == *key && d.is_secret()) {
+                return Err(SaveError::Superseded);
+            }
+        }
+    }
     let changed = save_in_tx(&mut tx, sealer, app_id, &defs, values).await?;
     tx.commit().await?;
     Ok(changed)
@@ -173,7 +207,7 @@ async fn save_in_tx(
     defs: &[SettingDef],
     values: Map<String, Value>,
 ) -> Result<Vec<String>, SaveError> {
-    let stored = stored(tx, app_id).await?;
+    let stored = stored(tx, sealer, app_id).await?;
     let mut refused = BTreeMap::new();
     let mut checked = Vec::new();
     for (key, value) in values {
@@ -283,7 +317,7 @@ mod tests {
                 ("other".into(), None),
             ])
         );
-        assert!(form(&db, APP, defs()).await.unwrap().iter().all(|f| !f.set));
+        assert!(form(&db, &sealer, APP, defs()).await.unwrap().iter().all(|f| !f.set));
 
         assert_eq!(save(json!({ "every": 45, "token": "s3cret" })).await.unwrap(), ["every", "token"]);
         // Null keeps a secret, and what is as it was is no change.
@@ -291,7 +325,7 @@ mod tests {
         let sealed: String = sqlx::query_scalar("SELECT secret FROM desk_app_secret").fetch_one(&db).await.unwrap();
         assert!(!sealed.contains("s3cret"));
 
-        let form = form(&db, APP, defs()).await.unwrap();
+        let form = form(&db, &sealer, APP, defs()).await.unwrap();
         assert_eq!((form[0].value.clone(), form[0].set), (Some(SettingValue::Number(45.0)), true));
         assert_eq!((form[1].value.clone(), form[1].set), (None, true));
         assert!(!serde_json::to_string(&form).unwrap().contains("s3cret"));
@@ -314,7 +348,7 @@ mod tests {
     #[tokio::test]
     async fn save_installed_refuses_absent_app_without_orphan_rows() {
         let (db, sealer) = (db().await, Sealer::temporary());
-        let res = save_installed(&db, &sealer, APP, values(json!({ "every": 45 }))).await;
+        let res = save_installed(&db, &sealer, APP, values(json!({ "every": 45 })), None).await;
         assert!(matches!(res, Err(SaveError::NotFound)));
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM desk_app_setting").fetch_one(&db).await.unwrap();
         assert_eq!(count, 0);
@@ -347,5 +381,41 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(secret_left, 0);
+    }
+
+    #[tokio::test]
+    async fn save_installed_rejects_secret_to_plain_downgrade() {
+        let (db, sealer) = (db().await, Sealer::temporary());
+        let plain_manifest = json!({
+            "settings": [{ "key": "token", "title": "Token", "type": "string" }]
+        })
+        .to_string();
+        sqlx::query(
+            "INSERT INTO desk_app_package (app_id, version, sha256, manifest, approved_permissions, installed_at) \
+             VALUES (?, '1.0.0', 'abc', ?, '[]', 0)",
+        )
+        .bind(APP)
+        .bind(&plain_manifest)
+        .execute(&db)
+        .await
+        .unwrap();
+
+        let expected = vec!["token".to_string()];
+        let err = save_installed(
+            &db,
+            &sealer,
+            APP,
+            values(json!({ "token": "s3cret" })),
+            Some(&expected),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, SaveError::Superseded));
+        let plain_left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM desk_app_setting WHERE app_id = ?")
+            .bind(APP)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(plain_left, 0);
     }
 }

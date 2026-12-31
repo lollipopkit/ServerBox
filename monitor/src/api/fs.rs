@@ -28,9 +28,8 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 use super::server::AppState;
-use super::ws::audit::{Action, Event, Kind, Outcome};
+use super::ws::audit::{Action, Event, Kind, Outcome, client_ip};
 use crate::apps::guards;
-use crate::core::trusted_proxies::client_ip;
 use crate::utils::secrets::random_hex;
 use crate::core::fs_roots::{EntryStat, FsDenied, FsOpError, FsRoots, ResolvedParent};
 
@@ -129,7 +128,7 @@ async fn record_fs(state: &AppState, remote_ip: Option<String>, action: &str, su
 /// Whether the installed apps let [path], as the machine names it, be deleted; a
 /// refusal is recorded.
 async fn deletable(state: &Arc<AppState>, remote_ip: Option<String>, path: &Path) -> Result<(), Vec<Objection>> {
-    let path = path.to_string_lossy().into_owned();
+    let path = exposed_path(path);
     let subject = format!("remove {path}");
     let answer = guards::check(state, &GuardedAction::FileDelete(vec![path])).await;
     if let Err(objections) = &answer {
@@ -149,12 +148,7 @@ async fn deletable(state: &Arc<AppState>, remote_ip: Option<String>, path: &Path
 /// the capabilities the client was told earlier, for the same reason `/exec`
 /// re-checks: that answer is a UI hint, and the UI is not a boundary.
 fn request_ip(req: &HttpRequest, state: &AppState) -> Option<String> {
-    client_ip(
-        req.peer_addr().map(|addr| addr.ip()),
-        req.headers(),
-        &state.trusted_proxies,
-    )
-    .map(|ip| ip.to_string())
+    client_ip(req, &state.trusted_proxies)
 }
 
 async fn admit(

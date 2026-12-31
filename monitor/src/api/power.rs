@@ -117,6 +117,25 @@ pub async fn power(
     }
 }
 
+/// Evaluates installed power guards for [action], recording a denial under
+/// [`Kind::Machine`] when any app objects.
+pub(crate) async fn check_guard(
+    state: &Arc<AppState>,
+    action: PowerAction,
+    remote_ip: Option<String>,
+) -> Result<(), Vec<Objection>> {
+    let what = format!("power {}", action.as_str());
+    if let Err(objections) = guards::check(state, &GuardedAction::Power(action.into())).await {
+        Event::new(Kind::Machine, Action::Denied, Outcome::Denied)
+            .remote_ip(remote_ip)
+            .detail(format!("{what}: {}", guards::ids(&objections)))
+            .record(&state.db)
+            .await;
+        return Err(objections);
+    }
+    Ok(())
+}
+
 /// Runs one power action, recording it as the route does. Shared with the MCP
 /// tool; the transport rule is the caller's, asked before this runs.
 pub(crate) async fn perform(
@@ -124,17 +143,20 @@ pub(crate) async fn perform(
     body: PowerRequest,
     remote_ip: Option<String>,
 ) -> Result<PowerResponse, PowerRefused> {
-    let action = body.action;
-    let what = format!("power {}", action.as_str());
-
-    if let Err(objections) = guards::check(state, &GuardedAction::Power(action.into())).await {
-        Event::new(Kind::Machine, Action::Denied, Outcome::Denied)
-            .remote_ip(remote_ip)
-            .detail(format!("{what}: {}", guards::ids(&objections)))
-            .record(&state.db)
-            .await;
+    if let Err(objections) = check_guard(state, body.action, remote_ip.clone()).await {
         return Err(PowerRefused::Guarded(objections));
     }
+    execute(state, body, remote_ip).await
+}
+
+/// Executes [body] after guards have already been checked via [`check_guard`].
+pub(crate) async fn execute(
+    state: &Arc<AppState>,
+    body: PowerRequest,
+    remote_ip: Option<String>,
+) -> Result<PowerResponse, PowerRefused> {
+    let action = body.action;
+    let what = format!("power {}", action.as_str());
 
     let cmd = match crate::monitoring::local_script_command(action.shell_func()) {
         Ok(cmd) => cmd,

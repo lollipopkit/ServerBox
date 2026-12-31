@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/data/file/file_transport_coordinator.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
+import 'package:server_box/data/provider/plugin/plugin_guards.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 import 'package:server_box/view/page/file/send_to_conflicts.dart';
 
 /// [settleTakenNames] at [destination]'s end, over a backend opened for it.
@@ -25,20 +27,38 @@ Future<({SettledNames settled, FileRef resolvedRef})?> settleTakenAt(
   bool Function(FileRef resolvedRef)? validateResolved,
   List<OutgoingEntry> Function(FileRef resolvedRef)? filterItems,
   VoidCallback? onResetLast,
-}) => settleTakenAtWith(
-  coordinator: FileTransportCoordinator.fromRef(
-    ref,
+}) {
+  final targetServerId = destination.serverId;
+  final container = targetServerId == null
+      ? null
+      : ProviderScope.containerOf(context, listen: false);
+  return settleTakenAtWith(
+    coordinator: FileTransportCoordinator.fromRef(
+      ref,
+      isMounted: () => context.mounted,
+    ),
+    destination: destination,
+    items: items,
     isMounted: () => context.mounted,
-  ),
-  destination: destination,
-  items: items,
-  isMounted: () => context.mounted,
-  confirmReplace: (taken) => confirmReplaceEntriesSheet(context, taken),
-  allowTransportFallback: allowTransportFallback,
-  validateResolved: validateResolved,
-  filterItems: filterItems,
-  onResetLast: onResetLast,
-);
+    confirmReplace: (taken) => confirmReplaceEntriesSheet(context, taken),
+    checkReplaceRefusal: targetServerId == null || container == null
+        ? null
+        : (paths) => guardRefusal(
+            container,
+            targetServerId,
+            ffi_plugin.PluginGuardedAction.fileDelete(paths: paths),
+          ),
+    onRefusal: (refusal) {
+      if (context.mounted) {
+        unawaited(context.showSheet(title: libL10n.error, child: Text(refusal)));
+      }
+    },
+    allowTransportFallback: allowTransportFallback,
+    validateResolved: validateResolved,
+    filterItems: filterItems,
+    onResetLast: onResetLast,
+  );
+}
 
 /// Context- and Riverpod-free core of [settleTakenAt], accepting an injected
 /// [FileTransportCoordinator] and UI callbacks so open-time and stat-time
@@ -48,6 +68,8 @@ Future<({SettledNames settled, FileRef resolvedRef})?> settleTakenAtWith({
   required FileRef destination,
   required List<OutgoingEntry> items,
   required ConfirmReplaceEntries confirmReplace,
+  ReplaceRefusalChecker? checkReplaceRefusal,
+  void Function(String refusal)? onRefusal,
   bool Function()? isMounted,
   ConflictErrorReporter? onError,
   MonitorRouteSignatureReader? readLiveMonitorRouteSignature,
@@ -83,6 +105,8 @@ Future<({SettledNames settled, FileRef resolvedRef})?> settleTakenAtWith({
             effectiveItems,
             isMounted: alive,
             confirmReplace: confirmReplace,
+            checkReplaceRefusal: checkReplaceRefusal,
+            onRefusal: onRefusal,
             onError: reportError,
             readLiveMonitorRouteSignature: readLiveMonitorRouteSignature,
             rethrowTransportErrors: raiseTransportErrors,

@@ -91,6 +91,7 @@ final class _StubInvokeFfiAdapter implements PluginFfiAdapter {
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
     String? only,
+    String? scope,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,

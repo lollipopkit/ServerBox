@@ -22,7 +22,7 @@ use tokio::sync::Mutex;
 
 use super::authz;
 use super::desk::{Level, Source, account};
-use super::ws::audit::{Action, Event, Kind, Outcome, peer_ip};
+use super::ws::audit::{Action, Event, Kind, Outcome, client_ip};
 use super::desk_themes::{Fetch, HttpFetch};
 use super::server::AppState;
 
@@ -345,7 +345,7 @@ pub async fn start(
         &limits,
     )
     .await;
-    let event = Event::new(Kind::Machine, Action::Open, Outcome::Ok).remote_ip(peer_ip(&req));
+    let event = Event::new(Kind::Machine, Action::Open, Outcome::Ok).remote_ip(client_ip(&req, &state.trusted_proxies));
     match out {
         Ok(out) if out.exit_code == Some(0) => {
             event.detail("update start").record(&state.db).await;
@@ -353,7 +353,7 @@ pub async fn start(
         }
         Ok(out) if out.exit_code == Some(agent::SUDO_REFUSED_EXIT) => {
             Event::new(Kind::Machine, Action::Denied, Outcome::Denied)
-                .remote_ip(peer_ip(&req))
+                .remote_ip(client_ip(&req, &state.trusted_proxies))
                 .detail("update start: sudo refused")
                 .record(&state.db)
                 .await;
@@ -362,7 +362,7 @@ pub async fn start(
         Ok(out) => {
             let why = format!("{}{}", out.stdout, out.stderr).trim().to_string();
             Event::new(Kind::Machine, Action::Open, Outcome::Error)
-                .remote_ip(peer_ip(&req))
+                .remote_ip(client_ip(&req, &state.trusted_proxies))
                 .detail("update start failed")
                 .record(&state.db)
                 .await;

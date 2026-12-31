@@ -3,6 +3,7 @@
 //! host and other plugins publish, instead of a probe that reads it again.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Bound;
 use std::time::{Duration, Instant};
 
 use crate::metrics::{MetricSample, MetricValue, valid_metric_key};
@@ -73,6 +74,45 @@ type Labels = Vec<(String, String)>;
 struct Told {
     at: Option<Instant>,
     values: BTreeMap<(String, Labels), MetricValue>,
+    /// Last emitted metric key name when a cycle had more than [`MAX_KEYS`]
+    /// distinct changed/gone keys, so the next cycle rotates fairly past it.
+    cursor: Option<String>,
+}
+
+/// Uncommitted metric-watch batch produced by [`Watches::peek_if_epoch`].
+///
+/// Only committed into [`Watches`] once the `metrics-changed` hook succeeds so
+/// transient delivery failures or cancellations never drop steady-state changes.
+pub struct PendingWatch {
+    target: String,
+    target_epoch: Option<u64>,
+    keys: Vec<String>,
+    snapshot: BTreeMap<(String, Labels), MetricValue>,
+    next_cursor: Option<String>,
+    now: Instant,
+}
+
+impl PendingWatch {
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+
+    pub(crate) fn with_target_epoch(mut self, target_epoch: u64) -> Self {
+        self.target_epoch = Some(target_epoch);
+        self
+    }
+
+    pub(crate) fn target_epoch(&self) -> Option<u64> {
+        self.target_epoch
+    }
+
+    pub fn keys(&self) -> &[String] {
+        &self.keys
+    }
+
+    pub fn into_keys(self) -> Vec<String> {
+        self.keys
+    }
 }
 
 /// Every plugin's, by plugin and server, with monotonic epochs bumped on
@@ -89,6 +129,129 @@ impl Watches {
     pub fn epoch(&self, plugin: &str) -> u64 {
         self.global_epoch
             .wrapping_add(self.plugin_epochs.get(plugin).copied().unwrap_or(0))
+    }
+
+    /// Whether [plugin] is past [`WATCH_MIN_INTERVAL`] for [target] at [now].
+    pub fn is_ready(&self, plugin: &str, target: &str, now: Instant) -> bool {
+        let map_key = (plugin.to_string(), target.to_string());
+        !self.told.get(&map_key).is_some_and(|existing| {
+            existing.at.is_some_and(|at| now.saturating_duration_since(at) < WATCH_MIN_INTERVAL)
+        })
+    }
+
+    /// Peeks up to [`MAX_KEYS`] changed or gone metric keys for [plugin] on
+    /// [target] without mutating watch state; call [`Self::commit_if_epoch`]
+    /// after hook delivery succeeds, or [`Self::note_attempt_if_epoch`] on
+    /// failure to preserve changes while still respecting [`WATCH_MIN_INTERVAL`].
+    pub fn peek_if_epoch(
+        &self,
+        plugin: &str,
+        expected_epoch: Option<u64>,
+        target: &str,
+        samples: Vec<MetricSample>,
+        now: Instant,
+    ) -> Option<PendingWatch> {
+        if expected_epoch.is_some_and(|exp| self.epoch(plugin) != exp) {
+            return None;
+        }
+        let map_key = (plugin.to_string(), target.to_string());
+        let existing = self.told.get(&map_key);
+        if existing.is_some_and(|e| e.at.is_some_and(|at| now.saturating_duration_since(at) < WATCH_MIN_INTERVAL)) {
+            return None;
+        }
+        let now_values: BTreeMap<_, _> = samples.into_iter().map(|s| ((s.key, s.labels), s.value)).collect();
+        let existing_values = existing.map(|t| &t.values);
+        let mut all_changed = BTreeSet::new();
+        for (id, value) in &now_values {
+            if existing_values.and_then(|v| v.get(id)) != Some(value) {
+                all_changed.insert(id.0.clone());
+            }
+        }
+        if let Some(values) = existing_values {
+            for id in values.keys() {
+                if !now_values.contains_key(id) {
+                    all_changed.insert(id.0.clone());
+                }
+            }
+        }
+        if all_changed.is_empty() {
+            return None;
+        }
+        let (keys, next_cursor) = if all_changed.len() <= MAX_KEYS {
+            (all_changed.into_iter().collect::<Vec<_>>(), None)
+        } else {
+            let cursor = existing.and_then(|e| e.cursor.as_deref());
+            let mut picked = Vec::with_capacity(MAX_KEYS);
+            if let Some(after) = cursor {
+                for key in all_changed.range::<str, _>((Bound::Excluded(after), Bound::Unbounded)) {
+                    picked.push(key.clone());
+                    if picked.len() >= MAX_KEYS {
+                        break;
+                    }
+                }
+                if picked.len() < MAX_KEYS {
+                    for key in all_changed.range::<str, _>((Bound::Unbounded, Bound::Included(after))) {
+                        picked.push(key.clone());
+                        if picked.len() >= MAX_KEYS {
+                            break;
+                        }
+                    }
+                }
+            } else {
+                picked.extend(all_changed.into_iter().take(MAX_KEYS));
+            }
+            let next = picked.last().cloned();
+            (picked, next)
+        };
+        let key_set: BTreeSet<&str> = keys.iter().map(String::as_str).collect();
+        let snapshot = now_values
+            .into_iter()
+            .filter(|(id, _)| key_set.contains(id.0.as_str()))
+            .collect();
+        Some(PendingWatch {
+            target: target.to_string(),
+            target_epoch: None,
+            keys,
+            snapshot,
+            next_cursor,
+            now,
+        })
+    }
+
+    /// Commits a previously peeked watch batch after successful delivery.
+    pub fn commit_if_epoch(
+        &mut self,
+        plugin: &str,
+        expected_epoch: Option<u64>,
+        pending: PendingWatch,
+    ) -> bool {
+        if expected_epoch.is_some_and(|exp| self.epoch(plugin) != exp) {
+            return false;
+        }
+        let key_set: BTreeSet<&str> = pending.keys.iter().map(String::as_str).collect();
+        let map_key = (plugin.to_string(), pending.target);
+        let told = self.told.entry(map_key).or_default();
+        told.at = Some(pending.now);
+        told.cursor = pending.next_cursor;
+        told.values.retain(|id, _| !key_set.contains(id.0.as_str()) || pending.snapshot.contains_key(id));
+        told.values.extend(pending.snapshot);
+        true
+    }
+
+    /// Records a failed delivery timestamp so retries still obey
+    /// [`WATCH_MIN_INTERVAL`] without marking the changed values as delivered.
+    pub fn note_attempt_if_epoch(
+        &mut self,
+        plugin: &str,
+        expected_epoch: Option<u64>,
+        target: &str,
+        now: Instant,
+    ) {
+        if expected_epoch.is_some_and(|exp| self.epoch(plugin) != exp) {
+            return;
+        }
+        let map_key = (plugin.to_string(), target.to_string());
+        self.told.entry(map_key).or_default().at = Some(now);
     }
 
     /// The keys of [samples] with another value than [plugin] was last told of
@@ -108,49 +271,12 @@ impl Watches {
         samples: Vec<MetricSample>,
         now: Instant,
     ) -> Vec<String> {
-        if expected_epoch.is_some_and(|exp| self.epoch(plugin) != exp) {
+        let Some(pending) = self.peek_if_epoch(plugin, expected_epoch, target, samples, now) else {
             return Vec::new();
-        }
-        let map_key = (plugin.to_string(), target.to_string());
-        if let Some(existing) = self.told.get(&map_key)
-            && existing.at.is_some_and(|at| now.saturating_duration_since(at) < WATCH_MIN_INTERVAL)
-        {
-            return Vec::new();
-        }
-        let now_values: BTreeMap<_, _> = samples.into_iter().map(|s| ((s.key, s.labels), s.value)).collect();
-        let mut keys = BTreeSet::new();
-        let existing_values = self.told.get(&map_key).map(|t| &t.values);
-        // Deduplicate metric keys BEFORE applying `MAX_KEYS` so a single key
-        // with >=64 label series can never starve later keys or `gone` keys.
-        for (id, value) in &now_values {
-            if existing_values.and_then(|v| v.get(id)) != Some(value) {
-                keys.insert(id.0.clone());
-                if keys.len() >= MAX_KEYS {
-                    break;
-                }
-            }
-        }
-        if keys.len() < MAX_KEYS
-            && let Some(values) = existing_values
-        {
-            for id in values.keys() {
-                if !now_values.contains_key(id) {
-                    keys.insert(id.0.clone());
-                    if keys.len() >= MAX_KEYS {
-                        break;
-                    }
-                }
-            }
-        }
-        if keys.is_empty() {
-            return Vec::new();
-        }
-        let told = self.told.entry(map_key).or_default();
-        told.at = Some(now);
-        // Only what is told of now counts as told.
-        told.values.retain(|id, _| !keys.contains(&id.0) || now_values.contains_key(id));
-        told.values.extend(now_values.into_iter().filter(|(id, _)| keys.contains(&id.0)));
-        keys.into_iter().collect()
+        };
+        let keys = pending.keys.clone();
+        self.commit_if_epoch(plugin, expected_epoch, pending);
+        keys
     }
 
     pub fn forget_plugin(&mut self, plugin: &str) {
@@ -248,5 +374,39 @@ mod tests {
         w3.forget_all();
         assert!(w3.changed_if_epoch("a", Some(ep2), "s", vec![sample("core.x", None, 1.0)], start).is_empty());
         assert!(w3.told.is_empty());
+    }
+
+    #[test]
+    fn round_robin_prevents_starvation_and_uncommitted_peek_retries() {
+        let mut watches = Watches::default();
+        let start = Instant::now();
+        // 80 keys all changing every tick: cursor rotation delivers every key
+        // (and gone keys) fairly within 2 ticks instead of starving keys >= 64.
+        let batch = |v: f64| (0..80).map(|i| sample(&format!("core.k{i:03}"), None, v)).collect::<Vec<_>>();
+        let first = watches.changed("a", "s", batch(1.0), start);
+        assert_eq!(first.len(), MAX_KEYS);
+        assert!(first.contains(&"core.k000".to_string()));
+        let second = watches.changed("a", "s", batch(2.0), start + WATCH_MIN_INTERVAL);
+        assert_eq!(second.len(), MAX_KEYS);
+        assert!(second.contains(&"core.k079".to_string()), "tail keys must not starve: {second:?}");
+
+        // Peek without commit + note_attempt throttles retry while preserving diff.
+        let mut w = Watches::default();
+        let ep = w.epoch("a");
+        let p1 = w.peek_if_epoch("a", Some(ep), "s", vec![sample("core.state", None, 1.0)], start).unwrap();
+        assert_eq!(p1.keys(), ["core.state"]);
+        w.note_attempt_if_epoch("a", Some(ep), "s", start);
+        // Throttled immediately after failed attempt.
+        assert!(w.peek_if_epoch("a", Some(ep), "s", vec![sample("core.state", None, 1.0)], start + Duration::from_secs(1)).is_none());
+        // After interval, same steady-state value is still delivered until committed.
+        let p2 = w
+            .peek_if_epoch("a", Some(ep), "s", vec![sample("core.state", None, 1.0)], start + WATCH_MIN_INTERVAL)
+            .unwrap();
+        assert_eq!(p2.keys(), ["core.state"]);
+        assert!(w.commit_if_epoch("a", Some(ep), p2));
+        assert!(
+            w.peek_if_epoch("a", Some(ep), "s", vec![sample("core.state", None, 1.0)], start + WATCH_MIN_INTERVAL * 2)
+                .is_none()
+        );
     }
 }

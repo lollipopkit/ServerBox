@@ -112,7 +112,7 @@ pub async fn rdp_ws(
     req: HttpRequest,
     app_state: Arc<AppState>,
 ) -> Result<HttpResponse, WebError> {
-    let remote_ip = audit::peer_ip(&req);
+    let remote_ip = audit::client_ip(&req, &app_state.trusted_proxies);
     if !super::origin_allowed(&req, &app_state.config.get_server().cors_allowed_origins) {
         Event::new(Kind::Stream, Action::Denied, Outcome::Denied)
             .remote_ip(remote_ip)

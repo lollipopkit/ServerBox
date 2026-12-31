@@ -25,35 +25,64 @@ Future<void> showPluginSettingsSheet(
     return Toast.error('$e');
   }
   if (!context.mounted) return;
+  final expectedSecretKeys = [
+    for (final f in current.fields)
+      if (f.kind is ffi.PluginSettingKind_Secret) f.key,
+  ];
   final form = PluginSettingsForm(
     current.fields,
     secrets: current.secrets,
-    save: (values) => notifier.saveSettings(plugin.id, values),
+    save: (values) => notifier.saveSettings(
+      plugin.id,
+      values,
+      expectedGeneration: plugin.generation,
+      expectedSecretKeys: expectedSecretKeys,
+    ),
     onlyChanged: true,
   );
+  VoidCallback? closeSheet;
+  var sheetClosed = false;
   var saving = false;
   Future<void> save() async {
-    if (saving) return;
+    if (saving || sheetClosed) return;
     saving = true;
     try {
-      if (!await ensureVaultPersisted(context) || !context.mounted) return;
-      if (await form.submit() && context.mounted) context.popSheet();
+      if (!await ensureVaultPersisted(context) || sheetClosed) return;
+      if (await form.submit() && !sheetClosed) {
+        sheetClosed = true;
+        closeSheet?.call();
+        closeSheet = null;
+      }
     } finally {
       saving = false;
     }
   }
 
-  await context.showSheet<void>(
-    title: '${plugin.title} · ${libL10n.setting}',
-    child: DisposeWith(
-      notifiers: [form],
-      child: SingleChildScrollView(child: PluginSettingsFields(form: form, onSubmit: save)),
-    ),
-    actions: [
-      Btn.cancel(),
-      Btn.text(text: libL10n.save, onTap: save),
-    ],
-  );
+  try {
+    await context.showSheet<void>(
+      title: '${plugin.title} · ${libL10n.setting}',
+      onShown: (close) {
+        if (sheetClosed) {
+          close();
+        } else {
+          closeSheet = close;
+        }
+      },
+      child: DisposeWith(
+        notifiers: [form],
+        child: SingleChildScrollView(
+          child: PluginSettingsFields(form: form, onSubmit: save),
+        ),
+      ),
+      actions: [
+        Btn.cancel(),
+        Btn.text(text: libL10n.save, onTap: save),
+      ],
+    );
+  } finally {
+    sheetClosed = true;
+    closeSheet = null;
+  }
 }
 
 /// What is typed into a settings form, and what is wrong with it.
@@ -116,6 +145,7 @@ final class PluginSettingsForm extends ChangeNotifier {
   /// Takes the secret [key] away once saved.
   void clearSecret(String key) {
     _set.remove(key);
+    errors.remove(key);
     controllers[key]?.clear();
     notifyListeners();
   }
@@ -229,20 +259,33 @@ final class PluginSettingsFields extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: form,
-    builder: (context, _) => Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final field in form.fields) ...[
-          _field(field),
-          if (field.description case final description?)
+    builder: (context, _) {
+      final knownKeys = {for (final f in form.fields) f.key};
+      final orphanErrors = [
+        for (final entry in form.errors.entries)
+          if (!knownKeys.contains(entry.key))
+            '${entry.key}: ${_describeUnmatched(entry.value)}',
+      ];
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final field in form.fields) ...[
+            _field(field),
+            if (field.description case final description?)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+                child: Text(description, style: UIs.text12Grey),
+              ),
+          ],
+          if (orphanErrors.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
-              child: Text(description, style: UIs.text12Grey),
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+              child: Text(orphanErrors.join('\n'), style: UIs.textRed),
             ),
         ],
-      ],
-    ),
+      );
+    },
   );
 
   Widget _field(ffi.PluginSetting field) {
@@ -295,15 +338,25 @@ final class PluginSettingsFields extends StatelessWidget {
             ),
         ],
       ),
-      ffi.PluginSettingKind_Flag() => CardX(
-        child: ListTile(
-          title: Text(field.title),
-          trailing: SwitchX(
-            value: form.values[key] == true,
-            onChanged: (v) => form.put(key, v),
+      ffi.PluginSettingKind_Flag() => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          CardX(
+            child: ListTile(
+              title: Text(field.title),
+              trailing: SwitchX(
+                value: form.values[key] == true,
+                onChanged: (v) => form.put(key, v),
+              ),
+              onTap: () => form.put(key, form.values[key] != true),
+            ),
           ),
-          onTap: () => form.put(key, form.values[key] != true),
-        ),
+          if (errorText != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+              child: Text(errorText, style: UIs.textRed),
+            ),
+        ],
       ),
       ffi.PluginSettingKind_Select(:final options) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -337,6 +390,17 @@ final class PluginSettingsFields extends StatelessWidget {
     required bool isFocused,
     required int? maxLength,
   }) => null;
+
+  static String _describeUnmatched(ffi.PluginSettingError error) =>
+      switch (error) {
+        ffi.PluginSettingError.required_ => l10n.pluginSettingRequired,
+        ffi.PluginSettingError.wrongType => l10n.pluginSettingNumber,
+        ffi.PluginSettingError.notWhole => l10n.pluginSettingWhole,
+        ffi.PluginSettingError.outOfRange ||
+        ffi.PluginSettingError.tooLong ||
+        ffi.PluginSettingError.notAnOption ||
+        ffi.PluginSettingError.unknown => libL10n.invalid,
+      };
 
   static String _describe(ffi.PluginSetting field, ffi.PluginSettingError error) =>
       switch (error) {

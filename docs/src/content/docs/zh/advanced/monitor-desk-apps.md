@@ -23,7 +23,7 @@ description: 在 Monitor 面板的桌面中安装第三方应用
 
 1. 在面板中打开 **设置 → 应用**。
 2. 在 **已安装** 下选择 **安装…**，选择 `.fsba` 包。Monitor 会检查这个包，检查不
-   通过时拒绝安装，例如 manifest 含有未知字段，或包内有指向包外的条目。
+   通过时拒绝安装，例如 manifest 校验失败，或包内有指向包外的条目。
 3. 应用会显示为 **待批准**。选择 **批准**，阅读它申请的权限，然后输入你的密码。
 
 批准后，应用会出现在 **全部应用** 中。其他已打开的桌面在下次启动时
@@ -48,7 +48,7 @@ description: 在 Monitor 面板的桌面中安装第三方应用
 | `events` | 仅 `wasm`：接收容器与 Web 应用变更以及告警规则触发的事件 |
 | `guard` | 仅 `wasm`：在对容器、Web 应用、文件或电源进行操作前接受询问，并可拒绝 |
 
-后端能做什么，由应用批准时获得的权限和 Monitor 的传输规则决定：`process`、`root`、`providers` 和 `network`
+后端能做什么，由应用批准时获得的权限和 Monitor 的传输规则决定：`process`、`exec-argv`、`root`、`providers` 和 `network`
 与 Monitor 的其他功能一样，需要 HTTPS 或同机调用方。它们能访问的范围就是 Monitor 运行所用的
 系统账户能访问的范围，见[访问](/docs/zh/advanced/monitor-agent/#访问)。
 

@@ -908,6 +908,12 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
       scheduleMicrotask(() {
         if (_disposed) return;
         unawaited(_listenEvents(svc, cursor));
+        unawaited(() async {
+          for (final p in initial) {
+            if (_disposed) return;
+            await svc.scrubMismatchedSettings(p, touchBackup: false);
+          }
+        }());
         unawaited(
           svc
               .ensureBundledPlugins(locale: locale)
@@ -985,6 +991,11 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
                   .read(pluginMetricsRevisionsProvider.notifier)
                   .syncAllFromBackend();
               await _reloadList(svc, clearReloadError: true);
+              if (_disposed) break;
+              final reloaded = state.asData?.value.byId(id);
+              if (reloaded != null) {
+                await svc.scrubMismatchedSettings(reloaded);
+              }
             case ffi.PluginWatchEvent_PermissionsChanged(:final id) ||
                 ffi.PluginWatchEvent_Toggled(:final id):
               svc.invalidateUiSpecCache(pluginId: id);
@@ -1051,6 +1062,14 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     await _reloadList(svc);
   }
 
+  /// Queries the runtime directly for the live installed registration of [id],
+  /// bypassing any in-flight refresh or stale provider cache.
+  Future<ffi.PluginInfo?> livePluginById(String id) async {
+    final svc = ref.read(pluginServiceProvider);
+    await svc.init();
+    return (await svc.list(locale: _locale)).where((p) => p.id == id).firstOrNull;
+  }
+
   Future<ffi.PluginPreview> inspectFsba(List<int> bytes) async {
     final svc = ref.read(pluginServiceProvider);
     await svc.init();
@@ -1069,6 +1088,8 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    ffi.PluginGuardInfo? reviewedGuards,
+    ffi.PluginExpectedInstall? expectedState,
   }) async {
     final svc = ref.read(pluginServiceProvider);
     await svc.init();
@@ -1079,6 +1100,8 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
       reviewedPermissions: reviewedPermissions,
       reviewedExecAllow: reviewedExecAllow,
       reviewedHttpAllow: reviewedHttpAllow,
+      reviewedGuards: reviewedGuards,
+      expectedState: expectedState,
     );
     PluginImageCache.evictPlugin(info.id);
     syncPluginInstallOrder([info.id]);
@@ -1171,11 +1194,18 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
   /// wrong with them when they were not kept.
   Future<List<ffi.PluginSettingProblem>> saveSettings(
     String id,
-    Map<String, Object?> values,
-  ) async {
+    Map<String, Object?> values, {
+    BigInt? expectedGeneration,
+    List<String>? expectedSecretKeys,
+  }) async {
     final saved = await ref
         .read(pluginServiceProvider)
-        .saveSettings(id, values);
+        .saveSettings(
+          id,
+          values,
+          expectedGeneration: expectedGeneration,
+          expectedSecretKeys: expectedSecretKeys,
+        );
     if (!_disposed && saved.changed.isNotEmpty) {
       unawaited(
         ref

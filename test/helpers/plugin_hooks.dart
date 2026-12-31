@@ -156,6 +156,7 @@ class RecordingHooks implements PluginFfiAdapter {
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
     String? only,
+    String? scope,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,
@@ -177,6 +178,7 @@ class RecordingHooks implements PluginFfiAdapter {
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
     required String targetId,
+    String? scope,
     required String locale,
     List<String>? excludedPlugins,
   }) async {
@@ -191,6 +193,7 @@ class RecordingHooks implements PluginFfiAdapter {
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
     required String targetId,
+    String? scope,
     required String locale,
     List<String>? excludedPlugins,
   }) async {

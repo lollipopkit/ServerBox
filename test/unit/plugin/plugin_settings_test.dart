@@ -32,7 +32,7 @@ void main() {
     Future<List<String>> put(
       Map<String, Object?> values, [
       Map<String, String?> secrets = const {},
-    ]) => PluginSettings.put(_id, values: values, secrets: secrets);
+    ]) async => (await PluginSettings.put(_id, values: values, secrets: secrets)).changed;
 
     expect(await put({'a': 1, 'b': true}, {'token': 's3cret'}), [
       'token',
@@ -93,10 +93,13 @@ void main() {
       value: '{not valid json',
     );
     expect(await PluginSettings.secretsOf(_id), isEmpty);
-    expect(
-      await PluginSettings.put(_id, values: const {}, secrets: {'t': 'ok'}),
-      ['t'],
+    final saved = await PluginSettings.put(
+      _id,
+      values: const {},
+      secrets: {'t': 'ok'},
     );
+    expect(saved.changed, ['t']);
+    expect(saved.plainChanged, isFalse);
     expect(await PluginSettings.secretsOf(_id), {'t': 'ok'});
   });
 

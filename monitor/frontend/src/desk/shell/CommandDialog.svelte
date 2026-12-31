@@ -74,20 +74,39 @@
       else close()
     } catch (e) {
       if (ac.signal.aborted || desk.command !== run) return
-      const body = e instanceof ApiError ? (e.body as { problems?: AppForm['problems']; message?: string } | undefined) : undefined
-      const code = e instanceof ApiError ? e.code : undefined
+      const body =
+        e instanceof ApiError
+          ? (e.body as { problems?: AppForm['problems']; message?: string; error?: string } | undefined)
+          : undefined
+      const code = e instanceof ApiError ? (e.code ?? body?.error) : undefined
       asking = true
-      if (body?.problems) form.problems = body.problems
-      else if (code === 'permissionDenied' && body?.message === 'sudo') await askSudo()
-      else error = code === 'sudo_rejected' ? $LL.storageSudoRejected() : errorText(e)
+      if (body?.problems) {
+        form.problems = body.problems
+        const known = new Set(form.fields.map((f) => f.key))
+        const unmatched = Object.entries(body.problems)
+          .filter(([k]) => !known.has(k))
+          .map(([k, p]) => `${k}: ${p}`)
+        if (unmatched.length > 0) error = unmatched.join('\n')
+      } else if (code === 'permissionDenied' && body?.message === 'sudo') {
+        await askSudo(ac.signal)
+      } else if (code === 'sudo_rejected') {
+        if (sudo) sudo = { ...sudo, remembered: false }
+        error = $LL.storageSudoRejected()
+      } else if (code === 'sudo_unavailable') {
+        error = $LL.storageSudoUnavailable()
+      } else {
+        error = errorText(e)
+      }
     } finally {
       if (controller === ac) controller = null
       busy = false
     }
   }
 
-  async function askSudo() {
-    sudo = await deskApi.sudoRemembered(desk.entry).catch(() => ({ remembered: false }))
+  async function askSudo(signal: AbortSignal) {
+    const res = await deskApi.sudoRemembered(desk.entry, signal).catch(() => ({ remembered: false }))
+    if (signal.aborted || desk.command !== run) return
+    sudo = res
   }
 
   function submit(event: SubmitEvent) {
@@ -112,7 +131,7 @@
         />
         {#if password}<Checkbox bind:checked={remember} label={$LL.deskAppSudoRemember()} />{/if}
       {/if}
-      {#if error}<p class="text-[13px] text-(--color-danger)" role="alert">{error}</p>{/if}
+      {#if error}<p class="whitespace-pre-line text-[13px] text-(--color-danger)" role="alert">{error}</p>{/if}
     </form>
   {:else}
     <Spinner />

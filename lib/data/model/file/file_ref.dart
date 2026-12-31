@@ -39,17 +39,22 @@ sealed class FileRef {
 
   /// The server it is on, or null for this device.
   String? get serverId => switch (this) {
-    LocalFileRef() => null,
+    LocalFileRef(:final guardServerId) => guardServerId,
     SshFileRef(:final spi) || MonitorFileRef(:final spi) => spi.id,
   };
 }
 
 /// This device.
 final class LocalFileRef extends FileRef {
-  const LocalFileRef(this.path);
+  const LocalFileRef(this.path, {this.guardServerId});
 
   @override
   final String path;
+
+  /// Server ID when this local path is accessed via a configured local server
+  /// (`Spi`), so `file-delete` guards apply uniformly to Delete, Replace, and
+  /// Move without affecting filesystem path equality.
+  final String? guardServerId;
 
   /// Normalized path for equality and [child]: on Windows, `\` is folded to `/`
   /// so a ref built with `Pfs.seperator` and one built by [child] (`/`) read as
@@ -60,7 +65,10 @@ final class LocalFileRef extends FileRef {
   @override
   LocalFileRef child(String name) {
     final dir = _normalizedPath;
-    return LocalFileRef(dir.endsWith('/') ? '$dir$name' : '$dir/$name');
+    return LocalFileRef(
+      dir.endsWith('/') ? '$dir$name' : '$dir/$name',
+      guardServerId: guardServerId,
+    );
   }
 
   /// The directory it is in, whichever separator [path] is written with.

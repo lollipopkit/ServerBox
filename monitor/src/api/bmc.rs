@@ -203,7 +203,7 @@ pub async fn replace(
     };
     let outcome = if result.is_ok() { Outcome::Ok } else { Outcome::Error };
     Event::new(Kind::Machine, Action::Write, outcome)
-        .remote_ip(super::ws::audit::peer_ip(&req))
+        .remote_ip(super::ws::audit::client_ip(&req, &state.trusted_proxies))
         .detail(format!("bmc replace: {names}"))
         .record(&state.db)
         .await;

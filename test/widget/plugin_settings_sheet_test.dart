@@ -64,12 +64,18 @@ class _Settings extends RecordingHooks {
   ) async => _fields;
 
   @override
-  Future<List<PluginSettingProblem>> checkSettings(
+  Future<PluginSettingsCheck> checkSettings(
     String id,
-    String values,
-  ) async {
+    String values, {
+    BigInt? expectedGeneration,
+    List<String>? expectedSecretKeys,
+  }) async {
     checked.add((jsonDecode(values) as Map).cast());
-    return problems;
+    return PluginSettingsCheck(
+      problems: problems,
+      secretKeys: const ['token'],
+      generation: expectedGeneration ?? BigInt.one,
+    );
   }
 }
 

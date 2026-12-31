@@ -2,14 +2,14 @@
 //! explicit permission approval (preventing silent privilege escalation on
 //! upgrade/reload), and non-blocking local development directory watching.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use thiserror::Error;
 use tokio::sync::{Semaphore, broadcast, watch};
 use tokio::time::{Instant as TokioInstant, timeout_at};
@@ -32,10 +32,11 @@ use crate::probes::{
 };
 use crate::profile::Usage;
 use crate::revocation::Revocations;
-use crate::settings::SettingDef;
+use crate::settings::{SettingDef, SettingError};
 use crate::sign::{replaces, same_publisher_key};
 use crate::runtime::{
     AppError, AppHost, ComponentBackend, ExportKind, ExportedMethod, InvokeError, PureSpecHost,
+    wait_cancelled,
 };
 
 static ARCHIVE_NONCE: AtomicU64 = AtomicU64::new(1);
@@ -87,6 +88,14 @@ fn write_package_archive(
     }
 }
 
+/// Atomic result of [`PluginManager::check_settings_checked`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingsCheck {
+    pub problems: Vec<(String, Option<SettingError>)>,
+    pub secret_keys: Vec<String>,
+    pub generation: u64,
+}
+
 /// Aborts a spawned helper task when dropped.
 pub struct AbortOnDrop(pub Option<tokio::task::JoinHandle<()>>);
 
@@ -133,7 +142,7 @@ pub enum PluginSource {
     DevDir { dir: PathBuf },
 }
 
-const CACHED_META_SCHEMA_VERSION: u32 = 9;
+const CACHED_META_SCHEMA_VERSION: u32 = 10;
 const CACHED_META_RUNTIME_ABI: &str = concat!(env!("CARGO_PKG_VERSION"), ":wit-app-0.1.0");
 
 /// Cached manifest and export metadata persisted inside `registry.json` so
@@ -260,6 +269,13 @@ struct RegistryRecord {
     rolled_back_from: Option<String>,
     #[serde(default)]
     approved_permissions: Vec<String>,
+    /// Allowlisted executables in effect when `"exec-argv"` was approved, so
+    /// dev-plugin restores and unresolved replacements detect widened allowlists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    approved_exec_allow: Option<Vec<String>>,
+    /// Allowlisted HTTP targets in effect when `"network"` was approved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    approved_http_allow: Option<Vec<String>>,
     /// Guard declaration in effect when `"guard"` was approved, so dev-plugin
     /// restores detect widened guard scopes even without `cached_meta`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -360,8 +376,13 @@ pub struct PluginSnapshot {
     pub has_web_ui: bool,
     /// Whether it declares settings ([`PluginManager::settings`]).
     pub has_settings: bool,
+    /// Title in English (stable across UI locales for Agent/MCP tool metadata).
+    pub english_title: String,
     /// What it offers to run ([`PluginManager::run_command`]), in one language.
     pub commands: Vec<CommandDef>,
+    /// Unlocalized command definitions preserving English titles/descriptions
+    /// for stable Agent/MCP tool schemas.
+    pub raw_commands: Vec<CommandDef>,
     /// Pre-action guard declaration (`manifest.guards`), if any.
     pub guards: Option<GuardDef>,
     pub has_dependencies: bool,
@@ -556,6 +577,7 @@ impl LazyBackend {
                 missing.join(", ")
             )));
         }
+        pkg.manifest.check_exports(&backend).map_err(ManagerError::Compile)?;
         if *scope_rx.borrow() {
             return Err(ManagerError::Superseded(self.expected_id.clone()));
         }
@@ -654,6 +676,16 @@ impl LivePlugin {
             previous: self.previous.clone(),
             rolled_back_from: self.rolled_back_from.clone(),
             approved_permissions: self.approved_permissions.clone(),
+            approved_exec_allow: self
+                .approved_permissions
+                .iter()
+                .any(|p| p == "exec-argv")
+                .then(|| self.manifest.exec_allow.clone()),
+            approved_http_allow: self
+                .approved_permissions
+                .iter()
+                .any(|p| p == "network")
+                .then(|| self.manifest.http_allow.clone()),
             approved_guards: self
                 .approved_permissions
                 .iter()
@@ -732,7 +764,9 @@ impl LivePlugin {
             subscribed_hooks: self.subscribed_hooks.clone().unwrap_or_default(),
             has_web_ui: self.has_web_ui,
             has_settings: !self.manifest.settings.is_empty(),
+            english_title: self.manifest.title_for("en"),
             commands: self.manifest.commands.iter().map(|c| c.clone().localized(locale)).collect(),
+            raw_commands: self.manifest.commands.clone(),
             guards: self.manifest.guards.clone(),
             has_dependencies: !self.manifest.dependencies.is_empty(),
             methods: self.methods.clone(),
@@ -820,6 +854,10 @@ pub struct PluginManager {
     /// Per-plugin guard concurrency caps preventing one slow/stuck fail-closed
     /// guard from monopolizing `guard_slots` and starving unrelated guards.
     guard_per_plugin: Mutex<HashMap<String, Arc<Semaphore>>>,
+    /// In-flight `(plugin_id, target_id)` metric-change hook deliveries so
+    /// concurrent `dispatch_metric_changes` calls never double-deliver or race
+    /// out-of-order commits.
+    visiting_metrics: Arc<Mutex<HashSet<(String, String)>>>,
 }
 
 /// Manifest/instance snapshot reviewed by the user before approving permissions.
@@ -921,6 +959,7 @@ impl PluginManager {
             hook_rate: Arc::new(Mutex::new(HookRate::default())),
             guard_slots: Arc::new(Semaphore::new(16)),
             guard_per_plugin: Mutex::new(HashMap::new()),
+            visiting_metrics: Arc::new(Mutex::new(HashSet::new())),
         };
         match std::fs::read_to_string(mgr.revocations_path()) {
             Ok(raw) => match Revocations::read(&raw) {
@@ -1292,7 +1331,8 @@ impl PluginManager {
                                             Ok(backend)
                                                 if backend
                                                     .missing_permissions(&pkg.manifest.permissions)
-                                                    .is_empty() =>
+                                                    .is_empty()
+                                                    && pkg.manifest.check_exports(&backend).is_ok() =>
                                             {
                                                 // Drop raw Wasm bytes immediately so parallel workers do
                                                 // not retain every decoded archive in memory until merge.
@@ -1350,24 +1390,56 @@ impl PluginManager {
                             persist_upgraded_registry = true;
                         }
                         let approved_permissions = if matches!(rec.source, PluginSource::DevDir { .. }) {
-                            let next = if guards_widened(
-                                rec.approved_guards.as_ref(),
-                                pkg.manifest.guards.as_ref(),
-                            ) {
-                                rec.approved_permissions
-                                    .iter()
-                                    .filter(|p| p.as_str() != GUARD_PERMISSION)
-                                    .cloned()
-                                    .collect()
-                            } else {
-                                rec.approved_permissions.clone()
-                            };
+                            let drop_exec = rec
+                                .approved_permissions
+                                .iter()
+                                .any(|p| p == "exec-argv")
+                                && rec.approved_exec_allow.as_deref().is_none_or(|prev| {
+                                    exec_allow_widened(prev, &pkg.manifest.exec_allow)
+                                });
+                            let drop_http = rec
+                                .approved_permissions
+                                .iter()
+                                .any(|p| p == "network")
+                                && rec.approved_http_allow.as_deref().is_none_or(|prev| {
+                                    http_allow_widened(prev, &pkg.manifest.http_allow)
+                                });
+                            let drop_guard = rec
+                                .approved_permissions
+                                .iter()
+                                .any(|p| p == GUARD_PERMISSION)
+                                && guards_widened(
+                                    rec.approved_guards.as_ref(),
+                                    pkg.manifest.guards.as_ref(),
+                                );
+                            let next: Vec<String> = rec
+                                .approved_permissions
+                                .iter()
+                                .filter(|p| {
+                                    !(drop_exec && p.as_str() == "exec-argv")
+                                        && !(drop_http && p.as_str() == "network")
+                                        && !(drop_guard && p.as_str() == GUARD_PERMISSION)
+                                })
+                                .cloned()
+                                .collect();
+                            let next_exec = next
+                                .iter()
+                                .any(|p| p == "exec-argv")
+                                .then(|| pkg.manifest.exec_allow.clone());
+                            let next_http = next
+                                .iter()
+                                .any(|p| p == "network")
+                                .then(|| pkg.manifest.http_allow.clone());
                             let next_guards = next
                                 .iter()
                                 .any(|p| p == GUARD_PERMISSION)
                                 .then(|| pkg.manifest.guards.clone())
                                 .flatten();
-                            if next != rec.approved_permissions || next_guards != rec.approved_guards {
+                            if next != rec.approved_permissions
+                                || next_exec != rec.approved_exec_allow
+                                || next_http != rec.approved_http_allow
+                                || next_guards != rec.approved_guards
+                            {
                                 persist_upgraded_registry = true;
                             }
                             next
@@ -1653,9 +1725,10 @@ impl PluginManager {
             bytes,
             locale,
             approve_permissions,
-            reviewed_permissions,
-            None,
-            None,
+            &ExpectedApproval {
+                permissions: reviewed_permissions,
+                ..Default::default()
+            },
             None,
             None,
             None,
@@ -1673,9 +1746,7 @@ impl PluginManager {
         bytes: &[u8],
         locale: &str,
         approve_permissions: bool,
-        reviewed_permissions: Option<&[String]>,
-        reviewed_exec_allow: Option<&[String]>,
-        reviewed_http_allow: Option<&[String]>,
+        reviewed: &ExpectedApproval<'_>,
         pre_approved_permissions: Option<&[String]>,
         initial_enabled: Option<bool>,
         expected_state: Option<&ExpectedInstallState>,
@@ -1683,18 +1754,23 @@ impl PluginManager {
         let pkg = load_fsba(bytes)?;
         Self::check_host(self.host, &pkg)?;
         if approve_permissions {
-            if let Some(reviewed) = reviewed_permissions
-                && !permission_sets_equal(&pkg.manifest.permissions, reviewed)
+            if let Some(expected_perms) = reviewed.permissions
+                && !permission_sets_equal(&pkg.manifest.permissions, expected_perms)
             {
                 return Err(ManagerError::PermissionsChanged);
             }
-            if let Some(reviewed_allow) = reviewed_exec_allow
-                && !permission_sets_equal(&pkg.manifest.exec_allow, reviewed_allow)
+            if let Some(expected_allow) = reviewed.exec_allow
+                && !permission_sets_equal(&pkg.manifest.exec_allow, expected_allow)
             {
                 return Err(ManagerError::PermissionsChanged);
             }
-            if let Some(reviewed_http) = reviewed_http_allow
-                && !permission_sets_equal(&pkg.manifest.http_allow, reviewed_http)
+            if let Some(expected_http) = reviewed.http_allow
+                && !permission_sets_equal(&pkg.manifest.http_allow, expected_http)
+            {
+                return Err(ManagerError::PermissionsChanged);
+            }
+            if let Some(expected_guards) = reviewed.guards
+                && !guard_defs_equal(pkg.manifest.guards.as_ref(), expected_guards)
             {
                 return Err(ManagerError::PermissionsChanged);
             }
@@ -2046,6 +2122,14 @@ impl PluginManager {
             let mut records = st.records();
             if let Some(rec) = records.iter_mut().find(|r| r.id == id) {
                 rec.approved_permissions = next_approved.clone();
+                rec.approved_exec_allow = next_approved
+                    .iter()
+                    .any(|p| p == "exec-argv")
+                    .then(|| entry.manifest.exec_allow.clone());
+                rec.approved_http_allow = next_approved
+                    .iter()
+                    .any(|p| p == "network")
+                    .then(|| entry.manifest.http_allow.clone());
                 rec.approved_guards = next_approved
                     .iter()
                     .any(|p| p == GUARD_PERMISSION)
@@ -2196,35 +2280,51 @@ impl PluginManager {
                     Some(p.manifest.guards.as_ref()),
                 ),
                 None => match st.unresolved.get(&id) {
-                    Some(u) => (
-                        1,
-                        u.record.enabled || u.record.tripped.is_some() || u.record.withdrawn,
-                        if u.signer_verified {
-                            u.record.approved_permissions.clone()
+                    Some(u) => {
+                        let prev_exec = u
+                            .record
+                            .cached_meta
+                            .as_ref()
+                            .map(|m| m.manifest.exec_allow.as_slice())
+                            .or(u.record.approved_exec_allow.as_deref());
+                        let prev_http = u
+                            .record
+                            .cached_meta
+                            .as_ref()
+                            .map(|m| m.manifest.http_allow.as_slice())
+                            .or(u.record.approved_http_allow.as_deref());
+                        let prev_guards = u
+                            .record
+                            .cached_meta
+                            .as_ref()
+                            .map(|m| m.manifest.guards.as_ref())
+                            .or_else(|| u.record.approved_guards.as_ref().map(Some));
+                        // Fail-safe: when replacing an unresolved record whose prior
+                        // allowlist/guard baseline is unknown, drop the scoped
+                        // permission so the user re-reviews the active manifest.
+                        let retained = if u.signer_verified {
+                            u.record
+                                .approved_permissions
+                                .iter()
+                                .filter(|p| {
+                                    !(p.as_str() == "exec-argv" && prev_exec.is_none())
+                                        && !(p.as_str() == "network" && prev_http.is_none())
+                                        && !(p.as_str() == GUARD_PERMISSION && prev_guards.is_none())
+                                })
+                                .cloned()
+                                .collect()
                         } else {
                             Vec::new()
-                        },
-                        Some(
-                            u.record
-                                .cached_meta
-                                .as_ref()
-                                .map(|m| m.manifest.exec_allow.as_slice())
-                                .unwrap_or(&[]),
-                        ),
-                        Some(
-                            u.record
-                                .cached_meta
-                                .as_ref()
-                                .map(|m| m.manifest.http_allow.as_slice())
-                                .unwrap_or(&[]),
-                        ),
-                        Some(
-                            u.record
-                                .cached_meta
-                                .as_ref()
-                                .and_then(|m| m.manifest.guards.as_ref()),
-                        ),
-                    ),
+                        };
+                        (
+                            1,
+                            u.record.enabled || u.record.tripped.is_some() || u.record.withdrawn,
+                            retained,
+                            prev_exec,
+                            prev_http,
+                            prev_guards,
+                        )
+                    }
                     None => (
                         1,
                         initial_enabled.unwrap_or(true),
@@ -2301,6 +2401,14 @@ impl PluginManager {
                     previous: previous.clone(),
                     rolled_back_from: rolled_back_from.clone(),
                     approved_permissions: approved_permissions.clone(),
+                    approved_exec_allow: approved_permissions
+                        .iter()
+                        .any(|p| p == "exec-argv")
+                        .then(|| pkg.manifest.exec_allow.clone()),
+                    approved_http_allow: approved_permissions
+                        .iter()
+                        .any(|p| p == "network")
+                        .then(|| pkg.manifest.http_allow.clone()),
                     approved_guards: approved_permissions
                         .iter()
                         .any(|p| p == GUARD_PERMISSION)
@@ -2523,6 +2631,14 @@ impl PluginManager {
                 // New code: what the old one did is not its fault.
                 rec.enabled |= rec.tripped.take().is_some() || std::mem::take(&mut rec.withdrawn);
                 rec.approved_permissions = approved_permissions.clone();
+                rec.approved_exec_allow = approved_permissions
+                    .iter()
+                    .any(|p| p == "exec-argv")
+                    .then(|| pkg.manifest.exec_allow.clone());
+                rec.approved_http_allow = approved_permissions
+                    .iter()
+                    .any(|p| p == "network")
+                    .then(|| pkg.manifest.http_allow.clone());
                 rec.approved_guards = approved_permissions
                     .iter()
                     .any(|p| p == GUARD_PERMISSION)
@@ -2669,7 +2785,20 @@ impl PluginManager {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             match st.plugins.get_mut(id) {
                 Some(p) if p.call_identity() == identity && p.enabled => {
-                    p.breaker.record(entry, outcome)
+                    // Never auto-trip a plugin that holds an active approved
+                    // fail-closed guard: disabling it over faults in another
+                    // export would silently turn its guard fail-open.
+                    let has_fail_closed_guard = p
+                        .manifest
+                        .guards
+                        .as_ref()
+                        .is_some_and(|g| g.on_failure == OnFailure::Deny)
+                        && p.policy().has_permission(GUARD_PERMISSION);
+                    if has_fail_closed_guard {
+                        None
+                    } else {
+                        p.breaker.record(entry, outcome)
+                    }
                 }
                 _ => None,
             }
@@ -2920,6 +3049,58 @@ impl PluginManager {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let entry = st.plugins.get(id).ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
         Ok(entry.manifest.settings.clone())
+    }
+
+    /// Atomically checks [values] against [id]'s current settings manifest and
+    /// returns [`SettingsCheck`] under one state lock.
+    ///
+    /// Rejects with [`ManagerError::Superseded`] if [expected_generation]
+    /// differs or if any key in [expected_secret_keys] being written is no
+    /// longer declared `secret` (preventing TOCTOU secret-to-plaintext leaks).
+    pub fn check_settings_checked(
+        &self,
+        id: &str,
+        values: &Map<String, Value>,
+        expected_generation: Option<u64>,
+        expected_secret_keys: Option<&[String]>,
+    ) -> Result<SettingsCheck, ManagerError> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = st.plugins.get(id).ok_or_else(|| ManagerError::NotFound(id.to_string()))?;
+        if let Some(reason) = self.revoked(entry, "en") {
+            return Err(ManagerError::Revoked { reason });
+        }
+        if entry.withdrawn {
+            return Err(ManagerError::Revoked { reason: "plugin withdrawn".to_string() });
+        }
+        if expected_generation.is_some_and(|g| entry.generation != g) {
+            return Err(ManagerError::Superseded(id.to_string()));
+        }
+        let defs = &entry.manifest.settings;
+        if let Some(expected_secrets) = expected_secret_keys {
+            for key in expected_secrets {
+                if values.contains_key(key)
+                    && !defs.iter().any(|d| d.key == *key && d.is_secret())
+                {
+                    return Err(ManagerError::Superseded(id.to_string()));
+                }
+            }
+        }
+        let problems = values
+            .iter()
+            .filter_map(|(key, value)| {
+                let err = match defs.iter().find(|d| d.key == *key) {
+                    Some(def) => def.check(value).err().map(Some)?,
+                    None => None,
+                };
+                Some((key.clone(), err))
+            })
+            .collect();
+        let secret_keys = defs
+            .iter()
+            .filter(|d| d.is_secret())
+            .map(|d| d.key.clone())
+            .collect();
+        Ok(SettingsCheck { problems, secret_keys, generation: entry.generation })
     }
 
     /// What [id]'s calls used since it was loaded, none before its first, and the
@@ -3545,17 +3726,18 @@ impl PluginManager {
                 let backend = match Self::resolve_backend(lazy_backend, cancel_rx.clone()).await {
                     Ok(b) => b,
                     Err(e) => {
-                        return (idx, id, identity, None, Some(Err(InvokeFailure::Manager(e))));
+                        let discovery_failed = cached.is_none();
+                        return (idx, id, identity, None, discovery_failed, Some(Err(InvokeFailure::Manager(e))));
                     }
                 };
                 let discovered = if cached.is_none() {
                     let answer = Self::query_plugin_hooks(&backend, cancel_rx.clone()).await;
                     let should_run = answer.as_ref().is_ok_and(|list| list.contains(&kind));
                     if !should_run {
-                        return (idx, id, identity, Some(answer), None);
+                        return (idx, id, identity, Some(answer), false, None);
                     }
                     if *cancel_rx.borrow() {
-                        return (idx, id, identity, None, None);
+                        return (idx, id, identity, None, false, None);
                     }
                     if rate_limited
                         && !hook_rate
@@ -3563,7 +3745,7 @@ impl PluginManager {
                             .unwrap_or_else(|e| e.into_inner())
                             .allow(&id, kind, Instant::now())
                     {
-                        return (idx, id, identity, Some(answer), None);
+                        return (idx, id, identity, Some(answer), false, None);
                     }
                     Some(answer)
                 } else {
@@ -3573,13 +3755,13 @@ impl PluginManager {
                     .invoke_hook(&ev, perms, host, Some(cancel_rx))
                     .await
                     .map_err(InvokeFailure::Invoke);
-                (idx, id, identity, discovered, Some(res))
+                (idx, id, identity, discovered, false, Some(res))
             });
         }
         let mut indexed = Vec::new();
         while let Some(joined) = join_set.join_next().await {
-            if let Ok((idx, id, identity, discovered, outcome)) = joined {
-                if discovered.is_some() {
+            if let Ok((idx, id, identity, discovered, discovery_failed, outcome)) = joined {
+                if discovered.is_some() || discovery_failed {
                     self.note_hook_discovery(&id, identity, discovered);
                 }
                 if let Some(res) = outcome {
@@ -3587,6 +3769,17 @@ impl PluginManager {
                         Ok(()) => self.note_outcome(&id, identity, ExportKind::Hook, Ok(())),
                         Err(InvokeFailure::Invoke(e)) => {
                             self.note_outcome(&id, identity, ExportKind::Hook, Err(e))
+                        }
+                        Err(InvokeFailure::Manager(e))
+                            if !matches!(
+                                e,
+                                ManagerError::Superseded(_)
+                                    | ManagerError::Disabled(_)
+                                    | ManagerError::NotFound(_)
+                            ) =>
+                        {
+                            let trap = InvokeError::Trap(e.to_string());
+                            self.note_outcome(&id, identity, ExportKind::Hook, Err(&trap));
                         }
                         Err(InvokeFailure::Manager(_)) => {}
                     }
@@ -3649,68 +3842,98 @@ impl PluginManager {
         if candidates.is_empty() {
             return Vec::new();
         }
+        struct VisitingMetricGuard {
+            set: Arc<Mutex<HashSet<(String, String)>>>,
+            key: (String, String),
+        }
+        impl Drop for VisitingMetricGuard {
+            fn drop(&mut self) {
+                self.set.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
+            }
+        }
         let target_id = target_id.to_string();
         let mut join_set = tokio::task::JoinSet::new();
         for (idx, (id, identity, lazy_backend, policy, cached, cancel_rx, patterns, watch_epoch)) in
             candidates.into_iter().enumerate()
         {
-            if *cancel_rx.borrow() {
+            if *cancel_rx.borrow() || !self.metrics.watch_ready(&id, &target_id, now) {
                 continue;
             }
+            let visit_key = (id.clone(), target_id.clone());
+            if !self
+                .visiting_metrics
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(visit_key.clone())
+            {
+                continue;
+            }
+            let visit_guard = VisitingMetricGuard {
+                set: self.visiting_metrics.clone(),
+                key: visit_key,
+            };
             let host = host_for(&id, &policy, cancel_rx.clone());
             let perms = policy.permissions;
             let metrics = self.metrics.clone();
-            let hook_rate = self.hook_rate.clone();
             let target = target_id.clone();
             join_set.spawn(async move {
+                let _visit_guard = visit_guard;
                 let backend = match Self::resolve_backend(lazy_backend, cancel_rx.clone()).await {
                     Ok(b) => b,
                     Err(e) => {
-                        return (idx, id, identity, None, Some(Err(InvokeFailure::Manager(e))));
+                        let discovery_failed = cached.is_none();
+                        return (idx, id, identity, None, discovery_failed, Some(Err(InvokeFailure::Manager(e))));
                     }
                 };
                 let discovered = if cached.is_none() {
                     let answer = Self::query_plugin_hooks(&backend, cancel_rx.clone()).await;
                     let should_run = answer.as_ref().is_ok_and(|list| list.contains(&kind));
                     if !should_run {
-                        return (idx, id, identity, Some(answer), None);
+                        return (idx, id, identity, Some(answer), false, None);
                     }
                     Some(answer)
                 } else {
                     None
                 };
                 if *cancel_rx.borrow() {
-                    return (idx, id, identity, discovered, None);
+                    return (idx, id, identity, discovered, false, None);
                 }
-                let keys = metrics.watched_changes_checked(
+                let attempt_at = Instant::now();
+                let Some(pending) = metrics.peek_watched_changes(
                     &id,
                     watch_epoch,
                     &target,
                     &patterns,
-                    Instant::now(),
-                );
-                if keys.is_empty() || *cancel_rx.borrow() {
-                    return (idx, id, identity, discovered, None);
+                    attempt_at,
+                ) else {
+                    return (idx, id, identity, discovered, false, None);
+                };
+                if *cancel_rx.borrow() {
+                    return (idx, id, identity, discovered, false, None);
                 }
-                if !hook_rate
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .allow(&id, kind, Instant::now())
-                {
-                    return (idx, id, identity, discovered, None);
-                }
-                let event = HookEvent::MetricsChanged { server_id: target, keys };
+                let event = HookEvent::MetricsChanged {
+                    server_id: target.clone(),
+                    keys: pending.keys().to_vec(),
+                };
                 let res = backend
                     .invoke_hook(&event, perms, host, Some(cancel_rx))
                     .await
                     .map_err(InvokeFailure::Invoke);
-                (idx, id, identity, discovered, Some(res))
+                match &res {
+                    Ok(()) => {
+                        metrics.commit_watched_changes(&id, watch_epoch, pending);
+                    }
+                    Err(_) => {
+                        metrics.note_watch_attempt(&id, watch_epoch, &pending, attempt_at);
+                    }
+                }
+                (idx, id, identity, discovered, false, Some(res))
             });
         }
         let mut indexed = Vec::new();
         while let Some(joined) = join_set.join_next().await {
-            if let Ok((idx, id, identity, discovered, outcome)) = joined {
-                if discovered.is_some() {
+            if let Ok((idx, id, identity, discovered, discovery_failed, outcome)) = joined {
+                if discovered.is_some() || discovery_failed {
                     self.note_hook_discovery(&id, identity, discovered);
                 }
                 if let Some(res) = outcome {
@@ -3718,6 +3941,17 @@ impl PluginManager {
                         Ok(()) => self.note_outcome(&id, identity, ExportKind::Hook, Ok(())),
                         Err(InvokeFailure::Invoke(e)) => {
                             self.note_outcome(&id, identity, ExportKind::Hook, Err(e))
+                        }
+                        Err(InvokeFailure::Manager(e))
+                            if !matches!(
+                                e,
+                                ManagerError::Superseded(_)
+                                    | ManagerError::Disabled(_)
+                                    | ManagerError::NotFound(_)
+                            ) =>
+                        {
+                            let trap = InvokeError::Trap(e.to_string());
+                            self.note_outcome(&id, identity, ExportKind::Hook, Err(&trap));
                         }
                         Err(InvokeFailure::Manager(_)) => {}
                     }
@@ -3752,7 +3986,6 @@ impl PluginManager {
                     p.enabled
                         && !p.withdrawn
                         && p.tripped.is_none()
-                        && p.pending_permissions().is_empty()
                         && excluded_ids.is_none_or(|ex| !ex.contains(*id))
                 })
                 .filter_map(|(id, p)| {
@@ -3767,128 +4000,209 @@ impl PluginManager {
         };
         let params = action.params(server_id);
         let guard_slots = self.guard_slots.clone();
+        let make_guard_call = |plugin_sem: Arc<Semaphore>,
+                               policy: InvocationPolicy,
+                               backend: Arc<LazyBackend>,
+                               mut scope_rx: watch::Receiver<bool>,
+                               host: Arc<dyn AppHost>,
+                               params: Value,
+                               deadline: TokioInstant,
+                               slots: Arc<Semaphore>,
+                               effective_tx: Arc<watch::Sender<bool>>,
+                               effective_cancel: watch::Receiver<bool>| {
+            let initially_cancelled = *scope_rx.borrow();
+            let scope_for_load = scope_rx.clone();
+            let scope_forwarder = if !initially_cancelled {
+                let tx_bg = effective_tx.clone();
+                AbortOnDrop(Some(tokio::spawn(async move {
+                    wait_cancelled(&mut scope_rx).await;
+                    tx_bg.send_replace(true);
+                })))
+            } else {
+                AbortOnDrop(None)
+            };
+            async move {
+                let _scope_forwarder = scope_forwarder;
+                struct CancelOnDrop(Arc<watch::Sender<bool>>);
+                impl Drop for CancelOnDrop {
+                    fn drop(&mut self) {
+                        self.0.send_replace(true);
+                    }
+                }
+                let _cancel_on_drop = CancelOnDrop(effective_tx);
+                let mut wait_cancel = effective_cancel.clone();
+                let _plugin_slot = tokio::select! {
+                    biased;
+                    () = wait_cancelled(&mut wait_cancel) => return Err(InvokeError::Cancelled),
+                    res = timeout_at(deadline, plugin_sem.acquire_owned()) => match res {
+                        Ok(Ok(permit)) => permit,
+                        Ok(Err(e)) => return Err(InvokeError::Trap(e.to_string())),
+                        Err(_) => return Err(InvokeError::DeadlineExceeded),
+                    },
+                };
+                let _slot = tokio::select! {
+                    biased;
+                    () = wait_cancelled(&mut wait_cancel) => return Err(InvokeError::Cancelled),
+                    res = timeout_at(deadline, slots.acquire_owned()) => match res {
+                        Ok(Ok(permit)) => permit,
+                        Ok(Err(e)) => return Err(InvokeError::Trap(e.to_string())),
+                        Err(_) => return Err(InvokeError::DeadlineExceeded),
+                    },
+                };
+                // Pass `scope_for_load` (plugin lifecycle only) so a caller
+                // timeout stops waiting without aborting/discarding the
+                // shared cold compilation for future calls, while racing
+                // `wait_cancel` so a superseded guard releases promptly for
+                // the replacement retry.
+                let backend = tokio::select! {
+                    biased;
+                    () = wait_cancelled(&mut wait_cancel) => return Err(InvokeError::Cancelled),
+                    res = timeout_at(deadline, Self::resolve_backend(backend, scope_for_load)) => match res {
+                        Ok(Ok(b)) => b,
+                        Ok(Err(ManagerError::Superseded(_))) => return Err(InvokeError::Cancelled),
+                        Ok(Err(e)) => return Err(InvokeError::Trap(e.to_string())),
+                        Err(_) => return Err(InvokeError::DeadlineExceeded),
+                    },
+                };
+                let remaining = deadline.saturating_duration_since(TokioInstant::now());
+                if remaining.is_zero() {
+                    return Err(InvokeError::DeadlineExceeded);
+                }
+                backend
+                    .invoke_with_wall(
+                        ExportKind::Guard,
+                        "check",
+                        &params,
+                        policy.permissions,
+                        host,
+                        Some(effective_cancel),
+                        remaining,
+                    )
+                    .await
+            }
+        };
         let calls = asked
             .into_iter()
-            .map(|(id, title, def, policy, backend, mut scope_rx, identity)| {
+            .map(|(id, title, def, policy, backend, scope_rx, identity)| {
                 let plugin_sem = {
                     let mut map = self.guard_per_plugin.lock().unwrap_or_else(|e| e.into_inner());
                     map.entry(id.clone())
                         .or_insert_with(|| Arc::new(Semaphore::new(2)))
                         .clone()
                 };
-                // Hold the merged watch::Sender directly so CancelOnDrop flips
-                // `effective_cancel` to `true` synchronously before aborting
-                // the scope forwarder task.
-                let initially_cancelled = *scope_rx.borrow();
-                let (effective_tx, effective_cancel) = watch::channel(initially_cancelled);
+                let (effective_tx, effective_cancel) = watch::channel(*scope_rx.borrow());
                 let effective_tx = Arc::new(effective_tx);
-                let scope_for_load = scope_rx.clone();
-                let scope_forwarder = if !initially_cancelled {
-                    let tx_bg = effective_tx.clone();
-                    AbortOnDrop(Some(tokio::spawn(async move {
-                        crate::runtime::wait_cancelled(&mut scope_rx).await;
-                        tx_bg.send_replace(true);
-                    })))
-                } else {
-                    AbortOnDrop(None)
-                };
                 let host = host_for(&id, &policy, effective_cancel.clone());
-                let (params, wall, slots) = (params.clone(), def.timeout(), guard_slots.clone());
-                let call = async move {
-                    let _scope_forwarder = scope_forwarder;
-                    struct CancelOnDrop(Arc<watch::Sender<bool>>);
-                    impl Drop for CancelOnDrop {
-                        fn drop(&mut self) {
-                            self.0.send_replace(true);
-                        }
-                    }
-                    let _cancel_on_drop = CancelOnDrop(effective_tx);
-                    let deadline = TokioInstant::now() + wall;
-                    let _plugin_slot = match timeout_at(deadline, plugin_sem.acquire_owned()).await {
-                        Ok(Ok(permit)) => permit,
-                        Ok(Err(e)) => return Err(InvokeError::Trap(e.to_string())),
-                        Err(_) => return Err(InvokeError::DeadlineExceeded),
-                    };
-                    let _slot = match timeout_at(deadline, slots.acquire_owned()).await {
-                        Ok(Ok(permit)) => permit,
-                        Ok(Err(e)) => return Err(InvokeError::Trap(e.to_string())),
-                        Err(_) => return Err(InvokeError::DeadlineExceeded),
-                    };
-                    // Pass `scope_for_load` (plugin lifecycle only) so a caller
-                    // timeout stops waiting without aborting/discarding the
-                    // shared cold compilation for future calls.
-                    let backend = match timeout_at(
-                        deadline,
-                        Self::resolve_backend(backend, scope_for_load),
-                    )
-                    .await
-                    {
-                        Ok(Ok(b)) => b,
-                        Ok(Err(e)) => return Err(InvokeError::Trap(e.to_string())),
-                        Err(_) => return Err(InvokeError::DeadlineExceeded),
-                    };
-                    let remaining = deadline.saturating_duration_since(TokioInstant::now());
-                    if remaining.is_zero() {
-                        return Err(InvokeError::DeadlineExceeded);
-                    }
-                    backend
-                        .invoke_with_wall(
-                            ExportKind::Guard,
-                            "check",
-                            &params,
-                            policy.permissions,
-                            host,
-                            Some(effective_cancel),
-                            remaining,
-                        )
-                        .await
-                };
-                ((id, title, def, identity), call)
+                let deadline = TokioInstant::now() + def.timeout();
+                let call = make_guard_call(
+                    plugin_sem,
+                    policy,
+                    backend,
+                    scope_rx,
+                    host,
+                    params.clone(),
+                    deadline,
+                    guard_slots.clone(),
+                    effective_tx,
+                    effective_cancel,
+                );
+                ((id, title, def, identity, deadline), call)
             })
             .collect();
-        ask_all(calls)
-            .await
-            .into_iter()
-            .filter_map(|((id, _title, _def, identity), answer)| {
-                // Check live plugin state before applying any outcome or objection:
-                // a plugin that was turned off, removed, withdrawn, tripped, or
-                // no longer guards this action kind guards nothing even if its
-                // previous manifest declared `onFailure: "deny"`. When replaced
-                // by an active version that still guards this kind, preserve the
-                // verdict / fail-closed policy without blaming the new instance.
-                let live = {
-                    let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    st.plugins.get(&id).and_then(|p| {
-                        if !p.enabled
-                            || p.withdrawn
-                            || p.tripped.is_some()
-                            || !p.pending_permissions().is_empty()
-                            || !p.policy().has_permission(GUARD_PERMISSION)
-                        {
-                            return None;
-                        }
-                        let current_def = p
-                            .manifest
-                            .guards
-                            .as_ref()
-                            .filter(|g| g.actions.contains(&action.kind()))?
-                            .clone();
-                        Some((
-                            p.call_identity() == identity,
-                            p.manifest.title_for(locale),
-                            current_def,
-                        ))
-                    })
+        let initial_results = ask_all(calls).await;
+        let mut objections = Vec::new();
+        for ((id, _title, _def, mut identity, deadline), mut answer) in initial_results {
+            let live_snapshot = |id: &str, identity: CallIdentity| {
+                let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                st.plugins.get(id).and_then(|p| {
+                    if !p.enabled
+                        || p.withdrawn
+                        || p.tripped.is_some()
+                        || !p.policy().has_permission(GUARD_PERMISSION)
+                    {
+                        return None;
+                    }
+                    let current_def = p
+                        .manifest
+                        .guards
+                        .as_ref()
+                        .filter(|g| g.actions.contains(&action.kind()))?
+                        .clone();
+                    Some((
+                        p.call_identity() == identity,
+                        p.call_identity(),
+                        p.manifest.title_for(locale),
+                        current_def,
+                        p.policy(),
+                        p.backend.clone(),
+                        p.scope_cancel.subscribe(),
+                    ))
+                })
+            };
+            let Some(mut live) = live_snapshot(&id, identity) else {
+                continue;
+            };
+            // If a concurrent hot reload/upgrade cancelled the in-flight guard
+            // while an active replacement still guards this action kind, retry
+            // once within the original timeout deadline.
+            if matches!(
+                answer,
+                Err(InvokeError::Cancelled | InvokeError::App(AppError::Cancelled))
+            ) && !live.0
+                && TokioInstant::now() < deadline
+            {
+                let (retry_identity, retry_policy, retry_backend, retry_scope_rx) =
+                    (live.1, live.4, live.5, live.6);
+                let plugin_sem = {
+                    let mut map = self.guard_per_plugin.lock().unwrap_or_else(|e| e.into_inner());
+                    map.entry(id.clone())
+                        .or_insert_with(|| Arc::new(Semaphore::new(2)))
+                        .clone()
                 };
-                let (same_identity, current_title, current_def) = live?;
-                // One that refuses when it fails is not turned off for failing:
-                // that would let through what it is there to stop.
-                if same_identity && current_def.on_failure == OnFailure::Allow {
-                    self.note_outcome(&id, identity, ExportKind::Guard, answer.as_ref().map(|_| ()));
-                }
-                current_def.objection(&id, &current_title, answer)
-            })
-            .collect()
+                let (effective_tx, effective_cancel) = watch::channel(*retry_scope_rx.borrow());
+                let effective_tx = Arc::new(effective_tx);
+                let host = host_for(&id, &retry_policy, effective_cancel.clone());
+                answer = make_guard_call(
+                    plugin_sem,
+                    retry_policy,
+                    retry_backend,
+                    retry_scope_rx,
+                    host,
+                    params.clone(),
+                    deadline,
+                    guard_slots.clone(),
+                    effective_tx,
+                    effective_cancel,
+                )
+                .await;
+                identity = retry_identity;
+                let Some(next_live) = live_snapshot(&id, identity) else {
+                    continue;
+                };
+                live = next_live;
+            }
+            let (same_identity, _, current_title, current_def, _, _, _) = live;
+            // One that refuses when it fails is not turned off for failing:
+            // that would let through what it is there to stop.
+            if same_identity && current_def.on_failure == OnFailure::Allow {
+                let malformed_verdict = InvokeError::Trap("malformed guard verdict".into());
+                let breaker_outcome = match &answer {
+                    Ok(v)
+                        if v["tag"] == "allow"
+                            || (v["tag"] == "deny" && v["val"].is_string()) =>
+                    {
+                        Ok(())
+                    }
+                    Ok(_) => Err(&malformed_verdict),
+                    Err(e) => Err(e),
+                };
+                self.note_outcome(&id, identity, ExportKind::Guard, breaker_outcome);
+            }
+            if let Some(obj) = current_def.objection(&id, &current_title, answer) {
+                objections.push(obj);
+            }
+        }
+        objections
     }
 
     /// Returns whether at least one enabled plugin exports `sbm:app/probes`.
@@ -4779,7 +5093,7 @@ mod archive_safety_tests {
             ),
             vec!["status"]
         );
-        assert_eq!(CACHED_META_SCHEMA_VERSION, 9);
+        assert_eq!(CACHED_META_SCHEMA_VERSION, 10);
     }
 
     #[test]
@@ -4812,6 +5126,8 @@ mod archive_safety_tests {
             previous: None,
             rolled_back_from: None,
             approved_permissions: vec!["status".into()],
+            approved_exec_allow: None,
+            approved_http_allow: None,
             approved_guards: None,
             signer: Some("unknown-legacy-key".into()),
             publisher_key: None,
@@ -4872,6 +5188,8 @@ mod archive_safety_tests {
             previous: None,
             rolled_back_from: None,
             approved_permissions: vec!["status".into()],
+            approved_exec_allow: None,
+            approved_http_allow: None,
             approved_guards: None,
             signer: Some("serverbox-2026".into()),
             publisher_key: None,

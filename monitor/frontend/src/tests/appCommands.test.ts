@@ -111,6 +111,20 @@ describe('CommandDialog', () => {
     await waitFor(() => expect(desk.command).toBeNull())
     expect(run.mock.calls.map((c) => c[5])).toEqual([undefined, { password: 'pw', remember: false }])
   })
+
+  it('handles sudo_rejected in response body and clears stale remembered hint', async () => {
+    vi.spyOn(deskApi, 'sudoRemembered').mockResolvedValue({ remembered: true })
+    vi.spyOn(deskApi, 'runAppCommand')
+      .mockRejectedValueOnce(new ApiError('x', 403, 'permissionDenied', { message: 'sudo' }))
+      .mockRejectedValueOnce(new ApiError('wrong', 403, undefined, { error: 'sudo_rejected' }))
+    show(CLEAN)
+    await confirm()
+    await screen.findByText(get(LL).deskAppSudoRemembered())
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: get(LL).confirm() }).disabled).toBe(false))
+    await confirm()
+    await screen.findByText(get(LL).storageSudoRejected())
+    expect(screen.queryByText(get(LL).deskAppSudoRemembered())).toBeNull()
+  })
 })
 
 describe('AppAgentDialog', () => {

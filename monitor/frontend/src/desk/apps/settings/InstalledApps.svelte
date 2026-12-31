@@ -87,6 +87,8 @@
     void servers.currentId
     apps = []
     asking = null
+    configuring = null
+    allowing = null
     error = ''
     void loadApps()
   })
@@ -111,7 +113,7 @@
 
   function titleOf(app: InstalledApp): string {
     const t = app.manifest.title
-    return typeof t === 'string' ? t : (t.en ?? app.id)
+    return typeof t === 'string' ? t : (pick(t, $locale) || app.id)
   }
 
   const permissionText = (app: InstalledApp, p: string) => {
@@ -295,11 +297,15 @@
 {/if}
 
 {#if configuring}
-  <AppSettingsDialog appId={configuring.id} title={titleOf(configuring)} onclose={() => (configuring = null)} />
+  {#key `${servers.currentId}:${configuring.id}`}
+    <AppSettingsDialog appId={configuring.id} title={titleOf(configuring)} onclose={() => (configuring = null)} />
+  {/key}
 {/if}
 
 {#if allowing}
-  <AppAgentDialog app={allowing} onsaved={loadApps} onclose={() => (allowing = null)} />
+  {#key `${servers.currentId}:${allowing.id}`}
+    <AppAgentDialog app={allowing} onsaved={loadApps} onclose={() => (allowing = null)} />
+  {/key}
 {/if}
 
 <ReauthDialog open={asking !== null} {message} onconfirm={confirm} onclose={() => (asking = null)} />

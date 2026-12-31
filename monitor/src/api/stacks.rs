@@ -40,7 +40,7 @@ use serde_json::{Value, json};
 use super::admin::reauth;
 use super::authz;
 use super::server::AppState;
-use super::ws::audit::{Action, Event, Kind, Outcome, peer_ip};
+use super::ws::audit::{Action, Event, Kind, Outcome, client_ip};
 use super::ws::ticket::Purpose;
 use crate::stacks::{self, Refusal, StackAction, store};
 
@@ -182,7 +182,7 @@ pub async fn install(
     let body = body.into_inner();
     require!(reauth(&state, body.current_password.as_deref()).await);
     let consent = stacks::Consent { third_party: body.acknowledged, license: body.accept_license };
-    match stacks::install(&state, &id, &body.settings, consent).await {
+    match stacks::install(&state, &id, &body.settings, consent, client_ip(&req, &state.trusted_proxies)).await {
         Ok(job) => Ok(HttpResponse::Accepted().json(&job.view(0))),
         Err(r) => Ok(refused(r)),
     }
@@ -205,7 +205,7 @@ pub async fn reconfigure(
     require!(authz::acting_caller(&req, &state).await);
     let body = body.into_inner();
     require!(reauth(&state, body.current_password.as_deref()).await);
-    match stacks::reconfigure(&state, &id, &body.settings).await {
+    match stacks::reconfigure(&state, &id, &body.settings, client_ip(&req, &state.trusted_proxies)).await {
         Ok(job) => Ok(HttpResponse::Accepted().json(&job.view(0))),
         Err(r) => Ok(refused(r)),
     }
@@ -223,7 +223,7 @@ pub async fn act(
     state: Arc<AppState>,
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
-    match stacks::act(&state, &id, body.action).await {
+    match stacks::act(&state, &id, body.action, client_ip(&req, &state.trusted_proxies)).await {
         Ok(job) => Ok(HttpResponse::Accepted().json(&job.view(0))),
         Err(r) => Ok(refused(r)),
     }
@@ -245,7 +245,7 @@ pub async fn remove(
     require!(authz::acting_caller(&req, &state).await);
     let body = body.map(|b| b.into_inner()).unwrap_or_default();
     require!(reauth(&state, body.current_password.as_deref()).await);
-    match stacks::remove(&state, &id, body.purge).await {
+    match stacks::remove(&state, &id, body.purge, client_ip(&req, &state.trusted_proxies)).await {
         Ok(job) => Ok(HttpResponse::Accepted().json(&job.view(0))),
         Err(r) => Ok(refused(r)),
     }
@@ -300,7 +300,7 @@ pub async fn login(
     require!(authz::acting_caller(&req, &state).await);
     let body = body.map(|b| b.into_inner()).unwrap_or_default();
     require!(reauth(&state, body.current_password.as_deref()).await);
-    match stacks::login(&state, &id).await {
+    match stacks::login(&state, &id, client_ip(&req, &state.trusted_proxies)).await {
         Ok(login) => Ok(HttpResponse::Ok().json(&login)),
         Err(r) => Ok(refused(r)),
     }
@@ -343,7 +343,7 @@ pub async fn enter(
         state.stacks.proxies.note_entry(&ticket, origin.to_string());
     }
     Event::new(Kind::Stack, Action::Connect, Outcome::Ok)
-        .remote_ip(peer_ip(&req))
+        .remote_ip(client_ip(&req, &state.trusted_proxies))
         .detail(format!("enter {id}"))
         .record(&state.db)
         .await;

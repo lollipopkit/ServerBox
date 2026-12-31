@@ -87,7 +87,7 @@ await desk.storage.set('count', count + 1)
 
 ## Manifest
 
-`manifest.json` 位于包的根目录。Monitor 会拒绝未知字段。
+`manifest.json` 位于包的根目录。为保持向前兼容，Monitor 0.6.0 及以上会忽略未知字段（更早版本会拒绝）。
 
 ```json
 {
@@ -107,7 +107,7 @@ await desk.storage.set('count', count + 1)
 | 字段 | 含义 |
 |---|---|
 | `publisher`、`name` | 均为 `[a-z][a-z0-9_]*`，最多 24 个字符，publisher 至少 2 个字符。应用 id 为 `<publisher>.<name>`；面板自带应用使用的 `serverbox` 会被拒绝 |
-| `version` | 最多 32 个字符 |
+| `version` | 最多 64 字节 |
 | `api` | `2`（`web` 仍接受 `1`） |
 | `kind` | `web` 或 `wasm` |
 | `title` | 字符串，或按语言给出的翻译（必须有 `en`）；最多 64 个字符 |
@@ -162,24 +162,26 @@ const notes = await desk.call<Note[]>('list', { folder: 'work' })
 `option` 为 `null` 或其值，`result` 为 `{ ok }` 或 `{ err }`。Monitor 在安装时检查 component，
 函数的参数或返回值含有 resource 或 stream 时拒绝安装。
 
-Monitor 使用 wasmtime 运行它：在传输校验通过的情况下，非 job、非 sudo 调用会按应用和用户（及匹配的权限集合）复用驻留池（`ResidentPool`）中的实例，`probes.parse` 会复用 `probe:local` 实例；job、sudo 调用、后台任务、不安全传输调用以及发生 trap、错误、超时或取消（会驱逐驻留实例）后的调用则使用新实例。应用需要保留的数据仍通过 `sbm:app/store` 保存。它没有自己的文件、网络和环境变量。宿主函数：
+Monitor 使用 wasmtime 运行它：在传输校验通过的情况下，非 job、非 sudo 调用会按应用和用户（及匹配的权限集合）复用驻留池（`ResidentPool`）中的实例，`probes.parse` 会按应用复用 `probe\0<app_id>` 实例；job、sudo 调用、后台任务、不安全传输调用以及发生 trap、错误、超时或取消（会驱逐驻留实例）后的调用则使用新实例。应用需要保留的数据仍通过 `sbm:app/store` 保存。它没有自己的文件、网络和环境变量。宿主函数：
 
 | 函数 | 需要 |
 |---|---|
 | `host.log` | — |
+| `settings.get` | —（读取插件声明的设置项，含 secret） |
 | `store.*`（`get`、`set`、`delete`、`clear-bucket`、`list-entries`、`usage`） | —（插件独立存储；常规 KV 可用 `sbm_plugin_sdk::define_store!`） |
 | `metrics.publish` | `metrics`：向宿主 `MetricStore` 发布自定义服务器指标 |
 | `metrics.query-latest` / `metrics.query-series` | 读取 `core.*`（含 `core.host.*`）需要 `status` |
 | `http.fetch` | `network`：发起出站 HTTP 请求 |
 | `sbm:monitor/http`（`fetch-lines`、`download`） | `network`：仅 Monitor；逐行读取响应，或下载文件并按 SHA-256 校验后存入应用目录 |
 | `shell.exec` | `process`：以 Monitor 的系统账户运行脚本 |
-| `root.exec` | `root`，以及桌面为这次调用或 job 询问的 sudo 密码 |
+| `argv.exec` | `exec-argv`：直接运行 `execAllow` 白名单中的程序，不经过 shell |
+| `root.exec`、`root.exec-stdin` | `root`，以及桌面为这次调用或 job 询问的 sudo 密码 |
 | `job.line`、`job.run`、`job.run-root` | 仅 job：写一行日志；以账户（`process`）或 root（`root`）运行脚本并流式写入日志 |
 | `sbm:monitor/*`（`agent`、`http`、`series`、`notify`、`schedule`） | Monitor 专属宿主接口（安装期按导入检查权限，运行时再次校验） |
 
 需要 root 时，frame 在请求中带上 `sudo: { title, body, confirmWord? }`；桌面在应用名称下方显示这些文字，
 弹出自己的对话框，并把 sudo 密码随请求发给 Monitor。每次调用最多使用 64 MiB 内存、10 秒自身 CPU 时间，
-总时长 60 秒；job 一直运行到返回或被取消。`process` 和 `root` 遵循 Monitor 的传输规则：需要 HTTPS
+总时长 60 秒；job 一直运行到返回或被取消。`process`、`exec-argv`、`root`、`providers` 和 `network` 遵循 Monitor 的传输规则：需要 HTTPS
 或同机调用方，除非设置了 `[remote_access] allow_insecure`。
 
 [`monitor/examples/desk-app-uptime`](https://github.com/lollipopkit/ServerBox/tree/main/monitor/examples/desk-app-uptime)

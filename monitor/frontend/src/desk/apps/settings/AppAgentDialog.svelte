@@ -3,11 +3,14 @@
   /// those its manifest calls fit for one: the account's password with it, as
   /// for an approval.
 
+  import { onDestroy } from 'svelte'
   import { Button, Dialog, Input, Row, Spinner, Switch } from '../../lk'
   import { pick } from '../../../components/stack/text'
   import { LL, locale } from '../../../i18n/i18n-svelte'
-  import { accessMessage } from '../../../lib/access'
-  import { api } from '../../../lib/api'
+  import { accessMessage, accessProblem } from '../../../lib/access'
+  import { api, ApiError } from '../../../lib/api'
+  import { appRefusalText } from '../../../lib/appFault'
+  import { servers } from '../../../lib/servers.svelte'
   import type { InstalledApp, LocalizedText } from '../../../types'
 
   interface Props {
@@ -25,20 +28,32 @@
   let password = $state('')
   let error = $state('')
   let busy = $state(false)
+  let alive = true
+
+  onDestroy(() => {
+    alive = false
+  })
 
   async function save(event: SubmitEvent) {
     event.preventDefault()
     if (busy || !password) return
+    const serverId = servers.currentId
     busy = true
     error = ''
     try {
       await api.allowAppAgent(app.id, fit.map((c) => c.id).filter((id) => allowed[id]), password, app.sha256)
+      if (!alive || servers.currentId !== serverId) return
       await onsaved()
+      if (!alive || servers.currentId !== serverId) return
       onclose()
     } catch (e) {
-      error = accessMessage(e, $LL)
+      if (!alive || servers.currentId !== serverId) return
+      if (e instanceof ApiError && (e.status === 409 || e.status === 404 || e.status === 403)) {
+        void onsaved()
+      }
+      error = accessProblem(e) !== null ? accessMessage(e, $LL) : appRefusalText(e, $LL)
     } finally {
-      busy = false
+      if (alive) busy = false
     }
   }
 </script>

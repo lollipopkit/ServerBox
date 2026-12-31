@@ -567,9 +567,12 @@ extension _Actions on _SftpPageState {
     final expectedDigest =
         _openedRouteDigest ?? computeFileEndpointRouteDigest(spi);
     if (!_stillOn(spi, expectedDigest: expectedDigest)) return;
-    final settled = await settleTakenNames(context, handle.backend, [
-      (name: name, isDir: false, path: remote),
-    ]);
+    final settled = await settleTakenNames(
+      context,
+      handle.backend,
+      [(name: name, isDir: false, path: remote)],
+      targetServerId: spi.id,
+    );
     if (settled == null || !settled.go.contains(remote) || !mounted) return;
     if (!_stillOn(spi, expectedDigest: expectedDigest)) return;
     final replace = settled.replacing.containsKey(remote);

@@ -16,6 +16,7 @@ use ntex::web::{HttpRequest, HttpResponse};
 use serde::Serialize;
 
 use crate::api::server::{AppState, bearer_token, verify_watch_token};
+use crate::api::ws::audit::client_ip;
 use crate::api::{auth, ws};
 use crate::db::accounts;
 
@@ -171,7 +172,7 @@ pub async fn token_caller(req: &HttpRequest, state: &AppState) -> Result<TokenCa
     match crate::db::api_tokens::find_with_owner(&state.db, &hash).await {
         Ok(Some((found, owner_id, owner_since))) => {
             let caller = Caller { id: owner_id, since: owner_since };
-            let remote_ip = req.peer_addr().map(|a| a.ip().to_canonical().to_string());
+            let remote_ip = client_ip(req, &state.trusted_proxies);
             Ok(TokenCaller {
                 caller,
                 token: found,

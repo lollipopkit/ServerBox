@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
@@ -13,8 +14,10 @@ import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/provider/plugin/plugin_guards.dart';
 import 'package:server_box/data/store/server.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 
 export 'package:server_box/data/file/file_transport_coordinator.dart'
     show StaleDestinationException;
@@ -28,6 +31,9 @@ typedef SettledNames = ({Set<String> go, Map<String, FileEntry> replacing});
 /// Prompts the user to confirm replacing already-taken entries.
 typedef ConfirmReplaceEntries =
     Future<bool?> Function(List<(OutgoingEntry, FileEntry)> taken);
+
+/// Checks whether plugin guards refuse overwriting/deleting [paths] on a server.
+typedef ReplaceRefusalChecker = Future<String?> Function(List<String> paths);
 
 /// Reports a non-fatal conflict or transport error (defaults to `Toast.error`).
 typedef ConflictErrorReporter = void Function(String title, {String? body});
@@ -49,7 +55,7 @@ Future<bool?> confirmReplaceEntriesSheet(
   actions: Btnx.cancelRedOk,
 );
 
-String? _defaultReadMonitorRouteSignature(Spi targetSpi, String pinnedNodeId) {
+String? readDefaultMonitorRouteSignature(Spi targetSpi, String pinnedNodeId) {
   final liveSpi = getIt.isRegistered<ServerStore>()
       ? Stores.server.fetchOneRaw(targetSpi.id)
       : targetSpi;
@@ -91,11 +97,13 @@ Future<SettledNames?> settleTakenNames(
   BuildContext context,
   FileBackend target,
   List<OutgoingEntry> items, {
+  String? targetServerId,
   bool rethrowTransportErrors = false,
 }) async => (await settleTakenNamesPinned(
   context,
   target,
   items,
+  targetServerId: targetServerId,
   rethrowTransportErrors: rethrowTransportErrors,
 )).settled;
 
@@ -108,14 +116,32 @@ settleTakenNamesPinned(
   BuildContext context,
   FileBackend target,
   List<OutgoingEntry> items, {
+  String? targetServerId,
   bool rethrowTransportErrors = false,
-}) => settleTakenNamesPinnedWith(
-  target,
-  items,
-  isMounted: () => context.mounted,
-  confirmReplace: (taken) => confirmReplaceEntriesSheet(context, taken),
-  rethrowTransportErrors: rethrowTransportErrors,
-);
+}) {
+  final container = targetServerId == null
+      ? null
+      : ProviderScope.containerOf(context, listen: false);
+  return settleTakenNamesPinnedWith(
+    target,
+    items,
+    isMounted: () => context.mounted,
+    confirmReplace: (taken) => confirmReplaceEntriesSheet(context, taken),
+    checkReplaceRefusal: targetServerId == null || container == null
+        ? null
+        : (paths) => guardRefusal(
+            container,
+            targetServerId,
+            ffi_plugin.PluginGuardedAction.fileDelete(paths: paths),
+          ),
+    onRefusal: (refusal) {
+      if (context.mounted) {
+        unawaited(context.showSheet(title: libL10n.error, child: Text(refusal)));
+      }
+    },
+    rethrowTransportErrors: rethrowTransportErrors,
+  );
+}
 
 /// Context-free core of [settleTakenNamesPinned], decoupling confirmation
 /// sheets, toasts, and live Monitor route-signature reads via callbacks.
@@ -124,6 +150,8 @@ settleTakenNamesPinnedWith(
   FileBackend target,
   List<OutgoingEntry> items, {
   required ConfirmReplaceEntries confirmReplace,
+  ReplaceRefusalChecker? checkReplaceRefusal,
+  void Function(String refusal)? onRefusal,
   bool Function()? isMounted,
   ConflictErrorReporter? onError,
   MonitorRouteSignatureReader? readLiveMonitorRouteSignature,
@@ -131,7 +159,7 @@ settleTakenNamesPinnedWith(
 }) async {
   final reportError = onError ?? Toast.error;
   final readSignature =
-      readLiveMonitorRouteSignature ?? _defaultReadMonitorRouteSignature;
+      readLiveMonitorRouteSignature ?? readDefaultMonitorRouteSignature;
   final go = <String>{};
   final taken = <(OutgoingEntry, FileEntry)>[];
   String? pinnedNodeId;
@@ -193,16 +221,54 @@ settleTakenNamesPinnedWith(
   }
   // Reject replacement approval if the answering Monitor node's URL, hop, or
   // credential changed in place while the confirmation sheet was open.
-  if (targetSpi != null &&
-      pinnedNodeId != null &&
-      pinnedRouteSignature != null) {
-    final liveSig = readSignature(targetSpi, pinnedNodeId!);
-    if (liveSig != pinnedRouteSignature) {
+  bool routeStale() {
+    if (targetSpi == null ||
+        pinnedNodeId == null ||
+        pinnedRouteSignature == null) {
+      return false;
+    }
+    return readSignature(targetSpi, pinnedNodeId!) != pinnedRouteSignature;
+  }
+
+  if (routeStale()) {
+    reportError(
+      libL10n.fail,
+      body: '${StaleDestinationException(targetSpi!.name)}',
+    );
+    return (settled: null, pinnedNodeId: null, pinnedGraph: null);
+  }
+  if (checkReplaceRefusal != null) {
+    final refusal = await checkReplaceRefusal([
+      for (final (item, _) in taken) item.path,
+    ]);
+    if (isMounted != null && !isMounted()) {
+      return (
+        settled: null,
+        pinnedNodeId: pinnedNodeId,
+        pinnedGraph: pinnedGraph,
+      );
+    }
+    // Re-verify after awaiting guards (up to 10s) before returning either a
+    // refusal settlement (`settled.go`) or replacement approval so an in-place
+    // Monitor route edit cannot proceed with a stale `pinnedGraph`.
+    if (routeStale()) {
       reportError(
         libL10n.fail,
-        body: '${StaleDestinationException(targetSpi.name)}',
+        body: '${StaleDestinationException(targetSpi!.name)}',
       );
       return (settled: null, pinnedNodeId: null, pinnedGraph: null);
+    }
+    if (refusal != null) {
+      if (onRefusal != null) {
+        onRefusal(refusal);
+      } else {
+        reportError(libL10n.error, body: refusal);
+      }
+      return (
+        settled: (go: go, replacing: const <String, FileEntry>{}),
+        pinnedNodeId: pinnedNodeId,
+        pinnedGraph: pinnedGraph,
+      );
     }
   }
   final replacing = {for (final (item, seen) in taken) item.path: seen};

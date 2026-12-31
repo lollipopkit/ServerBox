@@ -185,6 +185,13 @@ impl SettingDef {
 
     /// What it takes, as a JSON schema's property: for an agent, in English.
     pub fn schema(&self) -> Value {
+        let json_num = |n: f64, integer: bool| -> Value {
+            if integer && n.is_finite() && n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_992.0 {
+                json!(n as i64)
+            } else {
+                json!(n)
+            }
+        };
         let mut schema = match &self.kind {
             SettingKind::String { max_length, .. } | SettingKind::Secret { max_length } => {
                 json!({ "type": "string", "maxLength": max_length.unwrap_or(MAX_TEXT_CHARS) })
@@ -193,7 +200,7 @@ impl SettingDef {
                 let mut schema = json!({ "type": if *integer { "integer" } else { "number" } });
                 for (key, bound) in [("minimum", min), ("maximum", max)] {
                     if let Some(bound) = bound {
-                        schema[key] = json!(bound);
+                        schema[key] = json_num(*bound, *integer);
                     }
                 }
                 schema
@@ -209,7 +216,10 @@ impl SettingDef {
             None => title,
         });
         if let Some(default) = self.default_value() {
-            schema["default"] = json!(default);
+            schema["default"] = match (&self.kind, default) {
+                (SettingKind::Number { integer: true, .. }, SettingValue::Number(n)) => json_num(n, true),
+                (_, other) => json!(other),
+            };
         }
         schema
     }

@@ -22,6 +22,8 @@ import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 /// confirmation, the sudo password that turns out to be needed, and reading
 /// the result rather than assuming it worked.
 abstract final class ServerPower {
+  static final _inFlight = <String>{};
+
   /// The three, in the order they get less drastic to be wrong about.
   static const funcs = [
     ShellFunc.suspend,
@@ -53,6 +55,7 @@ abstract final class ServerPower {
     WidgetRef ref,
     Spi spi,
   ) async {
+    if (_inFlight.contains(spi.id)) return;
     final container = ProviderScope.containerOf(context, listen: false);
     final targetIdentity = PluginService.targetIdentityFor(container, spi.id);
     final func = await context.showPickSingleSheet<ShellFunc>(
@@ -77,6 +80,7 @@ abstract final class ServerPower {
     Spi spi,
     ShellFunc func,
   ) async {
+    if (_inFlight.contains(spi.id)) return;
     final container = ProviderScope.containerOf(context, listen: false);
     final targetIdentity = PluginService.targetIdentityFor(container, spi.id);
     await _confirmAndRun(
@@ -95,32 +99,37 @@ abstract final class ServerPower {
     ShellFunc func, {
     required String? targetIdentity,
   }) async {
-    // Said once, and before the confirmation rather than after it: it is a
-    // reason someone might answer no.
-    if (func == ShellFunc.suspend && Stores.setting.showSuspendTip.fetch()) {
-      await context.showSheet(
-        title: libL10n.attention,
-        child: Text(l10n.suspendTip),
-      );
-      Stores.setting.showSuspendTip.put(false);
-      if (!context.mounted) return;
-    }
+    if (!_inFlight.add(spi.id)) return;
+    try {
+      // Said once, and before the confirmation rather than after it: it is a
+      // reason someone might answer no.
+      if (func == ShellFunc.suspend && Stores.setting.showSuspendTip.fetch()) {
+        await context.showSheet(
+          title: libL10n.attention,
+          child: Text(l10n.suspendTip),
+        );
+        Stores.setting.showSuspendTip.put(false);
+        if (!context.mounted) return;
+      }
 
-    final sure = await context.showSheet<bool>(
-      title: libL10n.attention,
-      child: Text(
-        libL10n.askContinue('${label(func)} ${libL10n.server}(${spi.name})'),
-      ),
-      actions: Btnx.cancelOk,
-    );
-    if (sure != true || !context.mounted) return;
-    await _run(
-      context,
-      ref,
-      spi,
-      func,
-      targetIdentity: targetIdentity,
-    );
+      final sure = await context.showSheet<bool>(
+        title: libL10n.attention,
+        child: Text(
+          libL10n.askContinue('${label(func)} ${libL10n.server}(${spi.name})'),
+        ),
+        actions: Btnx.cancelOk,
+      );
+      if (sure != true || !context.mounted) return;
+      await _run(
+        context,
+        ref,
+        spi,
+        func,
+        targetIdentity: targetIdentity,
+      );
+    } finally {
+      _inFlight.remove(spi.id);
+    }
   }
 
   static Future<void> _run(

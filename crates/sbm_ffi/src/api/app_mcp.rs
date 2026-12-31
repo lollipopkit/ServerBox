@@ -534,16 +534,30 @@ impl AppHost<'_> {
                 "Changes one ServerBox preference; `app_settings` lists them.",
                 self.settings_schema.clone(),
             )),
-            // What one does is its plugin's own, as far as its permissions go.
-            Scope::Exec => tools.extend(self.commands.iter().map(|c| {
-                let schema = serde_json::from_str(&c.schema).unwrap_or_else(|_| json!({ "type": "object" }));
-                let tool = sbm_mcp::tool(c.name.clone(), c.description.clone(), schema);
-                if c.on_host {
-                    if c.host_required { catalog::with_host(tool) } else { catalog::with_optional_host(tool) }
-                } else {
-                    tool
-                }
-            })),
+            // What one does is its plugin's own, as far as its permissions and
+            // MCP command policy layers allow.
+            Scope::Exec => {
+                let layers = [("global MCP policy", self.policy), ("token command policy", self.token)];
+                tools.extend(
+                    self.commands
+                        .iter()
+                        .filter(|c| sbm_mcp::access::allows_plugin_tool(&c.name, &layers).is_ok())
+                        .map(|c| {
+                            let schema = serde_json::from_str(&c.schema)
+                                .unwrap_or_else(|_| json!({ "type": "object" }));
+                            let tool = sbm_mcp::tool(c.name.clone(), c.description.clone(), schema);
+                            if c.on_host {
+                                if c.host_required {
+                                    catalog::with_host(tool)
+                                } else {
+                                    catalog::with_optional_host(tool)
+                                }
+                            } else {
+                                tool
+                            }
+                        }),
+                );
+            }
             _ => {}
         }
         tools.extend(catalog::shell(scope).into_iter().map(catalog::with_host));
@@ -551,6 +565,10 @@ impl AppHost<'_> {
     }
 
     async fn plugin_command(&self, command: &AppMcpPluginCommand, mut arguments: Value) -> CallToolResult {
+        let layers = [("global MCP policy", self.policy), ("token command policy", self.token)];
+        if let Err(why) = sbm_mcp::access::allows_plugin_tool(&command.name, &layers) {
+            return tool_error(why);
+        }
         let host = if command.on_host {
             match arguments.as_object_mut().and_then(|a| a.remove("host")) {
                 None | Some(Value::Null) if !command.host_required => None,
@@ -784,6 +802,9 @@ impl Machine for AppMachine<'_> {
         if objections.is_empty() {
             return Ok(());
         }
+        // Clear any earlier transient probe failure (e.g. `docker` before
+        // `podman` fallback) so `on_host` reports the guard refusal itself.
+        *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Err(objections.into_iter().map(|PluginObjection { id, title, reason }| Objection { id, title, reason }).collect())
     }
 

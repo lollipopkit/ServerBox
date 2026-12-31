@@ -12,7 +12,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::runtime::AppError;
-use crate::watch::{Watches, matches};
+use crate::watch::{PendingWatch, Watches, matches};
 
 pub const MAX_SERIES_POINTS: usize = 300;
 pub const MAX_PUBLISH_BATCH: usize = 128;
@@ -376,6 +376,8 @@ impl MetricStore {
                 .map(|(k, _)| k.clone())
         {
             targets.remove(&oldest_key);
+            let ep = state.target_epochs.entry(oldest_key.clone()).or_insert(0);
+            *ep = ep.wrapping_add(1);
             // Lock order is strictly `state -> watches` everywhere in `MetricStore`,
             // preventing a concurrent `watched_changes` from re-inserting the evicted target.
             self.watches().forget_target(&oldest_key);
@@ -655,6 +657,111 @@ impl MetricStore {
             .map(|(owner, rev)| (owner.clone(), *rev))
             .collect();
         (bucket.revision, by_plugin)
+    }
+
+    /// Whether [plugin_id] is past `WATCH_MIN_INTERVAL` for [target_id] at [now].
+    /// Holds `state.read()` across `watches` in strict `state -> watches` order.
+    pub fn watch_ready(&self, plugin_id: &str, target_id: &str, now: Instant) -> bool {
+        if target_id.is_empty() {
+            return false;
+        }
+        let guard = self.state.read().unwrap_or_else(|e| e.into_inner());
+        if !guard.targets.contains_key(target_id) {
+            return false;
+        }
+        self.watches().is_ready(plugin_id, target_id, now)
+    }
+
+    /// Peeks pending metric-watch changes for [plugin_id] on [target_id] without
+    /// advancing stored watch values until [`Self::commit_watched_changes`].
+    pub fn peek_watched_changes(
+        &self,
+        plugin_id: &str,
+        expected_watch_epoch: u64,
+        target_id: &str,
+        patterns: &[String],
+        now: Instant,
+    ) -> Option<PendingWatch> {
+        if target_id.is_empty() || patterns.is_empty() {
+            return None;
+        }
+        let own = format!("plugin.{plugin_id}.");
+        let guard = self.state.read().unwrap_or_else(|e| e.into_inner());
+        let bucket = guard.targets.get(target_id)?;
+        let mut matched: BTreeMap<SeriesId, MetricSample> = BTreeMap::new();
+        for pattern in patterns {
+            let prefix = pattern.strip_suffix('*').unwrap_or(pattern);
+            let start = SeriesId {
+                key: prefix.to_string(),
+                labels: Vec::new(),
+            };
+            for (sid, stored) in bucket.series.range(start..) {
+                if !sid.key.starts_with(prefix) {
+                    break;
+                }
+                if sid.key.starts_with(&own) || !matches(pattern, &sid.key) {
+                    continue;
+                }
+                // Patterns may overlap.
+                matched.entry(sid.clone()).or_insert_with(|| stored.latest.clone());
+            }
+        }
+        let target_epoch = guard.target_epochs.get(target_id).copied().unwrap_or(0);
+        self.watches()
+            .peek_if_epoch(
+                plugin_id,
+                Some(expected_watch_epoch),
+                target_id,
+                matched.into_values().collect(),
+                now,
+            )
+            .map(|pending| pending.with_target_epoch(target_epoch))
+    }
+
+    /// Commits a previously peeked watch batch after `metrics-changed` delivery
+    /// succeeds, holding `state.read()` across `watches` (strict `state ->
+    /// watches` order) and ignoring stale epochs or evicted/removed targets.
+    pub fn commit_watched_changes(
+        &self,
+        plugin_id: &str,
+        expected_watch_epoch: u64,
+        pending: PendingWatch,
+    ) -> bool {
+        let guard = self.state.read().unwrap_or_else(|e| e.into_inner());
+        if !guard.targets.contains_key(pending.target()) {
+            return false;
+        }
+        if let Some(exp_target_epoch) = pending.target_epoch()
+            && guard.target_epochs.get(pending.target()).copied().unwrap_or(0) != exp_target_epoch
+        {
+            return false;
+        }
+        self.watches()
+            .commit_if_epoch(plugin_id, Some(expected_watch_epoch), pending)
+    }
+
+    /// Records a failed watch-delivery attempt timestamp without losing the
+    /// undelivered metric diffs, preserving strict `state -> watches` lock
+    /// order and refusing to resurrect removed/evicted targets.
+    pub fn note_watch_attempt(
+        &self,
+        plugin_id: &str,
+        expected_watch_epoch: u64,
+        pending: &PendingWatch,
+        now: Instant,
+    ) {
+        let guard = self.state.read().unwrap_or_else(|e| e.into_inner());
+        let target_id = pending.target();
+        if !guard.targets.contains_key(target_id) {
+            return;
+        }
+        if let Some(exp_target_epoch) = pending.target_epoch()
+            && guard.target_epochs.get(target_id).copied().unwrap_or(0) != exp_target_epoch
+        {
+            return;
+        }
+        self.watches()
+            .note_attempt_if_epoch(plugin_id, Some(expected_watch_epoch), target_id, now);
     }
 
     /// The keys [patterns] name whose value on [target_id] is not what [plugin_id]

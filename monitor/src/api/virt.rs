@@ -1142,7 +1142,7 @@ pub async fn pve_put(
     };
     let outcome = if result.is_ok() { Outcome::Ok } else { Outcome::Error };
     Event::new(Kind::Machine, Action::Write, outcome)
-        .remote_ip(super::ws::audit::peer_ip(&req))
+        .remote_ip(super::ws::audit::client_ip(&req, &state.trusted_proxies))
         .detail(format!("virt pve set: {} ({})", input.addr, input.auth.as_str()))
         .record(&state.db)
         .await;
@@ -1168,7 +1168,7 @@ pub async fn pve_delete(
     }
     let outcome = if result.is_ok() { Outcome::Ok } else { Outcome::Error };
     Event::new(Kind::Machine, Action::Write, outcome)
-        .remote_ip(super::ws::audit::peer_ip(&req))
+        .remote_ip(super::ws::audit::client_ip(&req, &state.trusted_proxies))
         .detail("virt pve remove")
         .record(&state.db)
         .await;
@@ -1204,7 +1204,7 @@ pub async fn pve_cert(
         .await;
     let outcome = if result.is_ok() { Outcome::Ok } else { Outcome::Error };
     Event::new(Kind::Machine, Action::Write, outcome)
-        .remote_ip(super::ws::audit::peer_ip(&req))
+        .remote_ip(super::ws::audit::client_ip(&req, &state.trusted_proxies))
         .detail(format!("virt pve pin: {pin}"))
         .record(&state.db)
         .await;

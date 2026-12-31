@@ -102,9 +102,21 @@ pub(crate) fn refusal(status: u16, error: &'static str) -> Refusal {
 }
 
 /// Whether the installed apps let [verb] be done to [id]; a refusal is recorded.
-async fn allowed(state: &Arc<AppState>, id: &str, verb: &str) -> Result<(), Refusal> {
+async fn allowed(
+    state: &Arc<AppState>,
+    id: &str,
+    verb: &str,
+    remote_ip: Option<String>,
+) -> Result<(), Refusal> {
     let Err(objections) = guards::check(state, &guards::stack(id, verb)).await else { return Ok(()) };
-    audit(state, Action::Denied, Outcome::Denied, format!("{verb} {id}: {}", guards::ids(&objections))).await;
+    audit(
+        state,
+        Action::Denied,
+        Outcome::Denied,
+        remote_ip,
+        format!("{verb} {id}: {}", guards::ids(&objections)),
+    )
+    .await;
     Err(Refusal { objections, ..refusal(409, "guarded") })
 }
 
@@ -366,8 +378,18 @@ pub async fn runtime(state: &AppState) -> Result<(ContainerType, String), Refusa
     }
 }
 
-async fn audit(state: &AppState, action: Action, outcome: Outcome, detail: String) {
-    Event::new(Kind::Stack, action, outcome).detail(detail).record(&state.db).await;
+async fn audit(
+    state: &AppState,
+    action: Action,
+    outcome: Outcome,
+    remote_ip: Option<String>,
+    detail: String,
+) {
+    Event::new(Kind::Stack, action, outcome)
+        .remote_ip(remote_ip)
+        .detail(detail)
+        .record(&state.db)
+        .await;
 }
 
 /// The files written for checked [settings]: the folder's files, the env
@@ -508,7 +530,7 @@ Compose command below, never another project name. Each app's `.env` holds gener
 
 /// How to sign in to deployed app [id] the first time: the
 /// manifest's `[login]`, with the password read from the stack's env file.
-pub async fn login(state: &AppState, id: &str) -> Result<Value, Refusal> {
+pub async fn login(state: &AppState, id: &str, remote_ip: Option<String>) -> Result<Value, Refusal> {
     let package = state.stacks.package(id).ok_or_else(|| refusal(404, "notFound"))?;
     let Some(login) = package.manifest.login.clone() else { return Err(refusal(404, "noLogin")) };
     if store::load(&state.db, id).await.map_err(db_failed)?.is_none() {
@@ -521,7 +543,7 @@ pub async fn login(state: &AppState, id: &str) -> Result<Value, Refusal> {
         }
         None => None,
     };
-    audit(state, Action::Reveal, Outcome::Ok, format!("login of {id}")).await;
+    audit(state, Action::Reveal, Outcome::Ok, remote_ip, format!("login of {id}")).await;
     Ok(serde_json::json!({ "user": login.user, "password": password, "note": login.note }))
 }
 
@@ -746,6 +768,7 @@ pub async fn install(
     id: &str,
     given: &BTreeMap<String, Value>,
     consent: Consent,
+    remote_ip: Option<String>,
 ) -> Result<Arc<Job>, Refusal> {
     let package = state.stacks.package(id).ok_or_else(|| refusal(404, "notFound"))?;
     let package = &*package;
@@ -760,7 +783,7 @@ pub async fn install(
         return Err(refusal(409, "installed"));
     }
     let (runtime, _) = runtime(state).await?;
-    allowed(state, id, "install").await?;
+    allowed(state, id, "install", remote_ip.clone()).await?;
     let job = state.stacks.begin(id, JobKind::Install)?;
     let result = async {
         let machine = machine(state, id).await;
@@ -797,7 +820,7 @@ pub async fn install(
             return Err(r);
         }
     };
-    audit(state, Action::Open, Outcome::Ok, format!("install {id} {}", m.version)).await;
+    audit(state, Action::Open, Outcome::Ok, remote_ip, format!("install {id} {}", m.version)).await;
     let stack = compose(runtime, id, &state.stacks.dir(id), package);
     let (state, job2, id) = (state.clone(), job.clone(), id.to_string());
     tokio::spawn(async move {
@@ -823,13 +846,13 @@ async fn conclude(state: &Arc<AppState>, job: &Job, id: &str, verb: &str, result
     match result {
         Ok(()) => {
             job.finish(JobState::Succeeded, None);
-            audit(state, Action::Close, Outcome::Ok, format!("{verb} {id} done")).await;
+            audit(state, Action::Close, Outcome::Ok, None, format!("{verb} {id} done")).await;
         }
         Err(e) => {
             let cancelled = e == "cancelled";
             job.push(format!("✕ {e}"));
             job.finish(if cancelled { JobState::Cancelled } else { JobState::Failed }, Some(e.clone()));
-            audit(state, Action::Close, Outcome::Error, format!("{verb} {id} failed: {e}")).await;
+            audit(state, Action::Close, Outcome::Error, None, format!("{verb} {id} failed: {e}")).await;
         }
     }
     spawn_tell(state.clone(), HookEvent::StackChanged(changed(id, verb, ok)));
@@ -847,12 +870,17 @@ pub enum StackAction {
     Update,
 }
 
-pub async fn act(state: &Arc<AppState>, id: &str, action: StackAction) -> Result<Arc<Job>, Refusal> {
+pub async fn act(
+    state: &Arc<AppState>,
+    id: &str,
+    action: StackAction,
+    remote_ip: Option<String>,
+) -> Result<Arc<Job>, Refusal> {
     let package = state.stacks.package(id).ok_or_else(|| refusal(404, "notFound"))?;
     let package = &*package;
     let row = store::load(&state.db, id).await.map_err(db_failed)?.ok_or_else(|| refusal(404, "notInstalled"))?;
     if action == StackAction::Update {
-        return redeploy(state, id, package, &row.settings, JobKind::Update).await;
+        return redeploy(state, id, package, &row.settings, JobKind::Update, remote_ip).await;
     }
     let (runtime, _) = runtime(state).await?;
     if action != StackAction::Stop {
@@ -864,7 +892,7 @@ pub async fn act(state: &Arc<AppState>, id: &str, action: StackAction) -> Result
         StackAction::Stop => (JobKind::Stop, "stop"),
         StackAction::Restart | StackAction::Update => (JobKind::Restart, "restart"),
     };
-    allowed(state, id, verb).await?;
+    allowed(state, id, verb, remote_ip.clone()).await?;
     let job = state.stacks.begin(id, kind)?;
     let stack = compose(runtime, id, &state.stacks.dir(id), package);
     let steps = match action {
@@ -872,7 +900,7 @@ pub async fn act(state: &Arc<AppState>, id: &str, action: StackAction) -> Result
         StackAction::Stop => vec![stack.stop()],
         StackAction::Restart | StackAction::Update => vec![stack.restart()],
     };
-    audit(state, Action::Open, Outcome::Ok, format!("{verb} {id}")).await;
+    audit(state, Action::Open, Outcome::Ok, remote_ip, format!("{verb} {id}")).await;
     let (state, job2, id) = (state.clone(), job.clone(), id.to_string());
     tokio::spawn(async move {
         let result = job2.run_steps(&steps).await;
@@ -903,11 +931,12 @@ async fn redeploy(
     package: &Package,
     given: &BTreeMap<String, Value>,
     kind: JobKind,
+    remote_ip: Option<String>,
 ) -> Result<Arc<Job>, Refusal> {
     let (runtime, _) = runtime(state).await?;
     let (settings, _) = settings_for(package, given, &machine(state, id).await, false)?;
     let verb = if kind == JobKind::Reconfigure { "reconfigure" } else { "update" };
-    allowed(state, id, verb).await?;
+    allowed(state, id, verb, remote_ip.clone()).await?;
     let job = state.stacks.begin(id, kind)?;
     if let Err(r) = write_files(state, id, package, &settings).await {
         job.finish(JobState::Failed, Some(r.error.into()));
@@ -918,7 +947,7 @@ async fn redeploy(
         job.finish(JobState::Failed, Some(r.error.into()));
         return Err(r);
     }
-    audit(state, Action::Open, Outcome::Ok, format!("{verb} {id} {}", package.manifest.version)).await;
+    audit(state, Action::Open, Outcome::Ok, remote_ip, format!("{verb} {id} {}", package.manifest.version)).await;
     let stack = compose(runtime, id, &state.stacks.dir(id), package);
     let (state, job2, id) = (state.clone(), job.clone(), id.to_string());
     tokio::spawn(async move {
@@ -939,22 +968,32 @@ async fn redeploy(
 }
 
 /// Deploys [id] again with new [given] settings.
-pub async fn reconfigure(state: &Arc<AppState>, id: &str, given: &BTreeMap<String, Value>) -> Result<Arc<Job>, Refusal> {
+pub async fn reconfigure(
+    state: &Arc<AppState>,
+    id: &str,
+    given: &BTreeMap<String, Value>,
+    remote_ip: Option<String>,
+) -> Result<Arc<Job>, Refusal> {
     let package = state.stacks.package(id).ok_or_else(|| refusal(404, "notFound"))?;
     let package = &*package;
     store::load(&state.db, id).await.map_err(db_failed)?.ok_or_else(|| refusal(404, "notInstalled"))?;
-    redeploy(state, id, package, given, JobKind::Reconfigure).await
+    redeploy(state, id, package, given, JobKind::Reconfigure, remote_ip).await
 }
 
 /// Takes [id] down and forgets it; with [purge] its data and files go too.
 /// Without, the stack's directory stays (its env file holds the database's
 /// password), so deploying again finds the data where it was.
-pub async fn remove(state: &Arc<AppState>, id: &str, purge: bool) -> Result<Arc<Job>, Refusal> {
+pub async fn remove(
+    state: &Arc<AppState>,
+    id: &str,
+    purge: bool,
+    remote_ip: Option<String>,
+) -> Result<Arc<Job>, Refusal> {
     let package = state.stacks.package(id).ok_or_else(|| refusal(404, "notFound"))?;
     let package = &*package;
     let row = store::load(&state.db, id).await.map_err(db_failed)?.ok_or_else(|| refusal(404, "notInstalled"))?;
     let (runtime, _) = runtime(state).await?;
-    allowed(state, id, "remove").await?;
+    allowed(state, id, "remove", remote_ip.clone()).await?;
     let job = state.stacks.begin(id, JobKind::Remove)?;
     let dir = state.stacks.dir(id);
     let stack = compose(runtime, id, &dir, package);
@@ -969,7 +1008,14 @@ pub async fn remove(state: &Arc<AppState>, id: &str, purge: bool) -> Result<Arc<
             steps.push(cmd);
         }
     }
-    audit(state, Action::Open, Outcome::Ok, format!("remove {id}{}", if purge { " with its data" } else { "" })).await;
+    audit(
+        state,
+        Action::Open,
+        Outcome::Ok,
+        remote_ip,
+        format!("remove {id}{}", if purge { " with its data" } else { "" }),
+    )
+    .await;
     let (state, job2, id) = (state.clone(), job.clone(), id.to_string());
     tokio::spawn(async move {
         let result = job2.run_steps(&steps).await;

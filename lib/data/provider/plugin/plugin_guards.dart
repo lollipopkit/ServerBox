@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:fl_lib/fl_lib.dart' show Paths;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 import 'package:server_box/core/plugin/plugin_objection.dart';
@@ -62,7 +65,6 @@ Future<List<ffi.PluginObjection>> pluginObjections(
     final guards = [
       for (final p in plugins)
         if (p.enabled &&
-            p.pendingPermissions.isEmpty &&
             p.revoked == null &&
             p.tripped == null &&
             p.approvedPermissions.contains('guard') &&
@@ -108,7 +110,6 @@ List<ffi.PluginObjection> _fallbackOnLoadFailure(
       return [
         for (final p in prior)
           if (p.enabled &&
-              p.pendingPermissions.isEmpty &&
               p.revoked == null &&
               p.tripped == null &&
               p.approvedPermissions.contains('guard') &&
@@ -125,14 +126,33 @@ List<ffi.PluginObjection> _fallbackOnLoadFailure(
   return const [_guardLoadFailureObjection];
 }
 
+bool _hasPersistedRegistry() {
+  try {
+    final doc = Paths.doc;
+    if (doc.isEmpty) return false;
+    return File('$doc/plugins/registry.json').existsSync();
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Why the plugins do not let [action] be done to [serverId], a line for each;
 /// null when they do.
+///
+/// Warms [pluginsProvider] automatically whenever a persisted plugin registry
+/// exists on disk so cold-start deep links or immediate actions before
+/// `HomePage` mounts cannot bypass installed fail-closed guards.
 Future<String?> guardRefusal(
   ProviderContainer container,
   String serverId,
   ffi.PluginGuardedAction action,
 ) async {
-  final objections = await pluginObjections(container, serverId, action);
+  final objections = await pluginObjections(
+    container,
+    serverId,
+    action,
+    warm: _hasPersistedRegistry(),
+  );
   if (objections.isEmpty) return null;
   return objections.map((o) => objectionText(o.title, o.reason)).join('\n');
 }

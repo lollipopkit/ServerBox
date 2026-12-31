@@ -41,6 +41,7 @@ typedef PluginBackupBinding = ({
     required bool touchBackup,
   })
   setEnabled,
+  Future<void> Function() scrubRestoredSettings,
 });
 
 /// Optional last-call hook invoked before a restored backup disables a plugin.
@@ -640,6 +641,13 @@ abstract final class PluginBackup {
                       key: value,
                 },
           });
+          if (activeBinding != null) {
+            try {
+              await activeBinding.scrubRestoredSettings();
+            } catch (e, s) {
+              _log.warning('Failed to scrub restored plugin settings', e, s);
+            }
+          }
         }
       }
     }

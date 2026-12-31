@@ -176,7 +176,9 @@ bool _isInside(FileRef inner, FileRef outer) {
 /// agent's API would be two different filesystems on hosts where the roots do
 /// not line up.
 FileRef serverFileRef(WidgetRef ref, Spi spi, String path) {
-  if (SpiRouteQuery.isLocalServer(spi)) return LocalFileRef(path);
+  if (SpiRouteQuery.isLocalServer(spi)) {
+    return LocalFileRef(path, guardServerId: spi.id);
+  }
   final server = ref.read(serverProvider(spi.id));
   if (serverFilesUseAgent(
     spi,

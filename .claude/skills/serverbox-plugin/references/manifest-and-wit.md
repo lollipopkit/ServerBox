@@ -12,7 +12,7 @@ Authoritative sources inside the repository:
 
 | Field | Required | Rules |
 |---|---|---|
-| `publisher` | Yes | 2–24 chars `[a-z][a-z0-9_]*`. `"serverbox"` requires a first-party Ed25519 signature. |
+| `publisher` | Yes | 2–24 chars `[a-z][a-z0-9_]*`. `"serverbox"` requires a first-party FIPS 204 ML-DSA-87 signature. |
 | `name` | Yes | 1–24 chars `[a-z][a-z0-9_]*`. Plugin ID is `<publisher>.<name>`. |
 | `version` | Yes | Semver string, 1–64 chars. Bundled plugins upgrade on device only when `version` increases. |
 | `api` | Yes | Must be `2`. |
@@ -22,12 +22,17 @@ Authoritative sources inside the repository:
 | `glyph` | No | Lowercase snake_case Material icon key (max 64 chars, e.g. `"thermostat"`, `"shield"`, `"storage"`). |
 | `tone` | No | Monitor-allowlisted palette tone (`"berry"`, `"soft"`, `"ink"`, `"sky"`, `"teal"`, `"violet"`, `"amber"`, `"leaf"`, `"pale"`, `"bright"`, `"mist"`). |
 | `permissions` | No | Deduplicated array from the allowlist below. |
+| `execAllow` | No | Up to 64 program names or absolute paths permitted for `sbm:app/argv` (`exec-argv` permission); shells/interpreters/wrappers are rejected. |
+| `httpAllow` | No | Optional allowlist scoping `network` (`public`, `loopback`, `private`, host/IP, or `*.example.com`, optional `:port`). |
 | `keywords` | No | Max 16 short strings (1–32 chars each). |
 | `os` | No | Target OS filter (`"linux"`, `"macos"`, `"darwin"`, `"windows"`, `"freebsd"`, `"bsd"`, `"other"`), max 16 entries. Empty = all OSes. |
 | `hosts` | No | Target host runtimes (`"app"`, `"monitor"`). Requires Monitor >= 0.6.0 (older strict parsers reject unknown fields). Empty or omitted keeps backward compatibility. |
 | `minHostVersion`, `maxHostVersion` | No | Optional per-host range, both ends included: `{"app": "1.0.2206", "monitor": "0.7.0"}` (`major.minor.patch`). Checked before install and update |
 | `commands` | No | Up to 32 commands (`id`, `title`, `contexts`: `global`/`server`/`file`/`container`/`process`, `args`, `destructive`, `shortcut`, `agent` for one an agent may have as a tool), run by `sbm:app/commands.run`. Format: `docs/src/content/docs/development/plugins.md` ("Commands"). |
 | `settings` | No | Up to 32 user settings (`string`, `number`, `bool`, `select`, `secret`), drawn and kept by the host and read through `sbm:app/settings`. Format: `docs/src/content/docs/development/plugins.md` ("Settings"). |
+| `watchMetrics` | No | Up to 16 metric keys or `.*` prefixes watched via `metrics-changed` hooks (requires `status`). |
+| `guards` | No | `{ actions, timeoutMs, onFailure }` checked via `sbm:app/guards.check` before guarded actions (requires `guard`). |
+| `dependencies` | No | Up to 32 host-probed CLI tool prerequisites (`tool`, `required`, `group`, `purpose`, `os`, `packages`, `manualOnly`). |
 | `cardSlot` | No | One of `"card"`, `"compute"`, `"storage"`, `"network"`, `"hardware"`, `"system"`. Controls default `ServerDetailPage` placement (`"card"` or omitted = standalone card; named slots = inline inside that native card). Requires Monitor >= 0.6.0. |
 
 Package limits (`package.rs`):
@@ -63,10 +68,12 @@ Security guarantees:
 - **Imports (`world imports`)**:
   - `host`: `log(level, message)`, `locale() -> string`.
   - `shell`: `exec(script, stdin) -> result<output, error>` (`process`).
-  - `root`: `exec(script) -> result<output, error>` (`root`).
+  - `argv`: `exec(argv, stdin) -> result<output, error>` (`exec-argv`, allowlisted via `execAllow`).
+  - `root`: `exec(script) -> result<output, error>`, `exec-stdin(script, stdin) -> result<output, error>` (`root`).
   - `http`: `fetch(request) -> result<response, error>` (`network`, 8 MiB response cap).
   - `job`: `line(text)`, `run(script)`, `run-root(script)` (only inside exported `jobs`).
   - `metrics`: `publish(samples)`, `query-latest(prefix)`, `query-series(key, label-filter, window-secs)`.
+  - `settings`: `get(key) -> option<setting-value>` (no permission required).
   - `store`: `get(bucket, key)`, `set(bucket, key, value, ttl-secs)`, `delete(bucket, key)`, `clear-bucket(bucket)`, `list-entries(bucket, prefix, limit)`, `usage()`.
 - **Exports**:
   - `sbm:app/ui@0.1.0`: `spec()`, `action(action-id, payload)`, `card()`.

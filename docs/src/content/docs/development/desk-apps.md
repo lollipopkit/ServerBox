@@ -95,8 +95,8 @@ alone.
 
 ## Manifest
 
-`manifest.json` sits at the root of the package. The Monitor refuses unknown
-fields.
+`manifest.json` sits at the root of the package. Unknown manifest fields are
+ignored for forward compatibility (Monitor < 0.6.0 rejected them).
 
 ```json
 {
@@ -116,7 +116,7 @@ fields.
 | Field | Meaning |
 |---|---|
 | `publisher`, `name` | Each `[a-z][a-z0-9_]*`, at most 24 characters, a publisher at least 2. The app's id is `<publisher>.<name>`; the panel's own `serverbox` publisher is refused |
-| `version` | Up to 32 characters |
+| `version` | Up to 64 bytes |
 | `api` | `2` (`1` is still accepted for `web`) |
 | `kind` | `web` or `wasm` |
 | `title` | A string, or translations by locale with `en` required; up to 64 characters |
@@ -179,7 +179,8 @@ streams.
 
 The Monitor runs it with wasmtime. Non-job, non-sudo calls (when transport
 reach succeeds) reuse a pooled resident instance keyed by app and user (with
-matching permissions), and `probes.parse` reuses a `probe:local` instance.
+matching permissions), and `probes.parse` reuses a per-app `probe\0<app_id>`
+instance.
 Jobs, sudo calls, background runs, insecure-transport calls, and calls after a
 trap, error, timeout, or cancellation (which evict the pooled instance) use
 fresh instances; persistent state goes through `sbm:app/store`. It has no
@@ -188,13 +189,15 @@ files, network or environment of its own. Host functions:
 | Function | Needs |
 |---|---|
 | `host.log` | — |
+| `settings.get` | — (read the plugin's declared settings, including secrets) |
 | `store.*` (`get`, `set`, `delete`, `clear-bucket`, `list-entries`, `usage`) | — (the plugin's isolated store; use `sbm_plugin_sdk::define_store!` for default-bucket KV helpers) |
 | `metrics.publish` | `metrics`: publish custom server metrics to the host `MetricStore` |
 | `metrics.query-latest` / `metrics.query-series` | `status` for `core.*` (including `core.host.*`) |
 | `http.fetch` | `network`: outbound HTTP request |
 | `sbm:monitor/http` (`fetch-lines`, `download`) | `network`: Monitor-only; a response read line by line, or a download checked by its SHA-256 into the app's folder |
 | `shell.exec` | `process`: a script as the Monitor's system account |
-| `root.exec` | `root`, and the sudo password the desk asked for with this call or job |
+| `argv.exec` | `exec-argv`: run an allowlisted program (`execAllow`) directly with no shell |
+| `root.exec`, `root.exec-stdin` | `root`, and the sudo password the desk asked for with this call or job |
 | `job.line`, `job.run`, `job.run-root` | In a job: a line of its log; a script as the account (`process`) or root (`root`), output streamed to the log |
 | `sbm:monitor/*` (`agent`, `http`, `series`, `notify`, `schedule`) | Monitor-only host interfaces (permissions checked by import at install and at runtime) |
 
@@ -202,9 +205,9 @@ To run as root, the frame asks with `sudo: { title, body, confirmWord? }`;
 the desk shows its own dialog with that text under the app's name, and sends
 sudo's password to the Monitor with the request. Each call has 64 MiB of memory,
 10 seconds of its own CPU time and 60 seconds in all; a job runs until it
-returns or is cancelled. `process` and `root` follow the Monitor's transport
-rule: HTTPS or a caller on the same host, unless `[remote_access]
-allow_insecure`.
+returns or is cancelled. `process`, `exec-argv`, `root`, `providers`, and
+`network` follow the Monitor's transport rule: HTTPS or a caller on the same
+host, unless `[remote_access] allow_insecure`.
 
 [`monitor/examples/desk-app-uptime`](https://github.com/lollipopkit/ServerBox/tree/main/monitor/examples/desk-app-uptime)
 is a small example in Rust (wit-bindgen), and

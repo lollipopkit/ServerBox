@@ -51,7 +51,7 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 use super::server::AppState;
 use super::authz;
 use super::revision;
-use super::ws::audit::{Action, Event, Kind, Outcome, peer_ip};
+use super::ws::audit::{Action, Event, Kind, Outcome, client_ip};
 use crate::core::config::{Config, PushConfig, validate_push_rate};
 use crate::core::config_file;
 use crate::monitoring::push::{PushRateLimiter, Secret, canonical_type, literal, secrets, send_notification, validate};
@@ -238,7 +238,7 @@ pub async fn replace(
     if let Err(response) = authz::acting_caller(&req, &app_state).await {
         return Ok(response);
     }
-    let remote_ip = peer_ip(&req);
+    let remote_ip = client_ip(&req, &app_state.trusted_proxies);
     let ReplaceRequest { pushes, push_rate } = body.into_inner();
 
     if let Some(rate) = &push_rate
@@ -319,7 +319,7 @@ pub async fn test(
     if let Err(response) = authz::acting_caller(&req, &app_state).await {
         return Ok(response);
     }
-    let remote_ip = peer_ip(&req);
+    let remote_ip = client_ip(&req, &app_state.trusted_proxies);
     let TestRequest { push, message } = body.into_inner();
 
     let message = match message {

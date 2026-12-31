@@ -24,6 +24,7 @@ import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/app_mcp/app_mcp_settings.dart';
 import 'package:server_box/data/provider/app_mcp/app_mcp_tokens.dart';
 import 'package:server_box/data/provider/plugin/plugin_guards.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
@@ -362,6 +363,10 @@ Future<void> _handle(
     // One view of the servers for the whole call: a server edited while it
     // runs is a different server, and no later command of the call reaches it.
     final servers = container.read(serversProvider).servers;
+    final expectedIdentities = {
+      for (final id in servers.keys)
+        id: PluginService.targetIdentityFor(container, id),
+    };
     // Cold-start desktop MCP may receive requests before the user opens a
     // plugin view: load the plugin runtime if any agent commands are authorized,
     // wait if another request/UI is currently loading it, and allow retries
@@ -419,15 +424,75 @@ Future<void> _handle(
       run: (run) => _run(container, servers, run),
       settings: (name, arguments) => _settings(container, name, arguments),
       command: (run) => _command(container, servers, run),
-      guard: (asked) => pluginObjections(
-        container,
-        asked.host,
-        ffi_plugin.PluginGuardedAction.container(
-          target: asked.target,
-          action: asked.action,
-        ),
-        warm: true,
-      ),
+      guard: (asked) async {
+        try {
+          if (LocalVault.isLocked) {
+            return const [
+              ffi_plugin.PluginObjection(
+                id: 'serverbox.app',
+                title: 'ServerBox',
+                reason: 'ServerBox is locked',
+              ),
+            ];
+          }
+          if (asked.host == LocalDevice.id) {
+            if (!LocalDevice.isOffered) {
+              return const [
+                ffi_plugin.PluginObjection(
+                  id: 'serverbox.app',
+                  title: 'ServerBox',
+                  reason: 'Local device execution is unavailable or disabled',
+                ),
+              ];
+            }
+          } else {
+            final liveSpi = container.read(serversProvider).servers[asked.host];
+            final liveIdentity = PluginService.targetIdentityFor(
+              container,
+              asked.host,
+            );
+            if (liveSpi != servers[asked.host] ||
+                liveIdentity != expectedIdentities[asked.host]) {
+              return const [
+                ffi_plugin.PluginObjection(
+                  id: 'serverbox.app',
+                  title: 'ServerBox',
+                  reason: 'the server changed in ServerBox while the call ran',
+                ),
+              ];
+            }
+            if (liveSpi != null &&
+                SpiRouteQuery.isLocalServer(liveSpi) &&
+                !LocalDevice.isOffered) {
+              return const [
+                ffi_plugin.PluginObjection(
+                  id: 'serverbox.app',
+                  title: 'ServerBox',
+                  reason: 'Local device execution is unavailable or disabled',
+                ),
+              ];
+            }
+          }
+          return await pluginObjections(
+            container,
+            asked.host,
+            ffi_plugin.PluginGuardedAction.container(
+              target: asked.target,
+              action: asked.action,
+            ),
+            warm: true,
+          );
+        } catch (e, s) {
+          _log.warning('App MCP guard check failed unexpectedly', e, s);
+          return const [
+            ffi_plugin.PluginObjection(
+              id: 'serverbox.app',
+              title: 'ServerBox',
+              reason: null,
+            ),
+          ];
+        }
+      },
     );
     if (response.call case final call?) {
       // Opaque digest prefix only: arguments and output can hold credentials.

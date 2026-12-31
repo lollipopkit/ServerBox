@@ -184,6 +184,7 @@ abstract interface class PluginFfiAdapter {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    ffi.PluginGuardInfo? reviewedGuards,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     ffi.PluginExpectedInstall? expectedState,
@@ -234,6 +235,7 @@ abstract interface class PluginFfiAdapter {
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
     String? only,
+    String? scope,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,
@@ -245,6 +247,7 @@ abstract interface class PluginFfiAdapter {
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
     required String targetId,
+    String? scope,
     required String locale,
     List<String>? excludedPlugins,
   });
@@ -255,6 +258,7 @@ abstract interface class PluginFfiAdapter {
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
     required String targetId,
+    String? scope,
     required String locale,
     List<String>? excludedPlugins,
   });
@@ -295,6 +299,7 @@ abstract interface class PluginFfiAdapter {
     String arguments,
     PluginCancelHandle cancel,
     FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall, {
+    String? scope,
     String? serverId,
     String? locale,
     BigInt? expectedGeneration,
@@ -308,11 +313,14 @@ abstract interface class PluginFfiAdapter {
     String locale,
   );
 
-  /// What is wrong with [values], a JSON object, as [id]'s settings.
-  Future<List<ffi.PluginSettingProblem>> checkSettings(
+  /// What is wrong with [values], a JSON object, as [id]'s settings, together
+  /// with the live `secretKeys` and `generation` observed under the same lock.
+  Future<ffi.PluginSettingsCheck> checkSettings(
     String id,
-    String values,
-  );
+    String values, {
+    BigInt? expectedGeneration,
+    List<String>? expectedSecretKeys,
+  });
 
   /// What plugin [id]'s calls used since it was loaded; none before its first.
   Future<ffi.PluginUsage?> usage(String id);
@@ -392,6 +400,7 @@ final class RealPluginFfiAdapter implements PluginFfiAdapter {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    ffi.PluginGuardInfo? reviewedGuards,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     ffi.PluginExpectedInstall? expectedState,
@@ -402,6 +411,7 @@ final class RealPluginFfiAdapter implements PluginFfiAdapter {
     reviewedPermissions: reviewedPermissions,
     reviewedExecAllow: reviewedExecAllow,
     reviewedHttpAllow: reviewedHttpAllow,
+    reviewedGuards: reviewedGuards,
     preApprovedPermissions: preApprovedPermissions,
     initialEnabled: initialEnabled,
     expectedState: expectedState,
@@ -535,12 +545,14 @@ final class RealPluginFfiAdapter implements PluginFfiAdapter {
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
     String? only,
+    String? scope,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,
   }) => ffi.pluginDispatchHook(
     event: event,
     only: only,
+    scope: scope,
     targetId: targetId,
     excludedPlugins: excludedPlugins,
     locale: locale,
@@ -552,10 +564,12 @@ final class RealPluginFfiAdapter implements PluginFfiAdapter {
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
     required String targetId,
+    String? scope,
     required String locale,
     List<String>? excludedPlugins,
   }) => ffi.pluginTellMetricChanges(
     targetId: targetId,
+    scope: scope,
     excludedPlugins: excludedPlugins,
     locale: locale,
     hostCall: hostCall,
@@ -567,11 +581,13 @@ final class RealPluginFfiAdapter implements PluginFfiAdapter {
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
     required String targetId,
+    String? scope,
     required String locale,
     List<String>? excludedPlugins,
   }) => ffi.pluginGuard(
     action: action,
     targetId: targetId,
+    scope: scope,
     excludedPlugins: excludedPlugins,
     locale: locale,
     hostCall: hostCall,
@@ -651,6 +667,7 @@ final class RealPluginFfiAdapter implements PluginFfiAdapter {
     String arguments,
     PluginCancelHandle cancel,
     FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall, {
+    String? scope,
     String? serverId,
     String? locale,
     BigInt? expectedGeneration,
@@ -678,6 +695,7 @@ final class RealPluginFfiAdapter implements PluginFfiAdapter {
         id: id,
         command: command,
         arguments: arguments,
+        scope: scope,
         serverId: serverId,
         locale: locale,
         expectedGeneration: expectedGeneration,
@@ -699,10 +717,17 @@ final class RealPluginFfiAdapter implements PluginFfiAdapter {
   ) => ffi.pluginSettings(id: id, stored: stored, locale: locale);
 
   @override
-  Future<List<ffi.PluginSettingProblem>> checkSettings(
+  Future<ffi.PluginSettingsCheck> checkSettings(
     String id,
-    String values,
-  ) => ffi.pluginCheckSettings(id: id, values: values);
+    String values, {
+    BigInt? expectedGeneration,
+    List<String>? expectedSecretKeys,
+  }) => ffi.pluginCheckSettings(
+    id: id,
+    values: values,
+    expectedGeneration: expectedGeneration,
+    expectedSecretKeys: expectedSecretKeys,
+  );
 
   @override
   Future<ffi.PluginUsage?> usage(String id) => ffi.pluginUsage(id: id);

@@ -9,7 +9,6 @@ import 'package:server_box/core/route/server_capabilities.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/service/self_addr.dart';
 import 'package:server_box/data/model/route/node.dart';
-import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/provider/server/metric.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/store/node.dart';
@@ -78,21 +77,18 @@ class ServerOpenFuncBar extends ConsumerWidget {
       spi,
       granted: access,
     ).shell;
-    final hasUiPlugins = ref.watch(
-      pluginsProvider.select(
-        (s) =>
-            s.asData?.value.runnableUi
-                .forServer(targetOs: targetOs, hasShellAccess: hasShellAccess)
-                .isNotEmpty ??
-            false,
-      ),
+    final hasPluginEntries = watchHasServerPluginEntries(
+      ref,
+      serverId: spi.id,
+      targetOs: targetOs,
+      hasShellAccess: hasShellAccess,
     );
     // A machine with nothing to show yet keeps the row, greyed: the
     // entries have not gone away, there is simply no connection to do any
     // of them through, and the positions are worth keeping. A machine that
     // is reachable and can serve none of them has no row — what belongs in
     // its place is the page's own explanation.
-    final show = hasUiPlugins || (hasContent ? any : btns.isNotEmpty);
+    final show = hasPluginEntries || (hasContent ? any : btns.isNotEmpty);
     if (!show) return const SizedBox.shrink();
     // Rises/drops with the card rather than arriving on its own once the
     // movement is over. With less motion asked for it fades where it is.

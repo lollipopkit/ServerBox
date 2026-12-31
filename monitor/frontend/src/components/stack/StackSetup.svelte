@@ -147,7 +147,7 @@
   {#if error}
     <Card class="flex items-start gap-[9px] text-[13px] text-(--color-danger)">
       <Icon name="error" size={17} />
-      <p>{error}</p>
+      <p class="whitespace-pre-line">{error}</p>
     </Card>
   {/if}
 

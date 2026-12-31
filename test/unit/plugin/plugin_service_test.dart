@@ -115,6 +115,7 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    ffi.PluginGuardInfo? reviewedGuards,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     ffi.PluginExpectedInstall? expectedState,
@@ -229,6 +230,7 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
     required String targetId,
+    String? scope,
     required String locale,
     List<String>? excludedPlugins,
   }) async => const [];
@@ -239,6 +241,7 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
     required String targetId,
+    String? scope,
     required String locale,
     List<String>? excludedPlugins,
   }) async => const [];
@@ -249,6 +252,7 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
     String? only,
+    String? scope,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,
@@ -299,6 +303,7 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     String arguments,
     PluginCancelHandle cancel,
     FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall, {
+    String? scope,
     String? serverId,
     String? locale,
     BigInt? expectedGeneration,
@@ -313,10 +318,16 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
   ) async => const [];
 
   @override
-  Future<List<ffi.PluginSettingProblem>> checkSettings(
+  Future<ffi.PluginSettingsCheck> checkSettings(
     String id,
-    String values,
-  ) async => const [];
+    String values, {
+    BigInt? expectedGeneration,
+    List<String>? expectedSecretKeys,
+  }) async => ffi.PluginSettingsCheck(
+    problems: const [],
+    secretKeys: const [],
+    generation: expectedGeneration ?? BigInt.one,
+  );
 
   @override
   Future<int> trimIdleInstances(Duration maxAge) async => 0;
@@ -3832,6 +3843,7 @@ final class _RecordingContractFfiAdapter extends _FakeFfiAdapter {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    ffi.PluginGuardInfo? reviewedGuards,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     ffi.PluginExpectedInstall? expectedState,
@@ -3905,6 +3917,7 @@ final class _RecordingContractFfiAdapter extends _FakeFfiAdapter {
     FutureOr<ffi.PluginHostReply> Function(String pluginId, ffi.PluginHostCall)
     hostCall, {
     String? only,
+    String? scope,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,
@@ -4066,6 +4079,7 @@ final class _SeedFfiAdapter extends _FakeFfiAdapter {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    ffi.PluginGuardInfo? reviewedGuards,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     ffi.PluginExpectedInstall? expectedState,

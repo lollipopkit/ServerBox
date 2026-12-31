@@ -121,6 +121,9 @@ pub struct Hooks {
     /// Apps being visited. Apart from `apps`: a visit outlives a
     /// [`Hooks::forget`] until it notices.
     visiting: HashSet<String>,
+    /// Apps currently running a `tell_metric_changes` pass so high-frequency
+    /// sampling ticks cannot pile up in the per-app hook queue.
+    visiting_metrics: HashSet<String>,
     /// What an app's hooks wait in for the one before: one holder of the lock or
     /// waiting for it is one reference beside this one.
     queues: HashMap<String, Arc<Mutex<()>>>,
@@ -181,6 +184,14 @@ impl Hooks {
         let turns = self.turns;
         self.apps.get(app_id).is_none_or(|a| a.worth_a_visit(turns, now))
             && self.visiting.insert(app_id.to_string())
+    }
+
+    fn begin_metrics_visit(&mut self, app_id: &str) -> bool {
+        self.visiting_metrics.insert(app_id.to_string())
+    }
+
+    fn end_metrics_visit(&mut self, app_id: &str) {
+        self.visiting_metrics.remove(app_id);
     }
 
     /// The events due to [app_id], marked as delivered.
@@ -337,10 +348,20 @@ impl Visit {
         kinds.unwrap_or_default()
     }
 
-    async fn deliver(&self, app: &Approved, backend: &Backend, event: &HookEvent, cancel: &watch::Receiver<bool>) {
+    async fn deliver(
+        &self,
+        app: &Approved,
+        backend: &Backend,
+        event: &HookEvent,
+        cancel: &watch::Receiver<bool>,
+    ) -> bool {
         let ctx = Ctx::for_hook(self.grant(app), self.epoch);
-        if let Err(e) = backend.invoke_hook(event, ctx, cancel.clone()).await {
-            tracing::warn!(app = %self.app_id, hook = ?event.kind(), "hook failed: {e:?}");
+        match backend.invoke_hook(event, ctx, cancel.clone()).await {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!(app = %self.app_id, hook = ?event.kind(), "hook failed: {e:?}");
+                false
+            }
         }
     }
 
@@ -439,21 +460,29 @@ impl Visit {
         if !self.kinds(&backend, &cancel, now).await.contains(&kind) || !self.alive() {
             return;
         }
-        let keys = self.state.apps.metrics.watched_changes_checked(
+        let Some(pending) = self.state.apps.metrics.peek_watched_changes(
             &self.app_id,
             watch_epoch,
             LOCAL,
             patterns,
             now,
-        );
-        if keys.is_empty() || !self.alive() {
+        ) else {
+            return;
+        };
+        if !self.alive() {
             return;
         }
-        if self.update(|h| h.rate.allow(&self.app_id, kind, Instant::now())) == Some(true)
-            && self.alive()
-        {
-            let event = HookEvent::MetricsChanged { server_id: LOCAL.into(), keys };
-            self.deliver(&app, &backend, &event, &cancel).await;
+        let event = HookEvent::MetricsChanged {
+            server_id: LOCAL.into(),
+            keys: pending.keys().to_vec(),
+        };
+        if self.deliver(&app, &backend, &event, &cancel).await {
+            self.state.apps.metrics.commit_watched_changes(&self.app_id, watch_epoch, pending);
+        } else {
+            self.state
+                .apps
+                .metrics
+                .note_watch_attempt(&self.app_id, watch_epoch, &pending, now);
         }
     }
 
@@ -557,6 +586,14 @@ pub async fn tell(state: &Arc<AppState>, event: &HookEvent, only: Option<&str>) 
     while told.join_next().await.is_some() {}
 }
 
+struct VisitingMetrics(Arc<AppState>, String);
+
+impl Drop for VisitingMetrics {
+    fn drop(&mut self) {
+        self.0.apps.hooks.locked().end_metrics_visit(&self.1);
+    }
+}
+
 /// Tells the apps that watch metrics (`watchMetrics`) of those that changed on
 /// this machine; done once each has heard it.
 pub async fn tell_metric_changes(state: &Arc<AppState>, now: Instant) {
@@ -575,20 +612,30 @@ pub async fn tell_metric_changes(state: &Arc<AppState>, now: Instant) {
     for (app_id, manifest, approved_json) in rows {
         let visit = Visit::of(state, app_id.clone());
         let watch_epoch = state.apps.metrics.watch_epoch(&app_id);
-        if !visit.alive() {
+        if !visit.alive() || !state.apps.metrics.watch_ready(&app_id, LOCAL, now) {
             continue;
         }
         let Ok(approved_perms) = serde_json::from_str::<Vec<String>>(&approved_json) else { continue };
         if !HookKind::MetricsChanged.allowed(&approved_perms) {
             continue;
         }
-        let wants = state.apps.hooks.locked().may_want(&app_id, HookKind::MetricsChanged, now);
         let Ok(manifest) = serde_json::from_str::<Manifest>(&manifest) else { continue };
-        if !wants || manifest.watch_metrics.is_empty() {
+        if manifest.watch_metrics.is_empty() {
             continue;
         }
+        let acquired = {
+            let mut hooks = state.apps.hooks.locked();
+            hooks.may_want(&app_id, HookKind::MetricsChanged, now) && hooks.begin_metrics_visit(&app_id)
+        };
+        if !acquired {
+            continue;
+        }
+        let guard = VisitingMetrics(state.clone(), app_id);
         let patterns = manifest.watch_metrics;
-        told.spawn(async move { visit.tell_metrics(&patterns, watch_epoch, now).await });
+        told.spawn(async move {
+            let _guard = guard;
+            visit.tell_metrics(&patterns, watch_epoch, now).await;
+        });
     }
     while told.join_next().await.is_some() {}
 }

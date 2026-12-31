@@ -1947,6 +1947,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PluginSettingValue dco_decode_plugin_setting_value(dynamic raw);
 
   @protected
+  PluginSettingsCheck dco_decode_plugin_settings_check(dynamic raw);
+
+  @protected
   PluginStoreEntry dco_decode_plugin_store_entry(dynamic raw);
 
   @protected
@@ -4534,6 +4537,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PluginSettingValue sse_decode_plugin_setting_value(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PluginSettingsCheck sse_decode_plugin_settings_check(
     SseDeserializer deserializer,
   );
 
@@ -7762,6 +7770,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_plugin_setting_value(
     PluginSettingValue self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plugin_settings_check(
+    PluginSettingsCheck self,
     SseSerializer serializer,
   );
 

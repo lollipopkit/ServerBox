@@ -14,6 +14,13 @@ abstract final class PluginSettings {
   /// each other across keychain awaits.
   static final _ops = <String, Future<void>>{};
 
+  /// Runs [fn] inside [pluginId]'s per-plugin serialization chain so manifest
+  /// schema checks and storage writes execute atomically without races.
+  static Future<T> runSerialized<T>(
+    String pluginId,
+    Future<T> Function() fn,
+  ) => _serialized(pluginId, fn);
+
   static Future<T> _serialized<T>(
     String pluginId,
     Future<T> Function() fn,
@@ -64,16 +71,27 @@ abstract final class PluginSettings {
     }
   }
 
-  /// Keeps [values] and [secrets], a null taking one away; the keys that are not
-  /// what they were. The keychain first: refusing, it keeps the rest as it was.
-  /// Any key written to one store is scrubbed from the other so a setting
-  /// changing between secret and non-secret across versions never leaves stale
-  /// values behind.
-  static Future<List<String>> put(
+  /// Keeps [values] and [secrets], a null taking one away; returns the keys
+  /// that changed and whether persisted non-secret values were modified (so
+  /// secret-only edits do not trigger backup/sync writes). The keychain goes
+  /// first: refusing, it keeps the rest as it was. Any key written to one store
+  /// is scrubbed from the other so a setting changing between secret and
+  /// non-secret across versions never leaves stale values behind.
+  static Future<({List<String> changed, bool plainChanged})> put(
     String pluginId, {
     required Map<String, Object?> values,
     Map<String, String?> secrets = const {},
-  }) => _serialized(pluginId, () async {
+  }) => _serialized(
+    pluginId,
+    () => putUnlocked(pluginId, values: values, secrets: secrets),
+  );
+
+  /// Same as [put], for callers already holding [runSerialized] for [pluginId].
+  static Future<({List<String> changed, bool plainChanged})> putUnlocked(
+    String pluginId, {
+    required Map<String, Object?> values,
+    Map<String, String?> secrets = const {},
+  }) async {
     final changed = <String>[];
     final scrubFromSecrets = <String>{
       for (final key in values.keys)
@@ -100,7 +118,7 @@ abstract final class PluginSettings {
     } else if (scrubFromSecrets.isNotEmpty) {
       // Best-effort cleanup when only non-secret settings are saved: never
       // block plain settings on devices without a working keychain.
-      await _scrubMismatchedUnlocked(
+      await scrubMismatchedUnlocked(
         pluginId,
         secretKeys: const {},
         valueKeys: scrubFromSecrets,
@@ -114,15 +132,16 @@ abstract final class PluginSettings {
     for (final key in secrets.keys) {
       if (kept.remove(key) != null) scrubbedValues = true;
     }
-    if (changedValues.isNotEmpty || scrubbedValues) {
+    final plainChanged = changedValues.isNotEmpty || scrubbedValues;
+    if (plainChanged) {
       prop.put({
         for (final e in all.entries)
           if (e.key != pluginId) e.key: e.value,
         if (kept.isNotEmpty) pluginId: kept,
       });
     }
-    return changed..addAll(changedValues);
-  });
+    return (changed: changed..addAll(changedValues), plainChanged: plainChanged);
+  }
 
   /// Removes stored entries whose store no longer matches the manifest's
   /// `secret` classification (e.g. after an upgrade flips a field between
@@ -134,14 +153,15 @@ abstract final class PluginSettings {
     required Set<String> valueKeys,
   }) => _serialized(
     pluginId,
-    () => _scrubMismatchedUnlocked(
+    () => scrubMismatchedUnlocked(
       pluginId,
       secretKeys: secretKeys,
       valueKeys: valueKeys,
     ),
   );
 
-  static Future<bool> _scrubMismatchedUnlocked(
+  /// Same as [scrubMismatched], for callers already holding [runSerialized].
+  static Future<bool> scrubMismatchedUnlocked(
     String pluginId, {
     required Set<String> secretKeys,
     required Set<String> valueKeys,

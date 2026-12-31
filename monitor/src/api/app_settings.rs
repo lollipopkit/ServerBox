@@ -40,7 +40,7 @@ async fn form(state: &AppState, id: &str) -> Result<HttpResponse, WebError> {
         Ok(None) => return Ok(not_found()),
         Err(e) => return Ok(super::respond::internal(&e)),
     };
-    match settings::form(&state.db, id, defs).await {
+    match settings::form(&state.db, &state.sealer, id, defs).await {
         Ok(fields) => Ok(HttpResponse::Ok().json(&json!({ "settings": fields }))),
         Err(e) => Ok(super::respond::internal(&e)),
     }
@@ -55,11 +55,14 @@ pub(super) fn problems(refused: BTreeMap<String, Option<SettingError>>) -> Map<S
 #[serde(deny_unknown_fields)]
 pub struct Values {
     values: Map<String, Value>,
+    #[serde(default)]
+    expected_secret_keys: Option<Vec<String>>,
 }
 
 /// `PUT /apps/{id}/settings`: keeps the values given, all or none, and answers
 /// the form (`settings::save` says what null means). `422 invalidSettings` names
-/// what is wrong with each.
+/// what is wrong with each, and `409 superseded` rejects saving a key whose
+/// secret classification was downgraded by a concurrent update.
 pub async fn put(
     req: HttpRequest,
     id: web::types::Path<String>,
@@ -67,12 +70,27 @@ pub async fn put(
     state: Arc<AppState>,
 ) -> Result<HttpResponse, WebError> {
     require!(authz::acting_caller(&req, &state).await);
+    if state.apps.revoked(&id).is_some() {
+        return Ok(HttpResponse::Forbidden().json(&json!({ "error": "appRevoked" })));
+    }
     // Before the write transaction: a version put in its place meanwhile has
     // settings of its own to declare, and is not told of these.
     let epoch = state.apps.probe_app_epoch(&id);
-    let changed = match settings::save_installed(&state.db, &state.sealer, &id, body.into_inner().values).await {
+    let body = body.into_inner();
+    let changed = match settings::save_installed(
+        &state.db,
+        &state.sealer,
+        &id,
+        body.values,
+        body.expected_secret_keys.as_deref(),
+    )
+    .await
+    {
         Ok(changed) => changed,
         Err(SaveError::NotFound) => return Ok(not_found()),
+        Err(SaveError::Superseded) => {
+            return Ok(HttpResponse::Conflict().json(&json!({ "error": "superseded" })));
+        }
         Err(SaveError::Refused(problems)) => {
             return Ok(HttpResponse::UnprocessableEntity()
                 .json(&json!({ "error": "invalidSettings", "problems": self::problems(problems) })));

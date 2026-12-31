@@ -21,9 +21,21 @@
   {@const label = words(f.title)}
   {@const hint = words(f.description) || undefined}
   {#if f.type === 'bool'}
-    <Row {label} sub={hint}>
-      <Switch {label} bind:checked={form.flags[f.key]} />
-    </Row>
+    <div>
+      <Row {label} sub={hint}>
+        <Switch
+          {label}
+          checked={form.flags[f.key] === true}
+          onchange={(on) => {
+            form.flags[f.key] = on
+            form.edited(f.key)
+          }}
+        />
+      </Row>
+      {#if problemOf(f)}
+        <span class="lk-field__hint lk-field__hint--error">{problemOf(f)}</span>
+      {/if}
+    </div>
   {:else if f.type === 'select'}
     <div>
       <Select
@@ -31,7 +43,7 @@
         bind:value={form.typed[f.key]}
         onchange={() => form.edited(f.key)}
         options={[
-          ...(form.typed[f.key] === '' ? [{ value: '', label: '—' }] : []),
+          ...(!f.required || form.typed[f.key] === '' ? [{ value: '', label: '—' }] : []),
           ...f.options.map((o) => ({ value: o.value, label: words(o.title) })),
         ]}
       />

@@ -815,7 +815,7 @@ async fn issue_ws_ticket(
 ) -> Result<HttpResponse> {
     let caller = require_jwt!(&req, &app_state);
 
-    let remote_ip = audit::peer_ip(&req);
+    let remote_ip = audit::client_ip(&req, &app_state.trusted_proxies);
     let purpose = payload.into_inner().purpose;
     let secure = authz::is_secure(&req, &app_state);
     let ok = caller.check(&app_state, secure).is_ok();

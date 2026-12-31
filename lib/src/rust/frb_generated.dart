@@ -1379,9 +1379,11 @@ abstract class RustLibApi extends BaseApi {
     required String args,
   });
 
-  Future<List<PluginSettingProblem>> crateApiPluginPluginCheckSettings({
+  Future<PluginSettingsCheck> crateApiPluginPluginCheckSettings({
     required String id,
     required String values,
+    BigInt? expectedGeneration,
+    List<String>? expectedSecretKeys,
   });
 
   Future<PluginProbeRunSummary> crateApiPluginPluginCompleteSshProbes({
@@ -1414,6 +1416,7 @@ abstract class RustLibApi extends BaseApi {
   Future<List<String>> crateApiPluginPluginDispatchHook({
     required PluginHookEvent event,
     String? only,
+    String? scope,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,
@@ -1424,6 +1427,7 @@ abstract class RustLibApi extends BaseApi {
   Future<List<PluginObjection>> crateApiPluginPluginGuard({
     required PluginGuardedAction action,
     required String targetId,
+    String? scope,
     List<String>? excludedPlugins,
     required String locale,
     required FutureOr<PluginHostReply> Function(String, PluginHostCall)
@@ -1458,6 +1462,7 @@ abstract class RustLibApi extends BaseApi {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    PluginGuardInfo? reviewedGuards,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     PluginExpectedInstall? expectedState,
@@ -1544,6 +1549,7 @@ abstract class RustLibApi extends BaseApi {
     required String id,
     required String command,
     required String arguments,
+    String? scope,
     String? serverId,
     String? locale,
     BigInt? expectedGeneration,
@@ -1593,6 +1599,7 @@ abstract class RustLibApi extends BaseApi {
 
   Future<List<String>> crateApiPluginPluginTellMetricChanges({
     required String targetId,
+    String? scope,
     List<String>? excludedPlugins,
     String? locale,
     required FutureOr<PluginHostReply> Function(String, PluginHostCall)
@@ -12410,9 +12417,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<PluginSettingProblem>> crateApiPluginPluginCheckSettings({
+  Future<PluginSettingsCheck> crateApiPluginPluginCheckSettings({
     required String id,
     required String values,
+    BigInt? expectedGeneration,
+    List<String>? expectedSecretKeys,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -12420,6 +12429,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(id, serializer);
           sse_encode_String(values, serializer);
+          sse_encode_opt_box_autoadd_u_64(expectedGeneration, serializer);
+          sse_encode_opt_list_String(expectedSecretKeys, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -12428,11 +12439,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_list_plugin_setting_problem,
+          decodeSuccessData: sse_decode_plugin_settings_check,
           decodeErrorData: sse_decode_plugin_bridge_error,
         ),
         constMeta: kCrateApiPluginPluginCheckSettingsConstMeta,
-        argValues: [id, values],
+        argValues: [id, values, expectedGeneration, expectedSecretKeys],
         apiImpl: this,
       ),
     );
@@ -12441,7 +12452,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiPluginPluginCheckSettingsConstMeta =>
       const TaskConstMeta(
         debugName: "plugin_check_settings",
-        argNames: ["id", "values"],
+        argNames: ["id", "values", "expectedGeneration", "expectedSecretKeys"],
       );
 
   @override
@@ -12625,6 +12636,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<List<String>> crateApiPluginPluginDispatchHook({
     required PluginHookEvent event,
     String? only,
+    String? scope,
     String? targetId,
     List<String>? excludedPlugins,
     String? locale,
@@ -12637,6 +12649,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_box_autoadd_plugin_hook_event(event, serializer);
           sse_encode_opt_String(only, serializer);
+          sse_encode_opt_String(scope, serializer);
           sse_encode_opt_String(targetId, serializer);
           sse_encode_opt_list_String(excludedPlugins, serializer);
           sse_encode_opt_String(locale, serializer);
@@ -12656,7 +12669,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_plugin_bridge_error,
         ),
         constMeta: kCrateApiPluginPluginDispatchHookConstMeta,
-        argValues: [event, only, targetId, excludedPlugins, locale, hostCall],
+        argValues: [
+          event,
+          only,
+          scope,
+          targetId,
+          excludedPlugins,
+          locale,
+          hostCall,
+        ],
         apiImpl: this,
       ),
     );
@@ -12668,6 +12689,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         argNames: [
           "event",
           "only",
+          "scope",
           "targetId",
           "excludedPlugins",
           "locale",
@@ -12679,6 +12701,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<List<PluginObjection>> crateApiPluginPluginGuard({
     required PluginGuardedAction action,
     required String targetId,
+    String? scope,
     List<String>? excludedPlugins,
     required String locale,
     required FutureOr<PluginHostReply> Function(String, PluginHostCall)
@@ -12690,6 +12713,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_box_autoadd_plugin_guarded_action(action, serializer);
           sse_encode_String(targetId, serializer);
+          sse_encode_opt_String(scope, serializer);
           sse_encode_opt_list_String(excludedPlugins, serializer);
           sse_encode_String(locale, serializer);
           sse_encode_DartFn_Inputs_String_plugin_host_call_Output_plugin_host_reply_AnyhowException(
@@ -12708,7 +12732,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_plugin_bridge_error,
         ),
         constMeta: kCrateApiPluginPluginGuardConstMeta,
-        argValues: [action, targetId, excludedPlugins, locale, hostCall],
+        argValues: [action, targetId, scope, excludedPlugins, locale, hostCall],
         apiImpl: this,
       ),
     );
@@ -12716,7 +12740,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiPluginPluginGuardConstMeta => const TaskConstMeta(
     debugName: "plugin_guard",
-    argNames: ["action", "targetId", "excludedPlugins", "locale", "hostCall"],
+    argNames: [
+      "action",
+      "targetId",
+      "scope",
+      "excludedPlugins",
+      "locale",
+      "hostCall",
+    ],
   );
 
   @override
@@ -12919,6 +12950,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     List<String>? reviewedPermissions,
     List<String>? reviewedExecAllow,
     List<String>? reviewedHttpAllow,
+    PluginGuardInfo? reviewedGuards,
     List<String>? preApprovedPermissions,
     bool? initialEnabled,
     PluginExpectedInstall? expectedState,
@@ -12933,6 +12965,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_opt_list_String(reviewedPermissions, serializer);
           sse_encode_opt_list_String(reviewedExecAllow, serializer);
           sse_encode_opt_list_String(reviewedHttpAllow, serializer);
+          sse_encode_opt_box_autoadd_plugin_guard_info(
+            reviewedGuards,
+            serializer,
+          );
           sse_encode_opt_list_String(preApprovedPermissions, serializer);
           sse_encode_opt_box_autoadd_bool(initialEnabled, serializer);
           sse_encode_opt_box_autoadd_plugin_expected_install(
@@ -12958,6 +12994,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           reviewedPermissions,
           reviewedExecAllow,
           reviewedHttpAllow,
+          reviewedGuards,
           preApprovedPermissions,
           initialEnabled,
           expectedState,
@@ -12977,6 +13014,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "reviewedPermissions",
           "reviewedExecAllow",
           "reviewedHttpAllow",
+          "reviewedGuards",
           "preApprovedPermissions",
           "initialEnabled",
           "expectedState",
@@ -13565,6 +13603,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String id,
     required String command,
     required String arguments,
+    String? scope,
     String? serverId,
     String? locale,
     BigInt? expectedGeneration,
@@ -13579,6 +13618,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(id, serializer);
           sse_encode_String(command, serializer);
           sse_encode_String(arguments, serializer);
+          sse_encode_opt_String(scope, serializer);
           sse_encode_opt_String(serverId, serializer);
           sse_encode_opt_String(locale, serializer);
           sse_encode_opt_box_autoadd_u_64(expectedGeneration, serializer);
@@ -13607,6 +13647,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           id,
           command,
           arguments,
+          scope,
           serverId,
           locale,
           expectedGeneration,
@@ -13626,6 +13667,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "id",
           "command",
           "arguments",
+          "scope",
           "serverId",
           "locale",
           "expectedGeneration",
@@ -13899,6 +13941,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Future<List<String>> crateApiPluginPluginTellMetricChanges({
     required String targetId,
+    String? scope,
     List<String>? excludedPlugins,
     String? locale,
     required FutureOr<PluginHostReply> Function(String, PluginHostCall)
@@ -13909,6 +13952,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(targetId, serializer);
+          sse_encode_opt_String(scope, serializer);
           sse_encode_opt_list_String(excludedPlugins, serializer);
           sse_encode_opt_String(locale, serializer);
           sse_encode_DartFn_Inputs_String_plugin_host_call_Output_plugin_host_reply_AnyhowException(
@@ -13927,7 +13971,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_plugin_bridge_error,
         ),
         constMeta: kCrateApiPluginPluginTellMetricChangesConstMeta,
-        argValues: [targetId, excludedPlugins, locale, hostCall],
+        argValues: [targetId, scope, excludedPlugins, locale, hostCall],
         apiImpl: this,
       ),
     );
@@ -13936,7 +13980,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiPluginPluginTellMetricChangesConstMeta =>
       const TaskConstMeta(
         debugName: "plugin_tell_metric_changes",
-        argNames: ["targetId", "excludedPlugins", "locale", "hostCall"],
+        argNames: [
+          "targetId",
+          "scope",
+          "excludedPlugins",
+          "locale",
+          "hostCall",
+        ],
       );
 
   @override
@@ -24525,6 +24575,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PluginSettingsCheck dco_decode_plugin_settings_check(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return PluginSettingsCheck(
+      problems: dco_decode_list_plugin_setting_problem(arr[0]),
+      secretKeys: dco_decode_list_String(arr[1]),
+      generation: dco_decode_u_64(arr[2]),
+    );
+  }
+
+  @protected
   PluginStoreEntry dco_decode_plugin_store_entry(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -33948,6 +34011,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PluginSettingsCheck sse_decode_plugin_settings_check(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_problems = sse_decode_list_plugin_setting_problem(deserializer);
+    var var_secretKeys = sse_decode_list_String(deserializer);
+    var var_generation = sse_decode_u_64(deserializer);
+    return PluginSettingsCheck(
+      problems: var_problems,
+      secretKeys: var_secretKeys,
+      generation: var_generation,
+    );
+  }
+
+  @protected
   PluginStoreEntry sse_decode_plugin_store_entry(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_key = sse_decode_String(deserializer);
@@ -43195,6 +43273,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(2, serializer);
         sse_encode_bool(value, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_plugin_settings_check(
+    PluginSettingsCheck self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_plugin_setting_problem(self.problems, serializer);
+    sse_encode_list_String(self.secretKeys, serializer);
+    sse_encode_u_64(self.generation, serializer);
   }
 
   @protected

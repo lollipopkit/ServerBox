@@ -31,7 +31,7 @@ use zeroize::Zeroizing;
 
 use super::authz;
 use super::server::AppState;
-use super::ws::audit::{Action, Event, Kind as AuditKind, Outcome as AuditOutcome, peer_ip};
+use super::ws::audit::{Action, Event, Kind as AuditKind, Outcome as AuditOutcome, client_ip};
 use crate::apps::runtime::{Ctx, Failure, Grant, Kind, LoadError, error_code};
 use crate::apps::{BeginError, Outcome, Refusal};
 use crate::stacks::job::JobState;
@@ -55,7 +55,9 @@ async fn as_root(state: &AppState, script: &str, password: Option<&str>) -> Resu
 }
 
 fn record(req: &HttpRequest, state: &AppState, detail: String) -> impl std::future::Future<Output = ()> {
-    let event = Event::new(AuditKind::Machine, Action::Write, AuditOutcome::Ok).remote_ip(peer_ip(req)).detail(detail);
+    let event = Event::new(AuditKind::Machine, Action::Write, AuditOutcome::Ok)
+        .remote_ip(client_ip(req, &state.trusted_proxies))
+        .detail(detail);
     let db = state.db.clone();
     async move {
         event.record(&db).await;
@@ -342,13 +344,15 @@ pub async fn command(
     let Ok(_slot) = state.apps.calls.clone().try_acquire_owned() else {
         return Ok(refusal(429, "unavailable", "busy"));
     };
-    let call = CommandCall { command, server_id: Some("local".into()), target, args };
+    let server_id = (!matches!(target, CommandTarget::Global)).then(|| "local".into());
+    let call = CommandCall { command, server_id, target, args };
     let as_root = sudo.is_some();
     let (backend, ctx, validated_args) =
         match prepare_with_args(&req, &state, &id, caller, "run", sudo, Kind::Command, |app| {
             params_of(&app.commands, &call).map_err(|e| match e {
                 CommandError::Unknown => refusal(404, "unknownCommand", ""),
                 CommandError::WrongContext => refusal(409, "wrongContext", ""),
+                CommandError::InvalidTarget(detail) => refusal(400, "invalidTarget", &detail),
                 CommandError::Arguments(problems) => {
                     let body = json!({ "error": "invalidArguments", "problems": super::app_settings::problems(problems) });
                     HttpResponse::UnprocessableEntity().json(&body)
@@ -791,7 +795,14 @@ pub async fn run_schedule_now(
         return Ok(refusal(503, "appStopped", ""));
     }
     require!(require_background_app(&state, &id).await);
-    match crate::apps::background::run_task_now_with_ip(&state, &id, &task_id, peer_ip(&req)).await {
+    match crate::apps::background::run_task_now_with_ip(
+        &state,
+        &id,
+        &task_id,
+        client_ip(&req, &state.trusted_proxies),
+    )
+    .await
+    {
         Ok(()) => Ok(HttpResponse::Accepted().json(&json!({ "started": true }))),
         Err(e) => Ok(app_err_response(e)),
     }

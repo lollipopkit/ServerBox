@@ -14,6 +14,7 @@ pub enum CompareType {
     Less,
     LessOrEqual,
     Equal,
+    NotEqual,
     GreaterOrEqual,
     Greater,
 }
@@ -26,6 +27,7 @@ impl CompareType {
             (Some('<'), _) => (Self::Less, 1),
             (Some('>'), Some('=')) => (Self::GreaterOrEqual, 2),
             (Some('>'), _) => (Self::Greater, 1),
+            (Some('!'), Some('=')) => (Self::NotEqual, 2),
             (Some('='), _) => (Self::Equal, 1),
             // Preserve the legacy default: a threshold without an operator
             // means "less than".
@@ -78,9 +80,10 @@ impl Threshold {
             return Err(MonitorError::Monitoring(format!("invalid threshold: {}", s)));
         }
         let value_str: String = chars[start_idx..end_idx].iter().collect();
+        let value_str = value_str.trim();
 
         let value = match threshold_type {
-            ThresholdType::Size | ThresholdType::Speed => Size::parse(&value_str)?.0 as f64,
+            ThresholdType::Size | ThresholdType::Speed => Size::parse(value_str)?.0 as f64,
             _ => value_str
                 .parse()
                 .ok()
@@ -115,6 +118,7 @@ impl Threshold {
             CompareType::Less => now < self.value,
             CompareType::LessOrEqual => now <= self.value,
             CompareType::Equal => now == self.value,
+            CompareType::NotEqual => now != self.value,
             CompareType::GreaterOrEqual => now >= self.value,
             CompareType::Greater => now > self.value,
         }

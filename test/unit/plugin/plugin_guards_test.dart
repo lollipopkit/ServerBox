@@ -51,6 +51,20 @@ void main() {
       [const PluginObjection(id: 'example.hooked', title: 'Hooked', reason: '')],
     );
     expect(guard.guarded, [('s', _reboot)]);
+
+    // Cold-start UI callers warm automatically when a persisted registry exists.
+    final reg = File('${tempDir.path}/plugins/registry.json');
+    reg.createSync(recursive: true);
+    addTearDown(() {
+      if (reg.existsSync()) reg.deleteSync();
+    });
+    final coldGuard = RecordingHooks(const [], onGuard: (_) => 'blocked');
+    final coldContainer = containerOf(coldGuard);
+    expect(
+      await guardRefusal(coldContainer, 's', _reboot),
+      objectionText('Hooked', 'blocked'),
+    );
+    expect(coldGuard.guarded, [('s', _reboot)]);
   });
 
   test('one kept from a server or guarding another action is not asked', () async {

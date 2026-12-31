@@ -43,7 +43,7 @@ my-plugin/
 | 字段 | 约束说明 |
 |---|---|
 | `publisher`、`name` | 小写 `[a-z][a-z0-9_]*`（publisher 2–24 字符，name 1–24 字符）；插件 ID 为 `<publisher>.<name>`；`"serverbox"` 保留给官方签名包。 |
-| `version` | App 端要求 1–64 字节（trim 后非空，不做 semver 正则校验）；Monitor 端要求 1–32 个无控制字符的字符。 |
+| `version` | 1–64 字节（trim 后非空，无控制字符，不做 semver 正则校验）。 |
 | `api`、`kind` | 固定为 `2` 与 `"wasm"`。 |
 | `title`、`description` | 字符串或按语言索引的映射表（`{"en": "...", "zh": "..."}`；Monitor 端要求必须包含 `"en"` 键）。 |
 | `glyph`、`tone` | Material 图标名与 Monitor 白名单色调（`berry`、`soft`、`ink`、`sky`、`teal`、`violet`、`amber`、`leaf`、`pale`、`bright`、`mist`）。 |
@@ -66,12 +66,12 @@ my-plugin/
 
 - **跨端能力（`sbm:app@0.1.0`）** — App（含纯 SSH 服务器）与 Monitor 均完整实现：
   - 共享类型（`use sbm:app/types@0.1.0.{...}`）：`error`、`os`、`output`。
-  - 导入（按需导入 `sbm:app/*@0.1.0`）：`host`（`log`、`locale`）、`shell`（`exec`）、`root`（`exec`）、`http`（`fetch`）、`job`（`line`、`run`、`run-root`）、`metrics`（`publish`、`query-latest`、`query-series`）、`settings`（`get`）以及 `store`（按插件隔离、带 TTL 与容量配额的分桶持久化 KV，Monitor 端为 SQLite，App 端为按插件/服务器隔离的文件存储）。
+  - 导入（按需导入 `sbm:app/*@0.1.0`）：`host`（`log`、`locale`）、`shell`（`exec`）、`argv`（`exec`）、`root`（`exec`、`exec-stdin`）、`http`（`fetch`）、`job`（`line`、`run`、`run-root`）、`metrics`（`publish`、`query-latest`、`query-series`）、`settings`（`get`）以及 `store`（按插件隔离、带 TTL 与容量配额的分桶持久化 KV，Monitor 端为 SQLite，App 端为按插件/服务器隔离的文件存储）。
   - 导出：`sbm:app/ui@0.1.0`（`spec`、`action`、`card`）、`sbm:app/probes@0.1.0`（`spec`、`parse`）、`sbm:app/hooks@0.1.0`（`subscribed`、`on-event`）、`sbm:app/commands@0.1.0`（`run`）、`sbm:app/guards@0.1.0`（`check`），以及可选的自定义 `api` / `jobs`。
   - 生命周期 hooks（`sbm:app/hooks`）：见[生命周期 hooks](#生命周期-hooks)。
 - **Monitor 专属能力（`sbm:monitor@0.1.0`）**：`agent`、流式下载 `http`、持久化 `series`、`notify`、`schedule` 及 `background` 导出。
 
-安装期会自动检查组件的 WIT 导入与导出：导入 `sbm:app/shell`、`sbm:app/root`、`sbm:app/http`、`sbm:monitor/http`、`sbm:monitor/notify`、`sbm:monitor/schedule` 或导出 `sbm:monitor/background` 时，必须在 `manifest.json` 中声明对应权限，否则安装会被直接拒绝。
+安装期会自动检查组件的 WIT 导入与导出：导入 `sbm:app/shell`、`sbm:app/argv`、`sbm:app/root`、`sbm:app/http`、`sbm:monitor/http`、`sbm:monitor/notify`、`sbm:monitor/schedule` 或导出 `sbm:monitor/background` 时，必须在 `manifest.json` 中声明对应权限，否则安装会被直接拒绝。
 
 ```wit
 package acme:sensors@0.1.0;
@@ -114,7 +114,7 @@ world sensors {
 
 - 单个事件最多运行 10 秒，失败后不重试；使用已批准的权限，不提供 sudo 密码。App 端的事件可能同时运行；Monitor 端同一应用的事件依次运行。
 - payload 只包含 id 与类型，不包含地址、名称、命令、路径或错误文本；例外为变更所涉及的容器或 Web 应用，以及告警的规则。限定了服务器范围的插件只会收到范围内服务器的事件；两台服务器之间的传输，仅在两台均允许时才会收到。
-- App 端的命令调用（`shell`、`argv`、`root`）可在 `server-connected` 与 `server-status` 中运行，也可在标有 * 的事件中于服务器已连接时运行；其余情况均返回 `unavailable("serverNotConnected")`。
+- App 端的命令调用（`shell`、`argv`、`root`）可在 `server-connected` 与 `server-status` 中运行，也可在 `metrics-changed` 及标有 * 的事件中于服务器已连接时运行；其余情况均返回 `unavailable("serverNotConnected")`。
 - 事件中的 `store` 为该事件所属服务器的存储；传输的两端都是服务器时，为目标服务器的存储。`server-removed` 触发时该存储已删除，不涉及服务器的事件也没有对应的存储，此时 `store` 为插件自身的存储，不属于任何服务器。
 - Monitor 上报的是自身所在机器，`server-id` 与 `transport` 均为 `local`。应用在 Monitor 运行期间获批或更新后，会再次收到 `server-connected`。
 - 早于 `events` 权限的宿主版本会拒绝申请该权限的软件包，请设置 `minHostVersion`。
@@ -141,7 +141,7 @@ sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
 
 ```json
 "permissions": ["status"],
-"watchMetrics": ["plugin.acme.ups.*", "core.cpu.usage"]
+"watchMetrics": ["plugin.acme.ups.*", "core.cpu.total"]
 ```
 
 - 每一项为指标的 key，或以 `.*` 结尾的前缀：`core.*`、`plugin.<publisher>.<name>.*`。最多 16 项。插件自身的指标不包含在内。
@@ -208,7 +208,7 @@ sbm_plugin_sdk::define_hooks!(MyPlugin, exports::sbm::app::hooks, {
 - 在 App 的 Agent 与 Monitor 的 Agent 模式中，调用时与其他变更操作一样请求确认。
 - 对 App 与 Monitor 的 MCP 客户端，要求其 token 具有 `exec` scope。
 
-工具名为 `app_<publisher>__<name>__<command>`，`title`、`description` 和 `args` 构成其描述与输入 schema，Monitor 中使用英文。Agent 以插件的权限运行命令，不提供 sudo 密码。插件更新后保留已允许的命令，新增的命令需要重新允许。带有 `secret` 参数的命令不能开放给 Agent。
+工具名为 `app_<publisher>__<name>__<command>`，`title`、`description` 和 `args` 构成其描述与输入 schema，Monitor 中使用英文。Agent 以插件的权限运行命令，不提供 sudo 密码。仅在发布来源不变且未扩大权限、白名单（`execAllow`、`httpAllow`）或 `guards` 时，更新才会保留契约未变的已允许命令；若能力范围扩大则会清空已允许列表，新增或契约变更的命令都需要重新允许。带有 `secret` 参数的命令不能开放给 Agent。
 
 ## 操作检查
 

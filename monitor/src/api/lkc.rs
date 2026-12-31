@@ -15,7 +15,7 @@ use serde::Serialize;
 use super::authz;
 use super::respond;
 use super::server::AppState;
-use super::ws::audit::{Action, Event, Kind, Outcome, peer_ip};
+use super::ws::audit::{Action, Event, Kind, Outcome, client_ip};
 use crate::lkc::{self, SignInView};
 
 /// None of it while LK Cloud is off (`Config::lkc`): as if it were not
@@ -49,7 +49,7 @@ pub async fn start(req: HttpRequest, state: Arc<AppState>) -> Result<HttpRespons
     match lkc::start(&state).await {
         Ok(sign_in) => {
             Event::new(Kind::Admin, Action::Open, Outcome::Ok)
-                .remote_ip(peer_ip(&req))
+                .remote_ip(client_ip(&req, &state.trusted_proxies))
                 .detail("LK Cloud sign-in started")
                 .record(&state.db)
                 .await;
@@ -71,7 +71,7 @@ pub async fn cancel(req: HttpRequest, state: Arc<AppState>) -> Result<HttpRespon
     require!(authz::acting_caller(&req, &state).await);
     if state.lkc.cancel() {
         Event::new(Kind::Admin, Action::Write, Outcome::Ok)
-            .remote_ip(peer_ip(&req))
+            .remote_ip(client_ip(&req, &state.trusted_proxies))
             .detail("LK Cloud sign-in cancelled")
             .record(&state.db)
             .await;
@@ -86,7 +86,7 @@ pub async fn sign_out(req: HttpRequest, state: Arc<AppState>) -> Result<HttpResp
         Ok(signed_out) => {
             if signed_out {
                 Event::new(Kind::Admin, Action::Write, Outcome::Ok)
-                    .remote_ip(peer_ip(&req))
+                    .remote_ip(client_ip(&req, &state.trusted_proxies))
                     .detail("LK Cloud sign-out")
                     .record(&state.db)
                     .await;

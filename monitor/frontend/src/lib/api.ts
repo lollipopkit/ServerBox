@@ -272,8 +272,13 @@ export async function requestFor<T>(
   // answers when it is done.
   const follows = timeoutMs > TIMEOUT_MS && path.startsWith('/virt/')
   const target = follows ? `${path}${path.includes('?') ? '&' : '?'}wait=${HELD_S}` : path
-  let res = await fetchFor(entry, target, { ...init, headers }, requestSignal(signal, timeoutMs))
-  if (follows && res.status === 202) res = await operationAnswer(entry, res, signal)
+  const { signal: initSignal, ...restInit } = init
+  const mergedSignal =
+    signal && initSignal
+      ? AbortSignal.any([signal, initSignal])
+      : (signal ?? initSignal ?? undefined)
+  let res = await fetchFor(entry, target, { ...restInit, headers }, requestSignal(mergedSignal, timeoutMs))
+  if (follows && res.status === 202) res = await operationAnswer(entry, res, mergedSignal)
   if (!res.ok) throw await errorFrom(res)
   // `204 No Content` (a password changed, an account deleted) has no body to
   // parse.
@@ -1335,13 +1340,26 @@ export const api = {
   },
   /// What the app's backend used since the agent loaded it.
   appUsage: (id: string) => request<AppUsage>(`/apps/${encodeURIComponent(id)}/usage`, {}),
-  appSettings: (id: string) => request<{ settings: AppSetting[] }>(`/apps/${encodeURIComponent(id)}/settings`, {}),
+  appSettings: (id: string, signal?: AbortSignal) =>
+    request<{ settings: AppSetting[] }>(`/apps/${encodeURIComponent(id)}/settings`, {}, signal),
   /// All of [values] or none: `422` names what is wrong with each. Null is a
   /// setting's default, and leaves a secret as it is.
-  saveAppSettings: (id: string, values: Record<string, unknown>) =>
+  saveAppSettings: (
+    id: string,
+    values: Record<string, unknown>,
+    signal?: AbortSignal,
+    expectedSecretKeys?: string[],
+  ) =>
     request<{ settings: AppSetting[] }>(
       `/apps/${encodeURIComponent(id)}/settings`,
-      { method: 'PUT', body: JSON.stringify({ values }) },
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          values,
+          ...(expectedSecretKeys !== undefined ? { expected_secret_keys: expectedSecretKeys } : {}),
+        }),
+      },
+      signal,
     ),
   resumeApp: (id: string) => request<void>(`/apps/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
   removeApp: (id: string, currentPassword: string) =>

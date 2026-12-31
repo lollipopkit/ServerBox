@@ -82,6 +82,7 @@ Future<List<Future<bool>>> queueUploads(
       for (final o in outgoing)
         (name: o.source.name, isDir: o.isDir, path: o.destination.path),
     ],
+    targetServerId: dir.serverId,
   );
   if (settled == null) return const [];
   final queued = <int>[];

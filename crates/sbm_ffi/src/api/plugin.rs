@@ -561,7 +561,12 @@ pub struct PluginInfo {
 
 impl From<PluginSnapshot> for PluginInfo {
     fn from(s: PluginSnapshot) -> Self {
-        let commands = s.commands.into_iter().map(|c| PluginCommand::of(&s.id, &s.title, c)).collect();
+        let commands = s
+            .commands
+            .into_iter()
+            .zip(s.raw_commands)
+            .map(|(localized, raw)| PluginCommand::of(&s.id, &s.english_title, localized, raw))
+            .collect();
         Self {
             id: s.id,
             version: s.version,
@@ -1070,6 +1075,9 @@ impl AppHost for DartHostBridge {
     }
 
     async fn exec(&self, script: String, stdin: Option<Vec<u8>>) -> Result<ExecOutput, AppError> {
+        if self.target_id.as_deref().is_none_or(str::is_empty) {
+            return Err(AppError::Unavailable("serverNotConnected".into()));
+        }
         match (self.callback)(PluginHostCall::Exec { script, stdin }).await {
             PluginHostReply::Exec { status, stdout, stderr } => Ok(ExecOutput { status, stdout, stderr }),
             other => Err(reply_err(other)),
@@ -1077,6 +1085,9 @@ impl AppHost for DartHostBridge {
     }
 
     async fn exec_argv(&self, argv: Vec<String>, stdin: Option<Vec<u8>>) -> Result<ExecOutput, AppError> {
+        if self.target_id.as_deref().is_none_or(str::is_empty) {
+            return Err(AppError::Unavailable("serverNotConnected".into()));
+        }
         match (self.callback)(PluginHostCall::ExecArgv { argv, stdin }).await {
             PluginHostReply::Exec { status, stdout, stderr } => Ok(ExecOutput { status, stdout, stderr }),
             other => Err(reply_err(other)),
@@ -1084,6 +1095,9 @@ impl AppHost for DartHostBridge {
     }
 
     async fn exec_root(&self, script: String) -> Result<ExecOutput, AppError> {
+        if self.target_id.as_deref().is_none_or(str::is_empty) {
+            return Err(AppError::Unavailable("serverNotConnected".into()));
+        }
         match (self.callback)(PluginHostCall::ExecRoot { script }).await {
             PluginHostReply::Exec { status, stdout, stderr } => Ok(ExecOutput { status, stdout, stderr }),
             other => Err(reply_err(other)),
@@ -1091,6 +1105,9 @@ impl AppHost for DartHostBridge {
     }
 
     async fn exec_root_stdin(&self, script: String, stdin: Vec<u8>) -> Result<ExecOutput, AppError> {
+        if self.target_id.as_deref().is_none_or(str::is_empty) {
+            return Err(AppError::Unavailable("serverNotConnected".into()));
+        }
         match (self.callback)(PluginHostCall::ExecRootStdin { script, stdin }).await {
             PluginHostReply::Exec { status, stdout, stderr } => Ok(ExecOutput { status, stdout, stderr }),
             other => Err(reply_err(other)),
@@ -1254,6 +1271,9 @@ impl AppHost for DartHostBridge {
     }
 
     async fn job_run(&self, script: String) -> Result<i32, AppError> {
+        if self.target_id.as_deref().is_none_or(str::is_empty) {
+            return Err(AppError::InvalidArgument("target_id is required".into()));
+        }
         match (self.callback)(PluginHostCall::JobRun { script }).await {
             PluginHostReply::ExitCode { status } => Ok(status),
             other => Err(reply_err(other)),
@@ -1261,6 +1281,9 @@ impl AppHost for DartHostBridge {
     }
 
     async fn job_run_root(&self, script: String) -> Result<i32, AppError> {
+        if self.target_id.as_deref().is_none_or(str::is_empty) {
+            return Err(AppError::InvalidArgument("target_id is required".into()));
+        }
         match (self.callback)(PluginHostCall::JobRunRoot { script }).await {
             PluginHostReply::ExitCode { status } => Ok(status),
             other => Err(reply_err(other)),
@@ -1380,22 +1403,30 @@ pub async fn plugin_install_fsba(
     reviewed_permissions: Option<Vec<String>>,
     reviewed_exec_allow: Option<Vec<String>>,
     reviewed_http_allow: Option<Vec<String>>,
+    reviewed_guards: Option<PluginGuardInfo>,
     pre_approved_permissions: Option<Vec<String>>,
     initial_enabled: Option<bool>,
     expected_state: Option<PluginExpectedInstall>,
 ) -> Result<PluginInfo, PluginBridgeError> {
+    let parsed_guards = parse_guard_info(reviewed_guards)?;
+    let check_guards = reviewed_permissions.is_some() || parsed_guards.is_some();
     let mgr = get_manager().await?;
     let mgr_install = mgr.clone();
     let loc = locale.clone();
     let expected: Option<ExpectedInstallState> = expected_state.map(Into::into);
     let snap = tokio::task::spawn_blocking(move || {
+        let reviewed = ExpectedApproval {
+            permissions: reviewed_permissions.as_deref(),
+            exec_allow: reviewed_exec_allow.as_deref(),
+            http_allow: reviewed_http_allow.as_deref(),
+            guards: check_guards.then_some(parsed_guards.as_ref()),
+            ..Default::default()
+        };
         mgr_install.install_fsba_with_grants(
             &bytes,
             &loc,
             approve_permissions,
-            reviewed_permissions.as_deref(),
-            reviewed_exec_allow.as_deref(),
-            reviewed_http_allow.as_deref(),
+            &reviewed,
             pre_approved_permissions.as_deref(),
             initial_enabled,
             expected.as_ref(),
@@ -1619,8 +1650,8 @@ async fn invoke_inner(
             .map_err(|e| PluginBridgeError::InvalidArguments { detail: e.to_string() })?
     };
     let plugin_id = req.plugin_id.clone();
-    let scope = req.scope.clone();
-    let target_id = req.target_id.clone();
+    let scope = req.scope.clone().filter(|s| !s.is_empty());
+    let target_id = req.target_id.clone().filter(|s| !s.is_empty());
     let locale = req.locale.clone();
     let metrics = mgr.metrics();
     let (val, policy) = mgr
@@ -1770,13 +1801,14 @@ pub struct PluginCommandTool {
 }
 
 impl PluginCommand {
-    /// [def] is in one language already ([`CommandDef::localized`]).
-    fn of(plugin_id: &str, plugin_title: &str, def: CommandDef) -> Self {
+    /// [def] is localized for UI display while [raw] retains English texts so
+    /// Agent/MCP tool descriptions and JSON schemas remain stable across UI locales.
+    fn of(plugin_id: &str, english_plugin_title: &str, def: CommandDef, raw: CommandDef) -> Self {
         Self {
-            tool: def.agent.then(|| PluginCommandTool {
-                name: tool_name(plugin_id, &def.id),
-                description: def.tool_description(plugin_title),
-                schema: def.tool_schema().to_string(),
+            tool: raw.agent.then(|| PluginCommandTool {
+                name: tool_name(plugin_id, &raw.id),
+                description: raw.tool_description(english_plugin_title),
+                schema: raw.tool_schema().to_string(),
             }),
             title: def.title_for(""),
             description: def.description_for(""),
@@ -1874,6 +1906,7 @@ pub async fn plugin_run_agent_command(
     id: String,
     command: String,
     arguments: String,
+    scope: Option<String>,
     server_id: Option<String>,
     locale: Option<String>,
     expected_generation: Option<u64>,
@@ -1887,25 +1920,35 @@ pub async fn plugin_run_agent_command(
     let mgr = get_manager().await?;
     let metrics = mgr.metrics();
     let plugin_id = id.clone();
-    let host_server_id = server_id.clone();
+    let normalized_server_id = server_id.filter(|s| !s.is_empty());
+    let host_server_id = normalized_server_id.clone();
+    let host_scope = scope.filter(|s| !s.is_empty());
     let ran = mgr
         .run_agent_command(
             &id,
             &command,
-            server_id,
+            normalized_server_id,
             &arguments,
             expected_generation,
             expected_wasm_digest.as_deref(),
             move |policy, effective_cancel, target| {
-                // Global commands must never inherit a server scope or target.
-                let effective_target = match target {
-                    sbm_app_runtime::commands::CommandTarget::Global => None,
-                    _ => host_server_id,
+                // Global commands must never inherit a server scope or target, and
+                // server-targeted agent commands stay isolated in an `agent:` pool
+                // keyed by the caller's target-topology fingerprint.
+                let (effective_scope, effective_target) = match target {
+                    sbm_app_runtime::commands::CommandTarget::Global => (None, None),
+                    _ => {
+                        let resident = host_scope
+                            .as_deref()
+                            .or(host_server_id.as_deref())
+                            .map(|s| format!("agent:{s}"));
+                        (resident, host_server_id)
+                    }
                 };
                 Arc::new(DartHostBridge {
                     callback: Arc::new(host_call),
                     plugin_id,
-                    scope: effective_target.clone(),
+                    scope: effective_scope,
                     target_id: effective_target,
                     locale,
                     exec_allow: policy.exec_allow.clone(),
@@ -1936,7 +1979,9 @@ pub async fn plugin_run_agent_command(
             detail: e.explain(),
             problems: match e {
                 CommandError::Arguments(refused) => refused,
-                CommandError::Unknown | CommandError::WrongContext => Default::default(),
+                CommandError::Unknown | CommandError::WrongContext | CommandError::InvalidTarget(_) => {
+                    Default::default()
+                }
             }
             .into_iter()
             .map(|(key, e)| PluginSettingProblem {
@@ -1945,6 +1990,9 @@ pub async fn plugin_run_agent_command(
             })
             .collect(),
         }),
+        Err(sbm_app_runtime::manager::AgentCommandFailure::Command(
+            CommandFailure::Refused(CommandError::InvalidTarget(detail)),
+        )) => Err(invalid(detail)),
         Err(sbm_app_runtime::manager::AgentCommandFailure::Command(
             CommandFailure::Refused(CommandError::Unknown | CommandError::WrongContext),
         )) => Err(PluginBridgeError::UnknownMethod { method: command }),
@@ -1971,7 +2019,20 @@ pub async fn plugin_run_command(
 ) -> Result<PluginCommandAnswer, PluginBridgeError> {
     let mgr = get_manager().await?;
     let metrics = mgr.metrics();
-    let call = CommandCall { command, server_id: target_id.clone(), target: target.into(), args: setting_values(&args)? };
+    let cmd_target: sbm_app_runtime::commands::CommandTarget = target.into();
+    let (effective_scope, effective_target) = match &cmd_target {
+        sbm_app_runtime::commands::CommandTarget::Global => (None, None),
+        _ => (
+            scope.filter(|s| !s.is_empty()),
+            target_id.filter(|s| !s.is_empty()),
+        ),
+    };
+    let call = CommandCall {
+        command,
+        server_id: effective_target.clone(),
+        target: cmd_target,
+        args: setting_values(&args)?,
+    };
     let plugin_id = id.clone();
     let ran = mgr
         .run_command(
@@ -1981,8 +2042,8 @@ pub async fn plugin_run_command(
                 Arc::new(DartHostBridge {
                     callback: Arc::new(host_call),
                     plugin_id,
-                    scope,
-                    target_id,
+                    scope: effective_scope,
+                    target_id: effective_target,
                     locale,
                     exec_allow: policy.exec_allow.clone(),
                     http_allow: policy.http_allow.clone(),
@@ -2010,6 +2071,7 @@ fn argument_problems(e: CommandError, command: String) -> Result<Vec<PluginSetti
             .into_iter()
             .map(|(key, e)| PluginSettingProblem { key, error: e.map_or(PluginSettingError::Unknown, Into::into) })
             .collect()),
+        CommandError::InvalidTarget(detail) => Err(PluginBridgeError::InvalidArguments { detail }),
         // Neither is offered: an update since it was.
         CommandError::Unknown | CommandError::WrongContext => Err(PluginBridgeError::UnknownMethod { method: command }),
     }
@@ -2150,45 +2212,73 @@ pub async fn plugin_settings(
     Ok(defs.into_iter().map(|def| field_of(def, &stored, &locale)).collect())
 }
 
-/// Checks [values], a JSON object, against [id]'s settings: what is wrong with
-/// each, none when they can be kept.
+/// Result of [`plugin_check_settings`], bundling validation problems with the
+/// live `secret_keys` and `generation` observed under the same manifest lock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginSettingsCheck {
+    pub problems: Vec<PluginSettingProblem>,
+    pub secret_keys: Vec<String>,
+    pub generation: u64,
+}
+
+/// Checks [values], a JSON object, against [id]'s settings under a single lock,
+/// rejecting if [expected_generation] changed or any key in
+/// [expected_secret_keys] being saved is no longer declared `secret`.
 pub async fn plugin_check_settings(
     id: String,
     values: String,
-) -> Result<Vec<PluginSettingProblem>, PluginBridgeError> {
-    let defs = get_manager().await?.settings(&id)?;
-    let problem = |(key, value): (String, serde_json::Value)| {
-        let error = match defs.iter().find(|d| d.key == key) {
-            Some(def) => def.check(&value).err()?.into(),
-            None => PluginSettingError::Unknown,
-        };
-        Some(PluginSettingProblem { key, error })
-    };
-    Ok(setting_values(&values)?.into_iter().filter_map(problem).collect())
+    expected_generation: Option<u64>,
+    expected_secret_keys: Option<Vec<String>>,
+) -> Result<PluginSettingsCheck, PluginBridgeError> {
+    let values = setting_values(&values)?;
+    let checked = get_manager().await?.check_settings_checked(
+        &id,
+        &values,
+        expected_generation,
+        expected_secret_keys.as_deref(),
+    )?;
+    Ok(PluginSettingsCheck {
+        problems: checked
+            .problems
+            .into_iter()
+            .map(|(key, e)| PluginSettingProblem {
+                key,
+                error: e.map_or(PluginSettingError::Unknown, Into::into),
+            })
+            .collect(),
+        secret_keys: checked.secret_keys,
+        generation: checked.generation,
+    })
 }
 
 /// What a hook or a guard asks of Dart: which plugin, and the call.
 type HookHostCall = dyn Fn(String, PluginHostCall) -> DartFnFuture<PluginHostReply> + Send + Sync;
 
 /// The host of a call to [plugin_id] nobody opened a page for, its instances kept
-/// by [what] and the server it is about.
+/// by [what] and the server topology fingerprint ([scope]) it is about.
 #[allow(clippy::too_many_arguments)]
 fn unattended_bridge(
     host_call: &Arc<HookHostCall>,
     what: &str,
     plugin_id: &str,
     policy: &InvocationPolicy,
+    scope: Option<&str>,
     target_id: Option<&str>,
     locale: Option<&str>,
     cancel: watch::Receiver<bool>,
     metrics: &Arc<MetricStore>,
 ) -> Arc<dyn AppHost> {
     let (host_call, id) = (host_call.clone(), plugin_id.to_string());
+    let normalized_target = target_id.filter(|t| !t.is_empty());
+    let resident_scope = scope
+        .filter(|s| !s.is_empty())
+        .or(normalized_target)
+        .map(|s| format!("{what}:{s}"));
     Arc::new(DartHostBridge {
         callback: Arc::new(move |call| host_call(id.clone(), call)),
         plugin_id: plugin_id.to_string(),
-        scope: target_id.map(|t| format!("{what}:{t}")),
-        target_id: target_id.map(str::to_string),
+        scope: resident_scope,
+        target_id: normalized_target.map(str::to_string),
         locale: locale.map(str::to_string),
         exec_allow: policy.exec_allow.clone(),
         http_allow: policy.http_allow.clone(),
@@ -2201,9 +2291,11 @@ fn unattended_bridge(
 /// Dispatches a typed lifecycle hook event to every enabled plugin subscribed
 /// to `event`'s kind, or to [only] when it is that plugin's own affair. Returns
 /// the list of plugin IDs that succeeded.
+#[allow(clippy::too_many_arguments)]
 pub async fn plugin_dispatch_hook(
     event: PluginHookEvent,
     only: Option<String>,
+    scope: Option<String>,
     target_id: Option<String>,
     excluded_plugins: Option<Vec<String>>,
     locale: Option<String>,
@@ -2221,7 +2313,17 @@ pub async fn plugin_dispatch_hook(
             only.as_deref(),
             excluded_set.as_ref(),
             |plugin_id, policy, cancel| {
-                unattended_bridge(&shared_cb, "hook", plugin_id, policy, target_id.as_deref(), locale.as_deref(), cancel, &metrics)
+                unattended_bridge(
+                    &shared_cb,
+                    "hook",
+                    plugin_id,
+                    policy,
+                    scope.as_deref(),
+                    target_id.as_deref(),
+                    locale.as_deref(),
+                    cancel,
+                    &metrics,
+                )
             },
         )
         .await;
@@ -2247,6 +2349,7 @@ fn heard(kind: HookKind, results: Vec<(String, Result<(), InvokeFailure>)>) -> V
 /// [`plugin_dispatch_hook`].
 pub async fn plugin_tell_metric_changes(
     target_id: String,
+    scope: Option<String>,
     excluded_plugins: Option<Vec<String>>,
     locale: Option<String>,
     host_call: impl Fn(String, PluginHostCall) -> DartFnFuture<PluginHostReply> + Send + Sync + 'static,
@@ -2257,7 +2360,17 @@ pub async fn plugin_tell_metric_changes(
     let host_call: Arc<HookHostCall> = Arc::new(host_call);
     let results = mgr
         .dispatch_metric_changes(&target_id, excluded.as_ref(), |plugin_id, policy, cancel| {
-            unattended_bridge(&host_call, "hook", plugin_id, policy, Some(&target_id), locale.as_deref(), cancel, &metrics)
+            unattended_bridge(
+                &host_call,
+                "hook",
+                plugin_id,
+                policy,
+                scope.as_deref(),
+                Some(&target_id),
+                locale.as_deref(),
+                cancel,
+                &metrics,
+            )
         })
         .await;
     Ok(heard(HookKind::MetricsChanged, results))
@@ -2316,6 +2429,7 @@ impl From<Objection> for PluginObjection {
 pub async fn plugin_guard(
     action: PluginGuardedAction,
     target_id: String,
+    scope: Option<String>,
     excluded_plugins: Option<Vec<String>>,
     locale: String,
     host_call: impl Fn(String, PluginHostCall) -> DartFnFuture<PluginHostReply> + Send + Sync + 'static,
@@ -2326,7 +2440,17 @@ pub async fn plugin_guard(
     let host_call: Arc<HookHostCall> = Arc::new(host_call);
     let objections = mgr
         .guard(&target_id, &action.into(), excluded.as_ref(), &locale, |plugin_id, policy, cancel| {
-            unattended_bridge(&host_call, "guard", plugin_id, policy, Some(&target_id), Some(&locale), cancel, &metrics)
+            unattended_bridge(
+                &host_call,
+                "guard",
+                plugin_id,
+                policy,
+                scope.as_deref(),
+                Some(&target_id),
+                Some(&locale),
+                cancel,
+                &metrics,
+            )
         })
         .await;
     Ok(objections.into_iter().map(Into::into).collect())

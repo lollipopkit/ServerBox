@@ -50,7 +50,7 @@ use tokio::sync::broadcast;
 use super::authz::{self, Caller};
 use super::revision;
 use super::server::AppState;
-use super::ws::audit::{Action, Event, Kind, Outcome, peer_ip};
+use super::ws::audit::{Action, Event, Kind, Outcome, client_ip};
 use crate::agent_mode::files::{self, FileError};
 use crate::agent_mode::{Answer, FlowError, MAX_PROMPT, NewTask, SearchKind, config, first_line, permissions};
 use fl_pi_llm::host::memory::{self, MemoryError};
@@ -153,7 +153,7 @@ pub async fn start(req: HttpRequest, body: Json<Start, Max<MAX_REQUEST>>, state:
     match state.agent.start(&state, user, secure, NewTask { prompt, mode, files, choice }).await {
         Ok(view) => {
             Event::new(Kind::Agent, Action::Open, Outcome::Ok)
-                .remote_ip(peer_ip(&req))
+                .remote_ip(client_ip(&req, &state.trusted_proxies))
                 .detail(format!("task {}", view.id))
                 .record(&state.db)
                 .await;
@@ -260,7 +260,7 @@ pub async fn answer(req: HttpRequest, id: web::types::Path<String>, body: web::t
                 return Ok(refused(e.into()));
             }
             Event::new(Kind::Agent, Action::Write, Outcome::Ok)
-                .remote_ip(peer_ip(&req))
+                .remote_ip(client_ip(&req, &state.trusted_proxies))
                 .detail(format!("permissions: allow `{}` from task {}", first_line(&rule, 200), id.as_str()))
                 .record(&state.db)
                 .await;
@@ -271,7 +271,7 @@ pub async fn answer(req: HttpRequest, id: web::types::Path<String>, body: web::t
         Ok(()) => {
             // The verb only: never a password, never what was typed.
             Event::new(Kind::Agent, Action::Write, Outcome::Ok)
-                .remote_ip(peer_ip(&req))
+                .remote_ip(client_ip(&req, &state.trusted_proxies))
                 .detail(format!("task {} answer {}", id.as_str(), if action.len() <= 16 { action.as_str() } else { "?" }))
                 .record(&state.db)
                 .await;
@@ -412,7 +412,7 @@ pub async fn put_mcp(
     drop(turn);
     // Where they are, never a header's value.
     Event::new(Kind::Agent, Action::Write, Outcome::Ok)
-        .remote_ip(peer_ip(&req))
+        .remote_ip(client_ip(&req, &state.trusted_proxies))
         .detail(format!("mcp: {}", w.servers.iter().map(|s| s.url.as_str()).collect::<Vec<_>>().join(", ")))
         .record(&state.db)
         .await;
@@ -469,7 +469,7 @@ pub async fn put_mcp_app(
         None => {}
     }
     Event::new(Kind::Agent, Action::Write, Outcome::Ok)
-        .remote_ip(peer_ip(&req))
+        .remote_ip(client_ip(&req, &state.trusted_proxies))
         .detail(format!("mcp: {stack} #{index} {}", what.join(", ")))
         .record(&state.db)
         .await;
@@ -518,7 +518,7 @@ pub async fn mcp_oauth_start(
     let fetch = state.agent.fetch();
     let started = state.agent.mcp_oauth.start(fetch.as_ref(), &id, &url, &origin).await;
     let outcome = if started.is_ok() { Outcome::Ok } else { Outcome::Error };
-    Event::new(Kind::Agent, Action::Write, outcome).remote_ip(peer_ip(&req)).detail(format!("mcp sign-in started: {url}")).record(&state.db).await;
+    Event::new(Kind::Agent, Action::Write, outcome).remote_ip(client_ip(&req, &state.trusted_proxies)).detail(format!("mcp sign-in started: {url}")).record(&state.db).await;
     match started {
         Ok(to) => Ok(HttpResponse::Ok().json(&serde_json::json!({ "authorizeUrl": to }))),
         Err(reason) => Ok(HttpResponse::BadGateway().json(&serde_json::json!({ "error": "oauth", "reason": reason }))),
@@ -563,14 +563,14 @@ pub async fn mcp_oauth_callback(
         Ok(signed) => {
             state.agent.mcp.forget(&signed.server_id).await;
             Event::new(Kind::Agent, Action::Write, Outcome::Ok)
-                .remote_ip(peer_ip(&req))
+                .remote_ip(client_ip(&req, &state.trusted_proxies))
                 .detail(format!("mcp signed in: {}", signed.url))
                 .record(&state.db)
                 .await;
             Ok(page(true, "Agent mode can use this server now. You can close this tab."))
         }
         Err(e) => {
-            Event::new(Kind::Agent, Action::Write, Outcome::Denied).remote_ip(peer_ip(&req)).detail("mcp sign-in refused").record(&state.db).await;
+            Event::new(Kind::Agent, Action::Write, Outcome::Denied).remote_ip(client_ip(&req, &state.trusted_proxies)).detail("mcp sign-in refused").record(&state.db).await;
             tracing::warn!("MCP sign-in: {e}");
             Ok(page(false, &e))
         }
@@ -598,7 +598,7 @@ pub async fn mcp_oauth_forget(
         return Ok(refused(e.into()));
     }
     state.agent.mcp.forget(&id).await;
-    Event::new(Kind::Agent, Action::Write, Outcome::Ok).remote_ip(peer_ip(&req)).detail(format!("mcp signed out: {}", query.url)).record(&state.db).await;
+    Event::new(Kind::Agent, Action::Write, Outcome::Ok).remote_ip(client_ip(&req, &state.trusted_proxies)).detail(format!("mcp signed out: {}", query.url)).record(&state.db).await;
     Ok(mcp_answer(&state).await)
 }
 
@@ -634,7 +634,7 @@ pub async fn install_skill(
     match crate::agent_mode::skills::install(&state.db, &state.agent.skills_root, fetch.as_ref(), &source).await {
         Ok(dirs) => {
             Event::new(Kind::Agent, Action::Write, Outcome::Ok)
-                .remote_ip(peer_ip(&req))
+                .remote_ip(client_ip(&req, &state.trusted_proxies))
                 .detail(format!("skills: installed {} from {}", dirs.join(", "), first_line(&source, 200)))
                 .record(&state.db)
                 .await;
@@ -675,7 +675,7 @@ pub async fn delete_skill(req: HttpRequest, dir: web::types::Path<String>, state
     match crate::agent_mode::skills::remove(&state.db, &state.agent.skills_root, &dir).await {
         Ok(true) => {
             Event::new(Kind::Agent, Action::Write, Outcome::Ok)
-                .remote_ip(peer_ip(&req))
+                .remote_ip(client_ip(&req, &state.trusted_proxies))
                 .detail(format!("skills: removed {dir}"))
                 .record(&state.db)
                 .await;
@@ -715,7 +715,7 @@ pub async fn put_settings(req: HttpRequest, body: web::types::Json<config::Setti
     }
     // Which providers changed, never a key.
     Event::new(Kind::Agent, Action::Write, Outcome::Ok)
-        .remote_ip(peer_ip(&req))
+        .remote_ip(client_ip(&req, &state.trusted_proxies))
         .detail(format!(
             "settings: {} providers, credentials {}",
             w.providers.len(),
@@ -825,7 +825,7 @@ pub async fn memory_put(req: HttpRequest, body: Json<MemoryWrite, Max<MAX_MEMORY
         return Ok(memory_refused(e));
     }
     Event::new(Kind::Agent, Action::Write, Outcome::Ok)
-        .remote_ip(peer_ip(&req))
+        .remote_ip(client_ip(&req, &state.trusted_proxies))
         .detail(format!("memory: wrote {}", memory::path_of(&key)))
         .record(&state.db)
         .await;
@@ -839,7 +839,7 @@ pub async fn memory_delete(req: HttpRequest, q: web::types::Query<MemoryPath>, s
         Ok(0) => Ok(authz::error(StatusCode::NOT_FOUND, "notFound", "memory")),
         Ok(n) => {
             Event::new(Kind::Agent, Action::Write, Outcome::Ok)
-                .remote_ip(peer_ip(&req))
+                .remote_ip(client_ip(&req, &state.trusted_proxies))
                 .detail(format!("memory: deleted {} ({n} files)", memory::path_of(&key)))
                 .record(&state.db)
                 .await;
@@ -972,7 +972,7 @@ pub async fn put_permissions(
     }
     drop(turn);
     Event::new(Kind::Agent, Action::Write, Outcome::Ok)
-        .remote_ip(peer_ip(&req))
+        .remote_ip(client_ip(&req, &state.trusted_proxies))
         .detail(format!(
             "permissions: default {}{}, {} allow, {} ask, {} deny",
             p.default_mode.as_str(),

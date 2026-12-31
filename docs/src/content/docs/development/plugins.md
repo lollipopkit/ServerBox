@@ -43,7 +43,7 @@ my-plugin/
 | Field | Rules |
 |---|---|
 | `publisher`, `name` | Lowercase `[a-z][a-z0-9_]*` (publisher 2–24 chars, name 1–24 chars). ID is `<publisher>.<name>`. `"serverbox"` is reserved for signed first-party packages. |
-| `version` | 1–64 bytes in the App (trimmed non-empty; no semver regex enforced) and 1–32 chars (no control chars) in Monitor. |
+| `version` | 1–64 bytes (trimmed non-empty; no control chars; no semver regex enforced). |
 | `api`, `kind` | Must be `2` and `"wasm"`. |
 | `title`, `description` | Plain string or locale map (`{"en": "...", "zh": "..."}`; Monitor requires the `"en"` key). |
 | `glyph`, `tone` | Material icon key and Monitor-allowlisted tone (`berry`, `soft`, `ink`, `sky`, `teal`, `violet`, `amber`, `leaf`, `pale`, `bright`, `mist`). |
@@ -66,12 +66,12 @@ The canonical contracts live in `crates/sbm_app_runtime/wit/app.wit` and `crates
 
 - **Cross-client (`sbm:app@0.1.0`)** — supported in both App (including SSH-only servers) and Monitor:
   - Shared types (`use sbm:app/types@0.1.0.{...}`): `error`, `os`, `output`.
-  - Imports (import only what you need from `sbm:app/*@0.1.0`): `host` (`log`, `locale`), `shell` (`exec`), `root` (`exec`), `http` (`fetch`), `job` (`line`, `run`, `run-root`), `metrics` (`publish`, `query-latest`, `query-series`), `settings` (`get`), and `store` (isolated bucketed persistent KV with TTL and quotas — SQLite on Monitor, per-plugin/server files on App).
+  - Imports (import only what you need from `sbm:app/*@0.1.0`): `host` (`log`, `locale`), `shell` (`exec`), `argv` (`exec`), `root` (`exec`, `exec-stdin`), `http` (`fetch`), `job` (`line`, `run`, `run-root`), `metrics` (`publish`, `query-latest`, `query-series`), `settings` (`get`), and `store` (isolated bucketed persistent KV with TTL and quotas — SQLite on Monitor, per-plugin/server files on App).
   - Exports: `sbm:app/ui@0.1.0` (`spec`, `action`, `card`), `sbm:app/probes@0.1.0` (`spec`, `parse`), `sbm:app/hooks@0.1.0` (`subscribed`, `on-event`), `sbm:app/commands@0.1.0` (`run`), `sbm:app/guards@0.1.0` (`check`), plus optional plugin-named `api` / `jobs`.
   - Lifecycle hooks (`sbm:app/hooks`): see [Lifecycle hooks](#lifecycle-hooks).
 - **Monitor-only (`sbm:monitor@0.1.0`)**: `agent`, streaming/download `http`, persistent `series`, `notify`, `schedule`, and `background` export.
 
-Install-time import checking enforces that components importing `sbm:app/shell`, `sbm:app/root`, `sbm:app/http`, `sbm:monitor/http`, `sbm:monitor/notify`, `sbm:monitor/schedule`, or exporting `sbm:monitor/background` declare the matching permission in `manifest.json`.
+Install-time import checking enforces that components importing `sbm:app/shell`, `sbm:app/argv`, `sbm:app/root`, `sbm:app/http`, `sbm:monitor/http`, `sbm:monitor/notify`, `sbm:monitor/schedule`, or exporting `sbm:monitor/background` declare the matching permission in `manifest.json`.
 
 ```wit
 package acme:sensors@0.1.0;
@@ -114,7 +114,7 @@ A plugin exporting `sbm:app/hooks@0.1.0` names the kinds it wants in `subscribed
 
 - An event ends after 10 seconds, is not retried, and runs with the approved permissions and no sudo password. Events may run at the same time in the App; on Monitor an app gets one after the other.
 - Payloads hold ids and kinds only: no address, name, command, path or error text. The exceptions are the container or web app of a change and the rule of an alert. A plugin limited to some servers hears of those alone, and of a transfer between two servers only when it is allowed on both.
-- In the App, commands (`shell`, `argv`, `root`) run in `server-connected` and `server-status`, and in the events marked * while the server is connected. Everywhere else they answer `unavailable("serverNotConnected")`.
+- In the App, commands (`shell`, `argv`, `root`) run in `server-connected` and `server-status`, and in `metrics-changed` and the events marked * while the server is connected. Everywhere else they answer `unavailable("serverNotConnected")`.
 - `store` in an event is that of the event's server, where a transfer went when both its ends are servers. In `server-removed` that store is gone, and in an event without a server there is none: `store` is then the plugin's own, shared by no server.
 - Monitor tells of its own machine: `server-id` and `transport` are `local`. An app approved or updated while it runs gets `server-connected` once more.
 - Hosts released before the `events` permission existed refuse a package that asks for it: set `minHostVersion`.
@@ -141,7 +141,7 @@ A plugin with the `status` permission can react to what the host and other plugi
 
 ```json
 "permissions": ["status"],
-"watchMetrics": ["plugin.acme.ups.*", "core.cpu.usage"]
+"watchMetrics": ["plugin.acme.ups.*", "core.cpu.total"]
 ```
 
 - An entry is a metric's key, or the start of some with `.*` after it: `core.*`, `plugin.<publisher>.<name>.*`. Up to 16. The plugin's own metrics are left out.
@@ -208,7 +208,7 @@ A plugin declares commands in `manifest.json` and runs them in `sbm:app/commands
 - In the App's Agent and Monitor's Agent mode, where a call asks as any other change does.
 - To MCP clients of the App and of Monitor whose token has the `exec` scope.
 
-The tool is named `app_<publisher>__<name>__<command>`. `title`, `description` and `args` are its description and input schema, in English in Monitor. An agent runs it with the plugin's permissions and no sudo password. An update keeps what was allowed and asks again for commands it adds. A command with a `secret` argument cannot be an agent's.
+The tool is named `app_<publisher>__<name>__<command>`. `title`, `description` and `args` are its description and input schema, in English in Monitor. An agent runs it with the plugin's permissions and no sudo password. An update keeps allowed commands whose contract is unchanged only when permissions, allowlists (`execAllow`, `httpAllow`), and `guards` are not widened and the plugin origin is unchanged; widening capabilities clears allowed commands, and added or changed commands must be approved again. A command with a `secret` argument cannot be an agent's.
 
 ## Guards
 

@@ -209,7 +209,8 @@ paths (no `..`, no links), and refuses a backend it cannot compile
   For exported functions (such as `api` and `jobs`), resources, streams and
   nested options (`option<option<…>>`) are refused at install. Imported host
   interfaces and background exports are also checked at install against
-  `manifest.permissions` (`sbm:app/shell` → `process`, `sbm:app/root` → `root`,
+  `manifest.permissions` (`sbm:app/shell` → `process`, `sbm:app/argv` →
+  `exec-argv`, `sbm:app/root` → `root`,
   `sbm:app/http` and `sbm:monitor/http` → `network`, `sbm:monitor/notify` →
   `notifications`, `sbm:monitor/schedule` and exporting `sbm:monitor/background`
   → `background`).
@@ -217,12 +218,15 @@ paths (no `..`, no links), and refuses a backend it cannot compile
   preopened directories, environment, arguments or network. Non-job, non-sudo
   calls (when transport reach succeeds) reuse a pooled resident instance keyed
   by app and user (with matching permissions), and `probes.parse` reuses a
-  `probe:local` instance, `hooks.on-event` a `hook:local` one. Jobs, sudo calls, background runs, insecure-transport
+  per-app `probe\0<app_id>` instance, `hooks.on-event` a per-app
+  `hook\0<app_id>` one. Jobs, sudo calls, background runs, insecure-transport
   calls, and calls after a trap, error, timeout, or cancellation (which evict
   the slot) use fresh instances; persistent state goes through `sbm:app/store`.
-- **Host functions (`sbm:app`)**: `host.log`, `host.locale`; `shell.exec` (`process`, within
-  the Monitor's command limits); `root.exec` (`root`, with the request's sudo
-  password, else `permission-denied("sudo")`); `store.get`, `store.set`,
+- **Host functions (`sbm:app`)**: `host.log`, `host.locale`, `settings.get`;
+  `shell.exec` (`process`, within the Monitor's command limits); `argv.exec`
+  (`exec-argv`, allowlisted via `execAllow`); `root.exec` and `root.exec-stdin`
+  (`root`, with the request's sudo password, else `permission-denied("sudo")`);
+  `store.get`, `store.set`,
   `store.delete`, `store.clear-bucket`, `store.list-entries`, `store.usage`
   backed by each plugin's isolated SQLite database; `metrics.publish`,
   `metrics.query-latest`, `metrics.query-series` (reading `core.*`, including
@@ -251,7 +255,8 @@ paths (no `..`, no links), and refuses a backend it cannot compile
   since), `server-status` (after a sample, at most every 10 seconds), and
   `server-disconnected` (`failed`) and `server-error` (`status`) once when
   samples start failing. `server-id` is `local`. It is told of itself with
-  `plugin-enabled`, `plugin-updated` and, before a removal, `plugin-disabling`,
+  `plugin-enabled`, `plugin-updated`, `settings-changed` and, before a removal,
+  `plugin-disabling`, with `status` and `watchMetrics` of `metrics-changed`,
   and with the `events` permission of `container-changed`, `stack-changed`,
   `alert-firing` and `alert-resolved`
   ([when and with what](/docs/development/plugins/#lifecycle-hooks)). An event
@@ -262,7 +267,8 @@ paths (no `..`, no links), and refuses a backend it cannot compile
 - **Guards (`sbm:app/guards`)**: an app with the `guard` permission is asked
   before the actions its `guards` lists
   ([Guards](/docs/development/plugins/#guards)). When one refuses,
-  `/containers`, `/power`, `/fs/remove` and the web app routes answer
+  `/containers`, `/container-backups`, `/container-backups/{id}/restore`,
+  `/power`, `/fs/remove` and the web app routes answer
   `409 { error: "guarded", objections: [{ id, title, reason }] }`; `reason` is
   null for an app that did not answer.
 - **Calls and jobs**: `POST /api/v1/apps/{id}/call` and

@@ -88,6 +88,7 @@ class RecordingCommands extends RecordingHooks {
     String arguments,
     PluginCancelHandle cancel,
     FutureOr<PluginHostReply> Function(PluginHostCall) hostCall, {
+    String? scope,
     String? serverId,
     String? locale,
     BigInt? expectedGeneration,
@@ -101,6 +102,7 @@ class RecordingCommands extends RecordingHooks {
       parsed.args,
       cancel,
       hostCall,
+      scope: scope,
       targetId: serverId,
       locale: locale,
     );

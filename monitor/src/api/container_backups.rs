@@ -28,7 +28,7 @@ use serde_json::json;
 use super::admin::reauth;
 use super::authz;
 use super::server::AppState;
-use super::ws::audit::{Action, Event, Kind, Outcome};
+use super::ws::audit::{Action, Event, Kind, Outcome, client_ip};
 use crate::container_backups;
 use crate::stacks::Refusal;
 
@@ -73,7 +73,16 @@ pub async fn create(
     if body.containers.is_empty() || body.containers.len() > 64 {
         return Ok(HttpResponse::BadRequest().json(&json!({ "error": "invalidContainer" })));
     }
-    match container_backups::back_up(&state, &body.containers, body.project, body.stop, None).await {
+    match container_backups::back_up(
+        &state,
+        &body.containers,
+        body.project,
+        body.stop,
+        None,
+        client_ip(&req, &state.trusted_proxies),
+    )
+    .await
+    {
         Ok(job) => Ok(HttpResponse::Accepted().json(&job.view(0))),
         Err(r) => Ok(refused(r)),
     }
@@ -119,7 +128,13 @@ pub async fn restore(
     require!(authz::acting_caller(&req, &state).await);
     let body = body.map(|b| b.into_inner()).unwrap_or_default();
     require!(reauth(&state, body.current_password.as_deref()).await);
-    match container_backups::restore(&state, &id).await {
+    match container_backups::restore(
+        &state,
+        &id,
+        client_ip(&req, &state.trusted_proxies),
+    )
+    .await
+    {
         Ok(job) => Ok(HttpResponse::Accepted().json(&job.view(0))),
         Err(r) => Ok(refused(r)),
     }

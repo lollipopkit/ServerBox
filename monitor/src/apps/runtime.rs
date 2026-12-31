@@ -275,9 +275,18 @@ impl Backend {
             .invoke_with_wall(ExportKind::Guard, "check", params, permissions, Arc::new(ctx), Some(cancel), wall)
             .await;
         // One that refuses when it fails is not stopped for failing: that would
-        // let through what it is there to stop.
+        // let through what it is there to stop. Treat malformed verdicts on
+        // fail-open guards as faults so repeated bad responses trip the breaker.
         if def.on_failure == OnFailure::Allow {
-            counted(&state, &app, epoch, ExportKind::Guard, outcome.as_ref().map(|_| ())).await;
+            let malformed = InvokeError::Trap("malformed guard verdict".into());
+            let breaker_outcome = match &outcome {
+                Ok(v) if v["tag"] == "allow" || (v["tag"] == "deny" && v["val"].is_string()) => {
+                    Ok(())
+                }
+                Ok(_) => Err(&malformed),
+                Err(e) => Err(e),
+            };
+            counted(&state, &app, epoch, ExportKind::Guard, breaker_outcome).await;
         }
         outcome
     }

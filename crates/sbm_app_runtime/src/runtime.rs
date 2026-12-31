@@ -1230,6 +1230,7 @@ impl wit::sbm::monitor::schedule::Host for StoreState {
 struct MethodEntry {
     index: ComponentExportIndex,
     params: Vec<(String, Type)>,
+    ok_type: Option<Type>,
 }
 
 fn canonical_permissions(permissions: &[String]) -> Vec<String> {
@@ -1592,8 +1593,12 @@ impl ComponentBackend {
                     value::check(t).map_err(|e| format!("{fname}: {e}"))?;
                 }
                 value::check(&results[0]).map_err(|e| format!("{fname}: {e}"))?;
+                let ok_type = match &results[0] {
+                    Type::Result(r) => r.ok(),
+                    _ => None,
+                };
                 let index = component.get_export_index(Some(&instance_index), fname).ok_or("export index")?;
-                methods.insert((kind, value::camel(fname)), MethodEntry { index, params });
+                methods.insert((kind, value::camel(fname)), MethodEntry { index, params, ok_type });
             }
         }
         Ok(Self {
@@ -1662,14 +1667,29 @@ impl ComponentBackend {
 
     /// Whether the component runs commands (`sbm:app/commands`).
     pub fn has_commands(&self) -> bool {
-        self.methods.contains_key(&(ExportKind::Command, "run".into()))
+        self.methods
+            .get(&(ExportKind::Command, "run".into()))
+            .is_some_and(|m| {
+                m.params.len() == 4
+                    && matches!(&m.ok_type, Some(Type::Option(opt)) if matches!(opt.ty(), Type::String))
+            })
     }
 
     /// Whether the component answers for actions (`sbm:app/guards`).
     pub fn has_guards(&self) -> bool {
         self.methods
             .get(&(ExportKind::Guard, "check".into()))
-            .is_some_and(|m| m.params.len() == 2)
+            .is_some_and(|m| {
+                m.params.len() == 2
+                    && matches!(&m.ok_type, Some(Type::Variant(v)) if {
+                        let cases: Vec<_> = v.cases().collect();
+                        cases.len() == 2
+                            && cases[0].name == "allow"
+                            && cases[0].ty.is_none()
+                            && cases[1].name == "deny"
+                            && matches!(cases[1].ty, Some(Type::String))
+                    })
+            })
     }
 
     /// Whether the component exports a compact server-detail card (`sbm:app/ui.card`).
@@ -2083,20 +2103,27 @@ impl ComponentBackend {
         };
 
         let timed = Timed { inner: Box::pin(run), clock };
-        let (outcome, clean_slot) = match (wall, cancel.as_mut()) {
+        let (mut outcome, clean_slot) = match (wall, cancel.as_mut()) {
             (Some(limit), Some(rx)) => tokio::select! {
-                res = tokio::time::timeout(limit, timed) => res.map_err(|_| InvokeError::DeadlineExceeded)??,
+                biased;
                 () = wait_cancelled(rx) => return Err(InvokeError::Cancelled),
+                res = tokio::time::timeout(limit, timed) => res.map_err(|_| InvokeError::DeadlineExceeded)??,
             },
             (Some(limit), None) => tokio::time::timeout(limit, timed)
                 .await
                 .map_err(|_| InvokeError::DeadlineExceeded)??,
             (None, Some(rx)) => tokio::select! {
-                res = timed => res?,
+                biased;
                 () = wait_cancelled(rx) => return Err(InvokeError::Cancelled),
+                res = timed => res?,
             },
             (None, None) => timed.await?,
         };
+        if matches!(outcome, Err(InvokeError::App(AppError::Cancelled)))
+            && cancel.as_ref().is_some_and(|rx| *rx.borrow())
+        {
+            outcome = Err(InvokeError::Cancelled);
+        }
 
         counted.answered = matches!(outcome, Ok(_) | Err(InvokeError::App(_)));
         if let Some((slot, start_epoch)) = clean_slot {

@@ -88,7 +88,10 @@ Widget _build(BuildContext context, String title, PluginBatch batch) {
             if (failed + cancelled > 0)
               Btn.text(
                 text: l10n.snippetBatchRetryFailed,
-                onTap: () => unawaited(batch.retry()),
+                onTap: () {
+                  if (LocalVault.isLocked) return;
+                  unawaited(batch.retry());
+                },
               ),
             Btn.ok(),
           ],

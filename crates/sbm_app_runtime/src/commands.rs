@@ -94,6 +94,8 @@ pub enum CommandError {
     Unknown,
     #[error("the command does not apply here")]
     WrongContext,
+    #[error("invalid target: {0}")]
+    InvalidTarget(String),
     /// By argument; none for one the command does not take.
     #[error("invalid arguments")]
     Arguments(BTreeMap<String, Option<SettingError>>),
@@ -163,6 +165,7 @@ impl CommandDef {
         if !self.contexts.contains(&call.target.context()) {
             return Err(CommandError::WrongContext);
         }
+        call.target.validate().map_err(CommandError::InvalidTarget)?;
         let mut refused = BTreeMap::new();
         for key in call.args.keys().filter(|key| !self.args.iter().any(|d| d.key == **key)) {
             refused.insert(key.clone(), None);
@@ -183,12 +186,50 @@ impl CommandDef {
         if !refused.is_empty() {
             return Err(CommandError::Arguments(refused));
         }
+        let server_id = match call.target {
+            CommandTarget::Global => None,
+            _ => call.server_id.as_deref().filter(|s| !s.is_empty()),
+        };
         Ok(json!({
             "command": self.id,
-            "serverId": call.server_id,
+            "serverId": server_id,
             "target": call.target,
             "args": Value::Object(args).to_string(),
         }))
+    }
+}
+
+impl CommandTarget {
+    /// Validates target fields for both HTTP and Agent command entrypoints.
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::Global | Self::Server => Ok(()),
+            Self::File { path, .. } => {
+                if valid_target_path(path) {
+                    Ok(())
+                } else {
+                    Err("target.path must be a valid absolute path".into())
+                }
+            }
+            Self::Container { id, name } => {
+                if !valid_target_id(id) {
+                    Err("target.id must be a valid container id or name".into())
+                } else if !name.is_empty() && !valid_target_id(name) {
+                    Err("target.name must be a valid container name".into())
+                } else {
+                    Ok(())
+                }
+            }
+            Self::Process { pid, name } => {
+                if *pid < 1 {
+                    Err("target.pid must be a positive integer".into())
+                } else if name.len() > 256 || name.chars().any(char::is_control) {
+                    Err("target.name must not contain control characters".into())
+                } else {
+                    Ok(())
+                }
+            }
+        }
     }
 }
 
@@ -284,6 +325,7 @@ impl CommandDef {
     /// The call an agent's [arguments] ask for, on server [server_id]; Err says
     /// what is wrong with them.
     pub fn tool_call(&self, server_id: Option<String>, arguments: &Value) -> Result<CommandCall, String> {
+        let server_id = server_id.filter(|s| !s.is_empty());
         let Some(obj) = arguments.as_object() else {
             return Err("arguments must be an object".into());
         };
@@ -507,7 +549,7 @@ mod tests {
                     "args": {
                         "type": "object", "additionalProperties": false, "required": ["mode"],
                         "properties": {
-                            "days": { "type": "integer", "minimum": 1.0, "default": 7.0, "description": "Days" },
+                            "days": { "type": "integer", "minimum": 1, "default": 7, "description": "Days" },
                             "mode": { "type": "string", "enum": ["fast"], "description": "Mode. How" },
                         },
                     },

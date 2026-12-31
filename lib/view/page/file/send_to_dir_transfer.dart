@@ -13,6 +13,8 @@ import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/provider/file_transfer.dart';
+import 'package:server_box/data/provider/plugin/plugin_guards.dart';
+import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 import 'package:server_box/view/page/file/file_workspace_scope.dart';
 import 'package:server_box/view/page/file/send_to_conflicts.dart';
 import 'package:server_box/view/page/file/send_to_rules.dart';
@@ -80,6 +82,9 @@ Future<void> transferEntriesToDirectory(
   // Before any await: the pane that asked may be gone once the stats or the
   // sheet return.
   final queue = ref.read(fileTransferProvider.notifier);
+  final container = ProviderScope.containerOf(context, listen: false);
+  final sourceServerId = sourceRefOf(entries.first.fullPath).serverId;
+  final targetServerId = targetRefOf(targetDir).serverId;
   await transferEntriesToDirectoryWith(
     entries: entries,
     sourceRefOf: sourceRefOf,
@@ -94,6 +99,25 @@ Future<void> transferEntriesToDirectory(
     enqueueTransfer: queue.add,
     isMounted: () => context.mounted,
     confirmReplace: (taken) => confirmReplaceEntriesSheet(context, taken),
+    checkReplaceRefusal: targetServerId == null
+        ? null
+        : (paths) => guardRefusal(
+            container,
+            targetServerId,
+            ffi_plugin.PluginGuardedAction.fileDelete(paths: paths),
+          ),
+    checkMoveSourceRefusal: !move || sourceServerId == null
+        ? null
+        : (paths) => guardRefusal(
+            container,
+            sourceServerId,
+            ffi_plugin.PluginGuardedAction.fileDelete(paths: paths),
+          ),
+    onRefusal: (refusal) {
+      if (context.mounted) {
+        unawaited(context.showSheet(title: libL10n.error, child: Text(refusal)));
+      }
+    },
     onQueued: (ids) => announceQueued(context, ref, ids),
   );
 }
@@ -113,6 +137,9 @@ Future<void> transferEntriesToDirectoryWith({
   required bool move,
   required int Function(FileTransfer transfer) enqueueTransfer,
   required ConfirmReplaceEntries confirmReplace,
+  ReplaceRefusalChecker? checkReplaceRefusal,
+  ReplaceRefusalChecker? checkMoveSourceRefusal,
+  void Function(String refusal)? onRefusal,
   bool samePane = false,
   bool Function()? isMounted,
   ConflictErrorReporter? onError,
@@ -125,6 +152,13 @@ Future<void> transferEntriesToDirectoryWith({
   bool alive() => isMounted?.call() ?? true;
   final reportError = onError ?? Toast.error;
   final reportSuccess = onSuccess ?? Toast.success;
+  void reportRefusal(String refusal) {
+    if (onRefusal != null) {
+      onRefusal(refusal);
+    } else {
+      reportError(libL10n.error, body: refusal);
+    }
+  }
   final openMonitor = openMonitorBackend ?? MonitorFileBackend.forRef;
 
   final windowsDest = targetBackend.traits.windowsPaths;
@@ -185,6 +219,8 @@ Future<void> transferEntriesToDirectoryWith({
       ],
       isMounted: alive,
       confirmReplace: confirmReplace,
+      checkReplaceRefusal: checkReplaceRefusal,
+      onRefusal: onRefusal,
       onError: reportError,
       readLiveMonitorRouteSignature: readLiveMonitorRouteSignature,
     );
@@ -216,29 +252,89 @@ Future<void> transferEntriesToDirectoryWith({
     return sigA != null && sigA == sigB;
   }
 
+  bool canDirectMoveEntry(
+    FileRef from,
+    FileRef effectiveTo, {
+    required bool replace,
+  }) =>
+      move &&
+      !replace &&
+      sameFileSystem(from, effectiveTo) &&
+      (from is! MonitorFileRef ||
+          effectiveTo is! MonitorFileRef ||
+          sameVerifiedMonitorRoute(from, effectiveTo));
+
+  FileRef resolveEffectiveTo(FileRef to) =>
+      to is MonitorFileRef &&
+          pinnedNodeId != null &&
+          (to.pinnedNodeId == null || to.pinnedNodeId == pinnedNodeId)
+      ? to.withPinnedNode(pinnedNodeId, routeGraph: pinnedGraph)
+      : to;
+
+  final readSignature =
+      readLiveMonitorRouteSignature ?? readDefaultMonitorRouteSignature;
+  final targetSpi = targetBackend is MonitorFileBackend
+      ? targetBackend.serverSpi
+      : null;
+  final pinnedRouteSignature =
+      pinnedNodeId != null && pinnedGraph != null
+      ? RouteDialService.routeChainSignatureFor(pinnedGraph, pinnedNodeId)
+      : null;
+  bool monitorRouteStale() {
+    if (targetSpi == null ||
+        pinnedNodeId == null ||
+        pinnedRouteSignature == null) {
+      return false;
+    }
+    return readSignature(targetSpi, pinnedNodeId) != pinnedRouteSignature;
+  }
+
+  var queuedMoveRefused = false;
+  if (move && checkMoveSourceRefusal != null) {
+    final nonDirectMovePaths = [
+      for (final (:entry, :from, :to) in planned)
+        if (settled.go.contains(to.path) &&
+            !canDirectMoveEntry(
+              from,
+              resolveEffectiveTo(to),
+              replace: settled.replacing.containsKey(to.path),
+            ))
+          entry.fullPath,
+    ];
+    if (nonDirectMovePaths.isNotEmpty) {
+      final refusal = await checkMoveSourceRefusal(nonDirectMovePaths);
+      if (!alive()) return;
+      if (refusal != null) {
+        reportRefusal(refusal);
+        queuedMoveRefused = true;
+      }
+      if (monitorRouteStale()) {
+        reportError(
+          libL10n.fail,
+          body: '${StaleDestinationException(targetSpi!.name)}',
+        );
+        return;
+      }
+    }
+  }
+
+  final exdevRefusals = <String>{};
   try {
     for (final (:entry, :from, :to) in planned) {
       if (!settled.go.contains(to.path)) continue;
       final approved = settled.replacing[to.path];
       final replace = approved != null;
-      final effectiveTo =
-          to is MonitorFileRef &&
-              pinnedNodeId != null &&
-              (to.pinnedNodeId == null || to.pinnedNodeId == pinnedNodeId)
-          ? to.withPinnedNode(pinnedNodeId, routeGraph: pinnedGraph)
-          : to;
+      final effectiveTo = resolveEffectiveTo(to);
       // A replacement goes through the transfer, which keeps what is there
       // until the copy can take its place. For Monitor moves, only take the
       // direct rename fast path when source and preflight destination match
       // the exact same pinned Monitor route, and execute rename through a
       // backend restricted to that route.
-      final canDirectMove =
-          move &&
-          !replace &&
-          sameFileSystem(from, effectiveTo) &&
-          (from is! MonitorFileRef ||
-              effectiveTo is! MonitorFileRef ||
-              sameVerifiedMonitorRoute(from, effectiveTo));
+      final canDirectMove = canDirectMoveEntry(
+        from,
+        effectiveTo,
+        replace: replace,
+      );
       if (canDirectMove) {
         try {
           final renameBackend = effectiveTo is MonitorFileRef
@@ -259,7 +355,26 @@ Future<void> transferEntriesToDirectoryWith({
             reportError(libL10n.fail, body: '$e');
             continue;
           }
+          // Falling back from EXDEV rename to copy-then-delete removes the
+          // source on the origin server, so enforce file-delete guards first.
+          if (checkMoveSourceRefusal != null) {
+            final refusal = await checkMoveSourceRefusal([entry.fullPath]);
+            if (!alive()) break;
+            if (refusal != null) {
+              exdevRefusals.add(refusal);
+              continue;
+            }
+            if (monitorRouteStale()) {
+              reportError(
+                libL10n.fail,
+                body: '${StaleDestinationException(targetSpi!.name)}',
+              );
+              break;
+            }
+          }
         }
+      } else if (queuedMoveRefused) {
+        continue;
       }
 
       queuedIds.add(
@@ -277,6 +392,10 @@ Future<void> transferEntriesToDirectoryWith({
     }
   } finally {
     await pinnedRenameBackend?.close();
+  }
+
+  if (exdevRefusals.isNotEmpty && alive()) {
+    reportRefusal(exdevRefusals.join('\n'));
   }
 
   if (renamedAny) {

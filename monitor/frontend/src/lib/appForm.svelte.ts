@@ -12,8 +12,12 @@ export class AppForm {
   /// Secrets that are set and left as they are.
   kept = $state<Record<string, boolean>>({})
   problems = $state<Record<string, AppSettingProblem>>({})
+  readonly onlyChanged: boolean
+  #initial: Record<string, unknown> = {}
+  #initiallySet: Record<string, boolean> = {}
 
-  constructor(fields: AppSetting[] = []) {
+  constructor(fields: AppSetting[] = [], onlyChanged = false) {
+    this.onlyChanged = onlyChanged
     this.show(fields)
   }
 
@@ -23,11 +27,35 @@ export class AppForm {
     this.kept = Object.fromEntries(fields.filter((f) => f.type === 'secret').map((f) => [f.key, f.set]))
     this.problems = {}
     this.fields = fields
+    this.#initiallySet = Object.fromEntries(fields.filter((f) => f.type === 'secret' && f.set).map((f) => [f.key, true]))
+    this.#initial = Object.fromEntries(fields.map((f) => [f.key, this.#entered(f)]))
   }
 
-  /// Every value: null is a field's default, and leaves a secret as it is.
+  /// Every value (or only modified / required-unset fields when [onlyChanged]
+  /// is true): null is a field's default, and leaves a secret as it is.
   get values(): Record<string, unknown> {
-    return Object.fromEntries(this.fields.map((f) => [f.key, this.#entered(f)]))
+    const out: Record<string, unknown> = {}
+    for (const f of this.fields) {
+      const next = this.#entered(f)
+      if (!this.onlyChanged) {
+        out[f.key] = next
+        continue
+      }
+      if (f.type === 'secret') {
+        const text = this.typed[f.key]
+        if (text) {
+          out[f.key] = text
+        } else if (!this.kept[f.key] && (this.#initiallySet[f.key] || f.required)) {
+          out[f.key] = ''
+        }
+        continue
+      }
+      const initial = this.#initial[f.key]
+      if (next !== initial || (f.required && (next === null || next === ''))) {
+        out[f.key] = next
+      }
+    }
+    return out
   }
 
   #entered(f: AppSetting): unknown {
@@ -54,6 +82,7 @@ export class AppForm {
   clearSecret(key: string) {
     this.kept[key] = false
     this.typed[key] = ''
+    delete this.problems[key]
   }
 }
 

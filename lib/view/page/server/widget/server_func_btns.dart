@@ -487,16 +487,38 @@ class _ServerFuncBtnsState extends State<ServerFuncBtns>
           targetOs: widget.targetOs,
           hasShellAccess: widget.hasShellAccess,
         );
-        if (_slots.isEmpty && filteredPlugins.isEmpty) {
+        final serverCommands = ref.watch(
+          pluginsProvider.select(
+            (s) =>
+                s.asData?.value.commandsIn(const {
+                  ffi.PluginCommandContext.server,
+                }) ??
+                const <OfferedCommand>[],
+          ),
+        );
+        final service = ref.read(pluginServiceProvider);
+        final hasServerCommands = serverCommands.any(
+          (offered) =>
+              service.isServerAllowed(offered.plugin.id, widget.spi.id) &&
+              offered.plugin.supportsServer(
+                targetOs: widget.targetOs,
+                hasShellAccess: widget.hasShellAccess,
+              ),
+        );
+        final hasPluginEntries =
+            filteredPlugins.isNotEmpty || hasServerCommands;
+        if (_slots.isEmpty && !hasPluginEntries) {
           return UIs.placeholder;
         }
         final hasLiveSlots = _slots.any((s) => !s.leaving);
-        final groupedPlugins = filteredPlugins.length > _kMaxDirectPluginBtns;
+        final groupedPlugins =
+            filteredPlugins.length > _kMaxDirectPluginBtns ||
+            (filteredPlugins.isEmpty && hasServerCommands);
+        final showGroupAlongside = !groupedPlugins && hasServerCommands;
         final barHeight = widget.floatingDock ? funcBarHeightOf(context) : 0.0;
 
         Widget buildList({required bool detachPluginTrigger}) {
-          final inlinePlugins =
-              !detachPluginTrigger && filteredPlugins.isNotEmpty;
+          final inlinePlugins = !detachPluginTrigger && hasPluginEntries;
           final showPluginDivider =
               !widget.topStrip && hasLiveSlots && inlinePlugins;
           return EdgeFadeRow(
@@ -538,6 +560,7 @@ class _ServerFuncBtnsState extends State<ServerFuncBtns>
                   visible: inlinePlugins,
                   showDivider: showPluginDivider,
                   grouped: groupedPlugins,
+                  showGroupAlongside: showGroupAlongside,
                   gap: gap,
                   plugins: filteredPlugins,
                   buildPluginItem: widget._buildPluginItem,
@@ -552,7 +575,7 @@ class _ServerFuncBtnsState extends State<ServerFuncBtns>
           return buildList(detachPluginTrigger: false);
         }
 
-        final wantsDetached = hasLiveSlots && filteredPlugins.isNotEmpty;
+        final wantsDetached = hasLiveSlots && hasPluginEntries;
         Widget buildDock(double? maxWidth) {
           final bounded = maxWidth != null && maxWidth.isFinite;
           final fitsOrb = !bounded || maxWidth >= barHeight + 8;
@@ -572,6 +595,7 @@ class _ServerFuncBtnsState extends State<ServerFuncBtns>
                     visible: canDetach,
                     size: barHeight,
                     plugins: filteredPlugins,
+                    hasEntries: hasPluginEntries,
                     buildButton: widget._buildDetachedPluginButton,
                   ),
               ],
@@ -595,6 +619,7 @@ class _AnimatedInlinePluginTrail extends StatefulWidget {
     required this.visible,
     required this.showDivider,
     required this.grouped,
+    required this.showGroupAlongside,
     required this.gap,
     required this.plugins,
     required this.buildPluginItem,
@@ -604,6 +629,7 @@ class _AnimatedInlinePluginTrail extends StatefulWidget {
   final bool visible;
   final bool showDivider;
   final bool grouped;
+  final bool showGroupAlongside;
   final double gap;
   final List<ffi.PluginInfo> plugins;
   final Widget Function(BuildContext context, ffi.PluginInfo plugin)
@@ -623,6 +649,8 @@ class _AnimatedInlinePluginTrailState extends State<_AnimatedInlinePluginTrail>
   List<ffi.PluginInfo> _lastPlugins = const [];
   bool _lastShowDivider = false;
   bool _lastGrouped = false;
+  bool _lastShowGroupAlongside = false;
+  bool _hadContent = false;
 
   @override
   void initState() {
@@ -642,10 +670,15 @@ class _AnimatedInlinePluginTrailState extends State<_AnimatedInlinePluginTrail>
   }
 
   void _snapshotIfVisible() {
-    if (!widget.visible || widget.plugins.isEmpty) return;
+    if (!widget.visible) return;
+    if (widget.plugins.isEmpty && !widget.grouped && !widget.showGroupAlongside) {
+      return;
+    }
     _lastPlugins = widget.plugins;
     _lastShowDivider = widget.showDivider;
     _lastGrouped = widget.grouped;
+    _lastShowGroupAlongside = widget.showGroupAlongside;
+    _hadContent = true;
   }
 
   @override
@@ -670,7 +703,10 @@ class _AnimatedInlinePluginTrailState extends State<_AnimatedInlinePluginTrail>
   void _onStatus(AnimationStatus status) {
     if (!mounted) return;
     if (status == AnimationStatus.dismissed) {
-      setState(() => _lastPlugins = const []);
+      setState(() {
+        _lastPlugins = const [];
+        _hadContent = false;
+      });
     } else if (status == AnimationStatus.completed) {
       setState(() {});
     }
@@ -691,9 +727,14 @@ class _AnimatedInlinePluginTrailState extends State<_AnimatedInlinePluginTrail>
     }
     final active = widget.visible;
     final plugins = active ? widget.plugins : _lastPlugins;
-    if (plugins.isEmpty) return const SizedBox.shrink();
     final showDivider = active ? widget.showDivider : _lastShowDivider;
     final grouped = active ? widget.grouped : _lastGrouped;
+    final showGroupAlongside = active
+        ? widget.showGroupAlongside
+        : _lastShowGroupAlongside;
+    if (plugins.isEmpty && !grouped && !showGroupAlongside && !_hadContent) {
+      return const SizedBox.shrink();
+    }
     final child = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -708,14 +749,20 @@ class _AnimatedInlinePluginTrailState extends State<_AnimatedInlinePluginTrail>
               ),
             ),
           ),
-        if (!grouped)
+        if (!grouped) ...[
           for (final plugin in plugins)
             Padding(
               key: active ? ValueKey('plugin_func_${plugin.id}') : null,
               padding: EdgeInsetsDirectional.only(end: widget.gap),
               child: widget.buildPluginItem(context, plugin),
-            )
-        else
+            ),
+          if (showGroupAlongside)
+            Padding(
+              key: active ? const ValueKey('plugin_func_group') : null,
+              padding: EdgeInsetsDirectional.only(end: widget.gap),
+              child: widget.buildPluginGroupItem(context, plugins),
+            ),
+        ] else
           Padding(
             key: active ? const ValueKey('plugin_func_group') : null,
             padding: EdgeInsetsDirectional.only(end: widget.gap),
@@ -753,12 +800,14 @@ class _AnimatedDetachedPluginOrb extends StatefulWidget {
     required this.visible,
     required this.size,
     required this.plugins,
+    required this.hasEntries,
     required this.buildButton,
   });
 
   final bool visible;
   final double size;
   final List<ffi.PluginInfo> plugins;
+  final bool hasEntries;
   final Widget Function(BuildContext context, List<ffi.PluginInfo> plugins)
       buildButton;
 
@@ -772,11 +821,13 @@ class _AnimatedDetachedPluginOrbState extends State<_AnimatedDetachedPluginOrb>
   late final AnimationController _ctrl;
   late final CurvedAnimation _curve;
   List<ffi.PluginInfo> _lastPlugins = const [];
+  bool _hadEntries = false;
 
   @override
   void initState() {
     super.initState();
     _lastPlugins = widget.plugins;
+    _hadEntries = widget.hasEntries;
     _ctrl = AnimationController(
       vsync: this,
       duration: _kSlotDuration,
@@ -799,7 +850,10 @@ class _AnimatedDetachedPluginOrbState extends State<_AnimatedDetachedPluginOrb>
   @override
   void didUpdateWidget(covariant _AnimatedDetachedPluginOrb oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.plugins.isNotEmpty) _lastPlugins = widget.plugins;
+    if (widget.hasEntries) {
+      _lastPlugins = widget.plugins;
+      _hadEntries = true;
+    }
     if (widget.visible != oldWidget.visible) {
       if (widget.visible) {
         _ctrl.forward();
@@ -812,7 +866,10 @@ class _AnimatedDetachedPluginOrbState extends State<_AnimatedDetachedPluginOrb>
   void _onStatus(AnimationStatus status) {
     if (!mounted) return;
     if (status == AnimationStatus.dismissed) {
-      setState(() => _lastPlugins = const []);
+      setState(() {
+        _lastPlugins = const [];
+        _hadEntries = false;
+      });
     } else if (status == AnimationStatus.completed) {
       setState(() {});
     }
@@ -833,7 +890,8 @@ class _AnimatedDetachedPluginOrbState extends State<_AnimatedDetachedPluginOrb>
     }
     final active = widget.visible;
     final plugins = active ? widget.plugins : _lastPlugins;
-    if (plugins.isEmpty) return const SizedBox.shrink();
+    if (!active && !_hadEntries) return const SizedBox.shrink();
+    if (active && !widget.hasEntries) return const SizedBox.shrink();
     final orb = Padding(
       padding: const EdgeInsetsDirectional.only(start: 8),
       child: _FrostedDockSurface(
@@ -1156,6 +1214,47 @@ extension ServerFuncBtnsBuild on ServerFuncBtns {
         );
     }
   }
+}
+
+/// Whether [serverId] has any plugin entry (runnable native UI or `server`
+/// context command) reachable in [ServerFuncBar]. Shared by host layouts
+/// (`ServerDetailPage`, `ServerTabFuncBar`) so command-only plugins stay
+/// reachable even when a server exposes no built-in action buttons.
+bool watchHasServerPluginEntries(
+  WidgetRef ref, {
+  required String serverId,
+  required String? targetOs,
+  required bool hasShellAccess,
+}) {
+  final hasUi = ref.watch(
+    pluginsProvider.select(
+      (s) =>
+          s.asData?.value.runnableUi
+              .forServer(targetOs: targetOs, hasShellAccess: hasShellAccess)
+              .isNotEmpty ??
+          false,
+    ),
+  );
+  if (hasUi) return true;
+  final commands = ref.watch(
+    pluginsProvider.select(
+      (s) =>
+          s.asData?.value.commandsIn(const {
+            ffi.PluginCommandContext.server,
+          }) ??
+          const <OfferedCommand>[],
+    ),
+  );
+  if (commands.isEmpty) return false;
+  final service = ref.read(pluginServiceProvider);
+  return commands.any(
+    (offered) =>
+        service.isServerAllowed(offered.plugin.id, serverId) &&
+        offered.plugin.supportsServer(
+          targetOs: targetOs,
+          hasShellAccess: hasShellAccess,
+        ),
+  );
 }
 
 /// Which entries a connection can actually serve, in the order the user

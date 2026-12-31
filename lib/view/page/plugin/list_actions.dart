@@ -304,11 +304,8 @@ extension _PluginsPageActions on _PluginsPageState {
                   ))) {
             throw const ffi.PluginBridgeError.badSignature();
           }
-          final liveExisting = ref
-              .read(pluginsProvider)
-              .asData
-              ?.value
-              .byId(entry.id);
+          final liveExisting = await notifier.livePluginById(entry.id);
+          if (!mounted) break;
           final coveredByExisting =
               liveExisting != null &&
               PluginCatalog.canAutoUpdatePreview(liveExisting, preview);
@@ -354,6 +351,14 @@ extension _PluginsPageActions on _PluginsPageState {
             reviewedPermissions: coveredByExisting ? null : preview.permissions,
             reviewedExecAllow: coveredByExisting ? null : preview.execAllow,
             reviewedHttpAllow: coveredByExisting ? null : preview.httpAllow,
+            reviewedGuards: coveredByExisting ? null : preview.guards,
+            expectedState: coveredByExisting
+                ? ffi.PluginExpectedInstall(
+                    generation: liveExisting.generation,
+                    version: liveExisting.version,
+                    wasmDigest: liveExisting.wasmDigest,
+                  )
+                : null,
           );
           installedCount++;
         } catch (e) {
@@ -423,6 +428,7 @@ extension _PluginsPageActions on _PluginsPageState {
       reviewedPermissions: preview.permissions,
       reviewedExecAllow: preview.execAllow,
       reviewedHttpAllow: preview.httpAllow,
+      reviewedGuards: preview.guards,
     );
     if (!context.mounted) return;
     Toast.success('${info.title} v${info.version}');

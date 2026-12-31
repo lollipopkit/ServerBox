@@ -246,7 +246,7 @@ impl TokenHost {
         let written = Event::new(Kind::Mcp, Action::Open, Outcome::Ok)
             .subject(format!("api token '{}'", self.token_name))
             .remote_ip(self.remote_ip.clone())
-            .detail(detail)
+            .detail(detail.clone())
             .record(&self.state.db)
             .await;
         if written {
@@ -254,7 +254,15 @@ impl TokenHost {
         }
         match agent::execute(&self.state, prepared, None).await {
             Ok(text) => sbm_mcp::text(text.unwrap_or_else(|| "Done.".into())),
-            Err(why) => tool_error(why),
+            Err(why) => {
+                Event::new(Kind::Mcp, Action::Open, Outcome::Error)
+                    .subject(format!("api token '{}'", self.token_name))
+                    .remote_ip(self.remote_ip.clone())
+                    .detail(detail)
+                    .record(&self.state.db)
+                    .await;
+                tool_error(why)
+            }
         }
     }
 
@@ -310,7 +318,7 @@ impl TokenHost {
             Ok(a) => a,
             Err(e) => return tool_error(format!("invalid arguments: {e}")),
         };
-        match crate::stacks::act(&self.state, &args.id, args.action).await {
+        match crate::stacks::act(&self.state, &args.id, args.action, self.remote_ip.clone()).await {
             Ok(job) => structured(serde_json::to_value(job.view(0)).unwrap_or(Value::Null)),
             Err(r) if !r.objections.is_empty() => tool_error(explain(&r.objections)),
             Err(r) => tool_error(match r.field {
@@ -327,24 +335,56 @@ impl TokenHost {
         };
         request.password = None;
         let action_name = request.action.as_str();
-        // Recorded before `perform` runs, since shutdown/reboot may stop the
-        // process before `serve` returns.
+        let detail = format!("tool power: {action_name}");
+        // Evaluate guards BEFORE recording `Kind::Mcp Outcome::Ok` so a
+        // guard-refused power request is never logged as a successful run.
+        if let Err(objections) =
+            super::power::check_guard(&self.state, request.action, self.remote_ip.clone()).await
+        {
+            let written = Event::new(Kind::Mcp, Action::Denied, Outcome::Denied)
+                .subject(format!("api token '{}'", self.token_name))
+                .remote_ip(self.remote_ip.clone())
+                .detail(format!("{detail}: {}", crate::apps::guards::ids(&objections)))
+                .record(&self.state.db)
+                .await;
+            if written {
+                self.audited_before_run.store(true, Ordering::Relaxed);
+            }
+            return tool_error(explain(&objections));
+        }
+
+        // Recorded after guards pass and before `execute` runs, since
+        // shutdown/reboot may stop the process before `serve` returns.
         let written = Event::new(Kind::Mcp, Action::Open, Outcome::Ok)
             .subject(format!("api token '{}'", self.token_name))
             .remote_ip(self.remote_ip.clone())
-            .detail(format!("tool power: {action_name}"))
+            .detail(detail.clone())
             .record(&self.state.db)
             .await;
         if written {
             self.audited_before_run.store(true, Ordering::Relaxed);
         }
 
-        match super::power::perform(&self.state, request, self.remote_ip.clone()).await {
+        match super::power::execute(&self.state, request, self.remote_ip.clone()).await {
             Ok(response) => structured(serde_json::to_value(response).unwrap_or(Value::Null)),
             Err(super::power::PowerRefused::Script) => {
+                Event::new(Kind::Mcp, Action::Open, Outcome::Error)
+                    .subject(format!("api token '{}'", self.token_name))
+                    .remote_ip(self.remote_ip.clone())
+                    .detail(detail)
+                    .record(&self.state.db)
+                    .await;
                 tool_error("the power script could not be written")
             }
-            Err(super::power::PowerRefused::Failed(e)) => tool_error(e),
+            Err(super::power::PowerRefused::Failed(e)) => {
+                Event::new(Kind::Mcp, Action::Open, Outcome::Error)
+                    .subject(format!("api token '{}'", self.token_name))
+                    .remote_ip(self.remote_ip.clone())
+                    .detail(detail)
+                    .record(&self.state.db)
+                    .await;
+                tool_error(e)
+            }
             Err(super::power::PowerRefused::Guarded(objections)) => tool_error(explain(&objections)),
         }
     }
@@ -488,7 +528,20 @@ async fn post_authed(
         })
         .collect();
 
-    let apps = if effective_scopes.contains(&Scope::Exec) { agent::offered(&state).await } else { Vec::new() };
+    let apps = if effective_scopes.contains(&Scope::Exec) {
+        let layers = [
+            ("config [mcp.commands]", &config_mcp.commands),
+            ("global MCP policy", &global_policy.commands),
+            ("token command policy", &token.commands),
+        ];
+        agent::offered(&state)
+            .await
+            .into_iter()
+            .filter(|c| sbm_mcp::access::allows_plugin_tool(&c.tool, &layers).is_ok())
+            .collect()
+    } else {
+        Vec::new()
+    };
     let host = TokenHost {
         state: state.clone(),
         caller: caller.caller.clone(),

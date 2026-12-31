@@ -312,38 +312,44 @@ extension _PluginRunActions on _PluginRunPageState {
       }
       return;
     }
+    final pluginsData = ref.read(pluginsProvider).asData?.value;
+    final latest = pluginsData != null ? pluginsData.byId(plugin.id) : plugin;
+    if (latest == null) return;
+    final latestJobMethods = latest.methods
+        .where((m) => m.kind == ffi.PluginExportKind.job)
+        .toList();
     switch (action) {
       case 'server':
-        await _pickServer(plugin);
+        await _pickServer(latest);
       case 'settings':
-        await showPluginSettingsSheet(context, ref, plugin: plugin);
+        await showPluginSettingsSheet(context, ref, plugin: latest);
       case 'deps':
-        await _openDepsSheet(plugin);
+        await _openDepsSheet(latest);
       case 'perms':
-        await _approvePendingPermissions(plugin);
+        await _approvePendingPermissions(latest);
       case 'agent':
-        await showPluginAgentSheet(context, plugin: plugin);
+        await showPluginAgentSheet(context, plugin: latest);
       case 'scope':
         await showPluginServerScopeSheet(
           context,
-          plugin: plugin,
+          plugin: latest,
           service: ref.read(pluginServiceProvider),
           choices: _targetChoices(ref.read(serversProvider)),
         );
-        if (mounted && plugin.hasNativeUi) {
-          await _renderUi(plugin);
+        if (mounted && latest.hasNativeUi) {
+          await _renderUi(latest);
         }
       case 'diag':
         await showPluginDiagnosticsSheet(
           context,
-          plugin: plugin,
+          plugin: latest,
           service: ref.read(pluginServiceProvider),
         );
       case 'reload':
         try {
           final next = await ref
               .read(pluginsProvider.notifier)
-              .reloadPlugin(plugin.id);
+              .reloadPlugin(latest.id);
           if (mounted) {
             Toast.success('gen ${next.generation}');
             // Bumped generation updates `_renderKeyFor`, triggering a single reload in build().
@@ -352,22 +358,22 @@ extension _PluginRunActions on _PluginRunPageState {
           showPluginErrorToast(e, s, 'reload');
         }
       case 'rollback':
-        await _rollback(plugin.id, expectedVersion: plugin.previousVersion);
+        await _rollback(latest.id, expectedVersion: latest.previousVersion);
       case 'api':
-        await _showApiConsoleSheet(plugin);
+        await _showApiConsoleSheet(latest);
       case 'jobs':
-        await _showJobsSheet(plugin, jobMethods);
+        await _showJobsSheet(latest, latestJobMethods);
       case 'web':
-        await _openWebUi(plugin);
+        await _openWebUi(latest);
       case 'delete':
         final ok = await context.showSheet<bool>(
           title: libL10n.delete,
-          child: Text('${plugin.title} (${plugin.id})'),
+          child: Text('${latest.title} (${latest.id})'),
           actions: Btnx.cancelRedOk,
         );
         if (ok == true && mounted) {
           try {
-            await ref.read(pluginsProvider.notifier).remove(plugin.id);
+            await ref.read(pluginsProvider.notifier).remove(latest.id);
             if (mounted && widget.actionsSink == null) {
               unawaited(Navigator.of(context).maybePop());
             }

@@ -172,6 +172,16 @@ pub fn evaluate_layers(command: &str, shell: Shell, layers: &[(&str, &CommandPol
     Ok(())
 }
 
+/// Whether plugin tool [tool_name] (e.g. `app_example__demo`) may be exposed
+/// and invoked under [layers].
+///
+/// An `Allowlist` layer blocks plugin tools unless explicitly allowlisted by
+/// tool name or matching pattern (e.g. `app_*`), and any matching `deny` rule
+/// refuses the tool even in `AllowAll` mode.
+pub fn allows_plugin_tool(tool_name: &str, layers: &[(&str, &CommandPolicy)]) -> Result<(), String> {
+    evaluate_layers(tool_name, Shell::Posix, layers)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,5 +208,13 @@ mod tests {
         assert!(why.starts_with("refused by global: refused by deny rule"), "{why}");
         let why = evaluate_layers("cat /etc/passwd", Shell::Posix, &[("global", &open), ("token", &strict)]).unwrap_err();
         assert_eq!(why, "refused by token: not covered by allow rules");
+
+        // Plugin tools obey allowlist and deny layers uniformly.
+        assert!(allows_plugin_tool("app_example__ping", &[("global", &open)]).is_ok());
+        assert!(allows_plugin_tool("app_example__ping", &[("global", &open), ("token", &strict)]).is_err());
+        let allow_app = CommandPolicy { mode: CommandMode::Allowlist, allow: vec!["app_example__*".into()], deny: vec![] };
+        assert!(allows_plugin_tool("app_example__ping", &[("token", &allow_app)]).is_ok());
+        let deny_app = CommandPolicy { deny: vec!["app_*".into()], ..Default::default() };
+        assert!(allows_plugin_tool("app_example__ping", &[("global", &deny_app)]).is_err());
     }
 }

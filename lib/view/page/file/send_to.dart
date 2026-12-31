@@ -278,8 +278,9 @@ FileRef? _destinationOf(WidgetRef ref, _Destination chosen, FileRef source) {
       // path onto a different filesystem (e.g. a chrooted SFTP root).
       if (chosen.transport case final picked?) {
         targetDir = switch (picked) {
-          ServerTransport.local =>
-            SpiRouteQuery.isLocalServer(spi) ? LocalFileRef(chosen.dir) : null,
+          ServerTransport.local => SpiRouteQuery.isLocalServer(spi)
+              ? LocalFileRef(chosen.dir, guardServerId: spi.id)
+              : null,
           ServerTransport.monitorHttp =>
             SpiRouteQuery.hasEnabledKind(spi, NodeKind.monitor)
                 ? TransferRefs.monitorForServer(

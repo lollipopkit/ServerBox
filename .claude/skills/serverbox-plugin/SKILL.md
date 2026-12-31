@@ -28,7 +28,7 @@ Worked first-party examples live in `plugins/` (`sensors`, `services`, `process`
 
 ### 2. Write `manifest.json` and WIT
 
-- `publisher`: 2–24 chars `[a-z][a-z0-9_]*` (`serverbox` is reserved for Ed25519-signed first-party packages).
+- `publisher`: 2–24 chars `[a-z][a-z0-9_]*` (`serverbox` is reserved for FIPS 204 ML-DSA-87-signed first-party packages).
 - `name`: 1–24 chars `[a-z][a-z0-9_]*`. Stable plugin ID is `<publisher>.<name>`.
 - `api`: `2`, `kind`: `"wasm"`.
 - `title` / `description`: string or locale map (`{"en": "...", "zh": "..."}`).

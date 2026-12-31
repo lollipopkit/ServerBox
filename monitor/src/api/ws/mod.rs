@@ -95,7 +95,7 @@ pub(crate) async fn admit_ws(
     kind: audit::Kind,
     detail_prefix: Option<&str>,
 ) -> Result<AdmittedWs, HttpResponse> {
-    let remote_ip = audit::peer_ip(req);
+    let remote_ip = audit::client_ip(req, &app_state.trusted_proxies);
     let deny = async |reason: &'static str, status: HttpResponse| {
         let detail = match detail_prefix {
             Some(prefix) => format!("{prefix}: {reason}"),

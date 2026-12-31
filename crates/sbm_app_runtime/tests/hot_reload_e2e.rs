@@ -2226,8 +2226,9 @@ fn install_fsba_with_grants_honors_only_fresh_installs() {
     // Fresh install intersects `pre_approved_permissions` with declared permissions
     // and honors `initial_enabled`.
     let grants = vec!["status".to_string(), "root".to_string(), "status".to_string()];
+    let none_reviewed = ExpectedApproval::default();
     let snap1 = mgr
-        .install_fsba_with_grants(&fsba, "en", false, None, None, None, Some(&grants), Some(false), None)
+        .install_fsba_with_grants(&fsba, "en", false, &none_reviewed, Some(&grants), Some(false), None)
         .unwrap();
     assert_eq!(snap1.approved_permissions, vec!["status".to_string()]);
     assert_eq!(snap1.pending_permissions, vec!["process".to_string()]);
@@ -2236,7 +2237,7 @@ fn install_fsba_with_grants_honors_only_fresh_installs() {
     // Existing live record must ignore `pre_approved_permissions` and `initial_enabled`.
     let wider = vec!["status".to_string(), "process".to_string()];
     let snap2 = mgr
-        .install_fsba_with_grants(&fsba, "en", false, None, None, None, Some(&wider), Some(true), None)
+        .install_fsba_with_grants(&fsba, "en", false, &none_reviewed, Some(&wider), Some(true), None)
         .unwrap();
     assert_eq!(snap2.approved_permissions, vec!["status".to_string()]);
     assert_eq!(snap2.pending_permissions, vec!["process".to_string()]);
@@ -2262,7 +2263,7 @@ fn install_fsba_with_grants_honors_only_fresh_installs() {
     .unwrap();
     let mgr_unresolved = PluginManager::new(root2).unwrap();
     let snap3 = mgr_unresolved
-        .install_fsba_with_grants(&fsba, "en", false, None, None, None, Some(&wider), Some(true), None)
+        .install_fsba_with_grants(&fsba, "en", false, &none_reviewed, Some(&wider), Some(true), None)
         .unwrap();
     assert!(snap3.approved_permissions.is_empty());
     assert!(!snap3.enabled);
@@ -2293,9 +2294,10 @@ fn install_fsba_with_grants_enforces_expected_state_precondition() {
     let v1 = make_pkg("1.0.0");
     let v2 = make_pkg("2.0.0");
     let v3 = make_pkg("3.0.0");
+    let none_reviewed = ExpectedApproval::default();
 
     let snap1 = mgr
-        .install_fsba_with_grants(&v1, "en", true, None, None, None, None, None, None)
+        .install_fsba_with_grants(&v1, "en", true, &none_reviewed, None, None, None)
         .unwrap();
     let expected_v1 = ExpectedInstallState {
         reg_id: None,
@@ -2306,13 +2308,13 @@ fn install_fsba_with_grants_enforces_expected_state_precondition() {
 
     // Matching expected state upgrades cleanly.
     let snap2 = mgr
-        .install_fsba_with_grants(&v2, "en", false, None, None, None, None, None, Some(&expected_v1))
+        .install_fsba_with_grants(&v2, "en", false, &none_reviewed, None, None, Some(&expected_v1))
         .unwrap();
     assert_eq!(snap2.version, "2.0.0");
 
     // Stale generation is refused without changing the installed version.
     let err = mgr
-        .install_fsba_with_grants(&v1, "en", false, None, None, None, None, None, Some(&expected_v1))
+        .install_fsba_with_grants(&v1, "en", false, &none_reviewed, None, None, Some(&expected_v1))
         .unwrap_err();
     assert!(matches!(err, ManagerError::Superseded(id) if id == "lk.expected_guard"));
     assert_eq!(mgr.get("lk.expected_guard", "en").unwrap().version, "2.0.0");
@@ -2320,18 +2322,18 @@ fn install_fsba_with_grants_enforces_expected_state_precondition() {
     // Removed plugin cannot be resurrected when expected_state is provided.
     mgr.remove("lk.expected_guard").unwrap();
     let err = mgr
-        .install_fsba_with_grants(&v2, "en", false, None, None, None, None, None, Some(&expected_v1))
+        .install_fsba_with_grants(&v2, "en", false, &none_reviewed, None, None, Some(&expected_v1))
         .unwrap_err();
     assert!(matches!(err, ManagerError::Superseded(id) if id == "lk.expected_guard"));
     assert!(mgr.get("lk.expected_guard", "en").is_none());
 
     // Reinstalled plugin with reset generation == 1 but newer version is not downgraded.
     let snap3 = mgr
-        .install_fsba_with_grants(&v3, "en", true, None, None, None, None, None, None)
+        .install_fsba_with_grants(&v3, "en", true, &none_reviewed, None, None, None)
         .unwrap();
     assert_eq!(snap3.generation, snap1.generation);
     let err = mgr
-        .install_fsba_with_grants(&v2, "en", false, None, None, None, None, None, Some(&expected_v1))
+        .install_fsba_with_grants(&v2, "en", false, &none_reviewed, None, None, Some(&expected_v1))
         .unwrap_err();
     assert!(matches!(err, ManagerError::Superseded(id) if id == "lk.expected_guard"));
     assert_eq!(mgr.get("lk.expected_guard", "en").unwrap().version, "3.0.0");
@@ -2348,9 +2350,7 @@ fn install_fsba_with_grants_enforces_expected_state_precondition() {
             &v2,
             "en",
             false,
-            None,
-            None,
-            None,
+            &none_reviewed,
             None,
             None,
             Some(&expected_wrong_digest),

@@ -542,14 +542,11 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
       ),
     );
     final cardPlacements = ref.watch(pluginCardPlacementsProvider);
-    final hasUiPlugins = ref.watch(
-      pluginsProvider.select(
-        (s) =>
-            s.asData?.value.runnableUi
-                .forServer(targetOs: targetOs, hasShellAccess: hasShellAccess)
-                .isNotEmpty ??
-            false,
-      ),
+    final hasPluginEntries = watchHasServerPluginEntries(
+      ref,
+      serverId: serverState.spi.id,
+      targetOs: targetOs,
+      hasShellAccess: hasShellAccess,
     );
     if (!hasContent) {
       return _buildNothingYet(serverState);
@@ -558,7 +555,7 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
       serverState,
       cardPlugins,
       cardPlacements,
-      hasUiPlugins,
+      hasPluginEntries,
       targetOs: targetOs,
       hasShellAccess: hasShellAccess,
     );

@@ -28,7 +28,7 @@ A package from elsewhere:
 1. Open **Settings → Apps** in the panel.
 2. Under **Installed**, select **Install…** and choose the `.fsba` package.
    The Monitor checks the package and refuses it when the check fails, for
-   example a manifest with an unknown field or an entry outside the package.
+   example an invalid manifest or an entry outside the package.
 3. The app is listed as **Waiting**. Select **Approve**, read what it asks
    for, and enter your password.
 
@@ -57,7 +57,7 @@ it with what the publisher lists.
 | `guard` | `wasm` only: being asked before containers, web apps, files or power are acted on, and refusing |
 
 What a backend may do is bounded by the permissions the app was approved with
-and by the Monitor's transport rule: `process`, `root`, `providers`, and `network` need HTTPS or a
+and by the Monitor's transport rule: `process`, `exec-argv`, `root`, `providers`, and `network` need HTTPS or a
 caller on the same host, as the rest of the Monitor does. They reach what the
 system account the Monitor runs as can reach; see
 [Access](/docs/advanced/monitor-agent/#access).

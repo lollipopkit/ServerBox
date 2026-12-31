@@ -915,6 +915,11 @@ async fn store(
         } else {
             drop_previous_unless_back(&mut tx, apps, &id, package.origin()).await?;
         }
+    } else {
+        // Fresh install (including after restoring a backup that carried old
+        // `desk_app_setting` rows): reconcile stored settings against the new
+        // manifest immediately so stale/secret-reclassified rows never linger.
+        settings::scrub_mismatched(&mut tx, &id, &m.settings).await?;
     }
     let kept = match how {
         Install::Upload => previous.filter(|old| old.sha256 == package.sha256).and_then(|old| old.approved_permissions),

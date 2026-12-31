@@ -30,7 +30,7 @@ use ntex::web::{HttpRequest, HttpResponse};
 
 use super::authz::{self, Caller};
 use super::server::AppState;
-use super::ws::audit::{Action, Event, Kind, Outcome, peer_ip};
+use super::ws::audit::{Action, Event, Kind, Outcome, client_ip};
 
 /// The machine-management endpoints this agent serves, as `features` in
 /// `/capabilities`. A panel shows a page only when its name is here, which is
@@ -147,7 +147,7 @@ pub async fn gate(req: &HttpRequest, state: &AppState, what: &str) -> Result<Gat
 /// kind of their own (`/exec`, `/fs`, custom commands, Agent mode).
 pub async fn gate_as(kind: Kind, req: &HttpRequest, state: &AppState, what: &str) -> Result<Gated, HttpResponse> {
     let caller = authz::jwt_caller(req, state).await?;
-    let remote_ip = peer_ip(req);
+    let remote_ip = client_ip(req, &state.trusted_proxies);
     if let Err(why) = caller.check(state, authz::is_secure(req, state)) {
         authz::log_insecure_transport(req, state);
         Event::new(kind, Action::Denied, Outcome::Denied)
