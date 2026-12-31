@@ -148,6 +148,8 @@
   "macDmgTitle": "نسخه DMG",
   "showHiddenFiles": "نمایش فایل‌های مخفی",
   "sshKeyAlgorithm": "الگوریتم",
+  "sshKeyBits": "طول کلید (بیت)",
+  "sshKeyBitsInvalidFmt": "طول کلید باید بین {min} تا {max} و مضربی از {step} باشد.",
   "sshKeyComment": "توضیحات",
   "sshKeyGenerate": "تولید جفت‌کلید",
   "sshKeyGenerating": "در حال تولید…",

@@ -114,6 +114,8 @@
   "macDmgTitle": "DMG sürümü",
   "showHiddenFiles": "Gizli dosyaları göster",
   "sshKeyAlgorithm": "Algoritma",
+  "sshKeyBits": "Anahtar uzunluğu (bit)",
+  "sshKeyBitsInvalidFmt": "Anahtar uzunluğu {min} ile {max} arasında ve {step} sayısının katı olmalıdır.",
   "sshKeyComment": "Açıklama",
   "sshKeyGenerate": "Anahtar çifti oluştur",
   "sshKeyGenerating": "Oluşturuluyor…",

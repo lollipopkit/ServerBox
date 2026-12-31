@@ -565,6 +565,14 @@ class AppLocalizationsFa extends AppLocalizations {
   String get sshKeyAlgorithm => 'الگوریتم';
 
   @override
+  String get sshKeyBits => 'طول کلید (بیت)';
+
+  @override
+  String sshKeyBitsInvalidFmt(int min, int max, int step) {
+    return 'طول کلید باید بین $min تا $max و مضربی از $step باشد.';
+  }
+
+  @override
   String get sshKeyComment => 'توضیحات';
 
   @override

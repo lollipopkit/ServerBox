@@ -30,7 +30,10 @@ void main() {
   List<String> names(Iterable<Object?> algorithms) =>
       [for (final a in algorithms) (a as dynamic).name as String];
   bool mlDsa(String n) =>
-      n == 'ssh-mldsa44-ed25519' || n == 'ssh-mldsa44-ed25519-cert';
+      n == 'ssh-mldsa44-ed25519' ||
+      n == 'ssh-mldsa44-ed25519-cert' ||
+      n == 'ssh-mldsa87-p384' ||
+      n == 'ssh-mldsa87-p384-cert';
 
   // Every test says which backend it runs with: whether ML-DSA host keys are
   // proposed depends on it.
@@ -99,6 +102,64 @@ void main() {
     expect(names(modern.mac), isNot(contains('hmac-sha1')));
   });
 
+  test('ML-DSA-44 and ML-DSA-87 host keys are gated independently', () {
+    sshCryptoBackend = const _FakeMlDsaBackend(mlDsa44: true, mlDsa87: false);
+    final only44 = names(SshAlgorithms.of(plain).hostkey);
+    expect(only44, containsAll(['ssh-mldsa44-ed25519-cert', 'ssh-mldsa44-ed25519']));
+    expect(only44, isNot(contains('ssh-mldsa87-p384')));
+    expect(only44, isNot(contains('ssh-mldsa87-p384-cert')));
+
+    sshCryptoBackend = const _FakeMlDsaBackend(mlDsa44: false, mlDsa87: true);
+    final only87 = names(SshAlgorithms.of(plain).hostkey);
+    expect(only87, containsAll(['ssh-mldsa87-p384-cert', 'ssh-mldsa87-p384']));
+    expect(only87, isNot(contains('ssh-mldsa44-ed25519')));
+    expect(only87, isNot(contains('ssh-mldsa44-ed25519-cert')));
+  });
+
+  test('default order follows OpenSSH 10.7 (PQ, then P-384/P-521, then 256-bit)', () {
+    final kex = names(modern.kex);
+    expect(
+      kex,
+      containsAll(const [
+        'ecdh-sha2-nistp384',
+        'ecdh-sha2-nistp521',
+        'curve25519-sha256',
+      ]),
+    );
+    expect(
+      kex.indexOf('ecdh-sha2-nistp384'),
+      lessThan(kex.indexOf('curve25519-sha256')),
+    );
+    expect(
+      kex.indexOf('ecdh-sha2-nistp521'),
+      lessThan(kex.indexOf('curve25519-sha256')),
+    );
+
+    final hostkey = names(modern.hostkey);
+    expect(
+      hostkey,
+      containsAll(const [
+        'ssh-mldsa87-p384',
+        'ecdsa-sha2-nistp384-cert-v01@openssh.com',
+        'ecdsa-sha2-nistp384',
+        'ecdsa-sha2-nistp521',
+        'ssh-ed25519-cert-v01@openssh.com',
+      ]),
+    );
+    expect(
+      hostkey.indexOf('ssh-mldsa87-p384'),
+      lessThan(hostkey.indexOf('ecdsa-sha2-nistp384-cert-v01@openssh.com')),
+    );
+    expect(
+      hostkey.indexOf('ecdsa-sha2-nistp384'),
+      lessThan(hostkey.indexOf('ssh-ed25519-cert-v01@openssh.com')),
+    );
+    expect(
+      hostkey.indexOf('ecdsa-sha2-nistp521'),
+      lessThan(hostkey.indexOf('ssh-ed25519-cert-v01@openssh.com')),
+    );
+  });
+
   // #1783: a server whose only host key is a certificate.
   test('host certificates are offered, before the keys they certify', () {
     final hostkey = names(modern.hostkey);
@@ -106,6 +167,8 @@ void main() {
       hostkey,
       containsAll(const [
         'ssh-mldsa44-ed25519-cert',
+        'ssh-mldsa87-p384-cert',
+        'ecdsa-sha2-nistp384-cert-v01@openssh.com',
         'ssh-ed25519-cert-v01@openssh.com',
         'ecdsa-sha2-nistp256-cert-v01@openssh.com',
         'rsa-sha2-512-cert-v01@openssh.com',
@@ -114,6 +177,10 @@ void main() {
     expect(
       hostkey.indexOf('ssh-mldsa44-ed25519-cert'),
       lessThan(hostkey.indexOf('ssh-mldsa44-ed25519')),
+    );
+    expect(
+      hostkey.indexOf('ssh-mldsa87-p384-cert'),
+      lessThan(hostkey.indexOf('ssh-mldsa87-p384')),
     );
     expect(
       hostkey.indexOf('ssh-ed25519-cert-v01@openssh.com'),
@@ -125,7 +192,9 @@ void main() {
   // the first choice's key is already the one pinned.
   group('ordered by what is trusted for the host', () {
     bool cert(String n) =>
-        n.endsWith('-cert-v01@openssh.com') || n == 'ssh-mldsa44-ed25519-cert';
+        n.endsWith('-cert-v01@openssh.com') ||
+        n == 'ssh-mldsa44-ed25519-cert' ||
+        n == 'ssh-mldsa87-p384-cert';
     List<String> hostkey({bool ca = false, Set<String> pinned = const {}}) =>
         names(SshAlgorithms.of(
           plain,
@@ -146,8 +215,11 @@ void main() {
 
     test('the first choice pinned: as it is, authority or not', () {
       sshCryptoBackend = null;
-      expect(hostkey(pinned: {'ssh-ed25519'}), baseWithoutMlDsa);
-      expect(hostkey(ca: true, pinned: {'ssh-ed25519'}), baseWithoutMlDsa);
+      expect(hostkey(pinned: {'ecdsa-sha2-nistp384'}), baseWithoutMlDsa);
+      expect(
+        hostkey(ca: true, pinned: {'ecdsa-sha2-nistp384'}),
+        baseWithoutMlDsa,
+      );
 
       sshCryptoBackend = const _FakeMlDsaBackend();
       expect(hostkey(pinned: {'ssh-mldsa44-ed25519'}), base);
@@ -283,10 +355,16 @@ void main() {
 }
 
 final class _FakeMlDsaBackend extends SSHCryptoBackend {
-  const _FakeMlDsaBackend();
+  const _FakeMlDsaBackend({this.mlDsa44 = true, this.mlDsa87 = true});
+
+  final bool mlDsa44;
+  final bool mlDsa87;
 
   @override
-  bool get supportsMlDsa44 => true;
+  bool get supportsMlDsa44 => mlDsa44;
+
+  @override
+  bool get supportsMlDsa87 => mlDsa87;
 }
 
 /// A library that has AES-GCM.

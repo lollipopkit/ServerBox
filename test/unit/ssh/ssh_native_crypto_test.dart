@@ -20,6 +20,7 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:dartssh2/src/hostkey/hostkey_ecdsa.dart';
 import 'package:dartssh2/src/hostkey/hostkey_ed25519.dart';
 import 'package:dartssh2/src/hostkey/hostkey_mldsa44_ed25519.dart';
+import 'package:dartssh2/src/hostkey/hostkey_mldsa87_p384.dart';
 import 'package:dartssh2/src/kex/kex_mlkem768_x25519.dart';
 import 'package:dartssh2/src/kex/kex_mlkem_nist.dart';
 import 'package:dartssh2/src/kex/kex_nist.dart';
@@ -960,6 +961,73 @@ void _asymmetricTests(NativeSshCrypto native) {
       expect(pub.verify(message, SSHMldsa44Ed25519Signature(badPq)), isFalse);
       final badEd = Uint8List.fromList(sig.signature)..[2483] ^= 1;
       expect(pub.verify(message, SSHMldsa44Ed25519Signature(badEd)), isFalse);
+    });
+  });
+
+  group('ssh-mldsa87-p384', () {
+    tearDown(() => sshCryptoBackend = null);
+
+    test('generateSshKey, PEM round-trip, sign, and verify end to end',
+        () async {
+      sshCryptoBackend = native;
+      expect(native.supportsMlDsa87, isTrue);
+      expect(SshKeyAlgorithm.mldsa87P384.isSupported, isTrue);
+
+      final plain = await generateSshKey(
+        algorithm: SshKeyAlgorithm.mldsa87P384,
+        comment: 'pq87-plain@serverbox',
+      );
+      final plainDigest = describeSshKey(plain.privatePem);
+      expect(plainDigest.keyType, 'ssh-mldsa87-p384');
+      expect(plainDigest.shortAlgorithm, 'ML-DSA-87');
+      expect(plainDigest.comment, 'pq87-plain@serverbox');
+      expect(plainDigest.isEncrypted, isFalse);
+
+      final generated = await generateSshKey(
+        algorithm: SshKeyAlgorithm.mldsa87P384,
+        comment: 'pq87@serverbox',
+        passphrase: 'secret-passphrase-87',
+      );
+      expect(generated.publicLine, startsWith('ssh-mldsa87-p384 '));
+      expect(generated.publicLine, endsWith(' pq87@serverbox'));
+
+      final digest = describeSshKey(generated.privatePem);
+      expect(digest.keyType, 'ssh-mldsa87-p384');
+      expect(digest.shortAlgorithm, 'ML-DSA-87');
+      expect(digest.fingerprint, startsWith('SHA256:'));
+      expect(digest.isEncrypted, isTrue);
+
+      final pair = SSHKeyPair.fromPem(
+        generated.privatePem,
+        'secret-passphrase-87',
+      ).single as OpenSSHMldsa87P384KeyPair;
+      expect(pair.comment, 'pq87@serverbox');
+
+      final sig = pair.sign(message);
+      final pub = pair.toPublicKey() as SSHMldsa87P384PublicKey;
+      expect(pub.verify(message, sig), isTrue);
+      expect(base64.decode(generated.publicLine.split(' ')[1]), pub.encode());
+
+      // Tampering either half must fail.
+      final badPq = Uint8List.fromList(sig.mldsa87Signature)..[0] ^= 1;
+      expect(
+        pub.verify(
+          message,
+          SSHMldsa87P384Signature(mldsa87Signature: badPq, r: sig.r, s: sig.s),
+        ),
+        isFalse,
+      );
+      expect(
+        pub.verify(
+          message,
+          SSHMldsa87P384Signature(
+            mldsa87Signature: sig.mldsa87Signature,
+            r: sig.r ^ BigInt.one,
+            s: sig.s,
+          ),
+        ),
+        isFalse,
+      );
     });
   });
 }

@@ -114,6 +114,8 @@
   "macDmgTitle": "DMG-Build",
   "showHiddenFiles": "Versteckte Dateien anzeigen",
   "sshKeyAlgorithm": "Algorithmus",
+  "sshKeyBits": "Schlüssellänge (Bit)",
+  "sshKeyBitsInvalidFmt": "Die Schlüssellänge muss zwischen {min} und {max} liegen und ein Vielfaches von {step} sein.",
   "sshKeyComment": "Kommentar",
   "sshKeyGenerate": "Schlüsselpaar erzeugen",
   "sshKeyGenerating": "Wird erzeugt…",

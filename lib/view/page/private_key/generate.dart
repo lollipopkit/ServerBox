@@ -30,21 +30,28 @@ class PrivateKeyGeneratePage extends ConsumerStatefulWidget {
 
 final class _PrivateKeyGenerateState {
   const _PrivateKeyGenerateState({
-    this.algorithm = SshKeyAlgorithm.ed25519,
+    this.algorithm = SshKeyAlgorithm.ecdsaP384,
+    this.rsaPreset = defaultRsaKeyBits,
     this.working = false,
     this.publicLine,
   });
 
   final SshKeyAlgorithm algorithm;
+
+  /// Selected preset RSA bit length, or `null` when entering a custom value.
+  final int? rsaPreset;
+
   final bool working;
   final String? publicLine;
 
   _PrivateKeyGenerateState copyWith({
     SshKeyAlgorithm? algorithm,
+    int? Function()? rsaPreset,
     bool? working,
     String? publicLine,
   }) => _PrivateKeyGenerateState(
     algorithm: algorithm ?? this.algorithm,
+    rsaPreset: rsaPreset != null ? rsaPreset() : this.rsaPreset,
     working: working ?? this.working,
     publicLine: publicLine ?? this.publicLine,
   );
@@ -59,6 +66,7 @@ final class _PrivateKeyGenerateNotifier
 
   void setAlgorithm(SshKeyAlgorithm value) =>
       state = state.copyWith(algorithm: value);
+  void setRsaPreset(int? value) => state = state.copyWith(rsaPreset: () => value);
   void setWorking(bool value) => state = state.copyWith(working: value);
   void setPublicLine(String value) => state = state.copyWith(publicLine: value);
 }
@@ -74,6 +82,7 @@ class _PrivateKeyGeneratePageState
   final _nameController = TextEditingController();
   final _commentController = TextEditingController();
   final _pwdController = TextEditingController();
+  final _rsaBitsController = TextEditingController(text: '$defaultRsaKeyBits');
 
   /// Closes the algorithm list once a choice has been made.
   final _algorithmTile = ExpansibleController();
@@ -83,6 +92,7 @@ class _PrivateKeyGeneratePageState
     _nameController.dispose();
     _commentController.dispose();
     _pwdController.dispose();
+    _rsaBitsController.dispose();
     _algorithmTile.dispose();
     super.dispose();
   }
@@ -113,6 +123,7 @@ class _PrivateKeyGeneratePageState
         Input(
           autoFocus: true,
           controller: _nameController,
+          enabled: !ui.working,
           type: TextInputType.text,
           label: libL10n.name,
           icon: Icons.info,
@@ -126,7 +137,7 @@ class _PrivateKeyGeneratePageState
           controller: _algorithmTile,
           leading: const Icon(Icons.key),
           title: Text(l10n.sshKeyAlgorithm),
-          subtitle: Text(_algorithmLabel(ui.algorithm), style: UIs.textGrey),
+          subtitle: Text(_selectedAlgorithmLabel(ui), style: UIs.textGrey),
           children: [
             RadioGroup<SshKeyAlgorithm>(
               groupValue: ui.algorithm,
@@ -161,8 +172,90 @@ class _PrivateKeyGeneratePageState
             ),
           ],
         ).cardx,
+        if (ui.algorithm == SshKeyAlgorithm.rsa)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ExcludeFocus(
+                excluding: ui.working,
+                child: IgnorePointer(
+                  ignoring: ui.working,
+                  child: Opacity(
+                    opacity: ui.working ? 0.5 : 1,
+                    child: CardX(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(l10n.sshKeyBits, style: UIs.text13Grey),
+                            UIs.height7,
+                            EdgeFadeRow(
+                              child: SegmentedTabs<int?>(
+                                selected: ui.rsaPreset,
+                                onSelected: (value) {
+                                  if (ui.working) return;
+                                  if (value != null) {
+                                    _rsaBitsController.text = '$value';
+                                  } else if (_rsaBitsController.text
+                                      .trim()
+                                      .isEmpty) {
+                                    _rsaBitsController.text =
+                                        '$defaultRsaKeyBits';
+                                  }
+                                  ref
+                                      .read(
+                                        _privateKeyGenerateProvider(
+                                          _stateKey,
+                                        ).notifier,
+                                      )
+                                      .setRsaPreset(value);
+                                },
+                                segments: [
+                                  for (final bits in rsaKeyBitPresets)
+                                    SegmentedTab<int?>(
+                                      value: bits,
+                                      label: '$bits',
+                                    ),
+                                  SegmentedTab<int?>(
+                                    value: null,
+                                    label: libL10n.custom,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Reveal(
+                open: ui.rsaPreset == null,
+                children: [
+                  const SizedBox(height: PageColumns.defaultSpacing),
+                  Input(
+                    controller: _rsaBitsController,
+                    enabled: !ui.working,
+                    type: TextInputType.number,
+                    label: l10n.sshKeyBits,
+                    hint: '$minRsaKeyBits–$maxRsaKeyBits',
+                    errorText: _rsaBitsErrorText(),
+                    icon: Icons.tune,
+                    suggestion: false,
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ],
+              ),
+            ],
+          ),
         Input(
           controller: _commentController,
+          enabled: !ui.working,
           type: TextInputType.text,
           label: l10n.sshKeyComment,
           icon: Icons.comment,
@@ -171,6 +264,7 @@ class _PrivateKeyGeneratePageState
         ),
         Input(
           controller: _pwdController,
+          enabled: !ui.working,
           type: TextInputType.text,
           obscureText: true,
           label: libL10n.pwd,
@@ -226,26 +320,48 @@ class _PrivateKeyGeneratePageState
     );
   }
 
+  String _selectedAlgorithmLabel(_PrivateKeyGenerateState ui) {
+    if (ui.algorithm != SshKeyAlgorithm.rsa) {
+      return _algorithmLabel(ui.algorithm);
+    }
+    final bits =
+        ui.rsaPreset ?? int.tryParse(_rsaBitsController.text.trim(), radix: 10);
+    return bits != null && isValidRsaKeyBits(bits) ? 'RSA $bits' : 'RSA';
+  }
+
+  String? _rsaBitsErrorText() {
+    final raw = _rsaBitsController.text.trim();
+    if (raw.isEmpty) return null;
+    final parsed = int.tryParse(raw, radix: 10);
+    if (parsed != null && isValidRsaKeyBits(parsed)) return null;
+    return l10n.sshKeyBitsInvalidFmt(
+      minRsaKeyBits,
+      maxRsaKeyBits,
+      rsaKeyBitsStep,
+    );
+  }
+
   String _algorithmLabel(SshKeyAlgorithm algorithm) => switch (algorithm) {
-    SshKeyAlgorithm.ed25519 => 'Ed25519',
-    SshKeyAlgorithm.mldsa44Ed25519 => 'ML-DSA-44 + Ed25519',
-    SshKeyAlgorithm.ecdsaP256 => 'ECDSA (P-256)',
     SshKeyAlgorithm.ecdsaP384 => 'ECDSA (P-384)',
+    SshKeyAlgorithm.mldsa87P384 => 'ML-DSA-87 + P-384',
+    SshKeyAlgorithm.mldsa44Ed25519 => 'ML-DSA-44 + Ed25519',
     SshKeyAlgorithm.ecdsaP521 => 'ECDSA (P-521)',
-    SshKeyAlgorithm.rsa2048 => 'RSA 2048',
-    SshKeyAlgorithm.rsa4096 => 'RSA 4096',
+    SshKeyAlgorithm.ed25519 => 'Ed25519',
+    SshKeyAlgorithm.ecdsaP256 => 'ECDSA (P-256)',
+    SshKeyAlgorithm.rsa => 'RSA',
   };
 
   /// Why someone would pick this one. The identifiers stay as they are — they
   /// are what a server names in its config, not prose — while the line for the
   /// default is a sentence and is translated.
   String _algorithmSubtitle(SshKeyAlgorithm algorithm) => switch (algorithm) {
-    SshKeyAlgorithm.ed25519 => l10n.sshKeyRecommended,
+    SshKeyAlgorithm.ecdsaP384 => l10n.sshKeyRecommended,
+    SshKeyAlgorithm.mldsa87P384 => 'ssh-mldsa87-p384',
     SshKeyAlgorithm.mldsa44Ed25519 => 'ssh-mldsa44-ed25519',
-    SshKeyAlgorithm.ecdsaP256 => 'ecdsa-sha2-nistp256',
-    SshKeyAlgorithm.ecdsaP384 => 'ecdsa-sha2-nistp384',
     SshKeyAlgorithm.ecdsaP521 => 'ecdsa-sha2-nistp521',
-    SshKeyAlgorithm.rsa2048 || SshKeyAlgorithm.rsa4096 => 'ssh-rsa',
+    SshKeyAlgorithm.ed25519 => 'ssh-ed25519',
+    SshKeyAlgorithm.ecdsaP256 => 'ecdsa-sha2-nistp256',
+    SshKeyAlgorithm.rsa => 'ssh-rsa',
   };
 
   Future<void> _onGenerate() async {
@@ -254,9 +370,26 @@ class _PrivateKeyGeneratePageState
       Toast.show(libL10n.empty);
       return;
     }
+    final ui = ref.read(_privateKeyGenerateProvider(_stateKey));
+    final algorithm = ui.algorithm;
+    int? rsaBits;
+    if (algorithm == SshKeyAlgorithm.rsa) {
+      rsaBits =
+          ui.rsaPreset ??
+          int.tryParse(_rsaBitsController.text.trim(), radix: 10);
+      if (rsaBits == null || !isValidRsaKeyBits(rsaBits)) {
+        Toast.error(
+          l10n.sshKeyBitsInvalidFmt(
+            minRsaKeyBits,
+            maxRsaKeyBits,
+            rsaKeyBitsStep,
+          ),
+        );
+        return;
+      }
+    }
     FocusScope.of(context).unfocus();
     final uiNotifier = ref.read(_privateKeyGenerateProvider(_stateKey).notifier);
-    final algorithm = ref.read(_privateKeyGenerateProvider(_stateKey)).algorithm;
     uiNotifier.setWorking(true);
     try {
       final typed = _commentController.text.trim();
@@ -268,6 +401,7 @@ class _PrivateKeyGeneratePageState
         algorithm: algorithm,
         comment: comment,
         passphrase: _pwdController.text.isEmpty ? null : _pwdController.text,
+        rsaBits: rsaBits,
       );
       // RSA searches for primes and takes seconds, which is long enough to
       // leave. Saving after that would put a key in the list whose public half

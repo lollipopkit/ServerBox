@@ -114,6 +114,8 @@
   "macDmgTitle": "Versión DMG",
   "showHiddenFiles": "Mostrar archivos ocultos",
   "sshKeyAlgorithm": "Algoritmo",
+  "sshKeyBits": "Longitud de clave (bits)",
+  "sshKeyBitsInvalidFmt": "La longitud de la clave debe estar entre {min} y {max} y ser múltiplo de {step}.",
   "sshKeyComment": "Comentario",
   "sshKeyGenerate": "Generar par de claves",
   "sshKeyGenerating": "Generando…",

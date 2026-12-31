@@ -21,18 +21,26 @@ void main() {
     SshKeyAlgorithm algorithm, {
     String comment = 'serverbox',
     String pass = '',
+    int? rsaBits,
   }) {
-    final result = generateSshKeyPair([algorithm.name, comment, pass]);
+    final result = generateSshKeyPair([
+      algorithm.name,
+      comment,
+      pass,
+      if (rsaBits != null) '$rsaBits',
+    ]);
     return GeneratedSshKey(privatePem: result[0], publicLine: result[1]);
   }
 
   final sshKeygen = _whichSshKeygen();
-  // Pure-Dart keygen tests run without the native Rust backend; `mldsa44Ed25519`
-  // is tested with `NativeSshCrypto` in `ssh_native_crypto_test.dart` and E2E
-  // against OpenSSH 10.6+.
+  // Pure-Dart keygen tests run without the native Rust backend; ML-DSA
+  // composites are tested with `NativeSshCrypto` in `ssh_native_crypto_test.dart`
+  // and E2E against OpenSSH 10.6+/10.7+.
   final pureDartAlgorithms = [
     for (final a in SshKeyAlgorithm.values)
-      if (a != SshKeyAlgorithm.mldsa44Ed25519) a,
+      if (a != SshKeyAlgorithm.mldsa44Ed25519 &&
+          a != SshKeyAlgorithm.mldsa87P384)
+        a,
   ];
 
   group('interop with ssh-keygen', () {
@@ -226,11 +234,48 @@ void main() {
     });
   });
 
-  test('generateSshKeyPair rejects mldsa44Ed25519 directly', () {
+  test('RSA supports default 3072, presets, and custom bit lengths', () {
+    for (final bits in [null, 2048, 2560, 3072, 4096]) {
+      final key = generate(SshKeyAlgorithm.rsa, rsaBits: bits);
+      final pair = SSHKeyPair.fromPem(key.privatePem).single as OpenSSHRsaKeyPair;
+      expect(pair.n.bitLength, bits ?? defaultRsaKeyBits);
+    }
+  });
+
+  test('RSA rejects invalid custom bit lengths', () async {
+    for (final bad in [0, 1024, 2047, 2049, 3074, 8193, 16384]) {
+      expect(isValidRsaKeyBits(bad), isFalse, reason: '$bad');
+      expect(
+        () => generateSshKeyPair([SshKeyAlgorithm.rsa.name, '', '', '$bad']),
+        throwsArgumentError,
+        reason: '$bad',
+      );
+      await expectLater(
+        () => generateSshKey(
+          algorithm: SshKeyAlgorithm.rsa,
+          comment: 'test',
+          rsaBits: bad,
+        ),
+        throwsArgumentError,
+      );
+    }
     expect(
-      () => generateSshKeyPair([SshKeyAlgorithm.mldsa44Ed25519.name, '', '']),
-      throwsUnsupportedError,
+      () => generateSshKeyPair([SshKeyAlgorithm.rsa.name, '', '', 'not-a-num']),
+      throwsArgumentError,
     );
+  });
+
+  test('generateSshKeyPair rejects ML-DSA algorithms directly', () {
+    for (final alg in [
+      SshKeyAlgorithm.mldsa44Ed25519,
+      SshKeyAlgorithm.mldsa87P384,
+    ]) {
+      expect(
+        () => generateSshKeyPair([alg.name, '', '']),
+        throwsUnsupportedError,
+        reason: alg.name,
+      );
+    }
   });
 }
 

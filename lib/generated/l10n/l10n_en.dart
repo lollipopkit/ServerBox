@@ -566,6 +566,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sshKeyAlgorithm => 'Algorithm';
 
   @override
+  String get sshKeyBits => 'Key size (bits)';
+
+  @override
+  String sshKeyBitsInvalidFmt(int min, int max, int step) {
+    return 'Key size must be a multiple of $step between $min and $max.';
+  }
+
+  @override
   String get sshKeyComment => 'Comment';
 
   @override

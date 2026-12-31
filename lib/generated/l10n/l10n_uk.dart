@@ -569,6 +569,14 @@ class AppLocalizationsUk extends AppLocalizations {
   String get sshKeyAlgorithm => 'Алгоритм';
 
   @override
+  String get sshKeyBits => 'Довжина ключа (біт)';
+
+  @override
+  String sshKeyBitsInvalidFmt(int min, int max, int step) {
+    return 'Довжина ключа має бути від $min до $max і кратною $step.';
+  }
+
+  @override
   String get sshKeyComment => 'Коментар';
 
   @override

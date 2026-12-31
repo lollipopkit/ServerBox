@@ -38,6 +38,7 @@ final class HostCertAuthority {
   /// The key types dartssh2 verifies a certificate's signature with.
   static final _keyTypes = {
     SSHHostkeyType.mldsa44Ed25519.name,
+    SSHHostkeyType.mldsa87P384.name,
     SSHHostkeyType.ed25519.name,
     SSHHostkeyType.rsaSha1.name, // `ssh-rsa`, the key's type, not a signature
     SSHHostkeyType.ecdsa256.name,
@@ -75,6 +76,8 @@ final class HostCertAuthority {
     if (utf8.decode(fields[0], allowMalformed: true) != type) return false;
     return switch (type) {
       'ssh-mldsa44-ed25519' => fields.length == 2 && fields[1].length == 1344,
+      'ssh-mldsa87-p384' =>
+        fields.length == 2 && _isWholeMldsa87P384Blob(fields[1]),
       'ssh-ed25519' => fields.length == 2 && fields[1].length == 32,
       'ssh-rsa' => fields.length == 3 && fields[2].isNotEmpty,
       _ =>
@@ -83,6 +86,14 @@ final class HostCertAuthority {
                 'ecdsa-sha2-${utf8.decode(fields[1], allowMalformed: true)}' &&
             fields[2].isNotEmpty,
     };
+  }
+
+  /// Composite `ssh-mldsa87-p384` inner public key blob:
+  /// `mldsa87_pk[2592] || string(Q[97])` where `Q` starts with `0x04`.
+  static bool _isWholeMldsa87P384Blob(Uint8List data) {
+    if (data.length != 2693) return false;
+    final view = ByteData.sublistView(data);
+    return view.getUint32(2592) == 97 && data[2596] == 0x04;
   }
 
   /// [data] as SSH strings, each a length and its bytes; null when it does

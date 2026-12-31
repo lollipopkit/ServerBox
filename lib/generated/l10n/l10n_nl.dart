@@ -569,6 +569,14 @@ class AppLocalizationsNl extends AppLocalizations {
   String get sshKeyAlgorithm => 'Algoritme';
 
   @override
+  String get sshKeyBits => 'Sleutellengte (bits)';
+
+  @override
+  String sshKeyBitsInvalidFmt(int min, int max, int step) {
+    return 'De sleutellengte moet tussen $min en $max liggen en een veelvoud van $step zijn.';
+  }
+
+  @override
   String get sshKeyComment => 'Opmerking';
 
   @override

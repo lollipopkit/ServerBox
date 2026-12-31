@@ -50,10 +50,13 @@ abstract final class SshAlgorithms {
     // Host keys this device cannot verify are never proposed (KEX capability
     // gating happens in `SSHTransport._supportedKexAlgorithms` against each
     // connection's pinned backend).
-    final hasMlDsa = sshCryptoBackend?.supportsMlDsa44 ?? false;
+    final hasMlDsa44 = sshCryptoBackend?.supportsMlDsa44 ?? false;
+    final hasMlDsa87 = sshCryptoBackend?.supportsMlDsa87 ?? false;
     final hostkey = [
       for (final t in base.hostkey)
-        if (!t.requiresMlDsa44 || hasMlDsa) t,
+        if ((!t.requiresMlDsa44 || hasMlDsa44) &&
+            (!t.requiresMlDsa87 || hasMlDsa87))
+          t,
     ];
     final cipher = _hasNativeGcm()
         ? [...base.cipher.where(_isGcm), ...base.cipher.whereNot(_isGcm)]

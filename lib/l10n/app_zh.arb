@@ -158,6 +158,8 @@
   "macDmgTitle": "DMG 版",
   "showHiddenFiles": "显示隐藏文件",
   "sshKeyAlgorithm": "算法",
+  "sshKeyBits": "密钥位数",
+  "sshKeyBitsInvalidFmt": "密钥位数必须为 {min} 到 {max} 之间且为 {step} 的倍数。",
   "sshKeyComment": "备注",
   "sshKeyGenerate": "生成密钥对",
   "sshKeyGenerating": "生成中…",
