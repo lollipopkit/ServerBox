@@ -1,4 +1,4 @@
-// Post-quantum SSH against a real OpenSSH 10.6p2 sshd. Run through
+// Post-quantum SSH against a real OpenSSH 10.7p2 sshd. Run through
 // `scripts/ssh-pqc-e2e.sh`, which builds the image and sets the opt-in flag.
 
 import 'dart:async';
@@ -13,10 +13,10 @@ import 'package:server_box/data/model/server/host_cert_authority.dart';
 
 import '../helpers/rust_lib_helper.dart';
 
-const _imageName = 'serverbox-openssh-10.6';
+const _imageName = 'serverbox-openssh-10.7';
 const _runFlag = 'SBM_E2E_SSH_PQC';
 
-bool _hasOpenSsh106Image() {
+bool _hasOpenSshImage() {
   try {
     final res = Process.runSync('docker', ['image', 'inspect', _imageName]);
     return res.exitCode == 0;
@@ -151,10 +151,10 @@ void main() {
   final optedIn = Platform.environment[_runFlag] == '1';
 
   group(
-    'OpenSSH 10.6p2 PQC interop (mlkem768x25519-sha256 + ssh-mldsa44-ed25519)',
+    'OpenSSH 10.7p2 PQC interop',
     () {
       setUpAll(() async {
-        if (!_hasOpenSsh106Image()) {
+        if (!_hasOpenSshImage()) {
           fail(
             '$_runFlag=1 but Docker image $_imageName is not available; '
             'build it with scripts/ssh-pqc-e2e.sh',
@@ -445,7 +445,232 @@ ssh-keygen -t ed25519 -N "" -C "user@10.6" -f /work/user_ed >/dev/null
       );
 
       test(
-        'ECDSA P-384 and P-521 keygen, host keys, and ECDH KEX against OpenSSH 10.6p2',
+        'mlkem768nistp256-sha256 KEX, ssh-mldsa87-p384 hostkey, OpenSSH & ServerBox user keys',
+        () async {
+          final workDir = Directory.systemTemp.createTempSync('sb-pqc87-e2e-');
+          addTearDown(() => workDir.deleteSync(recursive: true));
+          File work(String name) => File('${workDir.path}/$name');
+
+          final sbPlain = await generateSshKey(
+            algorithm: SshKeyAlgorithm.mldsa87P384,
+            comment: 'sb87-plain@test',
+          );
+          final sbEnc = await generateSshKey(
+            algorithm: SshKeyAlgorithm.mldsa87P384,
+            comment: 'sb87-enc@test',
+            passphrase: 'sb87-secret-passphrase',
+          );
+          work('sb_plain').writeAsStringSync(sbPlain.privatePem);
+          work('sb_enc').writeAsStringSync(sbEnc.privatePem);
+
+          _runSetup(workDir, '''
+chmod 600 /work/sb_plain /work/sb_enc
+ssh-keygen -y -P "" -f /work/sb_plain > /work/sb_plain.derived.pub
+ssh-keygen -l -f /work/sb_plain > /work/sb_plain.fp
+ssh-keygen -y -P "sb87-secret-passphrase" -f /work/sb_enc > /work/sb_enc.derived.pub
+ssh-keygen -l -f /work/sb_enc > /work/sb_enc.fp
+
+ssh-keygen -t mldsa87-p384 -N "" -C "host@10.7" -f /work/host_mldsa87 >/dev/null
+ssh-keygen -l -f /work/host_mldsa87.pub > /work/host_mldsa87.fp
+ssh-keygen -t mldsa87-p384 -N "" -C "ossh-plain@10.7" -f /work/ossh_plain >/dev/null
+ssh-keygen -t mldsa87-p384 -N "ossh-pass" -C "ossh-enc@10.7" -f /work/ossh_enc >/dev/null
+''');
+
+          expect(
+            work('sb_plain.derived.pub').readAsStringSync().trim(),
+            sbPlain.publicLine,
+          );
+          expect(
+            work('sb_enc.derived.pub').readAsStringSync().trim(),
+            sbEnc.publicLine,
+          );
+          expect(
+            describeSshKey(sbPlain.privatePem).fingerprint,
+            _fingerprintIn(work('sb_plain.fp')),
+          );
+          expect(
+            describeSshKey(sbEnc.privatePem).fingerprint,
+            _fingerprintIn(work('sb_enc.fp')),
+          );
+
+          final authKeys = [
+            work('ossh_plain.pub').readAsStringSync().trim(),
+            work('ossh_enc.pub').readAsStringSync().trim(),
+            sbPlain.publicLine,
+            sbEnc.publicLine,
+          ].join('\n');
+          work('authorized_keys').writeAsStringSync('$authKeys\n');
+          final expectedHostFp = _fingerprintIn(work('host_mldsa87.fp'));
+
+          final port = await _startSshd(
+            workDir,
+            _sshdScript(
+              setup: 'cp /work/authorized_keys '
+                  '/home/testuser/.ssh/authorized_keys',
+              hostKeyFile: 'host_mldsa87',
+              kexAlgorithms: 'mlkem768nistp256-sha256',
+              hostKeyAlgorithms: 'ssh-mldsa87-p384',
+              pubkeyAlgorithms: 'ssh-mldsa87-p384',
+            ),
+          );
+
+          final keysToTest = <(String, List<SSHKeyPair>)>[
+            (
+              'openssh-plain',
+              SSHKeyPair.fromPem(work('ossh_plain').readAsStringSync()),
+            ),
+            (
+              'openssh-encrypted',
+              SSHKeyPair.fromPem(
+                work('ossh_enc').readAsStringSync(),
+                'ossh-pass',
+              ),
+            ),
+            ('serverbox-plain', SSHKeyPair.fromPem(sbPlain.privatePem)),
+            (
+              'serverbox-encrypted',
+              SSHKeyPair.fromPem(sbEnc.privatePem, 'sb87-secret-passphrase'),
+            ),
+          ];
+
+          for (final (label, identities) in keysToTest) {
+            String? seenType;
+            String? seenFp;
+            final client = SSHClient(
+              await SSHSocket.connect('127.0.0.1', port),
+              username: 'testuser',
+              identities: identities,
+              onVerifyHostKey: (type, fingerprint) {
+                seenType = type;
+                seenFp = utf8.decode(fingerprint);
+                return true;
+              },
+            );
+            try {
+              await client.authenticated;
+              expect(seenType, 'ssh-mldsa87-p384', reason: label);
+              expect(seenFp, expectedHostFp, reason: label);
+              final output = utf8.decode(
+                await client.run('echo ok87:$label'),
+              ).trim();
+              expect(output, 'ok87:$label', reason: label);
+            } finally {
+              client.close();
+            }
+          }
+        },
+      );
+
+      test(
+        'ssh-mldsa87-p384-cert host certificates signed by Ed25519 CA and ML-DSA-87-P384 CA',
+        () async {
+          final workDir = Directory.systemTemp.createTempSync('sb-pqc87-cert-');
+          addTearDown(() => workDir.deleteSync(recursive: true));
+          File work(String name) => File('${workDir.path}/$name');
+
+          _runSetup(workDir, '''
+ssh-keygen -t mldsa87-p384 -N "" -C "host@10.7" -f /work/host_mldsa87 >/dev/null
+ssh-keygen -t mldsa87-p384 -N "" -C "user@10.7" -f /work/user_mldsa87 >/dev/null
+ssh-keygen -t ed25519 -N "" -C "ca-ed@10.7" -f /work/ca_ed >/dev/null
+ssh-keygen -t mldsa87-p384 -N "" -C "ca-pq87@10.7" -f /work/ca_pq87 >/dev/null
+
+ssh-keygen -s /work/ca_ed -I "host87-by-ed" -h -n "127.0.0.1" -V -1h:+24h /work/host_mldsa87.pub >/dev/null
+mv /work/host_mldsa87-cert.pub /work/host_mldsa87_by_ed-cert.pub
+
+ssh-keygen -s /work/ca_pq87 -I "host87-by-pq" -h -n "127.0.0.1" -V -1h:+24h /work/host_mldsa87.pub >/dev/null
+mv /work/host_mldsa87-cert.pub /work/host_mldsa87_by_pq-cert.pub
+''');
+
+          final userIdentities = SSHKeyPair.fromPem(
+            work('user_mldsa87').readAsStringSync(),
+          );
+          final edCa = work('ca_ed.pub').readAsStringSync().trim();
+          final pqCa = work('ca_pq87.pub').readAsStringSync().trim();
+          final caCases = [
+            ('ed25519-ca', 'host_mldsa87_by_ed-cert.pub', edCa, pqCa),
+            ('mldsa87-ca', 'host_mldsa87_by_pq-cert.pub', pqCa, edCa),
+          ];
+
+          for (final (label, certFile, caPubLine, otherCaPubLine) in caCases) {
+            final port = await _startSshd(
+              workDir,
+              _sshdScript(
+                setup: 'cp /work/$certFile /tmp/ssh/host_mldsa87-cert.pub\n'
+                    'cp /work/user_mldsa87.pub '
+                    '/home/testuser/.ssh/authorized_keys',
+                hostKeyFile: 'host_mldsa87',
+                kexAlgorithms: 'mlkem768x25519-sha256',
+                hostKeyAlgorithms: 'ssh-mldsa87-p384-cert',
+                pubkeyAlgorithms: 'ssh-mldsa87-p384',
+                extraConfig: 'HostCertificate /tmp/ssh/host_mldsa87-cert.pub',
+              ),
+            );
+
+            SSHHostCertificateTrust trustOnly(String caLine) {
+              final ca = HostCertAuthority(publicKey: caLine, hosts: '*');
+              expect(ca.key, isNotNull, reason: 'CA key should parse');
+              final trust = HostCertAuthority.trustFor(
+                [ca],
+                host: '127.0.0.1',
+                port: port,
+              );
+              expect(trust, isNotNull, reason: 'trust should match');
+              return trust!;
+            }
+
+            var prompted = false;
+            final client = SSHClient(
+              await SSHSocket.connect('127.0.0.1', port),
+              username: 'testuser',
+              identities: userIdentities,
+              hostCertificateTrust: trustOnly(caPubLine),
+              onVerifyHostKey: (type, fingerprint) {
+                prompted = true;
+                return false;
+              },
+            );
+            try {
+              await client.authenticated;
+              expect(
+                prompted,
+                isFalse,
+                reason: '$label cert should be trusted without prompting',
+              );
+              final output = utf8.decode(
+                await client.run('echo cert87-ok:$label'),
+              ).trim();
+              expect(output, 'cert87-ok:$label', reason: label);
+            } finally {
+              client.close();
+            }
+
+            var otherPrompted = false;
+            final otherClient = SSHClient(
+              await SSHSocket.connect('127.0.0.1', port),
+              username: 'testuser',
+              identities: userIdentities,
+              hostCertificateTrust: trustOnly(otherCaPubLine),
+              onVerifyHostKey: (type, fingerprint) {
+                otherPrompted = true;
+                return false;
+              },
+            );
+            try {
+              await expectLater(
+                otherClient.authenticated,
+                throwsA(anything),
+                reason: '$label cert must not be trusted by the other CA',
+              );
+              expect(otherPrompted, isTrue, reason: label);
+            } finally {
+              otherClient.close();
+            }
+          }
+        },
+      );
+
+      test(
+        'ECDSA P-384 and P-521 keygen, host keys, and ECDH KEX against OpenSSH 10.7p2',
         () async {
           final workDir = Directory.systemTemp.createTempSync('sb-nist-e2e-');
           addTearDown(() => workDir.deleteSync(recursive: true));

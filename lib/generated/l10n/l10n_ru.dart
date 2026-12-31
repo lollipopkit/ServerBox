@@ -570,6 +570,14 @@ class AppLocalizationsRu extends AppLocalizations {
   String get sshKeyAlgorithm => 'Алгоритм';
 
   @override
+  String get sshKeyBits => 'Длина ключа (бит)';
+
+  @override
+  String sshKeyBitsInvalidFmt(int min, int max, int step) {
+    return 'Длина ключа должна быть от $min до $max и кратна $step.';
+  }
+
+  @override
   String get sshKeyComment => 'Комментарий';
 
   @override

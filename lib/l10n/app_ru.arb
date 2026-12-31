@@ -114,6 +114,8 @@
   "macDmgTitle": "Сборка DMG",
   "showHiddenFiles": "Показывать скрытые файлы",
   "sshKeyAlgorithm": "Алгоритм",
+  "sshKeyBits": "Длина ключа (бит)",
+  "sshKeyBitsInvalidFmt": "Длина ключа должна быть от {min} до {max} и кратна {step}.",
   "sshKeyComment": "Комментарий",
   "sshKeyGenerate": "Создать пару ключей",
   "sshKeyGenerating": "Создание…",

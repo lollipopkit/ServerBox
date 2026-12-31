@@ -114,6 +114,8 @@
   "macDmgTitle": "DMG 版",
   "showHiddenFiles": "隠しファイルを表示",
   "sshKeyAlgorithm": "アルゴリズム",
+  "sshKeyBits": "鍵長（ビット）",
+  "sshKeyBitsInvalidFmt": "鍵長は {min} から {max} の間で {step} の倍数である必要があります。",
   "sshKeyComment": "コメント",
   "sshKeyGenerate": "鍵ペアを生成",
   "sshKeyGenerating": "生成中…",

@@ -566,6 +566,14 @@ class AppLocalizationsTr extends AppLocalizations {
   String get sshKeyAlgorithm => 'Algoritma';
 
   @override
+  String get sshKeyBits => 'Anahtar uzunluğu (bit)';
+
+  @override
+  String sshKeyBitsInvalidFmt(int min, int max, int step) {
+    return 'Anahtar uzunluğu $min ile $max arasında ve $step sayısının katı olmalıdır.';
+  }
+
+  @override
   String get sshKeyComment => 'Açıklama';
 
   @override

@@ -549,6 +549,14 @@ class AppLocalizationsKo extends AppLocalizations {
   String get sshKeyAlgorithm => '알고리즘';
 
   @override
+  String get sshKeyBits => '키 길이(비트)';
+
+  @override
+  String sshKeyBitsInvalidFmt(int min, int max, int step) {
+    return '키 길이는 $min에서 $max 사이의 $step 배수여야 합니다.';
+  }
+
+  @override
   String get sshKeyComment => '설명';
 
   @override

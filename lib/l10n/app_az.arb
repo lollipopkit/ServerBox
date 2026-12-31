@@ -158,6 +158,8 @@
   "macDmgTitle": "DMG buraxılışı",
   "showHiddenFiles": "Gizli faylları göstər",
   "sshKeyAlgorithm": "Alqoritm",
+  "sshKeyBits": "Açar uzunluğu (bit)",
+  "sshKeyBitsInvalidFmt": "Açar uzunluğu {min} ilə {max} arasında və {step} ədədinin misli olmalıdır.",
   "sshKeyComment": "Şərh",
   "sshKeyGenerate": "Açar cütü yarat",
   "sshKeyGenerating": "Yaradılır…",

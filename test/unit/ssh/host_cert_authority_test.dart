@@ -54,6 +54,53 @@ void main() {
       expect(HostCertAuthority(publicKey: truncated, hosts: '*').key, isNull);
     });
 
+    test('accepts whole ssh-mldsa87-p384 CA keys and rejects malformed ones',
+        () {
+      Uint8List encodeMldsa87Blob({
+        int bodyLen = 2693,
+        int pointLen = 97,
+        int pointPrefix = 0x04,
+      }) {
+        final typeBytes = utf8.encode('ssh-mldsa87-p384');
+        final out = ByteData(4 + typeBytes.length + 4 + bodyLen);
+        out.setUint32(0, typeBytes.length);
+        final bytes = out.buffer.asUint8List();
+        bytes.setRange(4, 4 + typeBytes.length, typeBytes);
+        final bodyOffset = 4 + typeBytes.length + 4;
+        out.setUint32(4 + typeBytes.length, bodyLen);
+        if (bodyLen >= 2597) {
+          out.setUint32(bodyOffset + 2592, pointLen);
+          bytes[bodyOffset + 2596] = pointPrefix;
+        }
+        return bytes;
+      }
+
+      final valid =
+          'ssh-mldsa87-p384 ${base64.encode(encodeMldsa87Blob())} pq87-ca@example.com';
+      final ca = HostCertAuthority(publicKey: valid, hosts: '*');
+      expect(ca.key, isNotNull);
+      expect(ca.type, 'ssh-mldsa87-p384');
+
+      final trailingField = Uint8List.fromList([
+        ...encodeMldsa87Blob(),
+        0,
+        0,
+        0,
+        1,
+        0x42,
+      ]);
+      for (final bad in [
+        encodeMldsa87Blob(bodyLen: 2692),
+        encodeMldsa87Blob(bodyLen: 2694),
+        encodeMldsa87Blob(pointLen: 96),
+        encodeMldsa87Blob(pointPrefix: 0x02),
+        trailingField,
+      ]) {
+        final line = 'ssh-mldsa87-p384 ${base64.encode(bad)}';
+        expect(HostCertAuthority(publicKey: line, hosts: '*').key, isNull);
+      }
+    });
+
     test('anything else is not a key', () {
       for (final line in [
         '',

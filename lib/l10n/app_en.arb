@@ -712,6 +712,25 @@
   "@sshKeyAlgorithm": {
     "description": "User-facing label or message for SSH key algorithm."
   },
+  "sshKeyBits": "Key size (bits)",
+  "@sshKeyBits": {
+    "description": "User-facing label for SSH RSA key size in bits."
+  },
+  "sshKeyBitsInvalidFmt": "Key size must be a multiple of {step} between {min} and {max}.",
+  "@sshKeyBitsInvalidFmt": {
+    "description": "Validation error when a custom RSA key size is outside the allowed range or alignment.",
+    "placeholders": {
+      "min": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      },
+      "step": {
+        "type": "int"
+      }
+    }
+  },
   "sshKeyComment": "Comment",
   "@sshKeyComment": {
     "description": "User-facing label or message for SSH key comment."

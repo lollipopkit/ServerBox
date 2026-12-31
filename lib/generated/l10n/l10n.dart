@@ -1108,6 +1108,18 @@ abstract class AppLocalizations {
   /// **'Algorithm'**
   String get sshKeyAlgorithm;
 
+  /// User-facing label for SSH RSA key size in bits.
+  ///
+  /// In en, this message translates to:
+  /// **'Key size (bits)'**
+  String get sshKeyBits;
+
+  /// Validation error when a custom RSA key size is outside the allowed range or alignment.
+  ///
+  /// In en, this message translates to:
+  /// **'Key size must be a multiple of {step} between {min} and {max}.'**
+  String sshKeyBitsInvalidFmt(int min, int max, int step);
+
   /// User-facing label or message for SSH key comment.
   ///
   /// In en, this message translates to:

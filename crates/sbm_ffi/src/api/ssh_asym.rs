@@ -29,9 +29,10 @@
 //! this boundary keeps the Dart side from having to know what any crate wanted.
 
 use ed25519_dalek::{Signer as _, Verifier as _};
+use ml_dsa::common::getrandom::SysRng;
 use ml_dsa::{
-    EncodedVerifyingKey, Keypair as _, MlDsa44, Seed as MlDsaSeed, Signature as MlDsaSignature,
-    SigningKey as MlDsaSigningKey, VerifyingKey as MlDsaVerifyingKey,
+    EncodedVerifyingKey, Keypair as _, MlDsa44, MlDsa87, Seed as MlDsaSeed,
+    Signature as MlDsaSignature, SigningKey as MlDsaSigningKey, VerifyingKey as MlDsaVerifyingKey,
 };
 use ml_kem::{
     Ciphertext as MlKemCiphertext, Decapsulate as _, DecapsulationKey as MlKemDecapsulationKey,
@@ -605,17 +606,85 @@ pub fn sntrup761_decapsulate(
     Ok(ss.as_slice().to_vec())
 }
 
+macro_rules! mldsa_ops {
+    (
+        $param:ty,
+        $label:literal,
+        $pk_fn:ident,
+        $sign_fn:ident,
+        $verify_fn:ident
+    ) => {
+        fn $pk_fn(seed: Vec<u8>) -> Result<Vec<u8>, String> {
+            let seed = Zeroizing::new(seed);
+            let seed_arr = Zeroizing::new(
+                MlDsaSeed::try_from(seed.as_slice())
+                    .map_err(|_| format!("{} seed is 32 bytes, got {}", $label, seed.len()))?,
+            );
+            let sk = MlDsaSigningKey::<$param>::from_seed(&seed_arr);
+            Ok(sk.verifying_key().encode().as_slice().to_vec())
+        }
+
+        fn $sign_fn(
+            seed: Vec<u8>,
+            message: &[u8],
+            context: &[u8],
+        ) -> Result<Vec<u8>, String> {
+            let seed = Zeroizing::new(seed);
+            let seed_arr = Zeroizing::new(
+                MlDsaSeed::try_from(seed.as_slice())
+                    .map_err(|_| format!("{} seed is 32 bytes, got {}", $label, seed.len()))?,
+            );
+            if context.len() > 255 {
+                return Err(format!(
+                    "{} context must be at most 255 bytes, got {}",
+                    $label,
+                    context.len()
+                ));
+            }
+            let sk = MlDsaSigningKey::<$param>::from_seed(&seed_arr);
+            let sig = sk
+                .expanded_key()
+                .sign_randomized(message, context, &mut SysRng)
+                .map_err(|_| format!("{} signing failed", $label))?;
+            Ok(sig.encode().as_slice().to_vec())
+        }
+
+        fn $verify_fn(public_key: &[u8], message: &[u8], context: &[u8], signature: &[u8]) -> bool {
+            if context.len() > 255 {
+                return false;
+            }
+            let Ok(pk_arr) = EncodedVerifyingKey::<$param>::try_from(public_key) else {
+                return false;
+            };
+            let Ok(sig) = MlDsaSignature::<$param>::try_from(signature) else {
+                return false;
+            };
+            let vk = MlDsaVerifyingKey::<$param>::decode(&pk_arr);
+            vk.verify_with_context(message, context, &sig)
+        }
+    };
+}
+
+mldsa_ops!(
+    MlDsa44,
+    "ml-dsa-44",
+    mldsa44_public_key_from_seed_inner,
+    mldsa44_sign_inner,
+    mldsa44_verify_inner
+);
+mldsa_ops!(
+    MlDsa87,
+    "ml-dsa-87",
+    mldsa87_public_key_from_seed_inner,
+    mldsa87_sign_inner,
+    mldsa87_verify_inner
+);
+
 /// Derives the 1312-byte FIPS 204 ML-DSA-44 public (verifying) key from a
 /// 32-byte `seed`.
 #[flutter_rust_bridge::frb(sync)]
-pub fn mldsa44_public_key_from_seed(mut seed: Vec<u8>) -> Result<Vec<u8>, String> {
-    let seed_res = MlDsaSeed::try_from(seed.as_slice())
-        .map(Zeroizing::new)
-        .map_err(|_| format!("ml-dsa-44 seed is 32 bytes, got {}", seed.len()));
-    seed.zeroize();
-    let seed_arr = seed_res?;
-    let sk = MlDsaSigningKey::<MlDsa44>::from_seed(&seed_arr);
-    Ok(sk.verifying_key().encode().as_slice().to_vec())
+pub fn mldsa44_public_key_from_seed(seed: Vec<u8>) -> Result<Vec<u8>, String> {
+    mldsa44_public_key_from_seed_inner(seed)
 }
 
 /// Signs `message` with `context` under FIPS 204 ML-DSA-44 (hedged signing)
@@ -623,27 +692,11 @@ pub fn mldsa44_public_key_from_seed(mut seed: Vec<u8>) -> Result<Vec<u8>, String
 /// signature.
 #[flutter_rust_bridge::frb(sync)]
 pub fn mldsa44_sign(
-    mut seed: Vec<u8>,
+    seed: Vec<u8>,
     message: Vec<u8>,
     context: Vec<u8>,
 ) -> Result<Vec<u8>, String> {
-    let seed_res = MlDsaSeed::try_from(seed.as_slice())
-        .map(Zeroizing::new)
-        .map_err(|_| format!("ml-dsa-44 seed is 32 bytes, got {}", seed.len()));
-    seed.zeroize();
-    let seed_arr = seed_res?;
-    if context.len() > 255 {
-        return Err(format!(
-            "ml-dsa-44 context must be at most 255 bytes, got {}",
-            context.len()
-        ));
-    }
-    let sk = MlDsaSigningKey::<MlDsa44>::from_seed(&seed_arr);
-    let sig = sk
-        .expanded_key()
-        .sign_randomized(&message, &context, &mut ml_dsa::common::getrandom::SysRng)
-        .map_err(|_| "ml-dsa-44 signing failed".to_string())?;
-    Ok(sig.encode().as_slice().to_vec())
+    mldsa44_sign_inner(seed, &message, &context)
 }
 
 /// Whether `signature` (2420 bytes) is a valid FIPS 204 ML-DSA-44 signature
@@ -657,17 +710,40 @@ pub fn mldsa44_verify(
     context: Vec<u8>,
     signature: Vec<u8>,
 ) -> bool {
-    if context.len() > 255 {
-        return false;
-    }
-    let Ok(pk_arr) = EncodedVerifyingKey::<MlDsa44>::try_from(public_key.as_slice()) else {
-        return false;
-    };
-    let Ok(sig) = MlDsaSignature::<MlDsa44>::try_from(signature.as_slice()) else {
-        return false;
-    };
-    let vk = MlDsaVerifyingKey::<MlDsa44>::decode(&pk_arr);
-    vk.verify_with_context(&message, &context, &sig)
+    mldsa44_verify_inner(&public_key, &message, &context, &signature)
+}
+
+/// Derives the 2592-byte FIPS 204 ML-DSA-87 public (verifying) key from a
+/// 32-byte `seed`.
+#[flutter_rust_bridge::frb(sync)]
+pub fn mldsa87_public_key_from_seed(seed: Vec<u8>) -> Result<Vec<u8>, String> {
+    mldsa87_public_key_from_seed_inner(seed)
+}
+
+/// Signs `message` with `context` under FIPS 204 ML-DSA-87 (hedged signing)
+/// using the key expanded from a 32-byte `seed`, returning the 4627-byte
+/// signature.
+#[flutter_rust_bridge::frb(sync)]
+pub fn mldsa87_sign(
+    seed: Vec<u8>,
+    message: Vec<u8>,
+    context: Vec<u8>,
+) -> Result<Vec<u8>, String> {
+    mldsa87_sign_inner(seed, &message, &context)
+}
+
+/// Whether `signature` (4627 bytes) is a valid FIPS 204 ML-DSA-87 signature
+/// over `message` with `context` under `public_key` (2592 bytes).
+///
+/// Malformed inputs answer `false`, matching [`ed25519_verify`].
+#[flutter_rust_bridge::frb(sync)]
+pub fn mldsa87_verify(
+    public_key: Vec<u8>,
+    message: Vec<u8>,
+    context: Vec<u8>,
+    signature: Vec<u8>,
+) -> bool {
+    mldsa87_verify_inner(&public_key, &message, &context, &signature)
 }
 
 fn to_array32(bytes: &[u8], what: &str) -> Result<[u8; 32], String> {
@@ -1031,5 +1107,54 @@ mod tests {
         // Malformed inputs answer false.
         assert!(!mldsa44_verify(vec![0; 10], vec![], vec![], vec![0; 2420]));
         assert!(!mldsa44_verify(pk, vec![], vec![0; 256], vec![0; 2420]));
+    }
+
+    #[test]
+    fn mldsa87_sign_verify_with_context_round_trips() {
+        let seed = vec![0x87u8; 32];
+        let pk = mldsa87_public_key_from_seed(seed.clone()).unwrap();
+        assert_eq!(pk.len(), 2592);
+
+        let msg = b"composite-message-representative-87".to_vec();
+        let ctx = b"COMPSIG-MLDSA87-ECDSA-P384-SHA512".to_vec();
+        let sig = mldsa87_sign(seed, msg.clone(), ctx.clone()).unwrap();
+        assert_eq!(sig.len(), 4627);
+
+        assert!(mldsa87_verify(
+            pk.clone(),
+            msg.clone(),
+            ctx.clone(),
+            sig.clone()
+        ));
+        assert!(!mldsa87_verify(pk.clone(), msg.clone(), vec![], sig.clone()));
+        let mut bad_sig = sig.clone();
+        bad_sig[0] ^= 1;
+        assert!(!mldsa87_verify(
+            pk.clone(),
+            msg.clone(),
+            ctx.clone(),
+            bad_sig
+        ));
+        let mut other = msg.clone();
+        other[0] ^= 1;
+        assert!(!mldsa87_verify(
+            pk.clone(),
+            other,
+            ctx.clone(),
+            sig.clone()
+        ));
+        let other_pk = mldsa87_public_key_from_seed(vec![0x99u8; 32]).unwrap();
+        assert!(!mldsa87_verify(other_pk, msg.clone(), ctx.clone(), sig));
+        assert!(!mldsa87_verify(
+            pk.clone(),
+            msg,
+            ctx,
+            vec![0; 4626]
+        ));
+        assert!(!mldsa87_verify(vec![0; 10], vec![], vec![], vec![0; 4627]));
+        assert!(!mldsa87_verify(pk, vec![], vec![0; 256], vec![0; 4627]));
+        assert!(mldsa87_public_key_from_seed(vec![0; 16]).is_err());
+        assert!(mldsa87_sign(vec![0; 16], vec![], vec![]).is_err());
+        assert!(mldsa87_sign(vec![0; 32], vec![], vec![0; 256]).is_err());
     }
 }

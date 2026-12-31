@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `join_rs`, `mlkem1024_decapsulate_inner`, `mlkem1024_encapsulate_inner`, `mlkem1024_keypair_inner`, `mlkem768_decapsulate_inner`, `mlkem768_encapsulate_inner`, `mlkem768_keypair_inner`, `split_rs`, `to_array32`
+// These functions are ignored because they are not marked as `pub`: `join_rs`, `mldsa44_public_key_from_seed_inner`, `mldsa44_sign_inner`, `mldsa44_verify_inner`, `mldsa87_public_key_from_seed_inner`, `mldsa87_sign_inner`, `mldsa87_verify_inner`, `mlkem1024_decapsulate_inner`, `mlkem1024_encapsulate_inner`, `mlkem1024_keypair_inner`, `mlkem768_decapsulate_inner`, `mlkem768_encapsulate_inner`, `mlkem768_keypair_inner`, `split_rs`, `to_array32`
 
 /// A fresh x25519 keypair.
 ///
@@ -243,6 +243,40 @@ bool mldsa44Verify({
   required List<int> context,
   required List<int> signature,
 }) => RustLib.instance.api.crateApiSshAsymMldsa44Verify(
+  publicKey: publicKey,
+  message: message,
+  context: context,
+  signature: signature,
+);
+
+/// Derives the 2592-byte FIPS 204 ML-DSA-87 public (verifying) key from a
+/// 32-byte `seed`.
+Uint8List mldsa87PublicKeyFromSeed({required List<int> seed}) =>
+    RustLib.instance.api.crateApiSshAsymMldsa87PublicKeyFromSeed(seed: seed);
+
+/// Signs `message` with `context` under FIPS 204 ML-DSA-87 (hedged signing)
+/// using the key expanded from a 32-byte `seed`, returning the 4627-byte
+/// signature.
+Uint8List mldsa87Sign({
+  required List<int> seed,
+  required List<int> message,
+  required List<int> context,
+}) => RustLib.instance.api.crateApiSshAsymMldsa87Sign(
+  seed: seed,
+  message: message,
+  context: context,
+);
+
+/// Whether `signature` (4627 bytes) is a valid FIPS 204 ML-DSA-87 signature
+/// over `message` with `context` under `public_key` (2592 bytes).
+///
+/// Malformed inputs answer `false`, matching [`ed25519_verify`].
+bool mldsa87Verify({
+  required List<int> publicKey,
+  required List<int> message,
+  required List<int> context,
+  required List<int> signature,
+}) => RustLib.instance.api.crateApiSshAsymMldsa87Verify(
   publicKey: publicKey,
   message: message,
   context: context,

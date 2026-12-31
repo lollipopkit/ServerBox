@@ -10,7 +10,6 @@ import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/monitor/agent_endpoint.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/store/local_sync_state.dart';
-import 'package:server_box/data/store/server.dart';
 import 'package:server_box/data/store/stores.dart';
 
 /// Deterministic compact `client_id` for a scoped Watch or Widget token.
@@ -374,7 +373,7 @@ final class PendingLegacyJournal<K, V> {
   encodeEntry;
 
   Map<K, V>? read({bool Function(K key, V value)? shouldPrune}) {
-    if (!getIt.isRegistered<ServerStore>()) return const {};
+    if (!Stores.isReady) return null;
     final decoded = LocalSyncState.readJsonMap(
       storageKey,
       db: Stores.server.db,
@@ -409,7 +408,7 @@ final class PendingLegacyJournal<K, V> {
   }
 
   bool write(Map<K, V> entries) {
-    if (!getIt.isRegistered<ServerStore>()) return true;
+    if (!Stores.isReady) return false;
     final db = Stores.server.db;
     if (entries.isEmpty) {
       return LocalSyncState.delete(storageKey, db: db);
@@ -456,7 +455,7 @@ List<DirectMonitorEndpoint> allMonitorEndpointsOf(Spi spi) {
   final direct = SpiRouteQuery.directMonitorEndpointsOf(spi);
   out.addAll(direct);
   final seenNodeIds = {for (final ep in direct) ep.nodeId};
-  if (spi.routes.isNotEmpty && Stores.isRegistered) {
+  if (spi.routes.isNotEmpty && Stores.isReady) {
     for (final r in spi.routes) {
       if (!seenNodeIds.add(r.nodeId)) continue;
       final node = Stores.node.fetchOne(r.nodeId);
@@ -483,7 +482,7 @@ DirectMonitorEndpoint? lookupStoredMonitorEndpoint(
   String nodeId,
   String fallbackUrl,
 ) {
-  if (!Stores.isRegistered) return null;
+  if (!Stores.isReady) return null;
   final node = Stores.node.fetchOne(nodeId);
   if (node is! MonitorNode) return null;
   final cred = Stores.credential.fetchOne(node.credentialId);

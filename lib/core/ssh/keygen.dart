@@ -7,40 +7,73 @@ import 'package:flutter/foundation.dart';
 import 'package:pinenacl/ed25519.dart' as ed25519;
 import 'package:pointycastle/export.dart';
 
+/// Default RSA key size in bits (matches OpenSSH `DEFAULT_BITS = 3072`).
+const defaultRsaKeyBits = 3072;
+
+/// Minimum allowed RSA key size in bits.
+const minRsaKeyBits = 2048;
+
+/// Maximum allowed RSA key size in bits.
+const maxRsaKeyBits = 8192;
+
+/// Required bit alignment for custom RSA key sizes.
+const rsaKeyBitsStep = 8;
+
+/// Preset RSA key sizes offered in the key generation UI.
+const rsaKeyBitPresets = [2048, 3072, 4096];
+
+/// Whether [bits] is a valid RSA modulus size for [generateSshKey].
+bool isValidRsaKeyBits(int bits) =>
+    bits >= minRsaKeyBits &&
+    bits <= maxRsaKeyBits &&
+    bits % rsaKeyBitsStep == 0;
+
 /// The algorithms this app will make a key with.
 ///
-/// Covers the modern defaults (Ed25519, hybrid post-quantum ML-DSA-44 +
-/// Ed25519), the full NIST ECDSA family (P-256, P-384, P-521 — with P-384 and
-/// P-521 required by CNSA 2.0 / FIPS policies), and RSA for older daemons.
+/// Ordered to follow OpenSSH 10.7 defaults: ECDSA NIST P-384 is the
+/// recommended classical default (`DEFAULT_KEY_TYPE_NAME = "ecdsa"`,
+/// `DEFAULT_BITS_ECDSA = 384`), alongside hybrid post-quantum ML-DSA
+/// composites (`ssh-mldsa87-p384`, `ssh-mldsa44-ed25519`), ECDSA P-521,
+/// Ed25519, ECDSA P-256, and RSA with configurable bit length.
 enum SshKeyAlgorithm {
-  /// The default, and the right answer unless something refuses it: small
-  /// keys, fast signatures, and no parameters to get wrong.
-  ed25519,
+  /// OpenSSH 10.7 default classical key: broad server support with >256-bit
+  /// classical margin (CNSA 2.0 / FIPS).
+  ecdsaP384,
+
+  /// Hybrid post-quantum ML-DSA-87 + ECDSA NIST P-384 (OpenSSH 10.7+).
+  mldsa87P384,
+
   /// Hybrid post-quantum ML-DSA-44 + Ed25519 (OpenSSH 10.6+).
   mldsa44Ed25519,
-  ecdsaP256,
-  ecdsaP384,
+
   ecdsaP521,
-  rsa2048,
-  rsa4096;
+  ed25519,
+  ecdsaP256,
+
+  /// RSA with configurable bit length (default 3072).
+  rsa;
 
   /// What the public key calls itself, which is also what goes at the start of
   /// an `authorized_keys` line.
   String get keyType => switch (this) {
-    ed25519 => 'ssh-ed25519',
-    mldsa44Ed25519 => 'ssh-mldsa44-ed25519',
-    ecdsaP256 => 'ecdsa-sha2-nistp256',
     ecdsaP384 => 'ecdsa-sha2-nistp384',
+    mldsa87P384 => 'ssh-mldsa87-p384',
+    mldsa44Ed25519 => 'ssh-mldsa44-ed25519',
     ecdsaP521 => 'ecdsa-sha2-nistp521',
-    rsa2048 || rsa4096 => 'ssh-rsa',
+    ed25519 => 'ssh-ed25519',
+    ecdsaP256 => 'ecdsa-sha2-nistp256',
+    rsa => 'ssh-rsa',
   };
 
   /// Whether this algorithm can be generated on the current runtime.
   ///
-  /// ML-DSA-44 relies on the native Rust backend; the classical algorithms
+  /// ML-DSA relies on the native Rust backend; the classical algorithms
   /// always have a pure-Dart fallback.
-  bool get isSupported =>
-      this != mldsa44Ed25519 || (sshCryptoBackend?.supportsMlDsa44 ?? false);
+  bool get isSupported => switch (this) {
+    mldsa87P384 => sshCryptoBackend?.supportsMlDsa87 ?? false,
+    mldsa44Ed25519 => sshCryptoBackend?.supportsMlDsa44 ?? false,
+    _ => true,
+  };
 }
 
 /// A key pair that has just been made, in the two forms it is needed in.
@@ -65,8 +98,17 @@ Future<GeneratedSshKey> generateSshKey({
   required SshKeyAlgorithm algorithm,
   required String comment,
   String? passphrase,
+  int? rsaBits,
 }) async {
-  // ML-DSA-44 key generation relies on the native Rust backend installed on
+  final effectiveRsaBits = rsaBits ?? defaultRsaKeyBits;
+  if (algorithm == SshKeyAlgorithm.rsa && !isValidRsaKeyBits(effectiveRsaBits)) {
+    throw ArgumentError.value(
+      effectiveRsaBits,
+      'rsaBits',
+      'must be a multiple of $rsaKeyBitsStep in $minRsaKeyBits..$maxRsaKeyBits',
+    );
+  }
+  // ML-DSA key generation relies on the native Rust backend installed on
   // the calling isolate (sub-millisecond in Rust), while passphrase encryption
   // (`bcrypt_pbkdf`) is offloaded to a worker isolate so UI frames stay smooth.
   if (algorithm == SshKeyAlgorithm.mldsa44Ed25519) {
@@ -87,10 +129,31 @@ Future<GeneratedSshKey> generateSshKey({
       pair.privateKey.fillRange(0, pair.privateKey.length, 0);
     }
   }
+  if (algorithm == SshKeyAlgorithm.mldsa87P384) {
+    final pair = OpenSSHMldsa87P384KeyPair.generate(comment: comment);
+    try {
+      final pubLine = publicKeyLine(pair, comment);
+      if (passphrase == null || passphrase.isEmpty) {
+        return GeneratedSshKey(privatePem: pair.toPem(), publicLine: pubLine);
+      }
+      final encryptedPem = await compute(_encryptMldsa87P384Pem, (
+        pair.mldsa87PublicKey,
+        pair.p384PublicKey,
+        pair.mldsa87Seed,
+        pair.p384D,
+        comment,
+        passphrase,
+      ));
+      return GeneratedSshKey(privatePem: encryptedPem, publicLine: pubLine);
+    } finally {
+      pair.mldsa87Seed.fillRange(0, pair.mldsa87Seed.length, 0);
+    }
+  }
   final result = await compute(generateSshKeyPair, [
     algorithm.name,
     comment,
     passphrase ?? '',
+    if (algorithm == SshKeyAlgorithm.rsa) '$effectiveRsaBits',
   ]);
   return GeneratedSshKey(privatePem: result[0], publicLine: result[1]);
 }
@@ -101,12 +164,15 @@ Future<GeneratedSshKey> generateSshKey({
 /// to another isolate is sent, not captured, so it has to be a plain value and
 /// a plain function.
 ///
-/// [args] : [algorithm name, comment, passphrase — empty for none]
+/// [args] : [algorithm name, comment, passphrase — empty for none, optional rsaBits]
 /// Returns: [private PEM, public key line]
 List<String> generateSshKeyPair(List<String> args) {
   final algorithm = SshKeyAlgorithm.values.byName(args[0]);
   final comment = args[1];
   final passphrase = args[2];
+  final rsaBits = args.length > 3 && args[3].isNotEmpty
+      ? int.tryParse(args[3], radix: 10)
+      : defaultRsaKeyBits;
 
   final pair = switch (algorithm) {
     SshKeyAlgorithm.ed25519 => _ed25519(comment),
@@ -114,11 +180,24 @@ List<String> generateSshKeyPair(List<String> args) {
       'mldsa44Ed25519 requires the native SSHCryptoBackend on the calling '
       'isolate; call generateSshKey instead of generateSshKeyPair',
     ),
+    SshKeyAlgorithm.mldsa87P384 => throw UnsupportedError(
+      'mldsa87P384 requires the native SSHCryptoBackend on the calling '
+      'isolate; call generateSshKey instead of generateSshKeyPair',
+    ),
     SshKeyAlgorithm.ecdsaP256 => _ecdsa('nistp256', ECCurve_secp256r1(), comment),
     SshKeyAlgorithm.ecdsaP384 => _ecdsa('nistp384', ECCurve_secp384r1(), comment),
     SshKeyAlgorithm.ecdsaP521 => _ecdsa('nistp521', ECCurve_secp521r1(), comment),
-    SshKeyAlgorithm.rsa2048 => _rsa(2048, comment),
-    SshKeyAlgorithm.rsa4096 => _rsa(4096, comment),
+    SshKeyAlgorithm.rsa => () {
+      if (rsaBits == null || !isValidRsaKeyBits(rsaBits)) {
+        throw ArgumentError.value(
+          args.length > 3 ? args[3] : null,
+          'rsaBits',
+          'must be a multiple of $rsaKeyBitsStep in '
+              '$minRsaKeyBits..$maxRsaKeyBits',
+        );
+      }
+      return _rsa(rsaBits, comment);
+    }(),
   };
 
   return [
@@ -139,6 +218,26 @@ String _encryptMldsa44Ed25519Pem(
     ).toPem(passphrase: passphrase);
   } finally {
     privateKey.fillRange(0, privateKey.length, 0);
+  }
+}
+
+String _encryptMldsa87P384Pem(
+  (Uint8List, Uint8List, Uint8List, BigInt, String, String) args,
+) {
+  final (mldsaPk, p384Pk, mldsaSeed, p384D, comment, passphrase) = args;
+  OpenSSHMldsa87P384KeyPair? pair;
+  try {
+    pair = OpenSSHMldsa87P384KeyPair(
+      mldsa87PublicKey: mldsaPk,
+      p384PublicKey: p384Pk,
+      mldsa87Seed: mldsaSeed,
+      p384D: p384D,
+      comment: comment,
+    );
+    return pair.toPem(passphrase: passphrase);
+  } finally {
+    pair?.mldsa87Seed.fillRange(0, pair.mldsa87Seed.length, 0);
+    mldsaSeed.fillRange(0, mldsaSeed.length, 0);
   }
 }
 
@@ -270,7 +369,8 @@ class SshKeyDigest {
     final t = keyType;
     if (t == null || t.isEmpty) return null;
     if (t == 'ssh-ed25519') return 'ED25519';
-    if (t == 'ssh-mldsa44-ed25519') return 'ML-DSA';
+    if (t == 'ssh-mldsa87-p384') return 'ML-DSA-87';
+    if (t == 'ssh-mldsa44-ed25519') return 'ML-DSA-44';
     if (t == 'ssh-rsa') return 'RSA';
     if (t.startsWith('ecdsa-sha2-nistp')) {
       return 'ECDSA ${t.substring('ecdsa-sha2-nistp'.length)}';
@@ -357,6 +457,7 @@ String? _commentOf(List<SSHKeyPair> pairs) {
   final comment = switch (pairs.first) {
     OpenSSHEd25519KeyPair(:final comment) => comment,
     OpenSSHMldsa44Ed25519KeyPair(:final comment) => comment,
+    OpenSSHMldsa87P384KeyPair(:final comment) => comment,
     OpenSSHRsaKeyPair(:final comment) => comment,
     OpenSSHEcdsaKeyPair(:final comment) => comment,
     _ => null,

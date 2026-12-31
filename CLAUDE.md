@@ -19,7 +19,7 @@ ServerBox is a cross-platform Flutter app for managing servers inside a Rust wor
 - `test/unit/` is organized by **feature** (`ssh/`, `terminal/`, `file/`, `server/`, `virt/`, `monitor/`, `plugin/`, `route/`, `cloudflare/`, `tailscale/`, `bmc/`, `ai/`, …); `store/` holds storage infrastructure, `app/` holds cross-cutting app tests, `arch/` holds architectural guardrails. Shared helpers live in `test/helpers/`.
 - **Opt-in E2E suites** (skipped unless their env vars are set or invoked via script):
   - Real SSH parser/virt: `SBM_E2E_SSH_HOST` in `.env` + `cargo test -p sbm_parser --test ssh_e2e -- --ignored` (libvirt: `-p sbm_virt`).
-  - Post-quantum SSH (`mlkem768x25519-sha256` + `ssh-mldsa44-ed25519` + certs) against OpenSSH 10.6p2: `scripts/ssh-pqc-e2e.sh` (runs `test/e2e/ssh_pqc_openssh106_e2e_test.dart`).
+  - Post-quantum SSH (`mlkem768x25519-sha256`, `mlkem768nistp256-sha256`, `sntrup761x25519-sha512`, `ssh-mldsa44-ed25519`, `ssh-mldsa87-p384` + certs) against OpenSSH 10.7p2: `scripts/ssh-pqc-e2e.sh` (runs `test/e2e/ssh_pqc_openssh_e2e_test.dart`).
   - Multi-hop routing & transport failover: `scripts/routes-e2e.sh`; dual-transport failover over fault-injecting TCP proxies: `cargo build -p server_box_monitor && flutter test --timeout 60s test/e2e/dual_transport_failover_e2e_test.dart` (manual workflow: `.github/workflows/dual-transport-e2e.yml`).
   - Backups & encrypted agent chats (loopback harnesses): `scripts/monitor-backup-e2e.sh`, `scripts/app-backup-e2e.sh`, `scripts/agent-chat-encryption-e2e.sh OLD_BINARY NEW_BINARY`.
   - Proxmox VE VM harnesses (`scripts/e2e-vm.sh`): `scripts/monitor-upgrade-e2e.sh <node>`, `scripts/storage-e2e.sh <node>`, `scripts/desk-vm-e2e.sh <node> <case>`.

@@ -114,6 +114,8 @@
   "macDmgTitle": "DMG-versie",
   "showHiddenFiles": "Verborgen bestanden tonen",
   "sshKeyAlgorithm": "Algoritme",
+  "sshKeyBits": "Sleutellengte (bits)",
+  "sshKeyBitsInvalidFmt": "De sleutellengte moet tussen {min} en {max} liggen en een veelvoud van {step} zijn.",
   "sshKeyComment": "Opmerking",
   "sshKeyGenerate": "Sleutelpaar genereren",
   "sshKeyGenerating": "Bezig met genereren…",

@@ -46,12 +46,12 @@ final class NativeSshCrypto extends SSHCryptoBackend {
   }
 
   /// Reports once when the native library is unavailable so PQ KEX and
-  /// ML-DSA-44 never silently disappear.
+  /// ML-DSA never silently disappear.
   static bool _pqReady() {
     if (RustLib.instance.initialized) return true;
     if (_reported.add('pq-unavailable')) {
       Loggers.app.warning(
-        'Native SSH library not initialized; PQ KEX and ML-DSA-44 disabled (falling back to classical algorithms)',
+        'Native SSH library not initialized; PQ KEX and ML-DSA disabled (falling back to classical algorithms)',
       );
     }
     return false;
@@ -442,6 +442,56 @@ final class NativeSshCrypto extends SSHCryptoBackend {
       return null;
     }
   }
+
+  @override
+  bool get supportsMlDsa87 => _pqReady();
+
+  @override
+  Uint8List? mlDsa87PublicKeyFromSeed(Uint8List seed) {
+    if (!_pqReady()) return null;
+    try {
+      return asym.mldsa87PublicKeyFromSeed(seed: seed);
+    } catch (e) {
+      _reportPqOnce('mldsa87 pubkey', e);
+      return null;
+    }
+  }
+
+  @override
+  Uint8List? mlDsa87Sign(
+    Uint8List seed,
+    Uint8List message,
+    Uint8List context,
+  ) {
+    if (!_pqReady()) return null;
+    try {
+      return asym.mldsa87Sign(seed: seed, message: message, context: context);
+    } catch (e) {
+      _reportPqOnce('mldsa87 sign', e);
+      return null;
+    }
+  }
+
+  @override
+  bool? mlDsa87Verify(
+    Uint8List publicKey,
+    Uint8List message,
+    Uint8List context,
+    Uint8List signature,
+  ) {
+    if (!_pqReady()) return null;
+    try {
+      return asym.mldsa87Verify(
+        publicKey: publicKey,
+        message: message,
+        context: context,
+        signature: signature,
+      );
+    } catch (e) {
+      _reportPqOnce('mldsa87 verify', e);
+      return null;
+    }
+  }
 }
 
 /// Field width in bytes for an SSH curve name, or null for one this does not
@@ -633,7 +683,7 @@ Future<void> installNativeSshCrypto({ExternalLibrary? library}) =>
         sshCryptoBackend = const NativeSshCrypto();
       } catch (e, s) {
         Loggers.app.warning(
-          'No native SSH crypto on this isolate; PQ KEX and ML-DSA-44 disabled',
+          'No native SSH crypto on this isolate; PQ KEX and ML-DSA disabled',
           e,
           s,
         );

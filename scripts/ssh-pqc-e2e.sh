@@ -1,12 +1,12 @@
 #!/bin/sh
-# Post-quantum SSH interoperability against a real OpenSSH 10.6p2 sshd:
+# Post-quantum SSH interoperability against a real OpenSSH 10.7p2 sshd:
 #
-# 1. builds an Alpine image containing OpenSSH 10.6p2 from the official source
+# 1. builds an Alpine image containing OpenSSH 10.7p2 from the official source
 #    tarball (an existing image is reused only if its sshd reports OpenSSH
-#    10.6p2; set SBM_E2E_REBUILD=1 to force a rebuild);
-# 2. runs `test/e2e/ssh_pqc_openssh106_e2e_test.dart` against it, exercising
-#    `mlkem768x25519-sha256` KEX, `ssh-mldsa44-ed25519` host/user keys, and
-#    `ssh-mldsa44-ed25519-cert` host certificates.
+#    10.7p2; set SBM_E2E_REBUILD=1 to force a rebuild);
+# 2. runs `test/e2e/ssh_pqc_openssh_e2e_test.dart` against it, exercising
+#    `mlkem768x25519-sha256`, `mlkem768nistp256-sha256`, `sntrup761x25519-sha512`,
+#    `ssh-mldsa44-ed25519(-cert)`, `ssh-mldsa87-p384(-cert)`, and NIST P-384/P-521.
 #
 #     scripts/ssh-pqc-e2e.sh
 #
@@ -14,10 +14,10 @@
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-IMAGE=serverbox-openssh-10.6
-OPENSSH_VERSION=10.6p2
+IMAGE=serverbox-openssh-10.7
+OPENSSH_VERSION=10.7p2
 OPENSSH_URL="https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-${OPENSSH_VERSION}.tar.gz"
-OPENSSH_SHA256=9ae44872090cf2f06b3cf9ff147e7f16f309671340763ed2f99248398ae29d5b
+OPENSSH_SHA256=16f91007ae0b9730bafaa2d5f2ecf085e03e815d2c4283c325b4bfbb20d12460
 
 image_current() {
     docker image inspect "$IMAGE" >/dev/null 2>&1 &&
@@ -39,8 +39,9 @@ RUN apk add --no-cache build-base curl openssl-dev zlib-dev linux-headers \
  && cd /tmp \
  && curl -fsSL "$OPENSSH_URL" -o openssh.tar.gz \
  && echo "${OPENSSH_SHA256}  openssh.tar.gz" | sha256sum -c - \
- && tar -xzf openssh.tar.gz \
- && cd "openssh-${OPENSSH_VERSION}" \
+ && mkdir openssh-src \
+ && tar -xzf openssh.tar.gz -C openssh-src --strip-components=1 \
+ && cd openssh-src \
  && ./configure --prefix=/usr/local --sysconfdir=/etc/ssh --with-privsep-path=/var/empty \
  && make -j"$(nproc)" \
  && make install-nokeys
@@ -59,4 +60,4 @@ fi
 
 echo "== test"
 cd "$ROOT"
-SBM_E2E_SSH_PQC=1 flutter test test/e2e/ssh_pqc_openssh106_e2e_test.dart
+SBM_E2E_SSH_PQC=1 flutter test test/e2e/ssh_pqc_openssh_e2e_test.dart

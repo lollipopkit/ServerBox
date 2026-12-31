@@ -114,6 +114,8 @@
   "macDmgTitle": "Versi DMG",
   "showHiddenFiles": "Tampilkan berkas tersembunyi",
   "sshKeyAlgorithm": "Algoritme",
+  "sshKeyBits": "Panjang kunci (bit)",
+  "sshKeyBitsInvalidFmt": "Panjang kunci harus antara {min} dan {max} serta kelipatan {step}.",
   "sshKeyComment": "Komentar",
   "sshKeyGenerate": "Buat pasangan kunci",
   "sshKeyGenerating": "Membuat…",

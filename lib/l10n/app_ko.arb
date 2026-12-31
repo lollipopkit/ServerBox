@@ -115,6 +115,8 @@
   "macDmgTitle": "DMG 버전",
   "showHiddenFiles": "숨김 파일 표시",
   "sshKeyAlgorithm": "알고리즘",
+  "sshKeyBits": "키 길이(비트)",
+  "sshKeyBitsInvalidFmt": "키 길이는 {min}에서 {max} 사이의 {step} 배수여야 합니다.",
   "sshKeyComment": "설명",
   "sshKeyGenerate": "키 쌍 생성",
   "sshKeyGenerating": "생성 중…",

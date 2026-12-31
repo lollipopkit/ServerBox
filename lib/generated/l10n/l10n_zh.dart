@@ -536,6 +536,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sshKeyAlgorithm => '算法';
 
   @override
+  String get sshKeyBits => '密钥位数';
+
+  @override
+  String sshKeyBitsInvalidFmt(int min, int max, int step) {
+    return '密钥位数必须为 $min 到 $max 之间且为 $step 的倍数。';
+  }
+
+  @override
   String get sshKeyComment => '备注';
 
   @override
@@ -8298,6 +8306,14 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get sshKeyAlgorithm => '演算法';
+
+  @override
+  String get sshKeyBits => '金鑰位元數';
+
+  @override
+  String sshKeyBitsInvalidFmt(int min, int max, int step) {
+    return '金鑰位元數必須為 $min 到 $max 之間且為 $step 的倍數。';
+  }
 
   @override
   String get sshKeyComment => '備註';

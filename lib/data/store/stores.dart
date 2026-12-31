@@ -52,6 +52,11 @@ abstract final class Stores {
   /// per-store `getIt.isRegistered<...>` checks.
   static bool get isRegistered => storesAreRegistered;
 
+  /// Whether the full store suite is registered and backed by an open SQLite
+  /// connection. Async callbacks that may settle during or after teardown
+  /// should check this before reading any `Stores.*` accessor.
+  static bool get isReady => storesAreRegistered && SqliteDb.isOpen;
+
   /// Cumulative row changes on the open SQLite connection (`total_changes()`),
   /// used to memoize read-only derived digests without exposing raw SQL.
   static int get totalChanges =>

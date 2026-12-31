@@ -13,6 +13,7 @@ import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_ids.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/store/tables.dart';
 import 'package:watch_connectivity/watch_connectivity.dart';
 
 import '../../helpers/route_fixture.dart';
@@ -2466,6 +2467,85 @@ void main() {
         await pumpEventQueue();
         expect(fakeWc.disposeCount, 1);
         expect(fakeWc.hasAnyStreamListener, isFalse);
+      });
+
+      test('in-flight mint and watch request abort cleanly after store teardown (#2469)', () async {
+        final spi = monitorSpi(
+          id: 'srv-watch-teardown',
+          name: 'WatchTeardown',
+          addr: 'https://10.0.0.101:3770',
+        );
+        final mintStarted = Completer<void>();
+        final mintGate = Completer<ScopedToken>();
+        final contextReadStarted = Completer<void>();
+        final contextReadGate = Completer<Map<String, dynamic>?>();
+        var writes = 0;
+        var revokes = 0;
+
+        final sync = WatchSync.forTest(
+          now: () => now,
+          readContext: () {
+            if (!contextReadStarted.isCompleted) {
+              contextReadStarted.complete();
+            }
+            return contextReadGate.future;
+          },
+          writeContext: (_) async => writes++,
+          issueEndpointToken: (_, _, _) {
+            if (!mintStarted.isCompleted) mintStarted.complete();
+            return mintGate.future;
+          },
+          revokeEndpointToken: (_, _, _, _) async {
+            revokes++;
+          },
+        );
+        addTearDown(sync.dispose);
+
+        // First trigger a push whose context read completes while stores are open,
+        // starting a slot mint that remains in flight across store teardown.
+        final pushFuture = sync.push();
+        await contextReadStarted.future;
+        contextReadGate.complete(null);
+        await mintStarted.future;
+        await pushFuture;
+        expect(writes, 1);
+
+        // First close SQLite while stores stay registered (vault reset / DB
+        // wipe window): `Stores.isReady` must be false and watch ACK must NOT
+        // treat an unreadable pending-legacy journal as empty.
+        await Future<void>.delayed(Duration.zero);
+        await closeTables();
+        await SqliteDb.close();
+        expect(Stores.isRegistered, isTrue);
+        expect(Stores.isReady, isFalse);
+        expect(WatchSync.syncedServerIds(), isEmpty);
+        expect(
+          await sync.handleWatchMessage({
+            'action': 'ackContext',
+            'ts': 10,
+            'storedEndpoints': [
+              {'serverId': spi.id, 'nodeId': RouteIds.monitorNode(spi.id)},
+            ],
+          }),
+          {'acked': false},
+        );
+
+        // Complete full store teardown before the in-flight mint settles.
+        await getIt.reset();
+        expect(Stores.isReady, isFalse);
+
+        mintGate.complete(tok('late-watch-tok', endpoint: 'https://10.0.0.101:3770'));
+        await pumpEventQueue();
+
+        // Must NOT treat torn-down stores as a deleted/excluded server (no DELETE)
+        // and must NOT overwrite watch context with an empty payload.
+        expect(revokes, 0);
+        expect(writes, 1);
+        expect(await sync.handleWatchMessage({'action': 'requestData'}), isEmpty);
+        expect(writes, 1);
+        sync.updateExclusions([spi.id]);
+        await pumpEventQueue();
+        expect(revokes, 0);
       });
     });
   });
