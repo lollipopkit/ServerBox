@@ -4107,10 +4107,9 @@ impl PluginManager {
     where
         F: FnMut(&str, &InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
     {
-        let (asked, mut objections): (Vec<_>, Vec<Objection>) = {
+        let asked: Vec<_> = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let asked = st
-                .plugins
+            st.plugins
                 .iter()
                 .filter(|(id, p)| {
                     p.enabled
@@ -4126,26 +4125,7 @@ impl PluginManager {
                         (id.clone(), title, def.clone(), policy, p.backend.clone(), p.scope_cancel.subscribe(), p.call_identity())
                     })
                 })
-                .collect();
-            // Fail-closed guards that could not be restored at startup (e.g.
-            // unreadable package or incompatible export shape) still refuse
-            // matching actions until fixed, disabled, removed, or revoked.
-            let unresolved_objections = self
-                .unresolved_fail_closed_guard_entries(&st, locale)
-                .into_iter()
-                .filter(|(id, _, def)| {
-                    excluded_ids.is_none_or(|ex| !ex.contains(id))
-                        && def.actions.contains(&action.kind())
-                })
-                .filter_map(|(id, title, def)| {
-                    def.objection(
-                        &id,
-                        &title,
-                        Err(InvokeError::Trap("plugin failed to restore".into())),
-                    )
-                })
-                .collect();
-            (asked, unresolved_objections)
+                .collect()
         };
         let params = action.params(server_id);
         let guard_slots = self.guard_slots.clone();
@@ -4259,6 +4239,7 @@ impl PluginManager {
             })
             .collect();
         let initial_results = ask_all(calls).await;
+        let mut objections = Vec::new();
         for ((id, _title, _def, mut identity, deadline), mut answer) in initial_results {
             let live_snapshot = |id: &str, identity: CallIdentity| {
                 let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -4350,7 +4331,28 @@ impl PluginManager {
                 objections.push(obj);
             }
         }
-        objections
+        // Re-check unresolved fail-closed guards against current state after
+        // live guard calls finish so an unresolved guard removed or revoked
+        // during the wait no longer blocks the in-flight action.
+        let mut unresolved_objections: Vec<Objection> = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            self.unresolved_fail_closed_guard_entries(&st, locale)
+                .into_iter()
+                .filter(|(id, _, def)| {
+                    excluded_ids.is_none_or(|ex| !ex.contains(id))
+                        && def.actions.contains(&action.kind())
+                })
+                .filter_map(|(id, title, def)| {
+                    def.objection(
+                        &id,
+                        &title,
+                        Err(InvokeError::Trap("plugin failed to restore".into())),
+                    )
+                })
+                .collect()
+        };
+        unresolved_objections.extend(objections);
+        unresolved_objections
     }
 
     /// Returns whether at least one enabled plugin exports `sbm:app/probes`.
