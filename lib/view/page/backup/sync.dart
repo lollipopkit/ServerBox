@@ -915,7 +915,7 @@ extension _SyncActions on _BackupPageState {
         DioException(:final response) => response?.statusCode,
         _ => null,
       };
-      if (status == 404) return;
+      if (Webdav.isMissingStatus(status)) return;
       rethrow;
     }
     for (final name in targets) {
@@ -929,7 +929,7 @@ extension _SyncActions on _BackupPageState {
           DioException(:final response) => response?.statusCode,
           _ => null,
         };
-        if (status == 404) continue;
+        if (Webdav.isMissingStatus(status)) continue;
         rethrow;
       }
     }
