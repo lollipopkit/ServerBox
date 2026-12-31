@@ -175,7 +175,7 @@ void main() {
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
-    expect(Stores.key.fetchAll(), isEmpty);
+    expect(Stores.key.readAll(), isEmpty);
     expect(find.text(l10n.sshKeyPublicKey), findsNothing);
 
     // Empty custom bit length is also blocked without saving.
@@ -185,7 +185,7 @@ void main() {
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
-    expect(Stores.key.fetchAll(), isEmpty);
+    expect(Stores.key.readAll(), isEmpty);
 
     await tester.enterText(bitsField, '2560');
     await tester.pump();
@@ -202,13 +202,13 @@ void main() {
     );
   });
 
-  testWidgets('hides unsupported ML-DSA variants based on backend capabilities', (
+  testWidgets('hides ML-DSA variants when no native backend is installed', (
     tester,
   ) async {
     final savedBackend = sshCryptoBackend;
+    sshCryptoBackend = null;
     addTearDown(() => sshCryptoBackend = savedBackend);
 
-    sshCryptoBackend = null;
     await pump(tester);
     final l10n = AppLocalizations.of(
       tester.element(find.byType(PrivateKeyGeneratePage)),
@@ -219,9 +219,17 @@ void main() {
     }
     expect(find.text('ML-DSA-87 + P-384'), findsNothing);
     expect(find.text('ML-DSA-44 + Ed25519'), findsNothing);
+  });
 
+  testWidgets('shows only backend-supported ML-DSA variant', (tester) async {
+    final savedBackend = sshCryptoBackend;
     sshCryptoBackend = const _FakeMlDsaBackend(mlDsa44: false, mlDsa87: true);
+    addTearDown(() => sshCryptoBackend = savedBackend);
+
     await pump(tester);
+    final l10n = AppLocalizations.of(
+      tester.element(find.byType(PrivateKeyGeneratePage)),
+    )!;
     await tester.tap(find.text(l10n.sshKeyAlgorithm));
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 50));
