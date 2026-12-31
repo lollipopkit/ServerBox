@@ -1,6 +1,7 @@
 //! Shared Wasmtime engine with platform-appropriate execution backend
-//! (Pulley bytecode interpreter on iOS, in the macOS app and on 32-bit targets,
-//! Cranelift native elsewhere) and race-free disk-backed `.cwasm` caching.
+//! (Pulley bytecode interpreter on iOS, in the macOS app, on 32-bit targets,
+//! and on pre-Android 10 `aarch64` devices; Cranelift native elsewhere) and
+//! race-free disk-backed `.cwasm` caching.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, OnceLock};
@@ -50,7 +51,59 @@ impl Drop for EpochActivityGuard {
     }
 }
 
-/// Whether this build must run under the Pulley bytecode interpreter.
+/// First Android API level (Android 10 / Q) whose bionic seccomp allowlist
+/// (`SECCOMP_ALLOWLIST_COMMON.TXT`) permits `SYS_membarrier` for app processes.
+#[cfg(any(all(target_os = "android", target_arch = "aarch64"), test))]
+const ANDROID_MEMBARRIER_MIN_API: u32 = 29;
+
+#[cfg(any(all(target_os = "android", target_arch = "aarch64"), test))]
+fn parse_android_api_level(raw: &str) -> Option<u32> {
+    raw.trim().parse::<u32>().ok().filter(|&v| v > 0)
+}
+
+#[cfg(any(all(target_os = "android", target_arch = "aarch64"), test))]
+fn android_aarch64_api_requires_pulley(api_level: Option<u32>) -> bool {
+    api_level.is_none_or(|api| api < ANDROID_MEMBARRIER_MIN_API)
+}
+
+/// Queries the running Android device's API level (`ro.build.version.sdk`) via
+/// bionic's `__system_property_get`, which has been exported by `libc.so`
+/// since API 1 (unlike `android_get_device_api_level`, added in API 29).
+#[cfg(all(target_os = "android", target_arch = "aarch64"))]
+fn android_device_api_level() -> Option<u32> {
+    static API_LEVEL: OnceLock<Option<u32>> = OnceLock::new();
+    *API_LEVEL.get_or_init(|| {
+        let mut buf = [0u8; libc::PROP_VALUE_MAX as usize];
+        // SAFETY: `c"ro.build.version.sdk"` is NUL-terminated and `buf` holds
+        // `PROP_VALUE_MAX` writable bytes as required by `__system_property_get`.
+        let len = unsafe {
+            libc::__system_property_get(
+                c"ro.build.version.sdk".as_ptr(),
+                buf.as_mut_ptr().cast(),
+            )
+        };
+        if len <= 0 {
+            return None;
+        }
+        let n = (len as usize).min(buf.len() - 1);
+        std::str::from_utf8(&buf[..n])
+            .ok()
+            .and_then(parse_android_api_level)
+    })
+}
+
+fn android_aarch64_requires_pulley() -> bool {
+    #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+    {
+        android_aarch64_api_requires_pulley(android_device_api_level())
+    }
+    #[cfg(not(all(target_os = "android", target_arch = "aarch64")))]
+    {
+        false
+    }
+}
+
+/// Whether this process must run under the Pulley bytecode interpreter.
 ///
 /// macOS: the app ships with the hardened runtime, which kills a process that
 /// executes pages it wrote (`CODESIGNING, Invalid Page`). `allow-jit` covers
@@ -58,27 +111,21 @@ impl Drop for EpochActivityGuard {
 /// `allow-unsigned-executable-memory` would lift the protection for the whole
 /// app. The Monitor is not hardened, builds without `pulley` and stays native.
 ///
-/// Android (aarch64): Cranelift's native JIT calls the `membarrier` syscall
-/// (SYS_membarrier = 283, `MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE`) after
-/// patching code pages — see wasmtime's `jit-icache-coherence` crate,
-/// `pipeline_flush_mt()`. Android 8.x's seccomp allowlist does not include
-/// that syscall, so the kernel kills the process with SIGSYS (signal 31,
-/// SYS_SECCOMP), which userspace cannot catch or recover from. Verified on a
-/// vivo X20A (PD1709, Android 8.1): the app died ~3 s after launch inside
-/// `libsbm_ffi.so` on a tokio worker, with x8=0x11b / x0=0x20 matching the
-/// membarrier call exactly. Running the guest under Pulley avoids JIT code
-/// patching entirely.
-///
-/// Scope note: this deliberately covers aarch64 only. x86_64 Android devices
-/// (mostly emulators) are vanishingly rare, and x86's caches are coherent, so
-/// `pipeline_flush_mt()` compiles to a no-op there. If an x86_64 Android
-/// report ever shows the same seccomp kill, widen the condition below — until
-/// then the blast radius stays as small as the evidence justifies.
-pub const fn platform_requires_pulley() -> bool {
+/// Android (aarch64, API < 29): Cranelift's native JIT calls `SYS_membarrier`
+/// (`MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE`) after publishing code pages —
+/// see wasmtime's `jit-icache-coherence` crate, `pipeline_flush_mt()`. On
+/// Android 8.x and 9 (API <= 28), bionic's seccomp allowlist omits `membarrier`,
+/// so the kernel terminates the process with `SIGSYS` (`SYS_SECCOMP`) before
+/// wasmtime's `EPERM`/`EINVAL` fallback can run. Android 10 (API 29) added
+/// `membarrier` to `SECCOMP_ALLOWLIST_COMMON.TXT`, so API 29+ stays on native
+/// Cranelift while API < 29 (or an unreadable SDK property, fail-closed) falls
+/// back to Pulley. `x86_64` caches are coherent (`pipeline_flush_mt()` is a
+/// no-op) and 32-bit targets already use Pulley via `target_pointer_width`.
+pub fn platform_requires_pulley() -> bool {
     cfg!(target_os = "ios")
         || cfg!(all(target_os = "macos", feature = "pulley"))
         || cfg!(target_pointer_width = "32")
-        || cfg!(all(target_os = "android", target_arch = "aarch64"))
+        || android_aarch64_requires_pulley()
 }
 
 const fn pulley_target_name() -> &'static str {
@@ -208,6 +255,36 @@ pub(crate) fn atomic_write_unique(dest: &Path, bytes: &[u8]) -> std::io::Result<
     Ok(())
 }
 
+/// Whether cached `.cwasm` artifacts can be mapped directly from disk with
+/// `Component::deserialize_file`.
+///
+/// Android 10+ (`targetSdk >= 29`) SELinux forbids `untrusted_app` from
+/// marking `app_data_file` mappings executable (`mprotect(..., PROT_EXEC)`).
+/// Pulley artifacts stay read-only (`needs_executable == false`) and map
+/// directly; native Cranelift artifacts on Android are read into anonymous
+/// memory via `Component::deserialize` so disk caching still hits.
+fn can_mmap_cached_component(engine: &Engine) -> bool {
+    !cfg!(target_os = "android") || engine.is_pulley()
+}
+
+fn load_cached_artifact(
+    engine: &Engine,
+    cached: &Path,
+    use_file_mmap: bool,
+) -> wasmtime::Result<Component> {
+    if use_file_mmap {
+        // SAFETY: cached files are written exclusively by this runtime using
+        // unique temporary files + atomic rename under a content-addressed key;
+        // incompatible wasmtime builds are rejected by `deserialize_file`.
+        unsafe { Component::deserialize_file(engine, cached) }
+    } else {
+        let bytes = std::fs::read(cached)?;
+        // SAFETY: same provenance guarantee as above; `Component::deserialize`
+        // copies into anonymous memory before `mprotect(PROT_READ | PROT_EXEC)`.
+        unsafe { Component::deserialize(engine, &bytes) }
+    }
+}
+
 /// Loads a component from disk cache when available, otherwise compiles
 /// [wasm_bytes] and atomically caches the serialized artifact.
 pub fn load_component_cached(
@@ -217,10 +294,8 @@ pub fn load_component_cached(
     cache: &Path,
 ) -> Result<Component, String> {
     let cached = cache_path_for(engine, digest, cache);
-    // SAFETY: cached files are written exclusively by this runtime using
-    // unique temporary files + atomic rename under a content-addressed key;
-    // incompatible wasmtime builds are rejected by `deserialize_file`.
-    match unsafe { Component::deserialize_file(engine, &cached) } {
+    let use_file_mmap = can_mmap_cached_component(engine);
+    match load_cached_artifact(engine, &cached, use_file_mmap) {
         Ok(c) => Ok(c),
         Err(_) => {
             let component = Component::from_binary(engine, wasm_bytes)
@@ -231,8 +306,10 @@ pub fn load_component_cached(
             // From the file from now on, as at the next start: its pages are the
             // system's to drop and read again, where what was just compiled is
             // this process's own memory for as long as it runs.
-            // SAFETY: as above; it was written by this engine a moment ago.
-            if written && let Ok(mapped) = unsafe { Component::deserialize_file(engine, &cached) } {
+            if written
+                && use_file_mmap
+                && let Ok(mapped) = load_cached_artifact(engine, &cached, true)
+            {
                 return Ok(mapped);
             }
             Ok(component)
@@ -286,5 +363,43 @@ mod tests {
         let engine = build_engine(false).unwrap();
         assert!(load_component_cached(&engine, EMPTY, "empty", &file.join("cache")).is_ok());
         assert!(load_component_cached(&engine, b"wrong", "wrong", dir.path()).is_err());
+    }
+
+    #[test]
+    fn android_api_level_parsing_and_pulley_threshold() {
+        assert_eq!(parse_android_api_level("27"), Some(27));
+        assert_eq!(parse_android_api_level("29\n"), Some(29));
+        assert_eq!(parse_android_api_level(" 35 "), Some(35));
+        assert_eq!(parse_android_api_level("0"), None);
+        assert_eq!(parse_android_api_level(""), None);
+        assert_eq!(parse_android_api_level("invalid"), None);
+
+        // Fail closed when the SDK property cannot be read, and stay on Pulley
+        // through Android 9 (API 28) where seccomp omits `SYS_membarrier`.
+        assert!(android_aarch64_api_requires_pulley(None));
+        assert!(android_aarch64_api_requires_pulley(Some(24)));
+        assert!(android_aarch64_api_requires_pulley(Some(26)));
+        assert!(android_aarch64_api_requires_pulley(Some(27)));
+        assert!(android_aarch64_api_requires_pulley(Some(28)));
+
+        // Android 10 (API 29) and newer allow `SYS_membarrier` in app seccomp.
+        assert!(!android_aarch64_api_requires_pulley(Some(29)));
+        assert!(!android_aarch64_api_requires_pulley(Some(35)));
+    }
+
+    #[test]
+    fn cached_artifact_loads_via_anonymous_memory_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let engine = build_engine(false).unwrap();
+        let cached = cache_path_for(&engine, "empty-anon", cache);
+
+        let _ = load_component_cached(&engine, EMPTY, "empty-anon", cache).unwrap();
+        assert!(cached.is_file());
+        assert!(load_cached_artifact(&engine, &cached, false).is_ok());
+
+        // Corrupt artifact fails deserialization cleanly so callers recompile.
+        std::fs::write(&cached, b"not a cwasm").unwrap();
+        assert!(load_cached_artifact(&engine, &cached, false).is_err());
     }
 }

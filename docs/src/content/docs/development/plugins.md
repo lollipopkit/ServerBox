@@ -3,7 +3,7 @@ title: Developing Plugins
 description: Build, hot-reload, and package cross-platform WebAssembly (.fsba) plugins for ServerBox App and Monitor
 ---
 
-ServerBox plugins are **WebAssembly Component Model** packages (`.fsba`, gzipped tar) compiled for `wasm32-wasip2`. One package runs in both the Flutter App (Linux, Windows, Android via Cranelift; iOS and macOS via Wasmtime Pulley64 bytecode) and [ServerBox Monitor](/docs/advanced/monitor-agent/).
+ServerBox plugins are **WebAssembly Component Model** packages (`.fsba`, gzipped tar) compiled for `wasm32-wasip2`. One package runs in both the Flutter App (Linux, Windows, and 64-bit Android 10+ via Cranelift; iOS, macOS, 32-bit Android, and Android 9 or earlier on `aarch64` via Wasmtime Pulley bytecode) and [ServerBox Monitor](/docs/advanced/monitor-agent/).
 
 For custom web-only iframe apps on Monitor's desktop panel, see [Developing Desk Apps](/docs/development/desk-apps/).
 
