@@ -446,10 +446,14 @@ final class BakSyncer extends SyncIface<MergeableBackup, Object?> {
 
   static const _checkpointSep = '\u0000';
 
+  /// Raw checkpoint value that [forgetCheckpoint] failed to remove from prefs,
+  /// suppressed in memory until [saveSyncCheckpoint] replaces it.
+  String? _suppressedCheckpoint;
+
   @override
   (String, String, int)? get syncCheckpoint {
     final raw = _checkpoint.get();
-    if (raw == null) return null;
+    if (raw == null || raw == _suppressedCheckpoint) return null;
     final parts = raw.split(_checkpointSep);
     if (parts.length != 3) return null;
     final at = int.tryParse(parts[2]);
@@ -462,22 +466,30 @@ final class BakSyncer extends SyncIface<MergeableBackup, Object?> {
   }
 
   @override
-  Future<void> saveSyncCheckpoint(String remote, String local, int atMs) =>
-      _checkpoint.set('$remote$_checkpointSep$local$_checkpointSep$atMs');
+  Future<void> saveSyncCheckpoint(String remote, String local, int atMs) async {
+    await _checkpoint.set('$remote$_checkpointSep$local$_checkpointSep$atMs');
+    _suppressedCheckpoint = null;
+  }
 
   /// Forgets where this device was, so the next sync does the full cycle.
   ///
-  /// Called when the *remote* is reconfigured. The checkpoint carries the
-  /// backend's runtime type, which does not change when a WebDAV URL is
-  /// pointed at a different server — and pointing it somewhere new is exactly
-  /// when the shortcut would skip the sync that had everything to do.
-  /// The remote read last is another's then too.
+  /// Called when the *remote* is reconfigured or its key is rotated. The
+  /// checkpoint carries the backend's runtime type, which does not change when
+  /// a WebDAV URL is pointed at a different server — and pointing it somewhere
+  /// new is exactly when the shortcut would skip the sync that had everything
+  /// to do. The remote read last is another's then too.
   static Future<void> forgetCheckpoint() async {
-    await beforeForgetCheckpointForTest?.call();
     bakSync._remote = null;
     bakSync._inheriting.clear();
     remoteTooNew.value = null;
-    await _checkpoint.remove();
+    try {
+      await beforeForgetCheckpointForTest?.call();
+      await _checkpoint.remove();
+      bakSync._suppressedCheckpoint = null;
+    } catch (_) {
+      bakSync._suppressedCheckpoint = _checkpoint.get();
+      rethrow;
+    }
   }
 
   @visibleForTesting

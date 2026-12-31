@@ -290,6 +290,15 @@ final class _BackupPageState extends ConsumerState<BackupPage>
       }
     }
 
+    Future<void> resealBackup() async {
+      try {
+        await bakSync.runPaused(BakSyncer.forgetCheckpoint);
+      } catch (e, s) {
+        Loggers.app.warning('Failed to clear backup checkpoint after key rotation', e, s);
+      }
+      bakSync.syncSoon(milliDelay: 0, throttleMilli: 0);
+    }
+
     if (dest == SyncDestination.lkc) {
       await lkcOps.run('rotate-key', () async {
         // Keep the operation registered through password save so it can finish
@@ -309,7 +318,7 @@ final class _BackupPageState extends ConsumerState<BackupPage>
         }
         try {
           await lkcLog.rotateKey();
-          bakSync.syncSoon(milliDelay: 0, throttleMilli: 0);
+          await resealBackup();
           Toast.show(libL10n.success);
         } on SyncPasswordMismatch catch (e) {
           await recoverIfPasswordChanged(beforePwd);
@@ -348,7 +357,7 @@ final class _BackupPageState extends ConsumerState<BackupPage>
     if (mounted) remoteLoading.value = true;
     try {
       await fileLog.rotateKey(rs);
-      bakSync.syncSoon(milliDelay: 0, throttleMilli: 0);
+      await resealBackup();
       Toast.show(libL10n.success);
     } on SyncPasswordMismatch catch (e) {
       await recoverIfPasswordChanged(beforePwd);

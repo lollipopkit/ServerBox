@@ -853,6 +853,83 @@ void main() {
     await bakSync.inheritLegacyRemote(currentRemote);
     expect(currentRemote.downloads, 0);
   });
+
+  test('forgetting checkpoint after key rotation forces re-upload sealed to the new key', () async {
+    final target = File(tempDir.path.joinPath('rotated-remote.age'));
+    if (await target.exists()) await target.delete();
+    Stores.setting.timeout.put(31);
+    final oldKey = await keyOf(keyFile);
+    final rs = _TaggedFileRemote(target);
+    await BakSyncer.forgetCheckpoint();
+    await bakSync.sync(throttleMilli: 0, rs: rs);
+    expect(rs.uploads, 1);
+    final beforeBytes = await target.readAsBytes();
+
+    // Without forgetting checkpoint, a follow-up sync skips because neither
+    // localVersionTag nor the remote ETag changed.
+    await bakSync.sync(throttleMilli: 0, rs: rs);
+    expect(rs.uploads, 1);
+
+    // Swap to a new active sealing key while `oldKey` stays registered in the
+    // keyring (mirroring `SyncKey::rotate`, which retains prior identities for
+    // `SyncKeyring.openAny` so the existing remote backup can be decrypted and
+    // merged before uploading sealed to the new key).
+    final rotatedKeyFile = MemoryKeyFile('rotated-key');
+    final rotatedKey = await keyOf(rotatedKeyFile);
+    BakSyncer.keyForTest = (_) async => rotatedKey;
+    await bakSync.runPaused(BakSyncer.forgetCheckpoint);
+    await bakSync.sync(throttleMilli: 0, rs: rs);
+
+    expect(rs.uploads, 2);
+    final afterBytes = await target.readAsBytes();
+    expect(afterBytes, isNot(beforeBytes));
+    await expectLater(oldKey.open(sealed: afterBytes), throwsA(anything));
+    final opened = BackupV2.fromPlainBytes(
+      await rotatedKey.open(sealed: afterBytes),
+    );
+    expect(opened.settings['timeOut'], 31);
+  });
+
+  test('failing checkpoint removal still suppresses stale checkpoint and reseals', () async {
+    final target = File(tempDir.path.joinPath('rotated-failed-forget.age'));
+    if (await target.exists()) await target.delete();
+    Stores.setting.timeout.put(42);
+    final oldKey = await keyOf(keyFile);
+    final rs = _TaggedFileRemote(target);
+    await BakSyncer.forgetCheckpoint();
+    await bakSync.sync(throttleMilli: 0, rs: rs);
+    expect(rs.uploads, 1);
+    expect(bakSync.syncCheckpoint, isNotNull);
+
+    final rotatedKeyFile = MemoryKeyFile('rotated-key-failed-forget');
+    final rotatedKey = await keyOf(rotatedKeyFile);
+    BakSyncer.keyForTest = (_) async => rotatedKey;
+
+    addTearDown(() => BakSyncer.beforeForgetCheckpointForTest = null);
+    BakSyncer.beforeForgetCheckpointForTest = () async {
+      throw StateError('pref remove failed');
+    };
+    await expectLater(
+      bakSync.runPaused(BakSyncer.forgetCheckpoint),
+      throwsA(isA<StateError>()),
+    );
+    BakSyncer.beforeForgetCheckpointForTest = null;
+
+    // Even though the underlying pref could not be deleted, the stale
+    // checkpoint is suppressed in memory so the next sync still uploads
+    // sealed under the rotated key and replaces the checkpoint.
+    expect(bakSync.syncCheckpoint, isNull);
+    await bakSync.sync(throttleMilli: 0, rs: rs);
+
+    expect(rs.uploads, 2);
+    expect(bakSync.syncCheckpoint, isNotNull);
+    final afterBytes = await target.readAsBytes();
+    await expectLater(oldKey.open(sealed: afterBytes), throwsA(anything));
+    final opened = BackupV2.fromPlainBytes(
+      await rotatedKey.open(sealed: afterBytes),
+    );
+    expect(opened.settings['timeOut'], 42);
+  });
 }
 
 final class _MultiFileRemote extends RemoteStorage<String> {
@@ -928,4 +1005,12 @@ final class _FileRemote extends RemoteStorage<String> {
 
   @override
   Future<List<String>> list() async => const [];
+}
+
+final class _TaggedFileRemote extends _FileRemote {
+  _TaggedFileRemote(super.file);
+
+  @override
+  Future<String?> versionTag(String relativePath) async =>
+      uploads == 0 ? null : 'etag-$uploads';
 }
