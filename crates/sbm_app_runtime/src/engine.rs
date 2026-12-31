@@ -57,10 +57,28 @@ impl Drop for EpochActivityGuard {
 /// `MAP_JIT` memory only, which Wasmtime does not use, and
 /// `allow-unsigned-executable-memory` would lift the protection for the whole
 /// app. The Monitor is not hardened, builds without `pulley` and stays native.
+///
+/// Android (aarch64): Cranelift's native JIT calls the `membarrier` syscall
+/// (SYS_membarrier = 283, `MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE`) after
+/// patching code pages — see wasmtime's `jit-icache-coherence` crate,
+/// `pipeline_flush_mt()`. Android 8.x's seccomp allowlist does not include
+/// that syscall, so the kernel kills the process with SIGSYS (signal 31,
+/// SYS_SECCOMP), which userspace cannot catch or recover from. Verified on a
+/// vivo X20A (PD1709, Android 8.1): the app died ~3 s after launch inside
+/// `libsbm_ffi.so` on a tokio worker, with x8=0x11b / x0=0x20 matching the
+/// membarrier call exactly. Running the guest under Pulley avoids JIT code
+/// patching entirely.
+///
+/// Scope note: this deliberately covers aarch64 only. x86_64 Android devices
+/// (mostly emulators) are vanishingly rare, and x86's caches are coherent, so
+/// `pipeline_flush_mt()` compiles to a no-op there. If an x86_64 Android
+/// report ever shows the same seccomp kill, widen the condition below — until
+/// then the blast radius stays as small as the evidence justifies.
 pub const fn platform_requires_pulley() -> bool {
     cfg!(target_os = "ios")
         || cfg!(all(target_os = "macos", feature = "pulley"))
         || cfg!(target_pointer_width = "32")
+        || cfg!(all(target_os = "android", target_arch = "aarch64"))
 }
 
 const fn pulley_target_name() -> &'static str {
