@@ -21,7 +21,11 @@ final class _FakeScp implements ScpChannel {
   final bool neverExits;
 
   final _out = StreamController<Uint8List>();
-  final _err = StreamController<Uint8List>();
+  late final StreamController<Uint8List> _err = StreamController<Uint8List>(
+    onCancel: () {
+      if (!_err.isClosed) stderrCancelledWhileOpen = true;
+    },
+  );
 
   /// Everything this device sent, in order.
   final sent = BytesBuilder(copy: false);
@@ -33,6 +37,7 @@ final class _FakeScp implements ScpChannel {
 
   var inputClosed = false;
   var closed = false;
+  var stderrCancelledWhileOpen = false;
 
   @override
   Stream<Uint8List> get stdout => _out.stream;
@@ -84,10 +89,7 @@ final class _FakeScp implements ScpChannel {
   void failBoth(Object error) {
     if (!_out.isClosed) _out.addError(error);
     if (!_err.isClosed) _err.addError(error);
-    endOutput();
   }
-
-  bool get stderrHasListener => _err.hasListener;
 
   void endOutput() {
     if (!_out.isClosed) _out.close();
@@ -165,6 +167,7 @@ void main() {
           ),
         ),
       );
+      expect(remote.stderrCancelledWhileOpen, isTrue);
     });
 
     test('a host with no scp says so rather than timing out', () async {
@@ -308,7 +311,7 @@ void main() {
           contains('channel window exceeded'),
         ),
       );
-      expect(remote.stderrHasListener, isFalse);
+      expect(remote.stderrCancelledWhileOpen, isTrue);
     });
   });
 
