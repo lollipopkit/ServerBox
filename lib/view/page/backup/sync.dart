@@ -910,12 +910,7 @@ extension _SyncActions on _BackupPageState {
         },
       };
     } catch (e) {
-      final status = switch (e) {
-        WebdavException(:final statusCode) => statusCode,
-        DioException(:final response) => response?.statusCode,
-        _ => null,
-      };
-      if (Webdav.isMissingStatus(status)) return;
+      if (rs is Webdav && Webdav.isMissingStatus(Webdav.statusCodeOf(e))) return;
       rethrow;
     }
     for (final name in targets) {
@@ -924,12 +919,9 @@ extension _SyncActions on _BackupPageState {
         await rs.delete(name);
       } catch (e) {
         if (ICloud.isNotFound(e)) continue;
-        final status = switch (e) {
-          WebdavException(:final statusCode) => statusCode,
-          DioException(:final response) => response?.statusCode,
-          _ => null,
-        };
-        if (Webdav.isMissingStatus(status)) continue;
+        if (rs case final Webdav w) {
+          if (await w.isAbsentDeleteErrorFor(e, name)) continue;
+        }
         rethrow;
       }
     }
