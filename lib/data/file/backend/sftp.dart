@@ -17,7 +17,15 @@ import 'package:server_box/src/rust/api/files.dart' as files;
 /// answers. [close] therefore closes the SFTP channel and leaves the client
 /// alone.
 class SftpFileBackend extends FileBackend {
-  SftpFileBackend(this._sftp, {this.escalation, this.timeout});
+  SftpFileBackend(this._sftp, {this.escalation, this.timeout})
+    : _fenceState = _SftpChannelFence();
+
+  SftpFileBackend._(
+    this._sftp, {
+    this.timeout,
+    required _SftpChannelFence fence,
+  }) : escalation = null,
+       _fenceState = fence;
 
   /// Opens one on [client]. The caller owns [client]; this owns the channel.
   ///
@@ -40,6 +48,16 @@ class SftpFileBackend extends FileBackend {
   }
 
   final SftpClient _sftp;
+  final _SftpChannelFence _fenceState;
+
+  /// Whether this SFTP channel was fenced after a timeout so callers closing
+  /// the owning transport know the remote channel may not have acknowledged.
+  bool get isFenced => _fenceState.fenced;
+
+  void _fence() {
+    _fenceState.fenced = true;
+    unawaited(_sftp.close().catchError((_) {}));
+  }
 
   /// What to do when the server refuses. Null means take no for an answer,
   /// which is right for a transfer running in an isolate with nobody to ask.
@@ -134,8 +152,9 @@ class SftpFileBackend extends FileBackend {
   );
 
   @override
-  FileBackend withoutEscalation() =>
-      escalation == null ? this : SftpFileBackend(_sftp, timeout: timeout);
+  FileBackend withoutEscalation() => escalation == null
+      ? this
+      : SftpFileBackend._(_sftp, timeout: timeout, fence: _fenceState);
 
   @override
   Future<void> mkdir(String path) => runWithEscalation(
@@ -289,7 +308,7 @@ class SftpFileBackend extends FileBackend {
       }
     } on TimeoutException {
       timedOut = true;
-      unawaited(_sftp.close().catchError((_) {}));
+      _fence();
       rethrow;
     } catch (_) {
       failed = true;
@@ -362,7 +381,7 @@ class SftpFileBackend extends FileBackend {
           // `SftpIdleWatchdog.guard` only stops waiting; fence the stalled
           // channel the same way `_bounded` does so no later operation hangs on
           // it.
-          unawaited(_sftp.close().catchError((_) {}));
+          _fence();
           rethrow;
         } finally {
           watchdog?.cancel();
@@ -427,7 +446,23 @@ class SftpFileBackend extends FileBackend {
   }
 
   @override
-  Future<void> close() => _sftp.close();
+  Future<void> close() async {
+    if (_fenceState.fenced) return;
+    final closing = _sftp.close();
+    final limit = timeout;
+    if (limit == null) {
+      await closing;
+      return;
+    }
+    try {
+      await closing.timeout(limit);
+    } on TimeoutException {
+      // `SftpClient.close()` already aborted pending requests and sent
+      // EOF/CLOSE; stop waiting for a hung server's CHANNEL_CLOSE reply.
+      _fenceState.fenced = true;
+      closing.ignore();
+    }
+  }
 
   Future<T> _bounded<T>(String what, Future<T> future) async {
     final limit = timeout;
@@ -437,7 +472,7 @@ class SftpFileBackend extends FileBackend {
     } on TimeoutException {
       // Future.timeout cannot cancel a request already on the wire. Closing
       // the SFTP channel fences its late reply before callers retry anything.
-      unawaited(_sftp.close().catchError((_) {}));
+      _fence();
       rethrow;
     }
   }
@@ -457,7 +492,7 @@ class SftpFileBackend extends FileBackend {
         cleanup: lateCleanup,
       );
     } on TimeoutException {
-      unawaited(_sftp.close().catchError((_) {}));
+      _fence();
       rethrow;
     }
   }
@@ -504,4 +539,8 @@ class SftpFileBackend extends FileBackend {
     final valid = requireValidFileEntryName(name);
     return dir.endsWith('/') ? '$dir$valid' : '$dir/$valid';
   }
+}
+
+final class _SftpChannelFence {
+  bool fenced = false;
 }

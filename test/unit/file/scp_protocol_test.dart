@@ -81,6 +81,14 @@ final class _FakeScp implements ScpChannel {
 
   void sayOnStderr(String text) => _err.add(Uint8List.fromList(utf8.encode(text)));
 
+  void failBoth(Object error) {
+    if (!_out.isClosed) _out.addError(error);
+    if (!_err.isClosed) _err.addError(error);
+    endOutput();
+  }
+
+  bool get stderrHasListener => _err.hasListener;
+
   void endOutput() {
     if (!_out.isClosed) _out.close();
     if (!_err.isClosed) _err.close();
@@ -263,6 +271,44 @@ void main() {
       final read = await scpRead(remote, '/tmp/x', offset: 4).toList();
 
       expect(utf8.decode(read.expand((c) => c).toList()), '456789');
+    });
+
+    test('a channel error forwarded on both stdout and stderr never leaks unhandled', () async {
+      final unhandled = <Object>[];
+      Object? caught;
+      late _FakeScp remote;
+      final done = Completer<void>();
+      unawaited(
+        runZonedGuarded(
+          () async {
+            try {
+              remote = _FakeScp();
+              remote.onWrite = (r, _) =>
+                  r.failBoth(SSHStateError('channel window exceeded'));
+              try {
+                await scpRead(remote, '/etc/hosts').toList();
+              } catch (e) {
+                caught = e;
+              }
+              await Future<void>.delayed(Duration.zero);
+            } finally {
+              done.complete();
+            }
+          },
+          (error, _) => unhandled.add(error),
+        ),
+      );
+      await done.future;
+      expect(unhandled, isEmpty);
+      expect(
+        caught,
+        isA<ScpException>().having(
+          (e) => e.message,
+          'message',
+          contains('channel window exceeded'),
+        ),
+      );
+      expect(remote.stderrHasListener, isFalse);
     });
   });
 

@@ -15,10 +15,10 @@ import 'package:server_box/src/rust/frb_generated.dart';
 /// Installed once, at launch, right after `RustLib.init`. It changes nothing
 /// about the protocol: the same algorithms are proposed, the same one is
 /// negotiated, and an algorithm this does not implement — ChaCha20-Poly1305 —
-/// still goes through pointycastle. What changes is that AES and SHA-2 stop
-/// being Dart running on the isolate that draws frames, and that AES-GCM stops
-/// being 1.9 MiB/s: pointycastle's GHASH is a bit at a time, where Rust's is
-/// the CPU's carry-less multiply (lollipopkit/dartssh2#19).
+/// still uses dartssh2's built-in pure-Dart implementation. What changes is
+/// that AES and SHA-2 stop being Dart running on the isolate that draws frames,
+/// and that AES-GCM stops being 1.9 MiB/s: pointycastle's GHASH is a bit at a
+/// time, where Rust's is the CPU's carry-less multiply (lollipopkit/dartssh2#19).
 ///
 /// The file-transfer worker installs it too, with a `RustLib.init` of its own
 /// — see [installNativeSshCrypto]: it draws nothing, but a transfer over
@@ -120,7 +120,7 @@ final class NativeSshCrypto extends SSHCryptoBackend {
   /// While this was the only place that checked, answering `null` here would
   /// have fallen through to an implementation that did not — so a failure of
   /// any kind had to take the connection down rather than risk completing an
-  /// exchange on a secret the peer chose. `SSHKexX25519._secretFrom` now
+  /// exchange on a secret the peer chose. `SSHKexX25519._validateRawSecret` now
   /// refuses an all-zero secret on every path, so a library that will not load
   /// is once again just a slower connection.
   @override

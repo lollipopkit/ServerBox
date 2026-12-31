@@ -303,7 +303,7 @@ void main() {
       expect(sealed, 32 + 16);
     });
 
-    test('ChaCha20-Poly1305 is left to pointycastle', () {
+    test('ChaCha20-Poly1305 is left to dartssh2', () {
       expect(
         native.createAead('chacha20-poly1305@openssh.com', _bytes(64)),
         isNull,

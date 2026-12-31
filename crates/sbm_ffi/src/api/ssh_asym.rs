@@ -8,10 +8,8 @@
 //! in Dart, and a 120 Hz frame is 8.3. Totals over a launch were the wrong way
 //! to look at it.
 //!
-//! Key exchange is a second reason. dartssh2 keeps x25519 off the UI isolate by
-//! running it in `Isolate.run`, twice per handshake — so ten servers connecting
-//! at launch spawn twenty isolates to hide 0.3 ms of work each. At native
-//! speed there is nothing left to hide and the isolates can go.
+//! Key exchange is a second reason: at native speed x25519 and NIST ECDH run
+//! well within a single frame budget without blocking UI rendering.
 //!
 //! **What is deliberately not here: RSA.** Not for lack of a crate, but because
 //! the pure-Rust `rsa` crate has no stable release and carries RUSTSEC-2023-0071

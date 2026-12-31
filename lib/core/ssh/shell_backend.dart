@@ -76,7 +76,7 @@ class SshShellSession implements PausableShell {
     if (_closed || data.isEmpty) return;
     try {
       session.write(data is Uint8List ? data : Uint8List.fromList(data));
-    } on SSHStateError {
+    } on SSHError {
       // Transport closed before `done` was observed; drop trailing input.
     } on StateError {
       // Stdin controller already closed during channel teardown.
@@ -88,7 +88,7 @@ class SshShellSession implements PausableShell {
     if (_closed) return;
     try {
       session.resizeTerminal(width, height);
-    } on SSHStateError {
+    } on SSHError {
       // The transport closed under the channel. Nothing to tell a session that
       // is gone, and [done] is what reports it.
     }
@@ -106,7 +106,7 @@ class SshShellSession implements PausableShell {
     _closed = true;
     try {
       session.close();
-    } on SSHStateError {
+    } on SSHError {
       // Transport already closed; nothing left to signal.
     }
   }
