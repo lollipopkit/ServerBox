@@ -782,6 +782,9 @@ struct UnresolvedRecord {
     /// metadata, allowing a same-publisher replacement to inherit prior
     /// `approved_permissions`.
     signer_verified: bool,
+    /// Verified manifest from the package or cached metadata, retained so
+    /// fail-closed guards keep objecting when backend restore fails.
+    manifest: Option<Manifest>,
 }
 
 struct RegistryState {
@@ -1264,6 +1267,7 @@ impl PluginManager {
             Unresolved {
                 rec: Box<RegistryRecord>,
                 signer_verified: bool,
+                manifest: Option<Box<Manifest>>,
             },
         }
 
@@ -1295,27 +1299,44 @@ impl PluginManager {
                                 }
                             };
                             let outcome = match loaded {
-                                Err(_) => RestoreOutcome::Unresolved {
-                                    signer_verified: rec
-                                        .signer
-                                        .as_deref()
-                                        .is_some_and(crate::sign::is_installed_first_party_key),
-                                    rec: Box::new(rec),
-                                },
+                                Err(err) => {
+                                    eprintln!("[sbm_app_runtime] restore failed for `{}`: {err}", rec.id);
+                                    let cached_manifest = rec.cached_meta.as_ref().map(|m| Box::new(m.manifest.clone()));
+                                    RestoreOutcome::Unresolved {
+                                        signer_verified: rec
+                                            .signer
+                                            .as_deref()
+                                            .is_some_and(crate::sign::is_installed_first_party_key),
+                                        rec: Box::new(rec),
+                                        manifest: cached_manifest,
+                                    }
+                                }
                                 Ok((mut pkg, file_fp)) => {
                                     if pkg.manifest.id() != rec.id
                                         || !same_publisher_key(rec.publisher_key.as_deref(), pkg.publisher_key.as_deref())
                                     {
+                                        eprintln!(
+                                            "[sbm_app_runtime] restore refused `{}`: id or publisher key mismatch",
+                                            rec.id
+                                        );
+                                        let cached_manifest = rec.cached_meta.as_ref().map(|m| Box::new(m.manifest.clone()));
                                         RestoreOutcome::Unresolved {
                                             rec: Box::new(rec),
                                             signer_verified: false,
+                                            manifest: cached_manifest,
                                         }
                                     } else if let Some(expected) = rec.signer.as_deref()
                                         && pkg.signer.as_deref() != Some(expected)
                                     {
+                                        eprintln!(
+                                            "[sbm_app_runtime] restore refused `{}`: signer mismatch",
+                                            rec.id
+                                        );
+                                        let cached_manifest = rec.cached_meta.as_ref().map(|m| Box::new(m.manifest.clone()));
                                         RestoreOutcome::Unresolved {
                                             rec: Box::new(rec),
                                             signer_verified: false,
+                                            manifest: cached_manifest,
                                         }
                                     } else {
                                         if rec.signer.is_none() {
@@ -1328,26 +1349,52 @@ impl PluginManager {
                                             &pkg.wasm_digest,
                                             &cache_dir,
                                         ) {
-                                            Ok(backend)
-                                                if backend
-                                                    .missing_permissions(&pkg.manifest.permissions)
-                                                    .is_empty()
-                                                    && pkg.manifest.check_exports(&backend).is_ok() =>
-                                            {
-                                                // Drop raw Wasm bytes immediately so parallel workers do
-                                                // not retain every decoded archive in memory until merge.
-                                                pkg.wasm_bytes = Vec::new();
-                                                RestoreOutcome::Live {
-                                                    rec: Box::new(rec),
-                                                    pkg: Box::new(pkg),
-                                                    file_fp,
-                                                    backend: Arc::new(backend),
+                                            Ok(backend) => {
+                                                let missing = backend.missing_permissions(&pkg.manifest.permissions);
+                                                if !missing.is_empty() {
+                                                    eprintln!(
+                                                        "[sbm_app_runtime] restore refused `{}`: missing permissions {}",
+                                                        rec.id,
+                                                        missing.join(", ")
+                                                    );
+                                                    RestoreOutcome::Unresolved {
+                                                        rec: Box::new(rec),
+                                                        signer_verified: true,
+                                                        manifest: Some(Box::new(pkg.manifest)),
+                                                    }
+                                                } else if let Err(why) = pkg.manifest.check_exports(&backend) {
+                                                    eprintln!(
+                                                        "[sbm_app_runtime] restore refused `{}`: {why}",
+                                                        rec.id
+                                                    );
+                                                    RestoreOutcome::Unresolved {
+                                                        rec: Box::new(rec),
+                                                        signer_verified: true,
+                                                        manifest: Some(Box::new(pkg.manifest)),
+                                                    }
+                                                } else {
+                                                    // Drop raw Wasm bytes immediately so parallel workers do
+                                                    // not retain every decoded archive in memory until merge.
+                                                    pkg.wasm_bytes = Vec::new();
+                                                    RestoreOutcome::Live {
+                                                        rec: Box::new(rec),
+                                                        pkg: Box::new(pkg),
+                                                        file_fp,
+                                                        backend: Arc::new(backend),
+                                                    }
                                                 }
                                             }
-                                            _ => RestoreOutcome::Unresolved {
-                                                rec: Box::new(rec),
-                                                signer_verified: true,
-                                            },
+                                            Err(err) => {
+                                                eprintln!(
+                                                    "[sbm_app_runtime] restore failed to load backend for `{}`: {err}",
+                                                    rec.id
+                                                );
+                                                RestoreOutcome::Unresolved {
+                                                    rec: Box::new(rec),
+                                                    signer_verified: true,
+                                                    manifest: Some(Box::new(pkg.manifest)),
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1368,6 +1415,7 @@ impl PluginManager {
                     RestoreOutcome::Unresolved {
                         rec,
                         signer_verified,
+                        manifest,
                     } => {
                         let rec = *rec;
                         st.unresolved.insert(
@@ -1375,6 +1423,7 @@ impl PluginManager {
                             UnresolvedRecord {
                                 record: rec,
                                 signer_verified,
+                                manifest: manifest.map(|m| *m),
                             },
                         );
                     }
@@ -3963,6 +4012,86 @@ impl PluginManager {
         indexed.into_iter().map(|(_, id, res)| (id, res)).collect()
     }
 
+    /// Returns `(id, title, GuardDef)` for every enabled, non-withdrawn,
+    /// non-tripped, guard-approved, non-revoked unresolved plugin whose
+    /// approved guard baseline is fail-closed (`OnFailure::Deny`).
+    ///
+    /// Acquires `self.revocations` while caller holds `self.state` (strict
+    /// `state -> revocations` lock order).
+    fn unresolved_fail_closed_guard_entries(
+        &self,
+        st: &RegistryState,
+        locale: &str,
+    ) -> Vec<(String, String, GuardDef)> {
+        if st.unresolved.is_empty() {
+            return Vec::new();
+        }
+        let rev_guard = self.revocations.lock().unwrap_or_else(|e| e.into_inner());
+        let rev_list = &rev_guard.0;
+        st.unresolved
+            .iter()
+            .filter(|(_, u)| {
+                u.record.enabled
+                    && !u.record.withdrawn
+                    && u.record.tripped.is_none()
+                    && u.record.approved_permissions.iter().any(|p| p == GUARD_PERMISSION)
+            })
+            .filter_map(|(id, u)| {
+                let manifest = u
+                    .manifest
+                    .as_ref()
+                    .or_else(|| u.record.cached_meta.as_ref().map(|m| &m.manifest));
+                if matches!(u.record.source, PluginSource::Installed { .. }) {
+                    let is_revoked = match manifest {
+                        Some(m) => rev_list.of(m, u.record.publisher_key.as_deref()).is_some(),
+                        None => rev_list
+                            .matches_any_version(id, u.record.publisher_key.as_deref())
+                            .is_some(),
+                    };
+                    if is_revoked {
+                        return None;
+                    }
+                }
+                // Resolve strictly from the approved baseline: never fall back
+                // to an unapproved on-disk dev manifest or let a failed package
+                // overwrite an already-approved cached snapshot.
+                let def = u.record.approved_guards.as_ref().or_else(|| {
+                    if !matches!(u.record.source, PluginSource::Installed { .. }) {
+                        return None;
+                    }
+                    u.record
+                        .cached_meta
+                        .as_ref()
+                        .and_then(|m| m.manifest.guards.as_ref())
+                        .or_else(|| {
+                            (u.record.cached_meta.is_none() && u.signer_verified)
+                                .then(|| u.manifest.as_ref().and_then(|m| m.guards.as_ref()))
+                                .flatten()
+                        })
+                })?;
+                if def.on_failure != OnFailure::Deny {
+                    return None;
+                }
+                let title = u
+                    .record
+                    .cached_meta
+                    .as_ref()
+                    .map(|m| m.manifest.title_for(locale))
+                    .or_else(|| u.manifest.as_ref().map(|m| m.title_for(locale)))
+                    .unwrap_or_else(|| id.clone());
+                Some((id.clone(), title, def.clone()))
+            })
+            .collect()
+    }
+
+    /// Returns `(id, title, GuardDef)` for unresolved fail-closed guards so
+    /// hosts (e.g. Flutter) never short-circuit past them when live guards are
+    /// absent.
+    pub fn unresolved_fail_closed_guards(&self, locale: &str) -> Vec<(String, String, GuardDef)> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        self.unresolved_fail_closed_guard_entries(&st, locale)
+    }
+
     /// Asks every enabled, healthy, approved plugin guarding [action] whether it
     /// may be done to [server_id], bounding total time (slot wait, cold backend
     /// compile, and Wasm execution) by each guard's `timeoutMs`. Titles are in
@@ -3978,9 +4107,10 @@ impl PluginManager {
     where
         F: FnMut(&str, &InvocationPolicy, watch::Receiver<bool>) -> Arc<dyn AppHost>,
     {
-        let asked: Vec<_> = {
+        let (asked, mut objections): (Vec<_>, Vec<Objection>) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            st.plugins
+            let asked = st
+                .plugins
                 .iter()
                 .filter(|(id, p)| {
                     p.enabled
@@ -3996,7 +4126,26 @@ impl PluginManager {
                         (id.clone(), title, def.clone(), policy, p.backend.clone(), p.scope_cancel.subscribe(), p.call_identity())
                     })
                 })
-                .collect()
+                .collect();
+            // Fail-closed guards that could not be restored at startup (e.g.
+            // unreadable package or incompatible export shape) still refuse
+            // matching actions until fixed, disabled, removed, or revoked.
+            let unresolved_objections = self
+                .unresolved_fail_closed_guard_entries(&st, locale)
+                .into_iter()
+                .filter(|(id, _, def)| {
+                    excluded_ids.is_none_or(|ex| !ex.contains(id))
+                        && def.actions.contains(&action.kind())
+                })
+                .filter_map(|(id, title, def)| {
+                    def.objection(
+                        &id,
+                        &title,
+                        Err(InvokeError::Trap("plugin failed to restore".into())),
+                    )
+                })
+                .collect();
+            (asked, unresolved_objections)
         };
         let params = action.params(server_id);
         let guard_slots = self.guard_slots.clone();
@@ -4110,7 +4259,6 @@ impl PluginManager {
             })
             .collect();
         let initial_results = ask_all(calls).await;
-        let mut objections = Vec::new();
         for ((id, _title, _def, mut identity, deadline), mut answer) in initial_results {
             let live_snapshot = |id: &str, identity: CallIdentity| {
                 let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -5264,5 +5412,155 @@ mod archive_safety_tests {
             PluginManager::check_publisher_replacement(&st, &make_pkg(Some("serverbox-2026")), false),
             Err(ManagerError::PublisherChanged)
         ));
+    }
+
+    #[tokio::test]
+    async fn unresolved_fail_closed_guard_still_refuses_actions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let make_guard_manifest = |name: &str, on_failure: &str| -> Manifest {
+            serde_json::from_value(serde_json::json!({
+                "api": 2,
+                "kind": "wasm",
+                "publisher": "acme",
+                "name": name,
+                "version": "1.0.0",
+                "title": { "en": format!("Guard {name}") },
+                "glyph": "shield",
+                "tone": "red",
+                "permissions": ["guard"],
+                "guards": {
+                    "actions": ["power"],
+                    "timeoutMs": 500,
+                    "onFailure": on_failure
+                }
+            }))
+            .unwrap()
+        };
+        let deny_manifest = make_guard_manifest("deny_guard", "deny");
+        let allow_manifest = make_guard_manifest("allow_guard", "allow");
+        let missing = tmp.path().join("packages/missing.fsba");
+        let record_for = |m: &Manifest| RegistryRecord {
+            id: m.id(),
+            source: PluginSource::Installed { file: missing.clone() },
+            enabled: true,
+            tripped: None,
+            withdrawn: false,
+            previous: None,
+            rolled_back_from: None,
+            approved_permissions: vec!["guard".into()],
+            approved_exec_allow: None,
+            approved_http_allow: None,
+            approved_guards: m.guards.clone(),
+            signer: None,
+            publisher_key: None,
+            cached_meta: Some(CachedPluginMeta {
+                schema_version: CACHED_META_SCHEMA_VERSION,
+                runtime_abi: CACHED_META_RUNTIME_ABI.into(),
+                file_len: Some(1),
+                file_mtime_ns: Some(1),
+                manifest: m.clone(),
+                wasm_digest: "a".repeat(64),
+                content_digest: "b".repeat(64),
+                has_web_ui: false,
+                has_native_ui: false,
+                has_server_card: false,
+                has_probes: false,
+                has_hooks: false,
+                methods: Vec::new(),
+            }),
+        };
+        let registry_bytes = serde_json::to_vec_pretty(&RegistryDisk {
+            plugins: vec![record_for(&deny_manifest), record_for(&allow_manifest)],
+        })
+        .unwrap();
+        std::fs::write(tmp.path().join("registry.json"), registry_bytes).unwrap();
+
+        let mgr = PluginManager::new(tmp.path().to_path_buf()).unwrap();
+        assert!(mgr.list("en").is_empty());
+        let action = GuardedAction::Power(crate::guards::PowerAction::Reboot);
+        let objections = mgr
+            .guard("srv1", &action, None, "en", |_, _, _| Arc::new(PureSpecHost))
+            .await;
+        assert_eq!(objections.len(), 1);
+        assert_eq!(objections[0].id, "acme.deny_guard");
+        assert_eq!(objections[0].title, "Guard deny_guard");
+        assert_eq!(objections[0].reason, None);
+
+        // Excluded by server scope -> no objection.
+        let excluded = BTreeSet::from(["acme.deny_guard".to_string()]);
+        let after_exclude = mgr
+            .guard("srv1", &action, Some(&excluded), "en", |_, _, _| Arc::new(PureSpecHost))
+            .await;
+        assert!(after_exclude.is_empty());
+
+        // Manifest-less unresolved record with approved_guards still respects
+        // all-version kill-switch revocations.
+        let no_meta_record = RegistryRecord {
+            id: "acme.blind_guard".into(),
+            source: PluginSource::Installed { file: missing.clone() },
+            enabled: true,
+            tripped: None,
+            withdrawn: false,
+            previous: None,
+            rolled_back_from: None,
+            approved_permissions: vec!["guard".into()],
+            approved_exec_allow: None,
+            approved_http_allow: None,
+            approved_guards: deny_manifest.guards.clone(),
+            signer: None,
+            publisher_key: None,
+            cached_meta: None,
+        };
+        // Unapproved DevDir record (approved_guards == None, unapproved manifest)
+        // must never fabricate a fail-closed objection.
+        let dev_record = RegistryRecord {
+            id: "acme.unapproved_dev".into(),
+            source: PluginSource::DevDir { dir: tmp.path().join("missing-dev") },
+            enabled: true,
+            tripped: None,
+            withdrawn: false,
+            previous: None,
+            rolled_back_from: None,
+            approved_permissions: vec!["guard".into()],
+            approved_exec_allow: None,
+            approved_http_allow: None,
+            approved_guards: None,
+            signer: None,
+            publisher_key: None,
+            cached_meta: None,
+        };
+        {
+            let mut st = mgr.state.lock().unwrap();
+            st.unresolved.clear();
+            st.unresolved.insert(
+                no_meta_record.id.clone(),
+                UnresolvedRecord { record: no_meta_record, signer_verified: true, manifest: None },
+            );
+            st.unresolved.insert(
+                dev_record.id.clone(),
+                UnresolvedRecord {
+                    record: dev_record,
+                    signer_verified: false,
+                    manifest: Some(deny_manifest.clone()),
+                },
+            );
+        }
+        let exposed = mgr.unresolved_fail_closed_guards("en");
+        assert_eq!(exposed.len(), 1);
+        assert_eq!(exposed[0].0, "acme.blind_guard");
+
+        *mgr.revocations.lock().unwrap() = (
+            Revocations::unsigned(
+                1,
+                serde_json::json!([{ "id": "acme.blind_guard", "reason": "broken" }]),
+            ),
+            true,
+        );
+        assert!(mgr.unresolved_fail_closed_guards("en").is_empty());
+        assert!(
+            mgr.guard("srv1", &action, None, "en", |_, _, _| Arc::new(PureSpecHost))
+                .await
+                .is_empty()
+        );
     }
 }

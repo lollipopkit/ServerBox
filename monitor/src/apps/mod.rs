@@ -833,10 +833,10 @@ impl Apps {
             *stopped = breaker.record(entry, outcome);
             (*stopped)?
         };
-        // Respect lock order `background_cancels -> probe_app_epochs -> jobs`
-        // and verify the lifecycle epoch before clearing jobs, metrics, or
-        // in-flight agent commands so a concurrent resume/upgrade is untouched.
-        let (tx, old_job) = {
+        // Respect lock order `background_cancels -> probe_app_epochs -> jobs -> agent_cancels`
+        // and verify the lifecycle epoch before snapshotting jobs or in-flight
+        // agent commands so a concurrent resume/upgrade is untouched.
+        let (tx, old_job, agent_tokens) = {
             let mut cancels = self.background_cancels.locked();
             let epochs = self.probe_app_epochs.locked();
             if epochs.current(app_id) != expected_epoch {
@@ -850,7 +850,13 @@ impl Apps {
             // Keep the job slot intact so polling `apps.job(app)` still
             // returns the failed job's state and error after a breaker trip.
             let job = self.jobs.locked().get(app_id).and_then(|s| s.last.clone());
-            (cancel, job)
+            let tokens: Vec<fl_pi_llm::host::Cancel> = self
+                .agent_cancels
+                .locked()
+                .get(app_id)
+                .map(|v| v.iter().map(|(_, c)| c.clone()).collect())
+                .unwrap_or_default();
+            (cancel, job, tokens)
         };
         if let Some(tx) = tx {
             let _ = tx.send(true);
@@ -860,10 +866,12 @@ impl Apps {
         {
             last.job.cancel();
         }
+        for token in agent_tokens {
+            token.cancel();
+        }
         if self.probe_app_epoch(app_id) == expected_epoch {
             // What it published says nothing of the machine any more.
             self.remove_plugin_metrics(app_id);
-            self.cancel_agent_commands(app_id);
         }
         Some(tripped)
     }

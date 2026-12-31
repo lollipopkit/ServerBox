@@ -112,6 +112,18 @@ impl Revocations {
     pub fn of(&self, manifest: &Manifest, publisher_key: Option<&str>) -> Option<&Entry> {
         self.find(&manifest.id(), &manifest.version, publisher_key)
     }
+
+    /// The entry that withdraws every version (`versions` empty) of [id]
+    /// signed with [publisher_key], used when an unresolved record's version
+    /// cannot be read from disk or cached metadata.
+    pub fn matches_any_version(&self, id: &str, publisher_key: Option<&str>) -> Option<&Entry> {
+        self.list.entries.iter().find(|e| {
+            e.versions.is_empty()
+                && (e.id.is_some() || e.publisher_key.is_some())
+                && e.id.as_deref().is_none_or(|i| i == id)
+                && e.publisher_key.as_deref().is_none_or(|k| Some(k) == publisher_key)
+        })
+    }
 }
 
 #[cfg(any(test, feature = "test-revocations"))]

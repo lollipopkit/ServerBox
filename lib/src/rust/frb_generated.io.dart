@@ -1333,6 +1333,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PluginStoreEntry> dco_decode_list_plugin_store_entry(dynamic raw);
 
   @protected
+  List<PluginUnresolvedGuard> dco_decode_list_plugin_unresolved_guard(
+    dynamic raw,
+  );
+
+  @protected
   List<PowerAction> dco_decode_list_power_action(dynamic raw);
 
   @protected
@@ -1958,6 +1963,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PluginTripped dco_decode_plugin_tripped(dynamic raw);
+
+  @protected
+  PluginUnresolvedGuard dco_decode_plugin_unresolved_guard(dynamic raw);
 
   @protected
   PluginUsage dco_decode_plugin_usage(dynamic raw);
@@ -3735,6 +3743,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PluginUnresolvedGuard> sse_decode_list_plugin_unresolved_guard(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PowerAction> sse_decode_list_power_action(SseDeserializer deserializer);
 
   @protected
@@ -4556,6 +4569,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PluginTripped sse_decode_plugin_tripped(SseDeserializer deserializer);
+
+  @protected
+  PluginUnresolvedGuard sse_decode_plugin_unresolved_guard(
+    SseDeserializer deserializer,
+  );
 
   @protected
   PluginUsage sse_decode_plugin_usage(SseDeserializer deserializer);
@@ -6735,6 +6753,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_plugin_unresolved_guard(
+    List<PluginUnresolvedGuard> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_power_action(
     List<PowerAction> self,
     SseSerializer serializer,
@@ -7797,6 +7821,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_plugin_tripped(PluginTripped self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_plugin_unresolved_guard(
+    PluginUnresolvedGuard self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_plugin_usage(PluginUsage self, SseSerializer serializer);

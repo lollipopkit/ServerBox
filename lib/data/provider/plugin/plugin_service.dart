@@ -7,7 +7,7 @@ import 'dart:ui' show PlatformDispatcher;
 
 import 'package:dio/dio.dart';
 import 'package:fl_lib/fl_lib.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show ValueNotifier, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 import 'package:server_box/core/local/device.dart';
@@ -61,6 +61,11 @@ final class PluginService implements PluginDownloadClient {
   final Directory? _defaultRootDir;
   final StreamController<PluginDevLogEntry> _devLogs =
       StreamController<PluginDevLogEntry>.broadcast();
+
+  /// Monotonic counter bumped whenever any plugin's local server allowlist
+  /// changes, so UI bars rebuild without waiting for plugin metadata changes.
+  final ValueNotifier<int> allowedServersVersion = ValueNotifier<int>(0);
+  var _disposed = false;
   final Map<
     (String, String, BigInt, String, String?, String),
     PluginUiSpec
@@ -151,13 +156,22 @@ final class PluginService implements PluginDownloadClient {
   /// Releases the dev log broadcast stream, cached UI specs, and internally
   /// owned HTTP client.
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     invalidateUiSpecCache();
     _probesDeps.clearCache();
     PluginBackup.detachBinding(this);
     if (!_devLogs.isClosed) {
       unawaited(_devLogs.close());
     }
+    allowedServersVersion.dispose();
     _http.close();
+  }
+
+  void _notifyAllowedServersChanged() {
+    if (!_disposed) {
+      allowedServersVersion.value++;
+    }
   }
 
   /// Reads a cached reactive [PluginUiSpec] for the given plugin/target/locale
@@ -317,6 +331,13 @@ final class PluginService implements PluginDownloadClient {
   Future<List<ffi.PluginInfo>> list({String? locale}) async {
     if (!_initialized) await init();
     return _ffi.list(resolveHostLocale(locale));
+  }
+
+  Future<List<ffi.PluginUnresolvedGuard>> unresolvedFailClosedGuards({
+    String? locale,
+  }) async {
+    if (!_initialized) await init();
+    return _ffi.unresolvedFailClosedGuards(resolveHostLocale(locale));
   }
 
   Future<ffi.PluginPreview> inspectFsba(
@@ -664,7 +685,8 @@ final class PluginService implements PluginDownloadClient {
             !_stringListsEqual(prev.approvedPermissions, next.approvedPermissions) ||
             !_stringListsEqual(prev.pendingPermissions, next.pendingPermissions) ||
             !_stringListsEqual(prev.execAllow, next.execAllow) ||
-            !_stringListsEqual(prev.httpAllow, next.httpAllow);
+            !_stringListsEqual(prev.httpAllow, next.httpAllow) ||
+            PluginCatalog.guardsWidened(prev.guards, next.guards);
         if (changed) {
           _reconcileAgentCommands(
             prev,
@@ -728,7 +750,8 @@ final class PluginService implements PluginDownloadClient {
         next.pendingPermissions.isNotEmpty ||
         next.permissions.any((p) => !prevApproved.contains(p)) ||
         _execAllowWidened(prev.execAllow, next.execAllow) ||
-        _httpAllowWidened(prev.httpAllow, next.httpAllow);
+        _httpAllowWidened(prev.httpAllow, next.httpAllow) ||
+        PluginCatalog.guardsWidened(prev.guards, next.guards);
     if (widened) {
       setAgentCommands(next.id, const {});
       return;
@@ -1043,6 +1066,7 @@ final class PluginService implements PluginDownloadClient {
     }
     prop.put(next);
     invalidateUiSpecCache(pluginId: pluginId);
+    _notifyAllowedServersChanged();
   }
 
   /// Rewrites [oldId] to [newId] across every plugin's local server allowlist.
@@ -1068,6 +1092,7 @@ final class PluginService implements PluginDownloadClient {
     }
     if (next != null) {
       prop.put(next);
+      _notifyAllowedServersChanged();
     }
     invalidateUiSpecCache(serverId: oldId);
     invalidateUiSpecCache(serverId: newId);
@@ -1092,6 +1117,7 @@ final class PluginService implements PluginDownloadClient {
     }
     if (next != null) {
       prop.put(next);
+      _notifyAllowedServersChanged();
     }
     invalidateUiSpecCache(serverId: serverId);
   }

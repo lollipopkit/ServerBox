@@ -218,6 +218,9 @@ abstract interface class PluginFfiAdapter {
   Future<void> setEnabled(String id, bool enabled, String locale);
   Future<void> remove(String id);
   Future<List<ffi.PluginInfo>> list(String locale);
+  Future<List<ffi.PluginUnresolvedGuard>> unresolvedFailClosedGuards(
+    String locale,
+  );
   Future<bool> hasKnownId(String id);
   Future<bool> hasLiveOrUnresolvedDev(String id);
   Future<String> invoke(
@@ -486,6 +489,11 @@ final class RealPluginFfiAdapter implements PluginFfiAdapter {
   @override
   Future<List<ffi.PluginInfo>> list(String locale) =>
       ffi.pluginList(locale: locale);
+
+  @override
+  Future<List<ffi.PluginUnresolvedGuard>> unresolvedFailClosedGuards(
+    String locale,
+  ) => ffi.pluginUnresolvedFailClosedGuards(locale: locale);
 
   @override
   Future<bool> hasKnownId(String id) => ffi.pluginHasKnownId(id: id);

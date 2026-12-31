@@ -73,7 +73,7 @@ Security guarantees:
   - `http`: `fetch(request) -> result<response, error>` (`network`, 8 MiB response cap).
   - `job`: `line(text)`, `run(script)`, `run-root(script)` (only inside exported `jobs`).
   - `metrics`: `publish(samples)`, `query-latest(prefix)`, `query-series(key, label-filter, window-secs)`.
-  - `settings`: `get(key) -> option<setting-value>` (no permission required).
+  - `settings`: `get(key) -> result<option<setting-value>, error>` (no permission required; returns `not-found` for undeclared keys, `deadline-exceeded` on timeout, or `unavailable` on storage error).
   - `store`: `get(bucket, key)`, `set(bucket, key, value, ttl-secs)`, `delete(bucket, key)`, `clear-bucket(bucket)`, `list-entries(bucket, prefix, limit)`, `usage()`.
 - **Exports**:
   - `sbm:app/ui@0.1.0`: `spec()`, `action(action-id, payload)`, `card()`.

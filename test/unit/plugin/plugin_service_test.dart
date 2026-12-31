@@ -96,6 +96,11 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
   Future<void> init(String rootDir) async => initCalls++;
 
   @override
+  Future<List<ffi.PluginUnresolvedGuard>> unresolvedFailClosedGuards(
+    String locale,
+  ) async => const [];
+
+  @override
   Future<ffi.PluginEventCursor> subscribeEvents() =>
       throw UnimplementedError();
 

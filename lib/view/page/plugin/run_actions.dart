@@ -358,7 +358,7 @@ extension _PluginRunActions on _PluginRunPageState {
           showPluginErrorToast(e, s, 'reload');
         }
       case 'rollback':
-        await _rollback(latest.id, expectedVersion: latest.previousVersion);
+        await _rollback(latest.id, expectedVersion: plugin.previousVersion);
       case 'api':
         await _showApiConsoleSheet(latest);
       case 'jobs':

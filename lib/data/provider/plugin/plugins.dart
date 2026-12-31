@@ -289,6 +289,15 @@ final pluginServiceProvider = Provider<PluginService>((ref) {
   return svc;
 });
 
+/// Rebuilds watchers whenever any plugin's local server-scope allowlist changes.
+final pluginAllowedServersVersionProvider = Provider.autoDispose<int>((ref) {
+  final svc = ref.watch(pluginServiceProvider);
+  void onChanged() => ref.invalidateSelf();
+  svc.allowedServersVersion.addListener(onChanged);
+  ref.onDispose(() => svc.allowedServersVersion.removeListener(onChanged));
+  return svc.allowedServersVersion.value;
+});
+
 /// Container-scoped lifecycle hook dispatcher tied to the host container.
 final pluginHookDispatcherProvider = Provider<PluginHookDispatcher>((ref) {
   final dispatcher = PluginHookDispatcher(
@@ -757,6 +766,7 @@ typedef OfferedCommand = ({ffi.PluginInfo plugin, ffi.PluginCommand command});
 /// Immutable snapshot of installed/mounted plugins and the latest reload status.
 final class PluginsState {
   final List<ffi.PluginInfo> plugins;
+  final List<ffi.PluginUnresolvedGuard> unresolvedGuards;
   final String? lastReloadError;
   final String? lastReloadPluginId;
 
@@ -767,6 +777,7 @@ final class PluginsState {
 
   const PluginsState({
     this.plugins = const [],
+    this.unresolvedGuards = const [],
     this.lastReloadError,
     this.lastReloadPluginId,
     this.bundledSeededLocale,
@@ -814,12 +825,14 @@ final class PluginsState {
 
   PluginsState copyWith({
     List<ffi.PluginInfo>? plugins,
+    List<ffi.PluginUnresolvedGuard>? unresolvedGuards,
     String? lastReloadError,
     String? lastReloadPluginId,
     String? bundledSeededLocale,
     bool clearReloadError = false,
   }) => PluginsState(
     plugins: plugins ?? this.plugins,
+    unresolvedGuards: unresolvedGuards ?? this.unresolvedGuards,
     lastReloadError:
         clearReloadError ? null : (lastReloadError ?? this.lastReloadError),
     lastReloadPluginId: clearReloadError
@@ -889,8 +902,10 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     }
     _cursor = cursor;
     final List<ffi.PluginInfo> initial;
+    final List<ffi.PluginUnresolvedGuard> unresolvedGuards;
     try {
       initial = await svc.list(locale: _locale);
+      unresolvedGuards = await svc.unresolvedFailClosedGuards(locale: _locale);
     } catch (_) {
       if (identical(_cursor, cursor)) {
         _cursor = null;
@@ -936,6 +951,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     _pendingReloadPluginId = null;
     return PluginsState(
       plugins: initial,
+      unresolvedGuards: unresolvedGuards,
       lastReloadError: reloadError,
       lastReloadPluginId: reloadPluginId,
     );
@@ -1021,6 +1037,9 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
   }) async {
     final seq = ++_refreshSeq;
     final list = await svc.list(locale: _locale);
+    final unresolvedGuards = await svc.unresolvedFailClosedGuards(
+      locale: _locale,
+    );
     if (_disposed || seq != _refreshSeq) return;
     final prevPlugins = state.asData?.value.plugins;
     svc.reconcileAgentCommandsSnapshot(prevPlugins, list);
@@ -1039,6 +1058,7 @@ class PluginsNotifier extends AsyncNotifier<PluginsState> {
     state = AsyncData(
       PluginsState(
         plugins: list,
+        unresolvedGuards: unresolvedGuards,
         lastReloadError: reloadError,
         lastReloadPluginId: reloadPluginId,
         bundledSeededLocale: cur.bundledSeededLocale,

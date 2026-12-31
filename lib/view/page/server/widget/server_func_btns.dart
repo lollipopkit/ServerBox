@@ -496,6 +496,7 @@ class _ServerFuncBtnsState extends State<ServerFuncBtns>
                 const <OfferedCommand>[],
           ),
         );
+        ref.watch(pluginAllowedServersVersionProvider);
         final service = ref.read(pluginServiceProvider);
         final hasServerCommands = serverCommands.any(
           (offered) =>
@@ -1246,6 +1247,7 @@ bool watchHasServerPluginEntries(
     ),
   );
   if (commands.isEmpty) return false;
+  ref.watch(pluginAllowedServersVersionProvider);
   final service = ref.read(pluginServiceProvider);
   return commands.any(
     (offered) =>

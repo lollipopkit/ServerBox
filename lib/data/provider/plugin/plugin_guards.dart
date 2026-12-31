@@ -45,7 +45,7 @@ Future<List<ffi.PluginObjection>> pluginObjections(
     final exists = container.read(pluginsProvider.exists);
     if (!exists && !warm) return const [];
     final kind = _guardActionKind(action);
-    final List<ffi.PluginInfo> plugins;
+    final PluginsState pluginsState;
     try {
       if (exists && container.read(pluginsProvider).hasError) {
         final now = DateTime.now();
@@ -56,14 +56,14 @@ Future<List<ffi.PluginObjection>> pluginObjections(
         _lastGuardWarmRetry[container] = now;
         container.invalidate(pluginsProvider);
       }
-      plugins = (await container.read(pluginsProvider.future)).plugins;
+      pluginsState = await container.read(pluginsProvider.future);
     } catch (e, s) {
       _log.warning('no plugins to ask', e, s);
       return _fallbackOnLoadFailure(container, serverId, kind);
     }
     final service = container.read(pluginServiceProvider);
     final guards = [
-      for (final p in plugins)
+      for (final p in pluginsState.plugins)
         if (p.enabled &&
             p.revoked == null &&
             p.tripped == null &&
@@ -73,7 +73,12 @@ Future<List<ffi.PluginObjection>> pluginObjections(
             p.guards!.actions.contains(kind))
           p,
     ];
-    if (guards.isEmpty) return const [];
+    final unresolved = [
+      for (final u in pluginsState.unresolvedGuards)
+        if (service.isServerAllowed(u.id, serverId) && u.actions.contains(kind))
+          u,
+    ];
+    if (guards.isEmpty && unresolved.isEmpty) return const [];
     final timeoutByPlugin = {
       for (final p in guards) p.id: p.guards!.timeoutMs,
     };
@@ -87,6 +92,8 @@ Future<List<ffi.PluginObjection>> pluginObjections(
     } catch (e, s) {
       _log.warning('guards could not be asked', e, s);
       return [
+        for (final u in unresolved)
+          ffi.PluginObjection(id: u.id, title: u.title, reason: null),
         for (final p in guards)
           if (p.guards!.failClosed)
             ffi.PluginObjection(id: p.id, title: p.title, reason: null),
@@ -104,11 +111,15 @@ List<ffi.PluginObjection> _fallbackOnLoadFailure(
   String kind,
 ) {
   try {
-    final prior = container.read(pluginsProvider).value?.plugins;
-    if (prior != null) {
+    final priorState = container.read(pluginsProvider).value;
+    if (priorState != null) {
       final service = container.read(pluginServiceProvider);
       return [
-        for (final p in prior)
+        for (final u in priorState.unresolvedGuards)
+          if (service.isServerAllowed(u.id, serverId) &&
+              u.actions.contains(kind))
+            ffi.PluginObjection(id: u.id, title: u.title, reason: null),
+        for (final p in priorState.plugins)
           if (p.enabled &&
               p.revoked == null &&
               p.tripped == null &&

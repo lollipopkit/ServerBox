@@ -1628,6 +1628,15 @@ pub async fn plugin_has_known_id(id: String) -> Result<bool, PluginBridgeError> 
     Ok(mgr.has_known_id(&id))
 }
 
+/// An unresolved (failed-to-restore) fail-closed guard whose actions still
+/// require calling [`plugin_guard`] instead of short-circuiting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginUnresolvedGuard {
+    pub id: String,
+    pub title: String,
+    pub actions: Vec<String>,
+}
+
 /// Returns true if [id] is loaded OR tracked as an unresolved local dev mount
 /// (e.g. a temporarily unmounted dev directory), preventing bundled seeders
 /// from clobbering user dev mounts while still allowing recovery of broken or
@@ -1635,6 +1644,24 @@ pub async fn plugin_has_known_id(id: String) -> Result<bool, PluginBridgeError> 
 pub async fn plugin_has_live_or_unresolved_dev(id: String) -> Result<bool, PluginBridgeError> {
     let mgr = get_manager().await?;
     Ok(mgr.has_live_or_unresolved_dev(&id))
+}
+
+/// Returns unresolved fail-closed guards so the Flutter host never
+/// short-circuits past them when no live guards match an action.
+pub async fn plugin_unresolved_fail_closed_guards(
+    locale: Option<String>,
+) -> Result<Vec<PluginUnresolvedGuard>, PluginBridgeError> {
+    let mgr = get_manager().await?;
+    let loc = locale.as_deref().unwrap_or("en");
+    Ok(mgr
+        .unresolved_fail_closed_guards(loc)
+        .into_iter()
+        .map(|(id, title, def)| PluginUnresolvedGuard {
+            id,
+            title,
+            actions: def.actions.iter().map(|k| k.as_str().to_string()).collect(),
+        })
+        .collect())
 }
 
 async fn invoke_inner(
@@ -1936,7 +1963,7 @@ pub async fn plugin_run_agent_command(
                 // server-targeted agent commands stay isolated in an `agent:` pool
                 // keyed by the caller's target-topology fingerprint.
                 let (effective_scope, effective_target) = match target {
-                    sbm_app_runtime::commands::CommandTarget::Global => (None, None),
+                    CommandTarget::Global => (None, None),
                     _ => {
                         let resident = host_scope
                             .as_deref()
@@ -2019,9 +2046,9 @@ pub async fn plugin_run_command(
 ) -> Result<PluginCommandAnswer, PluginBridgeError> {
     let mgr = get_manager().await?;
     let metrics = mgr.metrics();
-    let cmd_target: sbm_app_runtime::commands::CommandTarget = target.into();
+    let cmd_target: CommandTarget = target.into();
     let (effective_scope, effective_target) = match &cmd_target {
-        sbm_app_runtime::commands::CommandTarget::Global => (None, None),
+        CommandTarget::Global => (None, None),
         _ => (
             scope.filter(|s| !s.is_empty()),
             target_id.filter(|s| !s.is_empty()),

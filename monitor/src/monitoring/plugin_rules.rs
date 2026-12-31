@@ -280,6 +280,9 @@ mod tests {
             ("volts", "<220", true, "218.46 V"),
             ("volts", ">=220", false, "218.46 V"),
             ("load", ">80%", true, "81%"),
+            ("load", "!=80%", true, "81%"),
+            ("load", "!=81%", false, "81%"),
+            ("volts", "!=0", true, "218.46 V"),
             ("sent", ">2m", true, "3145728"),
             ("state", "=on battery", true, "on battery"),
             ("state", "!=on battery", false, "on battery"),
@@ -288,6 +291,8 @@ mod tests {
             let (fired, _, text) = check(&rule(&format!("plugin.acme.ups.{key}"), threshold), &published, NOW);
             assert_eq!((fired, text.as_str()), (fires, shown), "{key} {threshold}");
         }
+        // Built-in host metric thresholds still reject `!=`.
+        assert!(Threshold::parse("!=80%").is_err());
         // What cannot be compared says nothing.
         for (key, threshold) in [("state", ">5"), ("charge", "=low"), ("charge", ""), ("volts", ">x")] {
             assert_eq!(check(&rule(&format!("plugin.acme.ups.{key}"), threshold), &published, NOW), (false, 0.0, "--".into()), "{key} {threshold}");

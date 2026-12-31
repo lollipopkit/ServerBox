@@ -187,6 +187,61 @@ void main() {
     final openObjections = await runWithPrior(failClosed: false);
     expect(openObjections, isEmpty);
   });
+
+  test('unresolved fail-closed guards are never short-circuited and survive errors', () async {
+    const unresolved = PluginUnresolvedGuard(
+      id: 'acme.broken_guard',
+      title: 'Broken Guard',
+      actions: ['power'],
+    );
+    final hooks = RecordingHooks(
+      const [],
+      unresolvedGuards: const [unresolved],
+    );
+    final container = containerOf(hooks);
+    await container.read(pluginsProvider.future);
+
+    // Even with zero live guards, unresolved fail-closed guard still calls Rust guard().
+    expect(
+      await pluginObjections(container, 's', _reboot),
+      const [PluginObjection(id: 'acme.broken_guard', title: 'Broken Guard', reason: null)],
+    );
+    expect(hooks.guarded, [('s', _reboot)]);
+
+    // Unrelated action kind still short-circuits cleanly.
+    hooks.guarded.clear();
+    expect(
+      await pluginObjections(
+        container,
+        's',
+        const PluginGuardedAction.fileDelete(paths: ['/tmp/a']),
+      ),
+      isEmpty,
+    );
+    expect(hooks.guarded, isEmpty);
+
+    // Server-scope exclusion still suppresses the unresolved guard.
+    Stores.setting.pluginAllowedServers.put({
+      'acme.broken_guard': ['other'],
+    });
+    expect(await pluginObjections(container, 's', _reboot), isEmpty);
+    expect(hooks.guarded, isEmpty);
+
+    // Bridge error fallback preserves unresolved fail-closed guard objection.
+    Stores.setting.pluginAllowedServers.put({});
+    final throwing = RecordingHooks(
+      const [],
+      onGuard: (_) => throw const PluginBridgeError.notInitialized(),
+      guardFailClosed: false,
+      unresolvedGuards: const [unresolved],
+    );
+    final throwingContainer = containerOf(throwing);
+    await throwingContainer.read(pluginsProvider.future);
+    expect(
+      await pluginObjections(throwingContainer, 's', _reboot),
+      const [PluginObjection(id: 'acme.broken_guard', title: 'Broken Guard', reason: null)],
+    );
+  });
 }
 
 class _FailingPluginsNotifier extends PluginsNotifier {

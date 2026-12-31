@@ -76,6 +76,11 @@ final class _CardFfiAdapter implements PluginFfiAdapter {
   Future<void> init(String rootDir) async {}
 
   @override
+  Future<List<ffi.PluginUnresolvedGuard>> unresolvedFailClosedGuards(
+    String locale,
+  ) async => const [];
+
+  @override
   Future<ffi.PluginEventCursor> subscribeEvents() => throw UnimplementedError();
 
   @override

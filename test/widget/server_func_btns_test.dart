@@ -5,12 +5,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/app/menu/server_func.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
+import 'package:server_box/data/provider/plugin/plugin_service.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/view/page/server/widget/server_func_btns.dart';
 import 'package:server_box/view/widget/plugin_picker_sheet.dart';
 import 'package:server_box/view/widget/search_pill.dart';
+
+import '../helpers/test_db.dart';
 
 /// The function row is a list, not a picture of one.
 ///
@@ -654,6 +657,101 @@ void main() {
     expect(tester.getRect(orbFinder).width, closeTo(kFuncBarHeight, 0.5));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'command-only server plugin entry updates live when allowed servers change',
+    (tester) async {
+      await openTestDb();
+      addTearDown(closeTestDb);
+      final service = PluginService();
+      addTearDown(service.dispose);
+      final cmdPlugin = ffi.PluginInfo(
+        id: 'acme.cmd',
+        version: '1.0.0',
+        title: 'CmdOnly',
+        description: '',
+        glyph: 'terminal',
+        tone: 'info',
+        permissions: const [],
+        execAllow: const [],
+        httpAllow: const [],
+        approvedPermissions: const [],
+        pendingPermissions: const [],
+        os: const [],
+        enabled: true,
+        isDev: false,
+        generation: BigInt.one,
+        wasmDigest: 'digest',
+        hasNativeUi: false,
+        hasServerCard: false,
+        hasProbes: false,
+        hasHooks: false,
+        subscribedHooks: const [],
+        hasWebUi: false,
+        hasSettings: false,
+        commands: const [
+          ffi.PluginCommand(
+            id: 'ping',
+            title: 'Ping',
+            description: 'Ping server',
+            contexts: [ffi.PluginCommandContext.server],
+            args: [],
+            destructive: false,
+          ),
+        ],
+        hasDependencies: false,
+        methods: const [],
+        sourcePath: '/tmp/acme.cmd.fsba',
+      );
+      service.setAllowedServers('acme.cmd', const []);
+      bool? hasEntries;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            pluginServiceProvider.overrideWithValue(service),
+            pluginsProvider.overrideWith(
+              () => _FixedPluginsNotifier([cmdPlugin]),
+            ),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: const [...appLocalizationsDelegates],
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Consumer(
+                builder: (context, ref, _) {
+                  hasEntries = watchHasServerPluginEntries(
+                    ref,
+                    serverId: spi.id,
+                    targetOs: null,
+                    hasShellAccess: true,
+                  );
+                  return SizedBox(
+                    width: 600,
+                    height: kFuncBarHeight,
+                    child: ServerFuncBtns(spi: spi, btns: entries(all)),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(hasEntries, isFalse);
+      expect(find.byKey(const ValueKey('plugin_func_group')), findsNothing);
+
+      service.setAllowedServers('acme.cmd', [spi.id]);
+      await tester.pumpAndSettle();
+      expect(hasEntries, isTrue);
+      expect(find.byKey(const ValueKey('plugin_func_group')), findsOneWidget);
+
+      service.setAllowedServers('acme.cmd', const []);
+      await tester.pumpAndSettle();
+      expect(hasEntries, isFalse);
+      expect(find.byKey(const ValueKey('plugin_func_group')), findsNothing);
+    },
+  );
 }
 
 final class _FixedPluginsNotifier extends PluginsNotifier {

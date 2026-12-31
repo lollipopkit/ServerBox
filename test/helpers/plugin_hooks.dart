@@ -85,11 +85,13 @@ class RecordingHooks implements PluginFfiAdapter {
     this.onGuard,
     this.guardActions = const ['container', 'power', 'file-delete', 'stack'],
     this.guardFailClosed = true,
+    this.unresolvedGuards = const [],
   });
 
   final List<ffi.PluginHookKind> kinds;
   final List<String> guardActions;
   final bool guardFailClosed;
+  final List<ffi.PluginUnresolvedGuard> unresolvedGuards;
 
   /// Why the plugin objects to an action, null when it does not. One without
   /// guards nothing.
@@ -130,6 +132,7 @@ class RecordingHooks implements PluginFfiAdapter {
           guardActions: guardActions,
           guardFailClosed: guardFailClosed,
         ),
+        unresolvedGuards: unresolvedGuards,
       ),
     ),
   ];
@@ -146,6 +149,11 @@ class RecordingHooks implements PluginFfiAdapter {
 
   @override
   Future<void> init(String rootDir) async {}
+
+  @override
+  Future<List<ffi.PluginUnresolvedGuard>> unresolvedFailClosedGuards(
+    String locale,
+  ) async => unresolvedGuards;
 
   @override
   PluginCancelHandle createCancelHandle() => _TestCancel();
@@ -201,8 +209,11 @@ class RecordingHooks implements PluginFfiAdapter {
     excluded.add(excludedPlugins ?? const []);
     if (probe case final probe?) reply = await hostCall('example.hooked', probe);
     await hold;
-    final reason = onGuard!(action);
+    final reason = onGuard?.call(action);
     return [
+      for (final u in unresolvedGuards)
+        if (!(excludedPlugins?.contains(u.id) ?? false))
+          ffi.PluginObjection(id: u.id, title: u.title, reason: null),
       if (reason != null)
         ffi.PluginObjection(
           id: 'example.hooked',
@@ -217,13 +228,17 @@ class RecordingHooks implements PluginFfiAdapter {
 }
 
 class _Loaded extends PluginsNotifier {
-  _Loaded(this.plugin);
+  _Loaded(this.plugin, {this.unresolvedGuards = const []});
 
   final ffi.PluginInfo plugin;
+  final List<ffi.PluginUnresolvedGuard> unresolvedGuards;
 
   @override
   Future<PluginsState> build() async {
     await ref.read(pluginServiceProvider).init();
-    return PluginsState(plugins: [plugin]);
+    return PluginsState(
+      plugins: [plugin],
+      unresolvedGuards: unresolvedGuards,
+    );
   }
 }
