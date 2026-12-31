@@ -5,7 +5,6 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:meta/meta.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/monitor/agent_endpoint.dart';
-import 'package:server_box/data/store/node.dart';
 import 'package:server_box/data/store/stores.dart';
 
 /// Per `(MonitorNode.id, normalized endpoint)` (or legacy normalized endpoint
@@ -104,7 +103,7 @@ abstract final class MonitorLoginDevices {
       }
       if (_cache == null) return cached;
     }
-    if (autoUpgrade && !_upgraded && getIt.isRegistered<NodeStore>()) {
+    if (autoUpgrade && !_upgraded && Stores.isReady) {
       _upgraded = true;
       final hasLegacy = cached.keys.any((k) => !k.startsWith(_nodeKeyPrefix));
       if (hasLegacy) {
@@ -334,7 +333,7 @@ abstract final class MonitorLoginDevices {
   }
 
   static bool _hasOtherNodeAtEndpoint(String excludeNodeId, String endpoint) {
-    if (!getIt.isRegistered<NodeStore>()) return false;
+    if (!Stores.isReady) return false;
     for (final node in Stores.node.fetch().whereType<MonitorNode>()) {
       if (node.id != excludeNodeId &&
           normalizeAgentEndpoint(node.url.toString()) == endpoint) {

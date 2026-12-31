@@ -148,14 +148,14 @@ abstract final class SpiRouteQuery {
 
   static RouteNodeLookup _nodeLookup(Map<String, Node>? nodesById) {
     if (nodesById != null) return (id) => nodesById[id];
-    return Stores.isRegistered ? Stores.node.fetchOne : (_) => null;
+    return Stores.isReady ? Stores.node.fetchOne : (_) => null;
   }
 
   static RouteCredentialLookup _credLookup(
     Map<String, route.Credential>? credentialsById,
   ) {
     if (credentialsById != null) return (id) => credentialsById[id];
-    return Stores.isRegistered ? Stores.credential.fetchOne : (_) => null;
+    return Stores.isReady ? Stores.credential.fetchOne : (_) => null;
   }
 
   /// Enabled destination [Node]s of [spi] in route priority order.
@@ -183,7 +183,7 @@ abstract final class SpiRouteQuery {
     Iterable<Node> snapshot,
   ) {
     final byId = {for (final n in snapshot) n.id: n};
-    if (!Stores.isRegistered) return byId;
+    if (!Stores.isReady) return byId;
     for (final s in servers) {
       for (final r in s.routes) {
         if (!r.enabled || byId.containsKey(r.nodeId)) continue;
@@ -320,7 +320,7 @@ abstract final class SpiRouteQuery {
     Map<String, String>? pendingNodeVias,
   }) {
     if (spi.routes.isEmpty) return const [];
-    final hasStores = Stores.isRegistered;
+    final hasStores = Stores.isReady;
     final hasNodeStore = nodesById == null && hasStores;
     if (nodesById == null && !hasNodeStore) return const [];
     final hasCredStore = credentialsById == null && hasStores;
@@ -458,7 +458,7 @@ abstract final class SpiRouteQuery {
     Map<String, Node>? nodesById,
     Map<String, route.Credential>? credentialsById,
   }) {
-    final hasStores = Stores.isRegistered;
+    final hasStores = Stores.isReady;
     final hasNodeStore = nodesById == null && hasStores;
     final hasCredStore = credentialsById == null && hasStores;
     final pendingVias =

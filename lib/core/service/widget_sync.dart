@@ -13,7 +13,6 @@ import 'package:server_box/core/utils/secure_token.dart';
 import 'package:server_box/data/model/server/monitor/agent_endpoint.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/store/local_sync_state.dart';
-import 'package:server_box/data/store/server.dart';
 import 'package:server_box/data/store/stores.dart';
 
 /// Keeps the home-screen widgets' idea of the server list in step with this
@@ -261,8 +260,11 @@ final class WidgetSync {
       !_deletedDuringPush.contains(spi.id) &&
       _currentWidgetEndpointOf(spi.id, nodeId) != null;
 
+  static Spi? _lookupServer(String serverId) =>
+      Stores.isReady ? Stores.server.fetchOneRaw(serverId) : null;
+
   List<DirectMonitorEndpoint> _currentWidgetEndpointsOf(String serverId) {
-    final spi = Stores.server.fetchOneRaw(serverId);
+    final spi = _lookupServer(serverId);
     if (spi == null) return const [];
     return _widgetEndpointsOf(spi);
   }
@@ -278,7 +280,7 @@ final class WidgetSync {
   }
 
   Future<void> init() async {
-    if (!_supported) return;
+    if (!_supported || _disposed || !Stores.isReady) return;
     _serverStoreSub ??= Stores.server.watch().listen((_) => _schedulePush());
     _nodeStoreSub ??= Stores.node.watch().listen((_) => _schedulePush());
     _credStoreSub ??= Stores.credential.watch().listen((_) => _schedulePush());
@@ -295,14 +297,14 @@ final class WidgetSync {
   /// For when the app is opened again. A widget whose credential its agent
   /// refused has dropped it and asks for just this: [push], if one is missing.
   Future<void> pushIfMissing() async {
-    if (!_supported || _disposed) return;
+    if (!_supported || _disposed || !Stores.isReady) return;
     final now = DateTime.now();
     if (_lookedForMissing case final last? when now.difference(last) < const Duration(minutes: 1)) return;
     _lookedForMissing = now;
     final servers = monitorServers();
     if (servers.isEmpty) return;
     final held = await _heldTokens();
-    if (_disposed || !held.readOk) return;
+    if (_disposed || !Stores.isReady || !held.readOk) return;
     final missing = servers.any(
       (spi) => _widgetEndpointsOf(spi).any(
         (ep) => !held.endpoints.containsKey((spi.id, ep.nodeId)) && !held.legacy.containsKey(spi.id),
@@ -343,11 +345,11 @@ final class WidgetSync {
   }
 
   Future<void> _pushOnce() async {
-    if (_disposed) return;
+    if (_disposed || !Stores.isReady) return;
     _deletedDuringPush.clear();
     final servers = monitorServers();
     final held = await _heldTokens();
-    if (_disposed) return;
+    if (_disposed || !Stores.isReady) return;
     if (!held.readOk) {
       // Never publish a replacement server list when native token state could
       // not be read: dropping or overwriting a server whose legacy issuer was
@@ -359,17 +361,19 @@ final class WidgetSync {
     _tokenStateRetry.reset();
 
     final minted = await _mintAndRevalidateTokens(servers, held);
-    if (_disposed) return;
+    if (_disposed || !Stores.isReady) return;
 
     try {
       final journaled = _journalDisplacedLegacy(held, minted);
       final publishResult = await _publishAndConfirm(held, minted, journaled);
-      if (_disposed) return;
+      if (_disposed || !Stores.isReady) return;
       _commitPostPublish(held, minted, journaled, publishResult);
     } catch (e, s) {
       Loggers.app.warning('Publish widget servers', e, s);
     } finally {
-      if (!_disposed && minted.needsRefreshPass) unawaited(push());
+      if (!_disposed && Stores.isReady && minted.needsRefreshPass) {
+        unawaited(push());
+      }
     }
   }
 
@@ -396,7 +400,7 @@ final class WidgetSync {
     };
     final tokens = reusableEndpointTokens(
       serverIds: servers.map((e) => e.id).toList(),
-      lookup: Stores.server.fetchOneRaw,
+      lookup: _lookupServer,
       existing: held.endpoints,
       legacyExisting: held.legacy,
       now: DateTime.now(),
@@ -477,7 +481,11 @@ final class WidgetSync {
             s,
           );
         } finally {
-          if (!_canPublishSlot(spi, ep.nodeId) ||
+          if (_disposed || !Stores.isReady) {
+            tokens.remove(slotKey);
+            mintedInstallIds.remove(slotKey);
+            mintedLogins.remove(slotKey);
+          } else if (!_canPublishSlot(spi, ep.nodeId) ||
               _movedSince(spi, ep.nodeId, ep.endpoint)) {
             tokens.remove(slotKey);
             mintedInstallIds.remove(slotKey);
@@ -490,6 +498,17 @@ final class WidgetSync {
 
     // All at once: one that cannot be reached holds up nobody else's.
     await Future.wait(servers.map(issueFor));
+    if (_disposed || !Stores.isReady) {
+      return (
+        published: const <Spi>[],
+        tokens: const <ScopedEndpointSlotKey, ScopedToken>{},
+        stale: const <ScopedEndpointSlotKey>{},
+        mintedInstallIds: const <ScopedEndpointSlotKey, String>{},
+        mintedLogins: const <ScopedEndpointSlotKey, String>{},
+        legacyRevokesAfterPublish: const <_LegacyUpgradeRevoke>[],
+        needsRefreshPass: false,
+      );
+    }
 
     final stale = <ScopedEndpointSlotKey>{
       for (final MapEntry(:key, :value) in mintedAt.entries)
@@ -511,7 +530,7 @@ final class WidgetSync {
         }
         continue;
       }
-      final latest = Stores.server.fetchOneRaw(spi.id);
+      final latest = _lookupServer(spi.id);
       if (latest == null) continue;
       final latestEps = _widgetEndpointsOf(latest);
       if (latestEps.isEmpty) continue;
@@ -664,7 +683,7 @@ final class WidgetSync {
       if (!journaled) {
         final preservedAddr =
             held.legacyRawAddrs[serverId] ?? heldLegacy.endpoint;
-        final existingSpi = Stores.server.fetchOneRaw(serverId);
+        final existingSpi = _lookupServer(serverId);
         preservedLegacyRows[serverId] = {
           'id': serverId,
           'name': existingSpi?.name ?? preservedAddr,
@@ -781,6 +800,15 @@ final class WidgetSync {
     } catch (e, s) {
       Loggers.app.warning('Publish widget servers failed', e, s);
       persisted = false;
+    }
+
+    if (_disposed || !Stores.isReady) {
+      return (
+        persisted: persisted,
+        emittedTokens: emittedTokens,
+        confirmedSlots: const <ScopedEndpointSlotKey>{},
+        confirmedRemovedLegacy: const <_RemovedLegacyRevoke>[],
+      );
     }
 
     if (persisted) {
@@ -1020,7 +1048,7 @@ final class WidgetSync {
         confirmed: true,
         legacyNodeId: item.legacyNodeId,
       );
-      final spi = Stores.server.fetchOneRaw(item.serverId);
+      final spi = _lookupServer(item.serverId);
       if (spi == null) continue;
       final match = verifiedMonitorEndpointFor(spi, item.legacyEndpoint);
       if (match != null) {
@@ -1098,7 +1126,7 @@ final class WidgetSync {
   String ensureInstallationId() {
     if (_installationIdOverride case final id? when id.isNotEmpty) return id;
     if (_persistedInstallationId case final id? when id.isNotEmpty) return id;
-    if (getIt.isRegistered<ServerStore>()) {
+    if (Stores.isReady) {
       final db = Stores.server.db;
       switch (LocalSyncState.readStringEntry(_installationIdKey, db: db)) {
         case SyncStateFound(:final value) when value.isNotEmpty:
@@ -1166,13 +1194,16 @@ final class WidgetSync {
 
   /// Servers a widget can show: those with at least one enabled direct
   /// `MonitorNode` (`via == null`).
-  static List<Spi> monitorServers() => Stores.server
-      .fetch()
-      .where((e) => SpiRouteQuery.directMonitorEndpointsOf(e).isNotEmpty)
-      .toList();
+  static List<Spi> monitorServers() {
+    if (!Stores.isReady) return const [];
+    return Stores.server
+        .fetch()
+        .where((e) => SpiRouteQuery.directMonitorEndpointsOf(e).isNotEmpty)
+        .toList();
+  }
 
   Map<String, _UpgradedSlotMeta> _readUpgradedMeta() {
-    if (!getIt.isRegistered<ServerStore>()) return const {};
+    if (!Stores.isReady) return const {};
     final decoded = LocalSyncState.readJsonMap(
       _upgradedMetaKey,
       db: Stores.server.db,
@@ -1209,7 +1240,7 @@ final class WidgetSync {
   }
 
   void _writeUpgradedMeta(Map<String, _UpgradedSlotMeta> meta) {
-    if (!getIt.isRegistered<ServerStore>()) return;
+    if (!Stores.isReady) return;
     LocalSyncState.writeJson(
       _upgradedMetaKey,
       {
@@ -1282,6 +1313,7 @@ final class WidgetSync {
     _PendingLegacyKey key,
     _PendingLegacyMeta value,
   ) {
+    if (!Stores.isReady) return false;
     final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final serverExists = Stores.server.fetchOneRaw(value.serverId) != null;
     return (!serverExists && !_isDeleting(value.serverId)) ||
@@ -1349,6 +1381,7 @@ final class WidgetSync {
     if (pending == null || pending.isEmpty) return;
     final hasUnconfirmed = pending.values.any((e) => !e.confirmed);
     final nativeHeld = hasUnconfirmed ? await _heldTokens() : null;
+    if (_disposed || !Stores.isReady) return;
     final byId = {for (final s in servers) s.id: s};
     for (final entry in pending.entries) {
       final key = entry.key;
@@ -1406,7 +1439,7 @@ final class WidgetSync {
         }
       }
       if (!eligible) continue;
-      final spi = byId[serverId] ?? Stores.server.fetchOneRaw(serverId);
+      final spi = byId[serverId] ?? _lookupServer(serverId);
       if (spi == null) continue;
       final match = verifiedMonitorEndpointFor(spi, record.endpoint);
       if (match == null) continue;
@@ -1631,9 +1664,6 @@ final class WidgetSync {
     endpointsOfServer: endpointsOfServer,
   );
 
-  List<DirectMonitorEndpoint> _registeredWidgetEndpointsOf(String serverId) =>
-      Stores.isRegistered ? _currentWidgetEndpointsOf(serverId) : const [];
-
   static ({String nodeId, String endpoint, String? installationId})?
   _upgradedRef(_UpgradedSlotMeta? meta) => meta == null
       ? null
@@ -1678,17 +1708,20 @@ final class WidgetSync {
       }
     }
 
-    final entries = _decodeNativeTokenEntries(await _readNativeTokenState());
-    if (entries == null || entries.isEmpty) return targets;
     final upgraded = _upgradedRef(_readUpgradedMeta()[serverId]);
     final currentInstallId = ensureInstallationId();
+    final preEndpoints = _currentWidgetEndpointsOf(serverId);
+    final entries = _decodeNativeTokenEntries(await _readNativeTokenState());
+    if (_disposed) return const [];
+    if (entries == null || entries.isEmpty) return targets;
     for (final entry in entries) {
       if (entry['id'] != serverId) continue;
       final classified = _classifyNativeTokenEntry(
         entry,
         currentInstallId: currentInstallId,
         upgraded: upgraded,
-        endpointsOfServer: _registeredWidgetEndpointsOf,
+        endpointsOfServer: (id) =>
+            id == serverId ? preEndpoints : _currentWidgetEndpointsOf(id),
       );
       if (classified == null) continue;
       add(
@@ -1724,7 +1757,7 @@ final class WidgetSync {
               ? _upgradedRef(upgradedMeta[serverId])
               : null,
           useUpgradedMetaFallback: useUpgradedMetaFallback,
-          endpointsOfServer: _registeredWidgetEndpointsOf,
+          endpointsOfServer: _currentWidgetEndpointsOf,
         );
         if (classified == null) continue;
         if (classified.rawNodeId case final nodeId?) {
@@ -1837,7 +1870,7 @@ final class WidgetSync {
   /// Revokes a single `(old.id, ep.nodeId)` widget token ahead of the next
   /// mint for that endpoint without disrupting other endpoints on [old].
   void revokeEndpoint(Spi old, DirectMonitorEndpoint ep) {
-    if (!_supported) return;
+    if (!_supported || _disposed) return;
     final slotKey = (old.id, ep.nodeId);
     _editGens.update(slotKey, (gen) => gen + 1, ifAbsent: () => 1);
     _invalidatedSlots.add(slotKey);
@@ -1856,8 +1889,10 @@ final class WidgetSync {
       ),
       () async {
         final legacyTargets = await legacyCheck;
+        if (_disposed) return;
         final v1Id = legacyWidgetClientId(old.id);
         for (final target in legacyTargets) {
+          if (_disposed) return;
           if (isSharedLegacyWidgetClientId(target.clientId)) continue;
           if (target.endpoint != ep.endpoint) continue;
           final matchesNode =
@@ -1874,6 +1909,7 @@ final class WidgetSync {
     ]).then<void>((_) {
       if (!identical(_edits[slotKey], revoke)) return;
       _edits.remove(slotKey);
+      if (_disposed) return;
       if (_currentWidgetEndpointsOf(old.id).isNotEmpty) unawaited(push());
     });
     _edits[slotKey] = revoke;
@@ -1881,7 +1917,7 @@ final class WidgetSync {
 
   /// Revokes every direct Monitor endpoint of [old] ahead of the next mint.
   void revokeEditedServer(Spi old) {
-    if (!_supported) return;
+    if (!_supported || _disposed) return;
     final endpoints = SpiRouteQuery.directMonitorEndpointsOf(old);
     for (final ep in endpoints) {
       revokeEndpoint(old, ep);
@@ -1922,15 +1958,14 @@ final class WidgetSync {
       if (activeRevoke != null) {
         unawaited(
           activeRevoke.then((_) {
-            if (_disposed ||
-                _deletionGuards.containsKey(id) ||
+            if (_deletionGuards.containsKey(id) ||
                 !identical(_deletions[id], activeRevoke)) {
               return;
             }
             _deletions.remove(id);
             if (!_isDeleting(id)) {
               _deletionSnapshots.remove(id);
-              if (_currentWidgetEndpointsOf(id).isNotEmpty) {
+              if (!_disposed && _currentWidgetEndpointsOf(id).isNotEmpty) {
                 unawaited(push());
               }
             }
@@ -1980,7 +2015,9 @@ final class WidgetSync {
         ),
       () async {
         final legacyTargets = await legacyCheck;
+        if (_disposed) return;
         for (final target in legacyTargets) {
+          if (_disposed) return;
           if (isSharedLegacyWidgetClientId(target.clientId)) continue;
           final match = verifiedMonitorEndpointFor(
             spi,
@@ -1997,12 +2034,11 @@ final class WidgetSync {
         }
       }(),
     ]).then<void>((_) {
-      if (_disposed) return;
       if (!_deletionGuards.containsKey(id) &&
           identical(_deletions[id], revoke)) {
         _deletions.remove(id);
         _deletionSnapshots.remove(id);
-        if (_currentWidgetEndpointsOf(id).isNotEmpty) {
+        if (!_disposed && _currentWidgetEndpointsOf(id).isNotEmpty) {
           unawaited(push());
         }
       }

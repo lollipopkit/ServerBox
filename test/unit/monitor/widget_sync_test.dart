@@ -9,6 +9,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
@@ -22,6 +23,7 @@ import 'package:server_box/data/model/route/route_ids.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/store/tables.dart';
 
 import '../../helpers/route_fixture.dart';
 import '../../helpers/test_db.dart';
@@ -2533,5 +2535,245 @@ void main() {
       );
       expect(revoked, contains('widget:srv-throw-b'));
     });
+
+    test(
+      'in-flight revokeServer, revokeEndpoint, and beginServerDeletion settle safely after store teardown (#2469)',
+      () async {
+        await openTestDb();
+        addTearDown(() async {
+          await getIt.reset();
+          await closeTestDb();
+        });
+        final bundle = monitorBundle(
+          id: 'srv-teardown',
+          name: 'Teardown',
+          addr: 'https://10.0.0.99:3770',
+        );
+        bundle.save();
+        final ep = endpointOf(bundle);
+
+        final revokeGate = Completer<void>();
+        final editGate = Completer<void>();
+        var revokeCalls = 0;
+        var publishes = 0;
+
+        final sync = WidgetSync.forTest(
+          installationId: 'install-teardown',
+          readTokenState: () async => '[]',
+          revokeEndpointToken: (spi, endpoint, clientId) {
+            revokeCalls++;
+            return revokeCalls == 1 ? revokeGate.future : editGate.future;
+          },
+          writePayloadAck: (_) async {
+            publishes++;
+            return true;
+          },
+        );
+        addTearDown(sync.dispose);
+
+        // Start a deletion guard + revokeServer and an edit revoke while stores
+        // are still open; readTokenState resolves immediately so only the
+        // remote DELETE futures stay in flight across teardown.
+        final releaseDeletion = sync.beginServerDeletion(bundle.spi);
+        sync.revokeServer(bundle.spi);
+        sync.revokeEndpoint(bundle.spi, ep);
+        await pumpEventQueue();
+        expect(revokeCalls, 2);
+
+        // First close SQLite while stores stay registered (vault reset / DB
+        // wipe window): `Stores.isRegistered` is true, `Stores.isReady` false.
+        await Future<void>.delayed(Duration.zero);
+        await closeTables();
+        await SqliteDb.close();
+        expect(Stores.isRegistered, isTrue);
+        expect(Stores.isReady, isFalse);
+        expect(WidgetSync.monitorServers(), isEmpty);
+
+        // Then finish full store teardown before the in-flight revokes settle.
+        await getIt.reset();
+        expect(Stores.isReady, isFalse);
+        expect(WidgetSync.monitorServers(), isEmpty);
+
+        // Release guard and complete both revokes against torn-down stores;
+        // neither may throw `StateError` from GetIt or trigger a publish.
+        releaseDeletion();
+        revokeGate.complete();
+        editGate.complete();
+        await pumpEventQueue();
+
+        expect(publishes, 0);
+      },
+    );
+
+    test(
+      'in-flight push aborts without reading closed stores, revoking, or publishing empty payload (#2469)',
+      () async {
+        await openTestDb();
+        addTearDown(() async {
+          await getIt.reset();
+          await closeTestDb();
+        });
+        final bundle = monitorBundle(
+          id: 'srv-teardown-push',
+          name: 'TeardownPush',
+          addr: 'https://10.0.0.100:3770',
+        );
+        bundle.save();
+
+        final mintStarted = Completer<void>();
+        final mintGate = Completer<ScopedToken>();
+        var publishes = 0;
+        var revokes = 0;
+
+        final sync = WidgetSync.forTest(
+          installationId: 'install-teardown-push',
+          readTokenState: () async => '[]',
+          issueEndpointToken: (spi, endpoint, clientId) {
+            if (!mintStarted.isCompleted) mintStarted.complete();
+            return mintGate.future;
+          },
+          revokeEndpointToken: (spi, endpoint, clientId) async {
+            revokes++;
+          },
+          writePayloadAck: (_) async {
+            publishes++;
+            return true;
+          },
+        );
+        addTearDown(sync.dispose);
+
+        final pushFuture = sync.push();
+        await mintStarted.future;
+
+        // Tear down stores mid-mint so post-await revalidation runs against
+        // unregistered/closed stores.
+        await closeTestDb();
+        mintGate.complete(
+          ScopedToken(
+            token: 'tok-late',
+            endpoint: endpointOf(bundle).endpoint,
+            expiresAt: 1800000000,
+            clientId: WidgetSync.widgetClientId(
+              bundle.spi.id,
+              endpointOf(bundle).nodeId,
+              'install-teardown-push',
+            ),
+          ),
+        );
+        await pushFuture;
+        await pumpEventQueue();
+
+        expect(revokes, 0);
+        expect(publishes, 0);
+      },
+    );
+
+    test(
+      'teardown during token-state read or failed publish avoids spurious legacy revoke and publish retry (#2469)',
+      () async {
+        await openTestDb();
+        addTearDown(() async {
+          await getIt.reset();
+          await closeTestDb();
+        });
+        final bundle = monitorBundle(
+          id: 'srv-teardown-publish',
+          name: 'TeardownPublish',
+          addr: 'https://10.0.0.102:3770',
+        );
+        bundle.save();
+        final ep = endpointOf(bundle);
+        final currentClientId = WidgetSync.widgetClientId(
+          bundle.spi.id,
+          ep.nodeId,
+          'install-teardown-pub',
+        );
+
+        // Part 1: teardown while `readTokenState` is in flight during
+        // `revokeServer` must still classify a single-endpoint upgraded row
+        // (no `nodeId`/`clientId` in native response) using the pre-await
+        // `_upgradedMeta` snapshot instead of firing a spurious v1 DELETE.
+        final tokenStateStarted = Completer<void>();
+        final tokenStateGate = Completer<String>();
+        var deferTokenRead = false;
+        final revokedClientIds = <String>[];
+        final revokeSync = WidgetSync.forTest(
+          installationId: 'install-teardown-pub',
+          readTokenState: () {
+            if (!deferTokenRead) return Future.value('[]');
+            if (!tokenStateStarted.isCompleted) tokenStateStarted.complete();
+            return tokenStateGate.future;
+          },
+          issueEndpointToken: (_, endpoint, clientId) async => ScopedToken(
+            token: 'tok-init',
+            endpoint: endpoint.endpoint,
+            expiresAt: 1800000000,
+            clientId: clientId,
+          ),
+          revokeEndpointToken: (_, _, clientId) async {
+            revokedClientIds.add(clientId);
+          },
+          writePayloadAck: (_) async => true,
+        );
+        addTearDown(revokeSync.dispose);
+
+        // Seed `_upgradedMeta` in SQLite via a confirmed push first.
+        await revokeSync.push();
+        deferTokenRead = true;
+
+        revokeSync.revokeServer(bundle.spi);
+        await tokenStateStarted.future;
+        await closeTestDb();
+        tokenStateGate.complete(
+          jsonEncode([
+            {
+              'id': bundle.spi.id,
+              'endpoint': ep.endpoint,
+              'expiresAt': 1800000000,
+            },
+          ]),
+        );
+        await pumpEventQueue();
+        expect(revokedClientIds, [currentClientId]);
+
+        // Part 2: teardown while a failing `writePayloadAck` is in flight
+        // must not schedule a publish retry timer or trigger extra readbacks.
+        await openTestDb();
+        bundle.save();
+        var readCalls = 0;
+        final writeStarted = Completer<void>();
+        final writeGate = Completer<bool>();
+        final pubSync = WidgetSync.forTest(
+          installationId: 'install-teardown-pub',
+          readTokenState: () async {
+            readCalls++;
+            return '[]';
+          },
+          issueEndpointToken: (_, endpoint, clientId) async => ScopedToken(
+            token: 'tok-pub',
+            endpoint: endpoint.endpoint,
+            expiresAt: 1800000000,
+            clientId: clientId,
+          ),
+          writePayloadAck: (_) {
+            if (!writeStarted.isCompleted) writeStarted.complete();
+            return writeGate.future;
+          },
+        );
+        addTearDown(pubSync.dispose);
+
+        final pushFuture = pubSync.push();
+        await writeStarted.future;
+        final readsBeforeTeardown = readCalls;
+
+        await closeTestDb();
+        writeGate.complete(false);
+        await pushFuture;
+        await pumpEventQueue();
+
+        expect(pubSync.hasPublishRetryScheduledForTest, isFalse);
+        expect(readCalls, readsBeforeTeardown);
+      },
+    );
   });
 }
