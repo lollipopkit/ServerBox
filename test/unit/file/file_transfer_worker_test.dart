@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:isolate';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/file/transfer.dart';
 import 'package:server_box/data/file/transfer_refs.dart';
@@ -571,4 +572,237 @@ void main() {
       );
     },
   );
+
+  group('closeTransferClient', () {
+    test('uses disconnect() on a graceful close of an open client', () async {
+      final client = _FakeTransferSshClient();
+      await closeTransferClient(
+        client,
+        graceful: true,
+        timeout: const Duration(seconds: 5),
+      );
+      expect(client.disconnectCalls, 1);
+      expect(client.closeCalls, 1);
+      expect(client.isClosed, isTrue);
+    });
+
+    test('falls back to close() when disconnect() stalls past timeout', () async {
+      final client = _FakeTransferSshClient(hangDisconnect: true);
+      await closeTransferClient(
+        client,
+        graceful: true,
+        timeout: const Duration(milliseconds: 20),
+      );
+      expect(client.disconnectCalls, 1);
+      expect(client.closeCalls, 1);
+      expect(client.isClosed, isTrue);
+    });
+
+    test('falls back to close() when disconnect() throws', () async {
+      final client = _FakeTransferSshClient(
+        disconnectError: StateError('flush failed'),
+      );
+      await closeTransferClient(
+        client,
+        graceful: true,
+        timeout: const Duration(seconds: 5),
+      );
+      expect(client.disconnectCalls, 1);
+      expect(client.closeCalls, 1);
+      expect(client.isClosed, isTrue);
+    });
+
+    test('skips disconnect() on non-graceful, zero-timeout, or already-closed clients', () async {
+      final failed = _FakeTransferSshClient();
+      await closeTransferClient(
+        failed,
+        graceful: false,
+        timeout: const Duration(seconds: 5),
+      );
+      expect(failed.disconnectCalls, 0);
+      expect(failed.closeCalls, 1);
+
+      final zeroTimeout = _FakeTransferSshClient();
+      await closeTransferClient(
+        zeroTimeout,
+        graceful: true,
+        timeout: Duration.zero,
+      );
+      expect(zeroTimeout.disconnectCalls, 0);
+      expect(zeroTimeout.closeCalls, 1);
+
+      final alreadyClosed = _FakeTransferSshClient(initiallyClosed: true);
+      await closeTransferClient(
+        alreadyClosed,
+        graceful: true,
+        timeout: const Duration(seconds: 5),
+      );
+      expect(alreadyClosed.disconnectCalls, 0);
+      expect(alreadyClosed.closeCalls, 1);
+    });
+
+    test('clamps disconnect timeout to 2s and ignores late rejection after timeout', () {
+      final unhandled = <Object>[];
+      runZonedGuarded(
+        () {
+          fakeAsync((async) {
+            final pending = Completer<void>();
+            final client = _FakeTransferSshClient(disconnectCompleter: pending);
+            var done = false;
+            unawaited(
+              closeTransferClient(
+                client,
+                graceful: true,
+                timeout: const Duration(seconds: 30),
+              ).then((_) => done = true),
+            );
+
+            async.elapse(const Duration(milliseconds: 1900));
+            expect(done, isFalse);
+            expect(client.closeCalls, 0);
+
+            async.elapse(const Duration(milliseconds: 200));
+            expect(done, isTrue);
+            expect(client.disconnectCalls, 1);
+            expect(client.closeCalls, 1);
+
+            pending.completeError(StateError('late flush failure'));
+            async.flushMicrotasks();
+          });
+        },
+        (error, _) => unhandled.add(error),
+      );
+      expect(unhandled, isEmpty);
+    });
+  });
+
+  group('closeSftpResources', () {
+    test('closes SFTP channel before sending SSH disconnect on graceful close', () async {
+      final order = <String>[];
+      final sftp = _FakeTransferSftpClient(
+        onClose: () async {
+          order.add('sftp.close:start');
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          order.add('sftp.close:end');
+        },
+      );
+      final client = _FakeTransferSshClient(
+        onDisconnect: () => order.add('client.disconnect'),
+        onClose: () => order.add('client.close'),
+      );
+
+      await closeSftpResources(
+        sftp: sftp,
+        client: client,
+        graceful: true,
+        timeout: const Duration(seconds: 5),
+      );
+
+      expect(order, [
+        'sftp.close:start',
+        'sftp.close:end',
+        'client.disconnect',
+        'client.close',
+      ]);
+    });
+
+    test('falls back to client.close() without disconnect() if sftp.close() stalls', () async {
+      final sftp = _FakeTransferSftpClient(hangClose: true);
+      final client = _FakeTransferSshClient();
+
+      await closeSftpResources(
+        sftp: sftp,
+        client: client,
+        graceful: true,
+        timeout: const Duration(milliseconds: 20),
+      );
+
+      expect(sftp.closeCalls, 1);
+      expect(client.disconnectCalls, 0);
+      expect(client.closeCalls, 1);
+    });
+
+    test('does not await sftp.close() on non-graceful teardown', () async {
+      final sftp = _FakeTransferSftpClient(hangClose: true);
+      final client = _FakeTransferSshClient();
+
+      await closeSftpResources(
+        sftp: sftp,
+        client: client,
+        graceful: false,
+        timeout: const Duration(seconds: 5),
+      );
+
+      expect(sftp.closeCalls, 1);
+      expect(client.disconnectCalls, 0);
+      expect(client.closeCalls, 1);
+    });
+  });
+}
+
+class _FakeTransferSftpClient implements SftpClient {
+  _FakeTransferSftpClient({this.hangClose = false, this.onClose});
+
+  final bool hangClose;
+  final Future<void> Function()? onClose;
+  int closeCalls = 0;
+
+  @override
+  Future<void> close() {
+    closeCalls++;
+    if (hangClose) return Completer<void>().future;
+    return onClose?.call() ?? Future.value();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeTransferSshClient implements SSHClient {
+  _FakeTransferSshClient({
+    bool initiallyClosed = false,
+    this.hangDisconnect = false,
+    this.disconnectError,
+    this.disconnectCompleter,
+    this.onDisconnect,
+    this.onClose,
+  }) : _closed = initiallyClosed;
+
+  final bool hangDisconnect;
+  final Object? disconnectError;
+  final Completer<void>? disconnectCompleter;
+  final void Function()? onDisconnect;
+  final void Function()? onClose;
+  bool _closed;
+  int disconnectCalls = 0;
+  int closeCalls = 0;
+
+  @override
+  bool get isClosed => _closed;
+
+  @override
+  Future<void> disconnect() async {
+    disconnectCalls++;
+    onDisconnect?.call();
+    if (disconnectCompleter case final pending?) {
+      await pending.future;
+    }
+    if (hangDisconnect) {
+      await Completer<void>().future;
+    }
+    if (disconnectError case final err?) {
+      throw err;
+    }
+    close();
+  }
+
+  @override
+  void close() {
+    closeCalls++;
+    _closed = true;
+    onClose?.call();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

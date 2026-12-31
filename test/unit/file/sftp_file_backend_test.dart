@@ -357,9 +357,78 @@ void main() {
       await backend.close();
     },
   );
+
+  test(
+    'close returns immediately after a timed-out op even when SftpClient.close hangs',
+    () {
+      fakeAsync((async) {
+        final client = _Client(hangClose: true)
+          ..statReply = SftpFileAttrs(mode: SftpFileMode.value(0x81A4))
+          ..hangRemove = true;
+        final backend = SftpFileBackend(
+          client,
+          escalation: _FakeEscalation(),
+          timeout: const Duration(seconds: 5),
+        );
+
+        Object? error;
+        unawaited(
+          backend
+              .withoutEscalation()
+              .remove('/tmp/stuck')
+              .then<void>((_) {}, onError: (Object e) => error = e),
+        );
+
+        async.elapse(const Duration(seconds: 6));
+        expect(error, isA<TimeoutException>());
+        expect(backend.isFenced, isTrue);
+        expect(client.closed, 1);
+
+        // Must return immediately rather than deadlocking on the cached
+        // uncompleted SftpClient.close() future (dartssh2@0b98ca6).
+        var closeDone = false;
+        unawaited(backend.close().then((_) => closeDone = true));
+        async.flushMicrotasks();
+        expect(closeDone, isTrue);
+        expect(client.closed, 1);
+      });
+    },
+  );
+
+  test(
+    'direct close bounds a hung SftpClient.close by timeout and fences the backend',
+    () {
+      fakeAsync((async) {
+        final client = _Client(hangClose: true);
+        final backend = SftpFileBackend(
+          client,
+          timeout: const Duration(seconds: 5),
+        );
+
+        var closeDone = false;
+        unawaited(backend.close().then((_) => closeDone = true));
+        async.elapse(const Duration(seconds: 4));
+        expect(closeDone, isFalse);
+
+        async.elapse(const Duration(seconds: 2));
+        expect(closeDone, isTrue);
+        expect(backend.isFenced, isTrue);
+        expect(client.closed, 1);
+
+        var secondCloseDone = false;
+        unawaited(backend.close().then((_) => secondCloseDone = true));
+        async.flushMicrotasks();
+        expect(secondCloseDone, isTrue);
+        expect(client.closed, 1);
+      });
+    },
+  );
 }
 
 class _Client implements SftpClient {
+  _Client({this.hangClose = false});
+
+  final bool hangClose;
   final opened = Completer<SftpFile>();
   Object? statError;
   SftpFileAttrs? statReply;
@@ -370,6 +439,7 @@ class _Client implements SftpClient {
   final removed = <String>[];
   final rmdirs = <String>[];
   int closed = 0;
+  Future<void>? _closeFuture;
   @override
   Future<SftpFile> open(
     String filename, {
@@ -401,8 +471,12 @@ class _Client implements SftpClient {
   }
 
   @override
-  Future<void> close() async {
+  Future<void> close() {
     closed++;
+    if (hangClose) {
+      return _closeFuture ??= Completer<void>().future;
+    }
+    return Future.value();
   }
 
   @override
@@ -440,9 +514,10 @@ class _File implements SftpFile {
   SftpFileWriter write(
     Stream<Uint8List> stream, {
     int offset = 0,
-    int chunkSize = 16384,
-    int maxBytesOnTheWire = 65536,
-    void Function(int bytesWritten)? onProgress,
+    int chunkSize = defaultChunkSize,
+    int? maxPendingRequests,
+    int? maxBytesOnTheWire,
+    void Function(int total)? onProgress,
   }) {
     if (hangWrite) {
       return _FakeWriter(Completer<void>().future);

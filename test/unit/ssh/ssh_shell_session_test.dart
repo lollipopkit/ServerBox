@@ -7,9 +7,24 @@ void main() {
     // The terminal resizes from its layout, and a throw there left xterm's
     // buffers at the old size (SERVERBOX-M). A window-change is advisory; the
     // session reports its end through `done`.
-    final session = SshShellSession(_ClosedSession());
-
-    expect(() => session.resizeTerminal(80, 24), returnsNormally);
+    for (final error in <SSHError>[
+      SSHStateError('Transport is closed'),
+      SSHSocketError('Broken pipe'),
+      SSHDisconnectError(
+        reasonCode: SSHDisconnectReason.connectionLost.code,
+        description: 'Connection lost',
+        message: 'Disconnected by peer',
+      ),
+    ]) {
+      final session = SshShellSession(_ClosedSession(error));
+      expect(
+        () => session.resizeTerminal(80, 24),
+        returnsNormally,
+        reason: '$error',
+      );
+      expect(() => session.write([0x61]), returnsNormally, reason: '$error');
+      expect(() => session.close(), returnsNormally, reason: '$error');
+    }
   });
 
   test('any other failure still reaches the caller', () {
@@ -30,14 +45,21 @@ void main() {
 }
 
 final class _ClosedSession implements SSHSession {
+  _ClosedSession([SSHError? error])
+    : _error = error ?? SSHStateError('Transport is closed');
+
+  final SSHError _error;
+
   @override
   void write(data) {
-    throw StateError('Cannot add event after closing');
+    throw _error is SSHStateError
+        ? StateError('Cannot add event after closing')
+        : _error;
   }
 
   @override
   void close() {
-    throw SSHStateError('Transport is closed');
+    throw _error;
   }
 
   @override
@@ -48,7 +70,7 @@ final class _ClosedSession implements SSHSession {
     int pixelHeight = 0,
   ]) {
     if (width < 0) throw ArgumentError.value(width, 'width');
-    throw SSHStateError('Transport is closed');
+    throw _error;
   }
 
   @override

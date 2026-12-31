@@ -21,7 +21,11 @@ final class _FakeScp implements ScpChannel {
   final bool neverExits;
 
   final _out = StreamController<Uint8List>();
-  final _err = StreamController<Uint8List>();
+  late final StreamController<Uint8List> _err = StreamController<Uint8List>(
+    onCancel: () {
+      if (!_err.isClosed) stderrCancelledWhileOpen = true;
+    },
+  );
 
   /// Everything this device sent, in order.
   final sent = BytesBuilder(copy: false);
@@ -33,6 +37,7 @@ final class _FakeScp implements ScpChannel {
 
   var inputClosed = false;
   var closed = false;
+  var stderrCancelledWhileOpen = false;
 
   @override
   Stream<Uint8List> get stdout => _out.stream;
@@ -80,6 +85,11 @@ final class _FakeScp implements ScpChannel {
       reply([severity, ...utf8.encode('$message\n')]);
 
   void sayOnStderr(String text) => _err.add(Uint8List.fromList(utf8.encode(text)));
+
+  void failBoth(Object error) {
+    if (!_out.isClosed) _out.addError(error);
+    if (!_err.isClosed) _err.addError(error);
+  }
 
   void endOutput() {
     if (!_out.isClosed) _out.close();
@@ -157,6 +167,7 @@ void main() {
           ),
         ),
       );
+      expect(remote.stderrCancelledWhileOpen, isTrue);
     });
 
     test('a host with no scp says so rather than timing out', () async {
@@ -263,6 +274,44 @@ void main() {
       final read = await scpRead(remote, '/tmp/x', offset: 4).toList();
 
       expect(utf8.decode(read.expand((c) => c).toList()), '456789');
+    });
+
+    test('a channel error forwarded on both stdout and stderr never leaks unhandled', () async {
+      final unhandled = <Object>[];
+      Object? caught;
+      late _FakeScp remote;
+      final done = Completer<void>();
+      unawaited(
+        runZonedGuarded(
+          () async {
+            try {
+              remote = _FakeScp();
+              remote.onWrite = (r, _) =>
+                  r.failBoth(SSHStateError('channel window exceeded'));
+              try {
+                await scpRead(remote, '/etc/hosts').toList();
+              } catch (e) {
+                caught = e;
+              }
+              await Future<void>.delayed(Duration.zero);
+            } finally {
+              done.complete();
+            }
+          },
+          (error, _) => unhandled.add(error),
+        ),
+      );
+      await done.future;
+      expect(unhandled, isEmpty);
+      expect(
+        caught,
+        isA<ScpException>().having(
+          (e) => e.message,
+          'message',
+          contains('channel window exceeded'),
+        ),
+      );
+      expect(remote.stderrCancelledWhileOpen, isTrue);
     });
   });
 

@@ -39,9 +39,9 @@ import 'package:server_box/src/rust/frb_generated.dart';
 
 const _sftpChunkSize = 32 * 1024;
 
-const _sftpDownloadMaxPendingRequests = 64;
+const _sftpMaxPendingRequests = defaultMaxPendingRequests;
 
-const _sftpUploadMaxBytesOnTheWire = _sftpChunkSize * 64;
+const _sshDisconnectTimeout = Duration(seconds: 2);
 
 var _promptSequence = 0;
 
@@ -847,7 +847,7 @@ Future<void> _download(
     mainSendPort.send(const TransferStageEvent(FileTransferStage.loading));
     Loggers.app.info(
       'Transfer download started: ${from.path} (size=$size, '
-      'chunk=$_sftpChunkSize, pending=$_sftpDownloadMaxPendingRequests)',
+      'chunk=$_sftpChunkSize, pending=$_sftpMaxPendingRequests)',
     );
 
     // Beside the destination, not under its name: a download that dies
@@ -895,7 +895,7 @@ Future<void> _download(
           localFile,
           length: size,
           chunkSize: _sftpChunkSize,
-          maxPendingRequests: _sftpDownloadMaxPendingRequests,
+          maxPendingRequests: _sftpMaxPendingRequests,
           onProgress: (bytes) {
             watchdog.beat();
             emitProgress(bytes);
@@ -998,10 +998,11 @@ Future<void> _download(
     stackTrace = s;
   } finally {
     await _discard(staging);
-    await _closeSftpResources(
+    await closeSftpResources(
       remoteFile: remoteFile,
       sftp: sftp,
       client: client,
+      graceful: error == null,
       timeout: _prepareTimeout(job),
     );
   }
@@ -1134,8 +1135,8 @@ Future<void> _upload(
     remoteFile = openedRemoteFile;
     mainSendPort.send(const TransferStageEvent(FileTransferStage.loading));
     Loggers.app.info(
-      'Transfer upload started: ${to.path}, '
-      'chunk=$_sftpChunkSize, maxBytes=$_sftpUploadMaxBytesOnTheWire',
+      'Transfer upload started: ${to.path} '
+      '(chunk=$_sftpChunkSize, pending=$_sftpMaxPendingRequests)',
     );
     var lastProgress = -1;
     // The download beside this one has been bounded by the gap between its
@@ -1167,7 +1168,7 @@ Future<void> _upload(
         }
       },
       chunkSize: _sftpChunkSize,
-      maxBytesOnTheWire: _sftpUploadMaxBytesOnTheWire,
+      maxPendingRequests: _sftpMaxPendingRequests,
     );
     var linkLost = false;
     final lost = _connectionLost(client, onLost: () => linkLost = true);
@@ -1263,9 +1264,10 @@ Future<void> _upload(
     if (!replacementOutcomeUnknown && !(client?.isClosed ?? false)) {
       await _discardRemote(sftp, staging, _prepareTimeout(job));
     }
-    await _closeSftpResources(
+    await closeSftpResources(
       sftp: sftp,
       client: client,
+      graceful: error == null,
       timeout: _prepareTimeout(job),
     );
   }
@@ -1311,10 +1313,22 @@ Future<void> _copy(FileTransfer job, SendPort mainSendPort) async {
     mainSendPort.send(const TransferStageEvent(FileTransferStage.preparing));
     final watch = Stopwatch()..start();
 
-    final source = await _openBackend(job, job.from, mainSendPort, closing);
+    final source = await _openBackend(
+      job,
+      job.from,
+      mainSendPort,
+      closing,
+      graceful: () => error == null,
+    );
     final FileBackend dest;
     try {
-      dest = await _openBackend(job, job.to, mainSendPort, closing);
+      dest = await _openBackend(
+        job,
+        job.to,
+        mainSendPort,
+        closing,
+        graceful: () => error == null,
+      );
     } catch (e) {
       throw TransferDestinationFailure(e);
     }
@@ -1490,8 +1504,9 @@ Future<FileBackend> _openBackend(
   FileTransfer job,
   FileRef ref,
   SendPort mainSendPort,
-  List<Future<void> Function()> closing,
-) async {
+  List<Future<void> Function()> closing, {
+  required bool Function() graceful,
+}) async {
   switch (ref) {
     case LocalFileRef():
       return const LocalFileBackend();
@@ -1560,7 +1575,14 @@ Future<FileBackend> _openBackend(
           timeout: _prepareTimeout(job),
         );
         final openedClient = client;
-        closing.add(() async => openedClient.close());
+        closing.add(
+          () => closeTransferClient(
+            openedClient,
+            graceful:
+                graceful() && !(backend is SftpFileBackend && backend.isFenced),
+            timeout: _prepareTimeout(job),
+          ),
+        );
         closing.add(backend.close);
         return backend;
       } catch (_) {
@@ -1615,31 +1637,76 @@ Future<void> _closeRemoteFile(SftpFile file, Duration timeout) async {
   }
 }
 
-Future<void> _closeSftpResources({
+@visibleForTesting
+Future<void> closeTransferClient(
+  SSHClient client, {
+  required bool graceful,
+  required Duration timeout,
+}) async {
+  if (!graceful || client.isClosed || timeout <= Duration.zero) {
+    try {
+      client.close();
+    } catch (e, s) {
+      Loggers.app.warning('Failed to close SSH client', e, s);
+    }
+    return;
+  }
+  final limit =
+      timeout < _sshDisconnectTimeout ? timeout : _sshDisconnectTimeout;
+  try {
+    await client.disconnect().timeout(limit, onTimeout: client.close);
+  } catch (e, s) {
+    Loggers.app.warning('Failed to disconnect SSH client', e, s);
+    try {
+      client.close();
+    } catch (_) {}
+  }
+}
+
+@visibleForTesting
+Future<void> closeSftpResources({
   SftpFile? remoteFile,
   required SftpClient? sftp,
   required SSHClient? client,
+  required bool graceful,
   required Duration timeout,
 }) async {
   if (remoteFile != null && !(client?.isClosed ?? false)) {
     await _closeRemoteFile(remoteFile, timeout);
   }
 
-  // Not awaited: it completes only once the server closes the channel, and
-  // the client is closed right after anyway.
+  var canDisconnect = graceful;
   if (sftp != null) {
-    unawaited(
-      sftp.close().catchError((Object e, StackTrace s) {
+    final closing = sftp.close();
+    if (canDisconnect &&
+        client != null &&
+        !client.isClosed &&
+        timeout > Duration.zero) {
+      final limit =
+          timeout < _sshDisconnectTimeout ? timeout : _sshDisconnectTimeout;
+      try {
+        await closing.timeout(limit);
+      } catch (e, s) {
+        canDisconnect = false;
+        closing.ignore();
         Loggers.app.warning('Failed to close SFTP session', e, s);
-      }),
-    );
+      }
+    } else {
+      // Not awaited: it completes only once the server closes the channel, and
+      // the client is closed right after anyway.
+      unawaited(
+        closing.catchError((Object e, StackTrace s) {
+          Loggers.app.warning('Failed to close SFTP session', e, s);
+        }),
+      );
+    }
   }
 
   if (client != null) {
-    try {
-      client.close();
-    } catch (e, s) {
-      Loggers.app.warning('Failed to close SSH client', e, s);
-    }
+    await closeTransferClient(
+      client,
+      graceful: canDisconnect,
+      timeout: timeout,
+    );
   }
 }

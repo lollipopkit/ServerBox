@@ -17,8 +17,8 @@
 //! pointycastle computes a bit at a time and so at 1.9 MiB/s as
 //! lollipopkit/dartssh2#19 measured it — here GHASH is the CPU's carry-less multiply
 //! where there is one, and constant-time either way. ChaCha20-Poly1305 is
-//! left to pointycastle, which is fast enough at it, as is any algorithm named
-//! here that a peer does not pick.
+//! left to dartssh2's built-in pure-Dart implementation, which is fast enough
+//! at it, as is any algorithm named here that a peer does not pick.
 //!
 //! **State.** CTR carries a counter and CBC a chaining block, both across
 //! packets, so one [`SshBlockCipher`] belongs to one direction of one

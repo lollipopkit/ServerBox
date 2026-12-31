@@ -286,9 +286,14 @@ final class _ScpSession {
     // when it fails before it can say anything in the protocol — a missing
     // binary, a shell profile that printed something. Bounded, because it is
     // an error message and not an output stream.
-    _channel.stderr.listen((data) {
-      if (_stderr.length < _maxStderr) _stderr.add(data);
-    });
+    _stderrSub = _channel.stderr.listen(
+      (data) {
+        if (_stderr.length < _maxStderr) _stderr.add(data);
+      },
+      onError: (Object _, StackTrace _) {
+        // Channel errors are delivered on stdout too and handled by `_onError`.
+      },
+    );
   }
 
   final ScpChannel _channel;
@@ -298,6 +303,8 @@ final class _ScpSession {
   final Duration? timeout;
 
   late final StreamSubscription<Uint8List> _stdout;
+
+  late final StreamSubscription<Uint8List> _stderrSub;
 
   final _chunks = Queue<Uint8List>();
 
@@ -560,6 +567,7 @@ final class _ScpSession {
 
   void close() {
     _stdout.cancel().ignore();
+    _stderrSub.cancel().ignore();
     _channel.close();
   }
 }
