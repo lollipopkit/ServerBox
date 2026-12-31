@@ -29,6 +29,7 @@
 //! this boundary keeps the Dart side from having to know what any crate wanted.
 
 use ed25519_dalek::{Signer as _, Verifier as _};
+use ml_dsa::common::getrandom::SysRng;
 use ml_dsa::{
     EncodedVerifyingKey, Keypair as _, MlDsa44, MlDsa87, Seed as MlDsaSeed,
     Signature as MlDsaSignature, SigningKey as MlDsaSigningKey, VerifyingKey as MlDsaVerifyingKey,
@@ -643,7 +644,7 @@ macro_rules! mldsa_ops {
             let sk = MlDsaSigningKey::<$param>::from_seed(&seed_arr);
             let sig = sk
                 .expanded_key()
-                .sign_randomized(message, context, &mut ml_dsa::common::getrandom::SysRng)
+                .sign_randomized(message, context, &mut SysRng)
                 .map_err(|_| format!("{} signing failed", $label))?;
             Ok(sig.encode().as_slice().to_vec())
         }
