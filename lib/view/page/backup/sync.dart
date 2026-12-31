@@ -387,7 +387,7 @@ extension _SyncWidgets on _BackupPageState {
                 Colors.orange,
                 l10n.icloudBackupStateConflict,
                 last,
-                null,
+                _syncNow,
               ),
               SyncStatusDone() => (
                 Icons.check_circle,
@@ -401,7 +401,7 @@ extension _SyncWidgets on _BackupPageState {
                 Colors.orange,
                 l10n.icloudBackupStateConflict,
                 last,
-                null,
+                _syncNow,
               ),
               SyncStatusIdle() => (
                 Icons.sync,
@@ -890,8 +890,9 @@ extension _SyncActions on _BackupPageState {
   }
 
   /// Removes only auto-synced backup files (never dated manual WebDAV backups).
-  /// Uses a single [RemoteStorage.list] call so network/auth failures abort the
-  /// reset rather than silently skipping deletion as `exists()` would.
+  /// Lists remote entries up front (combining Spotlight metadata and direct
+  /// container listing on iCloud) so network/auth failures abort the reset
+  /// rather than silently skipping deletion as `exists()` would.
   Future<void> _deleteSyncedBackupFiles(RemoteStorage<Object?> rs) async {
     final targets = {Paths.bakName, ...Miscs.legacyBakFileNames};
     final Set<String> existing;
@@ -900,6 +901,8 @@ extension _SyncActions on _BackupPageState {
         final ICloud ic => {
           for (final f in await ic.list())
             if (!f.isDirectory) f.relativePath,
+          for (final item in await ic.listContents())
+            if (!item.isDirectory) item.relativePath,
         },
         _ => {
           for (final item in await rs.list())
@@ -920,6 +923,7 @@ extension _SyncActions on _BackupPageState {
       try {
         await rs.delete(name);
       } catch (e) {
+        if (ICloud.isNotFound(e)) continue;
         final status = switch (e) {
           WebdavException(:final statusCode) => statusCode,
           DioException(:final response) => response?.statusCode,

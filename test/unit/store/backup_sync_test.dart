@@ -6,6 +6,8 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' show LlmStores;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:icloud_storage_plus/icloud_storage.dart';
+import 'package:icloud_storage_plus/icloud_storage_platform_interface.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/sync/backup_restore.dart';
@@ -29,6 +31,7 @@ import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/model/server/wol_cfg.dart';
 import 'package:server_box/data/res/default.dart';
 import 'package:server_box/data/res/misc.dart';
+import 'package:server_box/data/store/schema.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/store/sync_records.dart';
 import 'package:server_box/generated/l10n/l10n_en.dart';
@@ -930,6 +933,91 @@ void main() {
     );
     expect(opened.settings['timeOut'], 42);
   });
+
+  test('BakSyncer merges iCloud BackupV2 conflicts, preserves live carried sections, and resolves without deadlock', () async {
+    final originalPlatform = ICloudStoragePlatform.instance;
+    final fakeICloud = _ConflictICloudPlatform();
+    ICloudStoragePlatform.instance = fakeICloud;
+    addTearDown(() => ICloudStoragePlatform.instance = originalPlatform);
+
+    // Prepare losing conflict backup (snippet A + carried setting 11).
+    Stores.snippet.put(const Snippet(id: 'conflict-snip', name: 'c', script: 'echo c'));
+    Stores.setting.timeout.put(11);
+    final conflictBytes = await File(await write('icloud-conflict.age')).readAsBytes();
+
+    // Prepare live backup (snippet B + carried setting 55).
+    await becomeAnotherDevice();
+    Stores.snippet.put(const Snippet(id: 'live-snip', name: 'l', script: 'echo l'));
+    Stores.setting.timeout.put(55);
+    final liveBytes = await File(await write('icloud-live.age')).readAsBytes();
+
+    // Start on a clean third device with Settings sync disabled so remote
+    // `settings` are carried via `BakSyncer._remote`.
+    await becomeAnotherDevice();
+    await SyncCategory.settings.pref.set(false);
+    await BakSyncer.forgetCheckpoint();
+
+    final ic = ICloud(containerId: 'iCloud.test.baksync.conflict');
+    fakeICloud.seed(
+      Paths.bakName,
+      liveBytes,
+      conflicts: [('v-losing', DateTime.utc(2026, 12, 31, 3, 40), conflictBytes)],
+    );
+
+    await bakSync.sync(throttleMilli: 0, rs: ic);
+
+    // Both conflict and live snippets were merged locally and re-uploaded.
+    final snippets = {for (final s in Stores.snippet.fetch()) s.id: s.script};
+    expect(snippets['conflict-snip'], 'echo c');
+    expect(snippets['live-snip'], 'echo l');
+    expect(fakeICloud.markedResolved, [(Paths.bakName, true)]);
+    expect(await ic.hasUnresolvedConflicts(Paths.bakName), isFalse);
+
+    final uploadedBytes = fakeICloud.bytesOf(Paths.bakName)!;
+    final uploadedBak = BackupV2.fromPlainBytes(
+      await (await keyOf(keyFile)).open(sealed: uploadedBytes),
+    );
+    expect(uploadedBak.snippets.keys, containsAll(['conflict-snip', 'live-snip']));
+    // Carried settings must come from the live version (55), not the older conflict (11).
+    expect(uploadedBak.settings['timeOut'], 55);
+  });
+
+  test('BakSyncer preserves iCloud conflicts when a conflict version has a newer schema', () async {
+    final originalPlatform = ICloudStoragePlatform.instance;
+    final fakeICloud = _ConflictICloudPlatform();
+    ICloudStoragePlatform.instance = fakeICloud;
+    addTearDown(() async {
+      ICloudStoragePlatform.instance = originalPlatform;
+      await BakSyncer.forgetCheckpoint();
+      bakSync.lastFailure.value = null;
+    });
+
+    Stores.setting.timeout.put(22);
+    final liveBytes = await File(await write('icloud-live-ok.age')).readAsBytes();
+    final tooNewBytes = await (await keyOf(keyFile)).seal(
+      plain: utf8.encode(
+        jsonEncode({'version': BackupV2.formatVer + 1, 'date': 1700000000000}),
+      ),
+    );
+
+    await becomeAnotherDevice();
+    await BakSyncer.forgetCheckpoint();
+
+    final ic = ICloud(containerId: 'iCloud.test.baksync.toonew');
+    fakeICloud.seed(
+      Paths.bakName,
+      liveBytes,
+      conflicts: [('v-newer-schema', DateTime.utc(2026, 12, 31, 3, 45), tooNewBytes)],
+    );
+
+    await bakSync.sync(throttleMilli: 0, rs: ic);
+
+    expect(BakSyncer.remoteTooNew.value, isA<SchemaTooNewException>());
+    expect(bakSync.lastFailure.value, isA<SchemaTooNewException>());
+    expect(fakeICloud.markedResolved, isEmpty);
+    expect(fakeICloud.bytesOf(Paths.bakName), liveBytes);
+    expect(await ic.hasUnresolvedConflicts(Paths.bakName), isTrue);
+  });
 }
 
 final class _MultiFileRemote extends RemoteStorage<String> {
@@ -1013,4 +1101,150 @@ final class _TaggedFileRemote extends _FileRemote {
   @override
   Future<String?> versionTag(String relativePath) async =>
       uploads == 0 ? null : 'etag-$uploads';
+}
+
+final class _ConflictICloudPlatform extends ICloudStoragePlatform {
+  final _files = <String, List<int>>{};
+  final _conflicts = <String, List<(String, DateTime?, List<int>)>>{};
+  final _blockedUploads = <String, List<StreamController<ICloudTransferProgress>>>{};
+  final markedResolved = <(String, bool)>[];
+  var _modified = DateTime.utc(2026, 12, 31, 3, 48);
+
+  void seed(
+    String relativePath,
+    List<int> bytes, {
+    List<(String, DateTime?, List<int>)> conflicts = const [],
+  }) {
+    _files[relativePath] = bytes;
+    _conflicts[relativePath] = [...conflicts];
+  }
+
+  List<int>? bytesOf(String relativePath) => _files[relativePath];
+
+  @override
+  Future<GatherResult> gather({
+    required String containerId,
+    StreamHandler<GatherResult>? onUpdate,
+  }) async => GatherResult(
+    files: [
+      for (final e in _files.entries)
+        ICloudFile.fromMap({
+          'relativePath': e.key,
+          'isDirectory': false,
+          'sizeInBytes': e.value.length,
+          'creationDate': _modified.millisecondsSinceEpoch / 1000,
+          'contentChangeDate': _modified.millisecondsSinceEpoch / 1000,
+          'hasUnresolvedConflicts': (_conflicts[e.key] ?? const []).isNotEmpty,
+          'downloadStatus': 'current',
+          'isDownloading': false,
+          'isUploaded': true,
+          'isUploading': false,
+        }),
+    ],
+  );
+
+  @override
+  Future<List<ContainerItem>> listContents({
+    required String containerId,
+    String? relativePath,
+  }) async {
+    final prefix = relativePath == null || relativePath.isEmpty ? '' : '$relativePath/';
+    return [
+      for (final e in _files.entries)
+        if (e.key.startsWith(prefix) && !e.key.substring(prefix.length).contains('/'))
+          ContainerItem.fromMap({
+            'relativePath': e.key,
+            'isDirectory': false,
+            'downloadStatus': 'current',
+            'isDownloading': false,
+            'isUploaded': true,
+            'isUploading': false,
+            'hasUnresolvedConflicts': (_conflicts[e.key] ?? const []).isNotEmpty,
+          }),
+    ];
+  }
+
+  @override
+  Future<void> downloadFile({
+    required String containerId,
+    required String relativePath,
+    required String localPath,
+    StreamHandler<ICloudTransferProgress>? onProgress,
+  }) async {
+    final bytes = _files[relativePath];
+    if (bytes == null) {
+      throw ICloudItemNotFoundException(
+        operation: 'downloadFile',
+        retryable: false,
+        message: 'The file does not exist',
+        relativePath: relativePath,
+      );
+    }
+    await File(localPath).writeAsBytes(bytes, flush: true);
+    onProgress?.call(const Stream.empty());
+  }
+
+  @override
+  Future<void> uploadFile({
+    required String containerId,
+    required String localPath,
+    required String relativePath,
+    StreamHandler<ICloudTransferProgress>? onProgress,
+  }) async {
+    _files[relativePath] = await File(localPath).readAsBytes();
+    _modified = _modified.add(const Duration(seconds: 1));
+    if (onProgress == null) return;
+    if ((_conflicts[relativePath] ?? const []).isNotEmpty) {
+      final ctrl = StreamController<ICloudTransferProgress>();
+      _blockedUploads.putIfAbsent(relativePath, () => []).add(ctrl);
+      onProgress(ctrl.stream);
+      return;
+    }
+    onProgress(const Stream.empty());
+  }
+
+  @override
+  Future<List<ICloudVersion>> enumerateUnresolvedConflictVersions({
+    required String containerId,
+    required String relativePath,
+  }) async => [
+    for (final c in _conflicts[relativePath] ?? const <(String, DateTime?, List<int>)>[])
+      ICloudVersion(identifier: c.$1, modificationDate: c.$2),
+  ];
+
+  @override
+  Future<void> copyConflictVersion({
+    required String containerId,
+    required String relativePath,
+    required String versionIdentifier,
+    required String destinationPath,
+  }) async {
+    final match = (_conflicts[relativePath] ?? const <(String, DateTime?, List<int>)>[])
+        .where((c) => c.$1 == versionIdentifier)
+        .firstOrNull;
+    if (match == null) {
+      throw const ICloudConflictException(
+        operation: 'copyConflictVersion',
+        retryable: false,
+        message: 'No matching conflict version',
+      );
+    }
+    await File(destinationPath).writeAsBytes(match.$3, flush: true);
+  }
+
+  @override
+  Future<void> markConflictResolved({
+    required String containerId,
+    required String relativePath,
+    bool removeOtherVersions = false,
+  }) async {
+    markedResolved.add((relativePath, removeOtherVersions));
+    if (removeOtherVersions) _conflicts[relativePath]?.clear();
+    final waiting = _blockedUploads.remove(relativePath);
+    if (waiting != null) {
+      for (final ctrl in waiting) {
+        if (!ctrl.isClosed) await ctrl.close();
+      }
+    }
+  }
 }
