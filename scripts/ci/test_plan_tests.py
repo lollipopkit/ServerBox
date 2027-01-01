@@ -111,11 +111,11 @@ class PlanTestsNativeNarrowingTest(unittest.TestCase):
         self.assertLess(len(virt), len(full))
         self.assertLessEqual(len(virt_model), len(virt))
 
-    def test_digest_api_includes_global_rust_lib_route_id_tests(self) -> None:
+    def test_digest_api_selects_native_digest_callers(self) -> None:
         selected = self._select(["crates/sbm_ffi/src/api/digest.rs"])
-        self.assertIn("test/unit/route/route_storage_test.dart", selected)
-        self.assertIn("test/unit/route/route_convergence_test.dart", selected)
-        self.assertIn("test/unit/server/server_share_test.dart", selected)
+        self.assertIn("test/unit/app/blake3_dart_test.dart", selected)
+        self.assertIn("test/unit/ssh/ssh_key_unlock_test.dart", selected)
+        self.assertNotIn("test/unit/route/route_storage_test.dart", selected)
 
     def test_sbm_ffi_api_module_narrows(self) -> None:
         selected = self._select(["crates/sbm_ffi/src/api/app_mcp.rs"])
