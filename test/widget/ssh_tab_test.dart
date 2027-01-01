@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/server/server_picker_sort.dart';
 import 'package:server_box/data/provider/ai/agent_scope.dart';

@@ -9,7 +9,7 @@ import 'package:fl_lib/generated/l10n/lib_l10n_en.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
-import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/core/ssh/auth.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
 import 'package:server_box/core/transport/dial_cancel.dart';

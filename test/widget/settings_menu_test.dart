@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/data/model/terminal/palette_codec.dart';
 import 'package:server_box/data/model/terminal/theme_mode.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';

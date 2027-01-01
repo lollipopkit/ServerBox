@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/core/ssh/mosh.dart';
 import 'package:server_box/data/model/app/float_shell.dart';
 import 'package:server_box/data/model/terminal/theme_mode.dart';
@@ -56,7 +57,7 @@ void main() {
     return UncontrolledProviderScope(
       container: container,
       child: MaterialApp(
-        localizationsDelegates: app_locale.appLocalizationsDelegates,
+        localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         builder: ResponsivePoints.builder,
         home: Builder(
@@ -296,7 +297,7 @@ void main() {
                 ).copyWith(surface: darkSurface),
                 scaffoldBackgroundColor: Colors.transparent,
               ),
-              localizationsDelegates: app_locale.appLocalizationsDelegates,
+              localizationsDelegates: appLocalizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
               builder: ResponsivePoints.builder,
               home: Builder(

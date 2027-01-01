@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/data/model/virt/virt.dart';
 import 'package:server_box/data/model/virt/virt_create.dart';
 import 'package:server_box/data/model/virt/virt_resources.dart';
@@ -207,7 +208,7 @@ void main() {
         overrides: [virtHostProvider.overrideWith2((_) => _FakeHost(kind))],
         child: MaterialApp(
           localizationsDelegates: const [
-            ...app_locale.appLocalizationsDelegates,
+            ...appLocalizationsDelegates,
           ],
           supportedLocales: AppLocalizations.supportedLocales,
           home: Builder(

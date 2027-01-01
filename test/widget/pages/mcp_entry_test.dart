@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/data/model/server/monitor/monitor_api_token.dart';
 import 'package:server_box/data/provider/app_mcp/app_mcp.dart';
 import 'package:server_box/data/provider/app_mcp/app_mcp_tokens.dart';
@@ -115,7 +116,7 @@ void main() {
       ProviderScope(
         child: MaterialApp(
           locale: const Locale('en'),
-          localizationsDelegates: app_locale.appLocalizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Builder(
             builder: (context) {

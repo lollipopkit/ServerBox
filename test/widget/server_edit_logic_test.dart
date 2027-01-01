@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/agent.dart';
 import 'package:server_box/data/model/bmc/bmc_cfg.dart';
@@ -73,7 +74,7 @@ void main() {
             builder: ResponsivePoints.builder,
             locale: const Locale('en'),
             localizationsDelegates: const [
-              ...app_locale.appLocalizationsDelegates,
+              ...appLocalizationsDelegates,
             ],
             supportedLocales: AppLocalizations.supportedLocales,
             home: Builder(
@@ -176,7 +177,7 @@ void main() {
             builder: ResponsivePoints.builder,
             locale: const Locale('en'),
             localizationsDelegates: const [
-              ...app_locale.appLocalizationsDelegates,
+              ...appLocalizationsDelegates,
             ],
             supportedLocales: AppLocalizations.supportedLocales,
             home: Builder(
@@ -252,7 +253,7 @@ void main() {
               builder: ResponsivePoints.builder,
               locale: const Locale('en'),
               localizationsDelegates: const [
-                ...app_locale.appLocalizationsDelegates,
+                ...appLocalizationsDelegates,
               ],
               supportedLocales: AppLocalizations.supportedLocales,
               home: Builder(
@@ -371,7 +372,7 @@ void main() {
             builder: ResponsivePoints.builder,
             locale: const Locale('en'),
             localizationsDelegates: const [
-              ...app_locale.appLocalizationsDelegates,
+              ...appLocalizationsDelegates,
             ],
             supportedLocales: AppLocalizations.supportedLocales,
             home: Builder(

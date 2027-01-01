@@ -186,7 +186,6 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
 
   void _syncLocale(AppLocalizations? appL10n) {
     if (appL10n == null) return;
-    l10n = appL10n;
     final next = appL10n.localeName;
     if (_lastPluginLocale != null && _lastPluginLocale != next) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -372,14 +371,14 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
       home: _introFuture == null
           ? Builder(
               builder: (context) {
-                syncAppL10n(context, onAppL10n: _syncLocale);
+                _syncLocale(syncAppL10n(context));
                 return _buildHomeWithWindowFrame();
               },
             )
           : FutureBuilder<List<IntroPageBuilder>>(
               future: _introFuture,
               builder: (context, snapshot) {
-                syncAppL10n(context, onAppL10n: _syncLocale);
+                _syncLocale(syncAppL10n(context));
 
                 Widget child;
                 var hasWindowFrame = false;

@@ -9,7 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:server_box/core/extension/context/locale.dart' as app_l10n;
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_issue.dart';
 import 'package:server_box/data/model/terminal/shell_backend.dart';
@@ -326,7 +326,7 @@ void main() {
       MaterialApp(
         locale: withToastHost ? const Locale('en') : null,
         localizationsDelegates: withToastHost
-            ? app_l10n.appLocalizationsDelegates
+            ? appLocalizationsDelegates
             : null,
         supportedLocales: withToastHost
             ? AppLocalizations.supportedLocales

@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/core/monitor/monitor_login_devices.dart';
 import 'package:server_box/data/store/local_vault_service.dart';
 import 'package:server_box/data/store/stores.dart';
