@@ -6,6 +6,7 @@ extension _SshAgentPanel on SSHPageState {
     CustomTextEditState state,
     List<ContextMenuButtonItem> defaultItems,
   ) {
+    if (!widget.args.source.supportsAgent) return defaultItems;
     final selection = _selectedTerminalText;
     if (selection.isEmpty) return defaultItems;
 
@@ -34,12 +35,10 @@ extension _SshAgentPanel on SSHPageState {
   /// The closures are what is handed over, never the terminal — a session that
   /// held the controller could reach one this page has already disposed.
   void _attachAgentHost() {
-    final spi = widget.args.spi;
-    // A terminal on this device has no server to scope a chat to. The
-    // app-wide Agent is what reaches it, through `LocalTarget`.
-    if (spi == null) return;
+    final source = widget.args.source;
+    if (!source.supportsAgent) return;
     final host = _agentHost = TerminalHost(
-      serverName: spi.name,
+      serverName: source.label,
       run: _runAiCommand,
       insert: _insertAiCommand,
       // Read per call, not captured: by the next turn the screen has moved
@@ -48,16 +47,18 @@ extension _SshAgentPanel on SSHPageState {
       programStatus: () =>
           _sess.status.describeForAgent(paneLabel: tmuxPaneLabel),
     );
-    _releaseAgentHost = TerminalHosts.register(spi.id, host);
+    _releaseAgentHost = TerminalHosts.register(source.id, host);
   }
 
-  /// Opens the Agent for this terminal's server.
+  /// Opens the Agent for this terminal.
   ///
   /// With [selection], on a new chat whose message starts as that text, for
   /// the user to say what they want to know about it: the screen itself is a
   /// tool away, and reads as the model needs it rather than once up front.
   Future<void> _showAgentPanel({String? selection}) async {
     if (!mounted) return;
+    final source = widget.args.source;
+    if (!source.supportsAgent) return;
     // The width this page has, not the window's. On anything but a phone the
     // navigation rail takes its share out of the window before a tab sees any
     // of it, and every other split in the app — both `AdaptivePanes`
@@ -68,14 +69,9 @@ extension _SshAgentPanel on SSHPageState {
     final width = context.size?.width ?? MediaQuery.sizeOf(context).width;
     final placement = agentPanelPlacementForWidth(width);
 
-    // The panel's tools act on a server, so there has to be one. A terminal on
-    // this device has none: the global Agent is what reaches it, through
-    // `LocalTarget`, and this per-server panel is not that.
-    final spi = widget.args.spi;
-    if (spi == null) return;
-    if (_agentHost case final host?) TerminalHosts.use(spi.id, host);
+    if (_agentHost case final host?) TerminalHosts.use(source.id, host);
 
-    final scope = AgentScope.terminal(spi.id);
+    final scope = AgentScope.terminal(source.id);
     if (selection != null && selection.isNotEmpty) {
       AgentChats.startNew(scope);
       Composer.draftScope = scope;
@@ -83,7 +79,7 @@ extension _SshAgentPanel on SSHPageState {
     }
 
     Widget panel(BuildContext panelContext) =>
-        _AgentPanel(scope: scope, serverName: spi.name);
+        _AgentPanel(scope: scope, serverName: source.label);
 
     if (placement == AgentPanelPlacement.bottomSheet) {
       // The panel is its own surface, so it carries the grip.
@@ -194,6 +190,15 @@ extension _SshAgentPanel on SSHPageState {
           sudoPassword: spi == null ? null : () => SudoPassword.known(spi.id),
         );
       } else if (spi != null && ref.readPresentServer(spi.id) != null) {
+        if (SpiRouteQuery.isLocalServer(spi) &&
+            !Stores.setting.agentLocalExec.fetch()) {
+          throw const SSHErr(
+            type: SSHErrType.connect,
+            message:
+                'Local command execution is disabled in Agent settings; '
+                'enable it there or insert the command into the terminal.',
+          );
+        }
         // Pure Monitor terminals (no SSH client) and Mosh terminals whose
         // bootstrap SSH client closed delegate to the server's route-ordered
         // CommandExec (Monitor `/api/v1/exec` or fresh SSH with failover).
@@ -216,6 +221,34 @@ extension _SshAgentPanel on SSHPageState {
           );
         }
         exec = maybeExec;
+      } else if (widget.args.source case LocalSource(
+        :final rootfs,
+        :final profileId,
+      )) {
+        if (!Stores.setting.agentLocalExec.fetch()) {
+          throw const SSHErr(
+            type: SSHErrType.connect,
+            message:
+                'Local command execution is disabled in Agent settings; '
+                'enable it there or insert the command into the terminal.',
+          );
+        }
+        final localExec = LocalExec.forThisDevice();
+        final matchesProfile =
+            !rootfs ||
+            (Rootfs.isReady &&
+                (profileId == null || profileId == Rootfs.selected?.id));
+        if (localExec == null ||
+            localExec.inRootfs != rootfs ||
+            !matchesProfile) {
+          throw const SSHErr(
+            type: SSHErrType.connect,
+            message:
+                'Direct command execution is not available for this terminal; '
+                'insert the command into the terminal instead.',
+          );
+        }
+        exec = localExec;
       } else {
         throw const SSHErr(
           type: SSHErrType.connect,
@@ -387,7 +420,7 @@ class _AgentPanel extends StatelessWidget {
                       Row(
                         children: [
                           Text(
-                            'SSH Agent',
+                            'Agent',
                             style: theme.textTheme.titleMedium?.copyWith(
                               fontWeight: FontWeight.w700,
                             ),

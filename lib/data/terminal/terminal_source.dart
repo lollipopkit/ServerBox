@@ -28,6 +28,9 @@ sealed class TerminalSource {
 
   /// What the shell starts with. Null where there is nothing to add.
   Map<String, String>? get environment;
+
+  /// Whether this terminal offers the embedded Agent panel.
+  bool get supportsAgent => this is! ConsoleSource;
 }
 
 /// A machine in the app's server list.
@@ -109,6 +112,22 @@ final class LocalSource extends TerminalSource {
     if (!id.startsWith('$rootfsId/')) return null;
     final tail = id.substring(rootfsId.length + 1);
     return tail.isEmpty ? null : tail;
+  }
+
+  /// Whether [id] identifies a local host or Linux rootfs terminal source.
+  static bool isLocalId(String id) =>
+      id == LocalDevice.id || id.startsWith('$rootfsId/');
+
+  /// Human-readable label for a [LocalSource.id], or null if [id] is not a
+  /// local/rootfs source id.
+  static String? labelOfId(String id) {
+    if (id == LocalDevice.id) return libL10n.device;
+    if (!id.startsWith('$rootfsId/')) return null;
+    final pid = profileIdOf(id);
+    final profile = pid == null
+        ? Rootfs.selected
+        : Rootfs.profiles.firstWhereOrNull((e) => e.id == pid);
+    return profile?.label ?? 'Linux';
   }
 
   /// Whatever the shell inherits, unless it is a guest — inside the rootfs

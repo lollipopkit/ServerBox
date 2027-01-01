@@ -1360,9 +1360,8 @@ extension _Actions on _SSHTabPageState {
     required bool wide,
     required bool textView,
   }) {
-    final onServer = current.data.spi != null;
     return [
-      if (onServer) _agentAction,
+      if (current.data.source.supportsAgent) _agentAction,
       if (wide) _snippetAction,
       if (textView) _textViewAction,
       _floatAction,

@@ -1,4 +1,6 @@
+import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/local/device.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 
 /// What a saved terminal tab names, now that there can be several Linux
@@ -52,6 +54,32 @@ void main() {
       // A server whose id happens to start with the device's would still not
       // be a system terminal, and must not be read as one.
       expect(LocalSource.profileIdOf('${LocalSource.rootfsId}x'), isNull);
+    });
+  });
+
+  group('local and rootfs id helpers', () {
+    test('recognizes device and rootfs ids but not server ids', () {
+      expect(LocalSource.isLocalId(LocalDevice.id), isTrue);
+      expect(LocalSource.isLocalId(const LocalSource(rootfs: true).id), isTrue);
+      expect(
+        LocalSource.isLocalId(
+          const LocalSource(rootfs: true, profileId: 'alpine').id,
+        ),
+        isTrue,
+      );
+      expect(LocalSource.isLocalId('some-server-id'), isFalse);
+      expect(LocalSource.isLocalId('${LocalSource.rootfsId}x'), isFalse);
+    });
+
+    test('resolves labels for device and rootfs ids', () {
+      expect(LocalSource.labelOfId(LocalDevice.id), libL10n.device);
+      expect(
+        LocalSource.labelOfId(
+          const LocalSource(rootfs: true, profileId: 'missing').id,
+        ),
+        'Linux',
+      );
+      expect(LocalSource.labelOfId('some-server-id'), isNull);
     });
   });
 }

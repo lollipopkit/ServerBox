@@ -2,24 +2,30 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
+import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' show Composer, Llm, LlmL10nX;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/data/provider/ai/agent_scope.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
 import 'package:server_box/data/provider/app/terminal_shell.dart';
 import 'package:server_box/data/provider/tag_registry.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
+import 'package:server_box/view/page/agent/view.dart';
 import 'package:server_box/view/page/setting/app_page.dart';
 import 'package:server_box/view/page/ssh/page/page.dart';
 import 'package:server_box/view/page/ssh/tab.dart';
 import 'package:server_box/view/page/ssh/widget/session_dock_scope.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_header.dart';
 import 'package:xterm_plus/core.dart';
+import 'package:xterm_plus/ui.dart';
 
 import '../helpers/route_fixture.dart';
 import '../helpers/test_db.dart';
@@ -1455,6 +1461,171 @@ void main() {
         );
         expect(tester.takeException(), isNull);
 
+        await closeAll(tester);
+      },
+    );
+
+    testWidgets(
+      'selection toolbar and AppBar Ask AI open agent sheet on server and local/rootfs terminals and are omitted on console',
+      (tester) async {
+        Stores.setting.sshTermHelpShown.put(true);
+        Llm.running.value = true;
+        addTearDown(() {
+          Llm.running.value = false;
+          Composer.draft.value = null;
+          Composer.draftScope = null;
+          AgentChats.reset();
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(SystemChannels.platform, null);
+        });
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+              if (call.method == 'Clipboard.hasStrings') {
+                return <String, bool>{'value': true};
+              }
+              return null;
+            });
+
+        final srv = seedSshServer(
+          id: 'srv-ask-ai',
+          name: 'monitor-node',
+          host: '10.7.0.2',
+          user: 'ops',
+        );
+
+        // Use 600px width (< 800px bottom-sheet breakpoint) so Ahem test glyphs
+        // do not fold the 4th toolbar item ("Ask AI") into Material's overflow menu.
+        tester.view.physicalSize = const Size(600, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        Future<void> pumpTerminal(TerminalSource source) async {
+          final session = TerminalSession(source: source);
+          addTearDown(session.close);
+          await tester.pumpWidget(
+            ProviderScope(
+              child: MaterialApp(
+                localizationsDelegates: appLocalizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                builder: ResponsivePoints.builder,
+                home: Builder(
+                  builder: (context) {
+                    l10n = AppLocalizations.of(context)!;
+                    context.setLibL10n();
+                    context.setLlmL10n();
+                    return SSHPage(
+                      args: SshPageArgs(
+                        source: source,
+                        session: session,
+                        notFromTab: true,
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          );
+          await settleFrames(tester);
+          final sshState = tester.state<SSHPageState>(find.byType(SSHPage));
+          sshState.terminal.write('alpha beta gamma');
+          await settleFrames(tester, 4);
+        }
+
+        Future<void> selectWordAndShowToolbar() async {
+          final termFinder = find.byType(TerminalView);
+          final termState = tester.state<TerminalViewState>(termFinder);
+          final render = termState.renderTerminal;
+          final cell = render.cellSize;
+          final topLeft = render.localToGlobal(Offset.zero);
+          final wordCenter =
+              topLeft + Offset(cell.width * 7.5, cell.height * 0.5);
+
+          final gesture = await tester.startGesture(
+            wordCenter,
+            kind: PointerDeviceKind.touch,
+          );
+          await tester.pump(kLongPressTimeout + const Duration(milliseconds: 1));
+          await gesture.up();
+          await settleFrames(tester, 6);
+          expect(termState.renderTerminal.selectedText?.trim(), 'beta');
+          expect(find.byType(TextSelectionToolbar), findsOneWidget);
+        }
+
+        Future<void> closeAgentSheet() async {
+          final fieldFinder = find.descendant(
+            of: find.byType(Composer),
+            matching: find.byType(TextField),
+          );
+          if (fieldFinder.evaluate().isNotEmpty) {
+            // Clear draft so Composer.dispose() removes the static ComposerDraft entry.
+            await tester.enterText(fieldFinder, '');
+            await settleFrames(tester, 2);
+          }
+          final closeFinder = find.descendant(
+            of: find.byType(ResizableSheet),
+            matching: find.byIcon(Icons.close),
+          );
+          if (closeFinder.evaluate().isNotEmpty) {
+            await tester.tap(closeFinder);
+            await settleFrames(tester, 10);
+          }
+        }
+
+        Future<void> verifyAgentSupported(TerminalSource source) async {
+          await pumpTerminal(source);
+          try {
+            // AppBar Ask AI button opens the agent sheet.
+            final appBarAskAi = find.byIcon(Icons.auto_awesome);
+            expect(appBarAskAi, findsOneWidget);
+            await tester.tap(appBarAskAi);
+            await settleFrames(tester, 10);
+            expect(find.byType(ResizableSheet), findsOneWidget);
+            expect(find.byType(AgentConversationView), findsOneWidget);
+            await closeAgentSheet();
+            expect(find.byType(ResizableSheet), findsNothing);
+
+            // Selection toolbar Ask AI opens the agent sheet with pre-filled text.
+            await selectWordAndShowToolbar();
+            expect(find.text(l10n.askAi), findsOneWidget);
+            await tester.tap(find.text(l10n.askAi));
+            await settleFrames(tester, 10);
+
+            expect(find.byType(TextSelectionToolbar), findsNothing);
+            expect(find.byType(ResizableSheet), findsOneWidget);
+            expect(find.byType(AgentConversationView), findsOneWidget);
+            expect(find.byType(Composer), findsOneWidget);
+            final fieldFinder = find.descendant(
+              of: find.byType(Composer),
+              matching: find.byType(TextField),
+            );
+            final field = tester.widget<TextField>(fieldFinder);
+            expect(field.controller?.text, '```\nbeta\n```\n\n');
+            expect(tester.takeException(), isNull);
+          } finally {
+            await closeAgentSheet();
+            await closeAll(tester);
+          }
+        }
+
+        await verifyAgentSupported(ServerSource(srv));
+        await verifyAgentSupported(const LocalSource(rootfs: true));
+        await verifyAgentSupported(
+          const LocalSource(rootfs: true, profileId: 'alpine'),
+        );
+        await verifyAgentSupported(const LocalSource());
+
+        // ConsoleSource omits Ask AI in both AppBar and selection toolbar.
+        await pumpTerminal(
+          ConsoleSource(
+            id: 'virt-console:srv:100',
+            label: 'vm-100',
+            connect: () => throw UnimplementedError(),
+          ),
+        );
+        expect(find.byIcon(Icons.auto_awesome), findsNothing);
+        await selectWordAndShowToolbar();
+        expect(find.text(l10n.askAi), findsNothing);
+        expect(tester.takeException(), isNull);
         await closeAll(tester);
       },
     );

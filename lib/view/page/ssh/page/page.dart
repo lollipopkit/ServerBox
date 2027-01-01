@@ -1346,9 +1346,7 @@ class SSHPageState extends ConsumerState<SSHPage>
           text: l10n.reconnect,
           icon: const Icon(Icons.refresh),
         ),
-      // The agent's tools all name a server, so on this device the button
-      // would look tappable and do nothing.
-      if (widget.args.spi != null)
+      if (widget.args.source.supportsAgent)
         Btn.icon(
           onTap: openAgent,
           text: l10n.askAi,

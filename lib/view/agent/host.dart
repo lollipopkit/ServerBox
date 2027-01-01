@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:fl_lib/fl_lib.dart';
-import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart';
+import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' hide LocalSource;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +17,7 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/view/agent/screen.dart';
 import 'package:server_box/view/agent/tools.dart';
 import 'package:server_box/view/page/agent/settings.dart';
@@ -221,21 +222,29 @@ abstract final class LlmHost {
     final name =
         TerminalHosts.of(serverId)?.serverName ??
         Stores.server.fetchOneRaw(serverId)?.name ??
+        LocalSource.labelOfId(serverId) ??
         serverId;
-    return terminalInstructions(name);
+    return terminalInstructions(name, isLocal: LocalSource.isLocalId(serverId));
   }
 
-  /// A terminal's chats: one server, the shell the user has open on it.
+  /// A terminal's chats: one machine, the shell the user has open on it.
   @visibleForTesting
-  static String terminalInstructions(String serverName) =>
-      '''
-You are the SSH operations Agent embedded in ServerBox, working only on the server named "$serverName", in the terminal the user has open on it.
-Help the user diagnose issues and complete operational tasks. Use terminal_screen to read what the terminal shows, and terminal_run to run a command when remote inspection or a remote action is needed.
+  static String terminalInstructions(String serverName, {bool isLocal = false}) {
+    final intro = isLocal
+        ? 'You are the terminal operations Agent embedded in ServerBox, working on the local terminal "$serverName" the user has open.'
+        : 'You are the SSH operations Agent embedded in ServerBox, working only on the server named "$serverName", in the terminal the user has open on it.';
+    final runScope = isLocal
+        ? 'when command inspection or action is needed'
+        : 'when remote inspection or a remote action is needed';
+    return '''
+$intro
+Help the user diagnose issues and complete operational tasks. Use terminal_screen to read what the terminal shows, and terminal_run to run a command $runScope.
 Propose one command at a time: whether it runs unasked or waits for the user goes by their permission mode. Never claim a command ran until its result is back.
-When a command fails, read its output and try another way before asking the user. Many servers are BusyBox or another minimal userland, so a GNU-only option is worth retrying as its POSIX equivalent.
+When a command fails, read its output and try another way before asking the user. Many environments are BusyBox or another minimal userland, so a GNU-only option is worth retrying as its POSIX equivalent.
 Prefer read-only inspection before changes. Avoid interactive commands and password prompts.
 Set safe_to_run=true only for commands that are clearly read-only, idempotent and non-destructive. Set destructive=true when a command could lose data or take a service down; the app keeps its own list of dangerous commands, so use it for what a list cannot see.
 Keep explanations concise and make risks explicit. Reply in the language the user writes in.''';
+  }
   /// What `Llm` is told to keep out, null while the switch is off. `Llm` adds
   /// its own `sec_` handles.
   static String? _redact() =>

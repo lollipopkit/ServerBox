@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart';
+import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' hide LocalSource;
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/local/device.dart';
@@ -17,6 +17,7 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/metric.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/build_data.dart';
+import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/view/agent/app_tools.dart';
 import 'package:server_box/view/agent/plugin_tools.dart';
 import 'package:server_box/view/agent/tool_preview.dart';
@@ -54,7 +55,7 @@ abstract final class AgentTools {
   static bool isLocalServerId(String id) {
     final trimmed = id.trim();
     if (trimmed.isEmpty) return false;
-    if (trimmed == LocalDevice.id) return true;
+    if (LocalSource.isLocalId(trimmed)) return true;
     final container = AppContainer.maybeContainer;
     if (container == null) return false;
     final spi = container.read(serversProvider).servers[trimmed];
@@ -65,7 +66,7 @@ abstract final class AgentTools {
     final raw = args['server_id'];
     if (raw is! String) return false;
     final id = raw.trim();
-    return id.isNotEmpty && id != LocalDevice.id && isLocalServerId(id);
+    return id.isNotEmpty && !LocalSource.isLocalId(id) && isLocalServerId(id);
   }
 
   static AgentCommand commandFor(
@@ -92,6 +93,7 @@ abstract final class AgentTools {
   static LlmShell serverShell(String id) {
     final hostShell = Platform.isWindows ? LlmShell.windows : LlmShell.posix;
     if (id == LocalDevice.id) return hostShell;
+    if (id.startsWith('${LocalSource.rootfsId}/')) return LlmShell.posix;
     final container = AppContainer.maybeContainer;
     final spi = container?.read(serversProvider).servers[id];
     if (container == null || spi == null) return LlmShell.any;
@@ -244,8 +246,7 @@ abstract base class ServerAgentTool extends ToolFunc {
   }
 }
 
-/// A command in the terminal the chat belongs to, in that shell's directory,
-/// environment and privileges.
+/// A non-interactive command on the machine the terminal belongs to.
 final class TerminalRunTool extends ToolFunc {
   const TerminalRunTool()
     : super(

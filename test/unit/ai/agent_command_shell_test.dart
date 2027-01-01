@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart';
+import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' hide LocalSource;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/local/device.dart';
@@ -12,6 +12,7 @@ import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/status.dart';
+import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/view/agent/tools.dart';
 
 import '../../helpers/route_fixture.dart';
@@ -172,5 +173,26 @@ void main() {
       tool.effectFor({'command': 'ls', 'safe_to_run': true}, 'chat-local-cfg'),
       LlmEffect.change,
     );
+
+    // Linux rootfs terminals always use POSIX shell and escalate reads as local.
+    for (final rootfsSource in const [
+      LocalSource(rootfs: true),
+      LocalSource(rootfs: true, profileId: 'alpine'),
+    ]) {
+      final chatId = 'chat-${rootfsSource.id}';
+      expect(AgentTools.serverShell(rootfsSource.id), LlmShell.posix);
+      LlmStores.chat.put(
+        ChatMeta(
+          id: chatId,
+          updatedAt: DateTime(2026),
+          scope: AgentScope.terminal(rootfsSource.id),
+        ),
+      );
+      expect(tool.targetShell({}, chatId), LlmShell.posix);
+      expect(
+        tool.effectFor({'command': 'ls', 'safe_to_run': true}, chatId),
+        LlmEffect.change,
+      );
+    }
   });
 }
