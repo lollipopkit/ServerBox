@@ -8,8 +8,7 @@ import 'package:server_box/core/local/server.dart';
 import 'package:server_box/data/model/bmc/bmc_cfg.dart';
 import 'package:server_box/data/model/bmc/bmc_credential.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
-import 'package:server_box/data/model/route/credential.dart' as rc;
-import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/custom.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -544,18 +543,12 @@ final class _CaptureSaveServersNotifier extends ServersNotifier {
   Future<void> save(
     Spi? old,
     Spi spi, {
-    Map<String, rc.Credential>? expectedOwnedCredentials,
-    Map<String, Node>? expectedOwnedNodes,
-    List<rc.Credential>? ownedCredentials,
-    List<Node>? ownedNodes,
-    Map<String, TailscaleNode> pendingTailscaleNodes = const {},
-    Set<String> clearedPendingViaNodeIds = const {},
-    PveConfig? pve,
-    BmcCfg? bmc,
-    String? sudoPassword,
-    bool updateSudoPassword = false,
+    OwnedRouteCommit? routes,
+    PveConfig? Function()? pve,
+    BmcCfg? Function()? bmc,
+    String? Function()? sudoPassword,
     bool autoRefresh = true,
   }) async {
-    _onSave((spi: spi, pve: pve, bmc: bmc));
+    _onSave((spi: spi, pve: pve?.call(), bmc: bmc?.call()));
   }
 }
