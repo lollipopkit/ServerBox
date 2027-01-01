@@ -3,6 +3,16 @@ import 'dart:collection';
 
 import 'package:server_box/data/terminal/tmux/tmux_control_protocol.dart';
 
+/// Thrown when a command is submitted to or left pending on a closed
+/// [TmuxCommandExecutor].
+final class TmuxCommandExecutorClosedException implements Exception {
+  const TmuxCommandExecutorClosedException();
+
+  @override
+  String toString() =>
+      'TmuxCommandExecutorClosedException: tmux command executor is closed';
+}
+
 /// Owns the FIFO command queue for one tmux control-mode client.
 ///
 /// This class is deliberately narrow: it knows how to enqueue a command,
@@ -57,7 +67,7 @@ final class TmuxCommandExecutor {
     List<void Function(TmuxControlCommandResult result)> onResult,
   ) {
     if (_closed) {
-      return Future.error(StateError('tmux command executor is closed'));
+      return Future.error(const TmuxCommandExecutorClosedException());
     }
     for (final cmd in commands) {
       if (cmd.contains('\n') || cmd.contains('\r')) {
@@ -115,7 +125,7 @@ final class TmuxCommandExecutor {
   /// Closes the queue and fails anything still waiting.
   void close() {
     if (_closed) return;
-    final error = StateError('tmux command executor closed');
+    const error = TmuxCommandExecutorClosedException();
     if (!_startupCompleter.isCompleted) {
       _startupCompleter.completeError(error);
     }

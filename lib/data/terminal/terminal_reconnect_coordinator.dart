@@ -239,7 +239,7 @@ final class TerminalReconnectCoordinator {
     StackTrace? stackTrace,
     bool immediate = false,
   }) {
-    Loggers.root.warning('SSH keep-alive failed', error, stackTrace);
+    Loggers.app.warning('SSH keep-alive failed', error, stackTrace);
     _missedKeepAliveCount += 1;
 
     if (!immediate && _missedKeepAliveCount < maxKeepAliveFailures) {

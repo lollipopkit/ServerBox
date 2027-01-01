@@ -196,4 +196,47 @@ void main() {
     expect(n1.refreshCalls, 1);
     expect(n2.refreshCalls, 1);
   });
+
+  testWidgets('surfaces post-load refresh error above cached notices and on empty cached list', (
+    tester,
+  ) async {
+    const s1 = Spi(id: 's1', name: 'Alpha');
+    const s2 = Spi(id: 's2', name: 'Beta');
+    final n1 = _FakeMonitorOverviewNotifier(
+      const MonitorOverviewState(
+        features: {MonitorFeature.desk},
+        notices: MonitorNotices(
+          unread: 1,
+          notices: [
+            MonitorNotice(
+              id: 21,
+              level: 'warning',
+              source: 'alert',
+              subject: 'Cached notice',
+              body: 'still visible',
+              read: false,
+            ),
+          ],
+        ),
+        error: 'refresh timeout',
+      ),
+    );
+    final n2 = _FakeMonitorOverviewNotifier(
+      const MonitorOverviewState(
+        features: {MonitorFeature.desk},
+        notices: MonitorNotices(notices: [], unread: 0),
+        error: 'empty-list refresh failed',
+      ),
+    );
+
+    await pumpView(tester, servers: [s1, s2], notifiers: {'s1': n1, 's2': n2});
+
+    expect(find.text('Cached notice'), findsOneWidget);
+    expect(find.text('refresh timeout'), findsOneWidget);
+    expect(find.text('empty-list refresh failed'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('refresh timeout')).dy,
+      lessThan(tester.getTopLeft(find.text('Cached notice')).dy),
+    );
+  });
 }

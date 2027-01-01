@@ -109,7 +109,9 @@ class _MonitorAppsViewState extends ConsumerState<MonitorAppsView> {
                 spi.name.toLowerCase().contains(needle))
               app,
       ];
-      if (ordered.isNotEmpty || desk.isNotEmpty) groups.add((spi: spi, error: null, apps: ordered, deskApps: desk));
+      if (ordered.isNotEmpty || desk.isNotEmpty || state.error != null) {
+        groups.add((spi: spi, error: state.error, apps: ordered, deskApps: desk));
+      }
     }
     if (groups.isEmpty) {
       if (waiting) return UIs.centerLoading;
@@ -128,18 +130,18 @@ class _MonitorAppsViewState extends ConsumerState<MonitorAppsView> {
         for (final group in groups)
           MonitorGroup(
             title: group.spi.name,
-            right: group.error == null ? '${group.apps.length + group.deskApps.length}' : null,
+            right: group.apps.isNotEmpty || group.deskApps.isNotEmpty
+                ? '${group.apps.length + group.deskApps.length}'
+                : null,
             children: [
               if (group.error case final error?)
                 MonitorRow(
                   leading: Icon(Icons.error_outline, color: Theme.of(context).colorScheme.error),
                   title: libL10n.fail,
                   subtitle: error,
-                )
-              else ...[
-                for (final app in group.apps) _buildRow(group.spi, app, locale),
-                for (final app in group.deskApps) _buildDeskRow(group.spi, app, locale),
-              ],
+                ),
+              for (final app in group.apps) _buildRow(group.spi, app, locale),
+              for (final app in group.deskApps) _buildDeskRow(group.spi, app, locale),
             ],
           ),
       ],

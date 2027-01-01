@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fl_lib/fl_lib.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
@@ -112,7 +113,8 @@ class WebAppsNotifier extends _$WebAppsNotifier {
         return (apps: apps, deskApps: deskApps);
       });
       if (current()) state = WebAppsState(offered: true, apps: result.apps, deskApps: result.deskApps);
-    } catch (e) {
+    } catch (e, s) {
+      Loggers.app.warning('Web apps read failed for $serverId', e, s);
       if (current()) state = WebAppsState(offered: true, apps: state.apps, deskApps: state.deskApps, error: e.toString());
     }
   }

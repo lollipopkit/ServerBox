@@ -82,9 +82,11 @@ final class _MonitorAuditNotifier extends Notifier<_MonitorAuditState> {
       state = state.copyWith(
         entries: [...state.entries, ...page.entries],
         next: page.next,
+        error: null,
         loading: false,
       );
-    } catch (e) {
+    } catch (e, s) {
+      Loggers.app.warning('Monitor audit load failed for $spiId', e, s);
       if (!ref.mounted || generation != _generation) return;
       state = state.copyWith(error: e, loading: false);
     }
@@ -179,6 +181,12 @@ class MonitorAuditView extends ConsumerWidget {
         children: [
           for (final (entry, times) in _collapseAuditRunsCached(auditState.entries))
             _AuditRow(key: ValueKey(entry.id), entry: entry, times: times),
+          if (auditState.error case final error?)
+            MonitorRow(
+              leading: Icon(Icons.error_outline, color: Theme.of(context).colorScheme.error),
+              title: libL10n.fail,
+              subtitle: '$error',
+            ),
         ],
       ),
       if (auditState.next != null)

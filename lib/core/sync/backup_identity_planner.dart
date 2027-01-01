@@ -173,17 +173,39 @@ RestoredServerGraph planRestoredServerGraph(
     };
   }
 
-  final routeCredentials = _routeCredentialsWithRestoredIds(
+  final routeCredentials = _routeEntitiesWithRestoredIds(
     backup.credentials,
     serverIds: serverIds,
-    keyIds: keyIds,
+    currentTs: Stores.credential.timestamps,
+    sharedEntries: Stores.credential.fetchShared().map(
+      (c) => (id: c.id, name: c.name, kind: c.kind.name),
+    ),
+    scopedByKind: true,
     force: force,
+    remapExtraFields: (m) {
+      final kIds = m['keyIds'];
+      if (kIds is List) {
+        m['keyIds'] = [
+          for (final id in kIds) id is String ? keyIds[id] ?? id : id,
+        ];
+      }
+    },
   );
-  final routeNodes = _routeNodesWithRestoredIds(
+  final routeNodes = _routeEntitiesWithRestoredIds(
     backup.nodes,
     serverIds: serverIds,
-    tailscaleIds: tailscaleIds,
+    currentTs: Stores.node.timestamps,
+    sharedEntries: Stores.node.fetchShared().map(
+      (n) => (id: n.id, name: n.name, kind: null),
+    ),
+    scopedByKind: false,
     force: force,
+    remapExtraFields: (m) {
+      final accId = m['accountId'];
+      if (accId is String && tailscaleIds.containsKey(accId)) {
+        m['accountId'] = tailscaleIds[accId];
+      }
+    },
   );
 
   return (
@@ -214,36 +236,39 @@ bool _lwwWins(
   return (incomingTs?[id] ?? 0) > (currentTs[id] ?? 0);
 }
 
-Map<String, Object?> _routeCredentialsWithRestoredIds(
+Map<String, Object?> _routeEntitiesWithRestoredIds(
   Map<String, Object?> raw, {
   required Map<String, String> serverIds,
-  required Map<String, String> keyIds,
+  required Map<String, int> currentTs,
+  required Iterable<({String id, String? name, String? kind})> sharedEntries,
+  required bool scopedByKind,
   required bool force,
+  void Function(Map<String, Object?> record)? remapExtraFields,
 }) {
   if (raw.isEmpty) return const {};
-  // Track occupied shared credential names per kind using LWW outcomes so
-  // surviving local shared rows reserve their names and losing incoming rows
-  // never reserve or trigger spurious renames on winning entries.
+  // Track occupied shared names (per kind when scopedByKind is true) using LWW
+  // outcomes so surviving local shared rows reserve their names and losing
+  // incoming rows never trigger spurious renames on winning entries.
   final incomingTs = EntityStore.parseTimestamps(
     raw[StoreDefaults.defaultLastUpdateTsKey],
   );
-  final currentTs = Stores.credential.timestamps;
   bool wins(String id) => _lwwWins(force, incomingTs, currentTs, id);
 
   final incomingIds = {
     for (final e in raw.entries)
       if (!isInternalStoreKey(e.key) && e.value is Map) e.key,
   };
-  final occupiedByKind = <String, Set<String>>{};
-  for (final c in Stores.credential.fetchShared()) {
-    final isUpdated = incomingIds.contains(c.id) && wins(c.id);
+  final occupiedByScope = <String?, Set<String>>{};
+  for (final entry in sharedEntries) {
+    final isUpdated = incomingIds.contains(entry.id) && wins(entry.id);
     final isDeleted =
-        !incomingIds.contains(c.id) &&
-        incomingTs.containsKey(c.id) &&
-        wins(c.id);
+        !incomingIds.contains(entry.id) &&
+        incomingTs.containsKey(entry.id) &&
+        wins(entry.id);
     if (isUpdated || isDeleted) continue;
-    if (c.name case final name?) {
-      (occupiedByKind[c.kind.name] ??= {}).add(name);
+    if (entry.name case final name?) {
+      final scope = scopedByKind ? entry.kind : null;
+      (occupiedByScope[scope] ??= <String>{}).add(name);
     }
   }
 
@@ -260,87 +285,7 @@ Map<String, Object?> _routeCredentialsWithRestoredIds(
     if (owner is String && serverIds.containsKey(owner)) {
       m['ownerServerId'] = serverIds[owner];
     }
-    final kIds = m['keyIds'];
-    if (kIds is List) {
-      m['keyIds'] = [
-        for (final id in kIds) id is String ? keyIds[id] ?? id : id,
-      ];
-    }
-    out[entry.key] = m;
-    if (!wins(entry.key)) continue;
-    if (currentTs.containsKey(entry.key)) {
-      winningUpdates[entry.key] = m;
-    } else {
-      winningInserts[entry.key] = m;
-    }
-  }
-
-  void assignUniqueSharedName(String key, Map<String, Object?> m) {
-    if (m['ownerServerId'] != null ||
-        m['name'] is! String ||
-        m['kind'] is! String) {
-      return;
-    }
-    final kind = m['kind'] as String;
-    final taken = occupiedByKind[kind] ??= <String>{};
-    var name = m['name'] as String;
-    if (taken.contains(name)) {
-      name = _freeUniqueName(name, (m['id'] as String?) ?? key, taken);
-      m['name'] = name;
-    }
-    taken.add(name);
-  }
-
-  winningUpdates.forEach(assignUniqueSharedName);
-  winningInserts.forEach(assignUniqueSharedName);
-  return out;
-}
-
-Map<String, Object?> _routeNodesWithRestoredIds(
-  Map<String, Object?> raw, {
-  required Map<String, String> serverIds,
-  required Map<String, String> tailscaleIds,
-  required bool force,
-}) {
-  if (raw.isEmpty) return const {};
-  final incomingTs = EntityStore.parseTimestamps(
-    raw[StoreDefaults.defaultLastUpdateTsKey],
-  );
-  final currentTs = Stores.node.timestamps;
-  bool wins(String id) => _lwwWins(force, incomingTs, currentTs, id);
-
-  final incomingIds = {
-    for (final e in raw.entries)
-      if (!isInternalStoreKey(e.key) && e.value is Map) e.key,
-  };
-  final occupiedNames = <String>{};
-  for (final n in Stores.node.fetchShared()) {
-    final isUpdated = incomingIds.contains(n.id) && wins(n.id);
-    final isDeleted =
-        !incomingIds.contains(n.id) &&
-        incomingTs.containsKey(n.id) &&
-        wins(n.id);
-    if (isUpdated || isDeleted) continue;
-    if (n.name case final name?) occupiedNames.add(name);
-  }
-
-  final out = <String, Object?>{};
-  final winningUpdates = <String, Map<String, Object?>>{};
-  final winningInserts = <String, Map<String, Object?>>{};
-  for (final entry in raw.entries) {
-    if (isInternalStoreKey(entry.key) || entry.value is! Map) {
-      out[entry.key] = entry.value;
-      continue;
-    }
-    final m = Map<String, Object?>.from(entry.value as Map);
-    final owner = m['ownerServerId'];
-    if (owner is String && serverIds.containsKey(owner)) {
-      m['ownerServerId'] = serverIds[owner];
-    }
-    final accId = m['accountId'];
-    if (accId is String && tailscaleIds.containsKey(accId)) {
-      m['accountId'] = tailscaleIds[accId];
-    }
+    remapExtraFields?.call(m);
     out[entry.key] = m;
     if (!wins(entry.key)) continue;
     if (currentTs.containsKey(entry.key)) {
@@ -352,16 +297,20 @@ Map<String, Object?> _routeNodesWithRestoredIds(
 
   void assignUniqueSharedName(String key, Map<String, Object?> m) {
     if (m['ownerServerId'] != null || m['name'] is! String) return;
+    final String? scope;
+    if (scopedByKind) {
+      if (m['kind'] is! String) return;
+      scope = m['kind'] as String;
+    } else {
+      scope = null;
+    }
+    final taken = occupiedByScope[scope] ??= <String>{};
     var name = m['name'] as String;
-    if (occupiedNames.contains(name)) {
-      name = _freeUniqueName(
-        name,
-        (m['id'] as String?) ?? key,
-        occupiedNames,
-      );
+    if (taken.contains(name)) {
+      name = _freeUniqueName(name, (m['id'] as String?) ?? key, taken);
       m['name'] = name;
     }
-    occupiedNames.add(name);
+    taken.add(name);
   }
 
   winningUpdates.forEach(assignUniqueSharedName);
@@ -865,43 +814,26 @@ _restoredUniqueNamedEntities<T extends Object>({
     // updates keep their existing name (applying their other field changes
     // without hitting UNIQUE(name)) and new inserts never claim a still-held
     // name.
-    final movableTargets = <String, String>{};
-    final claimedTargets = <String>{};
-    for (final entry in existingUpdates.entries) {
-      if (!wins(entry.key)) continue;
-      final name = entry.value['name'];
-      if (name is! String) continue;
-      if (claimedTargets.add(name)) {
-        movableTargets[entry.key] = name;
-      } else {
-        final local = localById[entry.key];
-        if (local != null) {
-          entry.value['name'] = nameOf(local);
-          occupiedNames.add(nameOf(local));
-        }
+    final resolved = _resolveUnblockedMovers(
+      targetNameById: {
+        for (final entry in existingUpdates.entries)
+          if (wins(entry.key) && entry.value['name'] is String)
+            entry.key: entry.value['name'] as String,
+      },
+      localNameById: {
+        for (final entry in localById.entries) entry.key: nameOf(entry.value),
+      },
+      initialBlockedNames: occupiedNames,
+    );
+    for (final id in resolved.blockedIds) {
+      final local = localById[id];
+      if (local != null) {
+        existingUpdates[id]!['name'] = nameOf(local);
       }
     }
-    var changed = true;
-    while (changed) {
-      changed = false;
-      final blocked = <String>[];
-      for (final entry in movableTargets.entries) {
-        if (occupiedNames.contains(entry.value)) {
-          blocked.add(entry.key);
-        }
-      }
-      for (final id in blocked) {
-        movableTargets.remove(id);
-        final local = localById[id];
-        if (local != null) {
-          existingUpdates[id]!['name'] = nameOf(local);
-          if (occupiedNames.add(nameOf(local))) {
-            changed = true;
-          }
-        }
-      }
-    }
-    occupiedNames.addAll(movableTargets.values);
+    occupiedNames
+      ..addAll(resolved.blockedNames)
+      ..addAll(resolved.movable.values);
 
     for (final entry in newInserts.entries) {
       if (!wins(entry.key)) continue;
@@ -946,6 +878,58 @@ String _freeUniqueName(
     final candidate = '$name ($id) $n';
     if (!occupiedNames.contains(candidate)) return candidate;
   }
+}
+
+/// Computes the maximal subset of entries in [targetNameById] whose target
+/// unique names are neither duplicated earlier in [targetNameById] nor
+/// transitively blocked by [initialBlockedNames] or the retained local names
+/// of blocked movers.
+({
+  Map<String, String> movable,
+  Set<String> blockedIds,
+  Set<String> blockedNames,
+})
+_resolveUnblockedMovers({
+  required Map<String, String> targetNameById,
+  required Map<String, String> localNameById,
+  required Set<String> initialBlockedNames,
+}) {
+  final blockedNames = Set<String>.of(initialBlockedNames);
+  final blockedIds = <String>{};
+  final movable = <String, String>{};
+  final claimedTargets = <String>{};
+  for (final entry in targetNameById.entries) {
+    if (claimedTargets.add(entry.value)) {
+      movable[entry.key] = entry.value;
+    } else {
+      blockedIds.add(entry.key);
+      final localName = localNameById[entry.key];
+      if (localName != null) blockedNames.add(localName);
+    }
+  }
+  var changed = true;
+  while (changed) {
+    changed = false;
+    final newlyBlocked = <String>[];
+    for (final entry in movable.entries) {
+      if (blockedNames.contains(entry.value)) {
+        newlyBlocked.add(entry.key);
+      }
+    }
+    for (final id in newlyBlocked) {
+      movable.remove(id);
+      blockedIds.add(id);
+      final localName = localNameById[id];
+      if (localName != null && blockedNames.add(localName)) {
+        changed = true;
+      }
+    }
+  }
+  return (
+    movable: movable,
+    blockedIds: blockedIds,
+    blockedNames: blockedNames,
+  );
 }
 
 /// Temporarily parks the names of existing rows in [store] whose current name
@@ -1003,35 +987,20 @@ Map<String, String> releaseRenamedUniqueNames<T extends Object>(
     }
   }
 
-  final movable = <String, T>{};
-  final claimedTargetNames = <String>{};
-  for (final entry in winningDecoded.entries) {
-    if (claimedTargetNames.add(nameOf(entry.value))) {
-      movable[entry.key] = entry.value;
-    } else {
-      final local = localById[entry.key];
-      if (local != null) blockedNames.add(nameOf(local));
-    }
-  }
-
-  var changed = true;
-  while (changed) {
-    changed = false;
-    final toRemove = <String>[];
-    for (final entry in movable.entries) {
-      if (blockedNames.contains(nameOf(entry.value))) {
-        toRemove.add(entry.key);
-      }
-    }
-    for (final id in toRemove) {
-      movable.remove(id);
-      final local = localById[id];
-      if (local != null && blockedNames.add(nameOf(local))) {
-        changed = true;
-      }
-    }
-  }
-  if (movable.isEmpty) return const {};
+  final resolved = _resolveUnblockedMovers(
+    targetNameById: {
+      for (final entry in winningDecoded.entries)
+        entry.key: nameOf(entry.value),
+    },
+    localNameById: {
+      for (final entry in localById.entries) entry.key: nameOf(entry.value),
+    },
+    initialBlockedNames: blockedNames,
+  );
+  if (resolved.movable.isEmpty) return const {};
+  final movable = {
+    for (final id in resolved.movable.keys) id: winningDecoded[id]!,
+  };
 
   final reservedNames = <String>{
     for (final item in localById.values) nameOf(item),

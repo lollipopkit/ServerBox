@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:server_box/src/rust/api/digest.dart';
+import 'package:server_box/core/utils/blake3.dart';
 
 /// Deterministic BLAKE3 ids for a server's own route objects, derived from
 /// its id: two devices making the same object (a lift of the same v52
@@ -14,7 +14,7 @@ abstract final class RouteIds {
       if (i > 0) bytes.add(0);
       bytes.addAll(utf8.encode(parts[i]));
     }
-    return blake3Hex(data: bytes);
+    return blake3HexDart(bytes);
   }
 
   static String sshCredential(String serverId) =>

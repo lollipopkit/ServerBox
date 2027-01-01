@@ -117,7 +117,7 @@ final class LkcThemeBlobs implements ThemeBlobStore {
     opening = () async {
       final created = await _syncFactory();
       if (gen != _generation || _userIdProvider?.call() != uid) {
-        throw StateError('LK Cloud account changed while opening theme blob store');
+        throw const ThemeBlobAccountChangedException();
       }
       _sync = created;
       _syncUserId = uid;
@@ -267,4 +267,13 @@ class ThemeBlobMissingException implements Exception {
 
   @override
   String toString() => 'Theme package $name is gone';
+}
+
+/// Thrown when the signed-in LK Cloud account changes while opening [LkcThemeBlobs].
+final class ThemeBlobAccountChangedException implements Exception {
+  const ThemeBlobAccountChangedException();
+
+  @override
+  String toString() =>
+      'LK Cloud account changed while opening theme blob store';
 }

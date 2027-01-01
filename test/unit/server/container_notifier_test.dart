@@ -69,13 +69,17 @@ final class _Server extends ServerNotifier {
   _Server(this.exec);
 
   final _Exec exec;
+  Object? ensureExecError;
 
   @override
   ServerState build(String id) =>
       ServerState(spi: sshServerFixture(id: id, name: id).spi, status: InitStatus.status);
 
   @override
-  Future<CommandExec> ensureExec({VoidCallback? onSshDial}) async => exec;
+  Future<CommandExec> ensureExec({VoidCallback? onSshDial}) async {
+    if (ensureExecError case final err?) throw err;
+    return exec;
+  }
 
   @override
   Future<CommandExec> ensureUnattendedExec() async => exec;
@@ -189,7 +193,7 @@ void main() {
     exec.onRun = (script, _) => script.contains('docker rm')
         ? const ExecResult(exitCode: 1, stdout: '', stderr: 'in use')
         : null;
-    expect(await n.delete('web', false), isNotNull);
+    expect(await n.delete('web'), isNotNull);
     expect(hooks.take(), [told('remove', ok: false)]);
 
     // Everything at once is no one container, and a command that never got
@@ -371,11 +375,14 @@ void main() {
 
         // Interactive terminal command uses interactive `sudo` (no `-S -p ''`)
         // and sets needSudo = true so the PTY prompt remains visible.
-        final prepared = await n.prepareInteractiveCommand('docker logs web');
-        expect(prepared, isNotNull);
-        expect(prepared!.needSudo, isTrue);
-        expect(prepared.command, startsWith('sudo env '));
-        expect(prepared.command, isNot(contains("-p ''")));
+        final (:command, :error) = await n.prepareInteractiveCommand(
+          'docker logs web',
+        );
+        expect(error, isNull);
+        expect(command, isNotNull);
+        expect(command!.needSudo, isTrue);
+        expect(command.command, startsWith('sudo env '));
+        expect(command.command, isNot(contains("-p ''")));
 
         // Replace saved password with a wrong one -> rejected once, then
         // unattended auto-refresh stops retrying that bad saved password.
@@ -449,6 +456,20 @@ void main() {
         final n2 = c2.read(containerProvider(_sid).notifier);
         expect(await n2.refreshContainers(), isNull);
         expect(await n2.resolveSudoLabel(), _sid);
+      },
+    );
+
+    test(
+      'prepareInteractiveCommand returns ContainerErr(noClient) when sudo probe throws',
+      () async {
+        server().ensureExecError = const SocketException('connection lost');
+        final n = notifier();
+        final (:command, :error) = await n.prepareInteractiveCommand(
+          'docker logs web',
+        );
+        expect(command, isNull);
+        expect(error?.type, ContainerErrType.noClient);
+        expect(error?.message, contains('connection lost'));
       },
     );
   });

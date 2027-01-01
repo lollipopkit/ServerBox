@@ -33,7 +33,7 @@ class MonitorNoticesView extends ConsumerWidget {
             (s) => (
               offers: s.offers(MonitorFeature.desk),
               hasUnread: (s.notices?.unread ?? 0) > 0,
-              hasBody: s.notices?.notices.isNotEmpty ?? s.error != null,
+              hasBody: (s.notices?.notices.isNotEmpty ?? false) || s.error != null,
               loading: s.notices == null && s.error == null,
             ),
           ),
@@ -121,7 +121,7 @@ class _ServerNoticesGroup extends ConsumerWidget {
     final (notices, error) = ref.watch(
       monitorOverviewProvider(spi.id).select((s) => (s.notices, s.error)),
     );
-    if (!(notices?.notices.isNotEmpty ?? error != null)) {
+    if (!((notices?.notices.isNotEmpty ?? false) || error != null)) {
       return const SizedBox.shrink();
     }
     final scheme = Theme.of(context).colorScheme;
@@ -132,13 +132,13 @@ class _ServerNoticesGroup extends ConsumerWidget {
         _ => null,
       },
       children: [
-        if (notices == null)
+        if (error != null)
           MonitorRow(
             leading: Icon(Icons.error_outline, color: scheme.error),
             title: libL10n.fail,
             subtitle: error,
-          )
-        else
+          ),
+        if (notices != null)
           for (final notice in notices.notices)
             _NoticeRow(
               key: ValueKey('${spi.id}/${notice.id}'),

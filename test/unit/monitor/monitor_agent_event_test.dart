@@ -84,23 +84,25 @@ void main() {
         MonitorAgentEvent.fromJson({'type': 'flow', 'flow': <String, dynamic>{}}),
         isNull,
       );
-      expect(
-        MonitorAgentEvent.fromJson({
-          'type': 'flow',
-          'flow': {'id': 'f1', 'title': 123},
-        }),
-        isNull,
-      );
-      expect(
-        MonitorAgentEvent.fromJson({
-          'type': 'flow',
-          'flow': {
-            'id': 'f1',
-            'model': {'provider': 'openai', 'id': 'gpt-5', 'name': 42},
-          },
-        }),
-        isNull,
-      );
+      final badTitleFlow = MonitorAgentEvent.fromJson({
+        'type': 'flow',
+        'flow': {'id': 'f1', 'title': 123},
+      });
+      expect(badTitleFlow, isA<MonitorAgentFlowEvent>());
+      expect((badTitleFlow! as MonitorAgentFlowEvent).flow.title, '');
+
+      final badModelNameFlow = MonitorAgentEvent.fromJson({
+        'type': 'flow',
+        'flow': {
+          'id': 'f1',
+          'model': {'provider': 'openai', 'id': 'gpt-5', 'name': 42},
+        },
+      });
+      expect(badModelNameFlow, isA<MonitorAgentFlowEvent>());
+      final decodedFlow = (badModelNameFlow! as MonitorAgentFlowEvent).flow;
+      expect(decodedFlow.model?.provider, 'openai');
+      expect(decodedFlow.model?.id, 'gpt-5');
+      expect(decodedFlow.model?.name, isNull);
       expect(MonitorAgentEvent.fromJson({'type': 'removed'}), isNull);
 
       final malformedPending = MonitorAgentEvent.fromJson({

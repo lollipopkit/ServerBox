@@ -11,11 +11,11 @@ SshProxy _$SshProxyFromJson(Map<String, dynamic> json) => SshProxy(
   name: json['name'] as String,
   type:
       $enumDecodeNullable(
-        _$SshProxyTypeEnumMap,
+        _$ProxyTypeEnumMap,
         json['type'],
-        unknownValue: SshProxyType.socks5,
+        unknownValue: ProxyType.socks5,
       ) ??
-      SshProxyType.socks5,
+      ProxyType.socks5,
   host: json['host'] as String,
   port: (json['port'] as num).toInt(),
   user: json['user'] as String?,
@@ -25,14 +25,11 @@ SshProxy _$SshProxyFromJson(Map<String, dynamic> json) => SshProxy(
 Map<String, dynamic> _$SshProxyToJson(SshProxy instance) => <String, dynamic>{
   'id': instance.id,
   'name': instance.name,
-  'type': _$SshProxyTypeEnumMap[instance.type]!,
+  'type': _$ProxyTypeEnumMap[instance.type]!,
   'host': instance.host,
   'port': instance.port,
   'user': instance.user,
   'pwd': instance.pwd,
 };
 
-const _$SshProxyTypeEnumMap = {
-  SshProxyType.socks5: 'socks5',
-  SshProxyType.http: 'http',
-};
+const _$ProxyTypeEnumMap = {ProxyType.socks5: 'socks5', ProxyType.http: 'http'};

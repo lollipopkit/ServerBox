@@ -34,7 +34,7 @@ const _pwd = 'a-passphrase';
 const _keyMaterial = '-----BEGIN OPENSSH PRIVATE KEY-----\nshared\n-----END-----';
 
 /// A payload as a sender's device would produce one, key included.
-String _payload() {
+Future<String> _payload() {
   final fx = sshServerFixture(
     id: 'shared1',
     name: 'shared-server',
@@ -44,7 +44,7 @@ String _payload() {
     pwd: 'hunter2',
     keyId: 'k1',
   );
-  return ServerShareCodec.encode(
+  return ServerShareCodec.encodeAsync(
     ServerShare(
       version: ServerShare.formatVer,
       spi: fx.spi,
@@ -55,8 +55,6 @@ String _payload() {
       ],
     ),
     _pwd,
-    // The cheaper of the two costs. Which carrier the payload came from is not
-    // what this is about, and 600k rounds per case is a minute of test time.
     ShareCarrier.file,
   );
 }
@@ -115,7 +113,8 @@ void main() {
   testWidgets('the passphrase typed in is the one it decrypts with', (
     tester,
   ) async {
-    await open(tester, _payload());
+    final text = await tester.runAsync(_payload);
+    await open(tester, text!);
 
     expect(find.byType(TextField), findsOneWidget);
     await tester.enterText(find.byType(TextField), _pwd);
@@ -146,7 +145,8 @@ void main() {
   });
 
   testWidgets('a code pasted as it is shown keeps every digit', (tester) async {
-    await open(tester, _payload(), digitsOnly: true);
+    final text = await tester.runAsync(_payload);
+    await open(tester, text!, digitsOnly: true);
     final field = find.byType(EditableText);
     await tester.enterText(field, ' 123 456 ');
     await tester.pump();
@@ -159,7 +159,8 @@ void main() {
   });
 
   testWidgets('declining the preview writes nothing', (tester) async {
-    await open(tester, _payload());
+    final text = await tester.runAsync(_payload);
+    await open(tester, text!);
     await tester.enterText(find.byType(TextField), _pwd);
     await tester.pump();
     await tester.tap(find.text(libL10n.ok).last);
@@ -176,7 +177,8 @@ void main() {
   testWidgets('a wrong passphrase writes nothing and does not preview', (
     tester,
   ) async {
-    await open(tester, _payload());
+    final text = await tester.runAsync(_payload);
+    await open(tester, text!);
     await tester.enterText(find.byType(TextField), 'not-it');
     await tester.pump();
     await tester.tap(find.text(libL10n.ok).last);
@@ -189,7 +191,8 @@ void main() {
   testWidgets('cancelling the passphrase asks for nothing else', (
     tester,
   ) async {
-    await open(tester, _payload());
+    final text = await tester.runAsync(_payload);
+    await open(tester, text!);
     await tester.tap(find.text(libL10n.cancel).last);
     await settle(tester);
 

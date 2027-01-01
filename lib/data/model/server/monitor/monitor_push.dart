@@ -51,8 +51,14 @@ class MonitorPushEntry {
 
   factory MonitorPushEntry.fromJson(Map<String, dynamic> json, int index) {
     return MonitorPushEntry(
-      name: json['name'] as String? ?? '',
-      pushType: json['push_type'] as String? ?? '',
+      name: switch (json['name']) {
+        final String s => s,
+        _ => '',
+      },
+      pushType: switch (json['push_type']) {
+        final String s => s,
+        _ => '',
+      },
       config: switch (json['config']) {
         final Map<String, dynamic> config => Map.of(config),
         _ => const {},
@@ -117,7 +123,10 @@ class MonitorPushList {
         ],
         _ => const [],
       },
-      pushRate: json['push_rate'] as String?,
+      pushRate: switch (json['push_rate']) {
+        final String s => s,
+        _ => null,
+      },
       pushTypes: switch (json['push_types']) {
         final List<Object?> list => list.whereType<String>().toList(),
         _ => const [],
@@ -146,7 +155,10 @@ class MonitorPushTestResult {
   factory MonitorPushTestResult.fromJson(Map<String, dynamic> json) {
     return MonitorPushTestResult(
       ok: json['ok'] == true,
-      error: json['error'] as String?,
+      error: switch (json['error']) {
+        final String s => s,
+        _ => null,
+      },
     );
   }
 }

@@ -321,7 +321,7 @@ CREATE TABLE IF NOT EXISTS "server_route" (
       final proxy = SshProxy(
         id: r['id'] as String,
         name: r['name'] as String,
-        type: SshProxyType.fromName(r['type']),
+        type: ProxyType.fromName(r['type']),
         host: r['host'] as String,
         port: r['port'] as int,
         user: r['user'] as String?,

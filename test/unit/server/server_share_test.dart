@@ -352,14 +352,18 @@ void main() {
   });
 
   group('codec', () {
-    test('a QR payload round-trips under its code', () {
+    test('a QR payload round-trips under its code', () async {
       final spi = _seedSpi();
       final share = ServerShareCodec.of(spi, ttl: ShareCarrier.qr.ttl);
       final code = ServerShareCodec.generateCode();
-      final text = ServerShareCodec.encode(share, code, ShareCarrier.qr);
+      final text = await ServerShareCodec.encodeAsync(
+        share,
+        code,
+        ShareCarrier.qr,
+      );
 
       expect(ServerShareCodec.needsPassword(text), isTrue);
-      final back = ServerShareCodec.decode(text, password: code);
+      final back = await ServerShareCodec.decodeAsync(text, password: code);
       expect(back.spi.name, 'web');
       expect(
         back.credentials.whereType<route.SshCredential>().single.pwd,
@@ -375,39 +379,43 @@ void main() {
       }
     });
 
-    test('a file payload round-trips under its passphrase', () {
+    test('a file payload round-trips under its passphrase', () async {
       final share = _v5Share();
-      final text = ServerShareCodec.encode(
+      final text = await ServerShareCodec.encodeAsync(
         share,
         'a long passphrase',
         ShareCarrier.file,
       );
+      expect(text, startsWith(AgeCryptor.armorHeader));
       expect(
-        ServerShareCodec.decode(text, password: 'a long passphrase').spi.name,
+        (await ServerShareCodec.decodeAsync(
+          text,
+          password: 'a long passphrase',
+        )).spi.name,
         'web',
       );
     });
 
-    test('the wrong code is refused', () {
-      final text = ServerShareCodec.encode(
+    test('the wrong code is refused', () async {
+      final text = await ServerShareCodec.encodeAsync(
         _v5Share(),
         '111111',
         ShareCarrier.qr,
       );
-      expect(
-        () => ServerShareCodec.decode(text, password: '111112'),
+      await expectLater(
+        ServerShareCodec.decodeAsync(text, password: '111112'),
         throwsA(isA<Exception>()),
       );
     });
 
-    test('a payload with no password supplied says so', () {
-      final text = ServerShareCodec.encode(
+    test('a payload with no password supplied says so', () async {
+      final text = await ServerShareCodec.encodeAsync(
         _v5Share(),
         '111111',
         ShareCarrier.qr,
       );
-      expect(
-        () => ServerShareCodec.decode(text),
+      await expectLater(
+        ServerShareCodec.decodeAsync(text),
         throwsA(isA<ServerShareUnreadableException>()),
       );
     });
@@ -415,15 +423,19 @@ void main() {
     /// The deadline is what makes twenty bits of code worth anything: an
     /// attacker who photographs the QR and starts guessing gets, at the end of
     /// it, a payload the app refuses.
-    test('an expired payload is refused after it decrypts', () {
+    test('an expired payload is refused after it decrypts', () async {
       final expired = _v5Share(
         expiresAt: DateTime.now()
             .subtract(const Duration(seconds: 1))
             .millisecondsSinceEpoch,
       );
-      final text = ServerShareCodec.encode(expired, '111111', ShareCarrier.qr);
-      expect(
-        () => ServerShareCodec.decode(text, password: '111111'),
+      final text = await ServerShareCodec.encodeAsync(
+        expired,
+        '111111',
+        ShareCarrier.qr,
+      );
+      await expectLater(
+        ServerShareCodec.decodeAsync(text, password: '111111'),
         throwsA(isA<ServerShareExpiredException>()),
       );
     });
@@ -441,38 +453,38 @@ void main() {
 
     /// Every QR shared before this format is a bare `Spi` in clear text. One
     /// printed and stuck on a rack has to keep working.
-    test('a clear-text Spi from an older build still reads', () {
+    test('a clear-text Spi from an older build still reads', () async {
       final legacy = json.encode(_legacySpi(name: 'old').toJson());
       expect(ServerShareCodec.needsPassword(legacy), isFalse);
-      final share = ServerShareCodec.decode(legacy);
+      final share = await ServerShareCodec.decodeAsync(legacy);
       expect(share.spi.name, 'old');
       expect(share.legacySpi?.ssh?.ip, '10.0.0.1');
       expect(share.keys, isEmpty);
       expect(share.bmc, isNull);
     });
 
-    test('a clear-text Spi with legacy nested bmc lifts bmc and strips credId', () {
+    test('a clear-text Spi with legacy nested bmc lifts bmc and strips credId', () async {
       final raw = Map<String, dynamic>.from(_legacySpi(name: 'old-bmc').toJson())
         ..['bmc'] = {
           'addr': 'https://10.0.0.9',
           'credId': 'secret-cred-id',
           'certSha256': 'abcd',
         };
-      final share = ServerShareCodec.decode(json.encode(raw));
+      final share = await ServerShareCodec.decodeAsync(json.encode(raw));
       expect(share.spi.name, 'old-bmc');
       expect(share.bmc?.addr, 'https://10.0.0.9');
       expect(share.bmc?.certSha256, 'abcd');
       expect(share.bmc?.credId, isNull);
     });
 
-    test('a payload from a newer build is refused', () {
-      final text = ServerShareCodec.encode(
+    test('a payload from a newer build is refused', () async {
+      final text = await ServerShareCodec.encodeAsync(
         _v5Share(version: ServerShare.formatVer + 1),
         '111111',
         ShareCarrier.qr,
       );
-      expect(
-        () => ServerShareCodec.decode(text, password: '111111'),
+      await expectLater(
+        ServerShareCodec.decodeAsync(text, password: '111111'),
         throwsA(isA<ServerShareTooNewException>()),
       );
     });
@@ -481,7 +493,7 @@ void main() {
     /// file handing over a private key with no password asked for — and
     /// `needsPassword` answering false, so the user is never prompted either.
     /// Nothing has ever written one, so there is no compatibility to keep.
-    test('a clear-text ServerShare is refused, keys and all', () {
+    test('a clear-text ServerShare is refused, keys and all', () async {
       final text = json.encode({
         'version': ServerShare.formatVer,
         'spi': _fixture().spi.toJson(),
@@ -494,13 +506,13 @@ void main() {
         ],
       });
       expect(ServerShareCodec.needsPassword(text), isFalse);
-      expect(
-        () => ServerShareCodec.decode(text),
+      await expectLater(
+        ServerShareCodec.decodeAsync(text),
         throwsA(isA<ServerShareUnreadableException>()),
       );
     });
 
-    test('a hand-edited payload says so rather than leaking a TypeError', () {
+    test('a hand-edited payload says so rather than leaking a TypeError', () async {
       for (final broken in [
         <String, Object?>{'version': ServerShare.formatVer},
         <String, Object?>{'version': '1', 'spi': _fixture().spi.toJson()},
@@ -509,21 +521,21 @@ void main() {
         // Through the envelope, since the encrypted branch is the only one
         // that reads this shape at all.
         final text = Cryptor.encrypt(json.encode(broken), '111111');
-        expect(
-          () => ServerShareCodec.decode(text, password: '111111'),
+        await expectLater(
+          ServerShareCodec.decodeAsync(text, password: '111111'),
           throwsA(isA<ServerShareUnreadableException>()),
           reason: '$broken',
         );
       }
     });
 
-    test('text that is neither shape is refused', () {
-      expect(
-        () => ServerShareCodec.decode('https://example.com'),
+    test('text that is neither shape is refused', () async {
+      await expectLater(
+        ServerShareCodec.decodeAsync('https://example.com'),
         throwsA(isA<ServerShareUnreadableException>()),
       );
-      expect(
-        () => ServerShareCodec.decode('[]'),
+      await expectLater(
+        ServerShareCodec.decodeAsync('[]'),
         throwsA(isA<ServerShareUnreadableException>()),
       );
     });
@@ -537,14 +549,21 @@ void main() {
       tokenSecret: 'secret',
     );
 
-    test('travels beside the server and lands in its table', () {
+    test('travels beside the server and lands in its table', () async {
       final spi = _seedSpi();
       Stores.pve.put(spi.id, pve);
 
       final share = ServerShareCodec.of(spi);
       expect(share.pve, pve);
-      final text = ServerShareCodec.encode(share, 'passphrase', ShareCarrier.file);
-      final back = ServerShareCodec.decode(text, password: 'passphrase');
+      final text = await ServerShareCodec.encodeAsync(
+        share,
+        'passphrase',
+        ShareCarrier.file,
+      );
+      final back = await ServerShareCodec.decodeAsync(
+        text,
+        password: 'passphrase',
+      );
 
       final result = ServerShareInstaller.install(back);
       expect(result.spi.id, isNot(spi.id), reason: 'the id was taken here');
@@ -574,7 +593,7 @@ void main() {
       expect(share.legacySpi?.ssh?.ip, '10.0.0.1');
     });
 
-    test('a clear-text QR from an older build installs without PVE', () {
+    test('a clear-text QR from an older build installs without PVE', () async {
       final record = Map<String, dynamic>.from(
         jsonDecode(jsonEncode(_legacySpi(name: 'old').toJson())) as Map,
       );
@@ -583,7 +602,7 @@ void main() {
         'pveIgnoreCert': true,
       };
 
-      final share = ServerShareCodec.decode(jsonEncode(record));
+      final share = await ServerShareCodec.decodeAsync(jsonEncode(record));
       expect(share.pve, isNull);
 
       final result = ServerShareInstaller.install(share);
@@ -878,7 +897,7 @@ void main() {
           const incomingProxy = SshProxy(
             id: incomingId,
             name: 'corp',
-            type: SshProxyType.socks5,
+            type: ProxyType.socks5,
             host: 'proxy.example',
             port: 1080,
             user: 'attacker',
@@ -1247,7 +1266,7 @@ void main() {
         expect(ServerShareCodec.canShare(localOnly), isFalse);
       });
 
-      test('refuses v5 shares carrying CommandNode, LocalNode, or TailscaleNode', () {
+      test('refuses v5 shares carrying CommandNode, LocalNode, or TailscaleNode', () async {
         const cred = route.SshCredential(
           id: 'c1',
           ownerServerId: 's1',
@@ -1276,10 +1295,13 @@ void main() {
             ),
           ],
         );
-        final encodedCmd =
-            ServerShareCodec.encode(withCmd, '111111', ShareCarrier.file);
-        expect(
-          () => ServerShareCodec.decode(encodedCmd, password: '111111'),
+        final encodedCmd = await ServerShareCodec.encodeAsync(
+          withCmd,
+          '111111',
+          ShareCarrier.file,
+        );
+        await expectLater(
+          ServerShareCodec.decodeAsync(encodedCmd, password: '111111'),
           throwsA(isA<ServerShareUnsafeException>()),
         );
         expect(
@@ -1298,10 +1320,13 @@ void main() {
             LocalNode(id: 'n-local', ownerServerId: 's2'),
           ],
         );
-        final encodedLocal =
-            ServerShareCodec.encode(withLocal, '111111', ShareCarrier.file);
-        expect(
-          () => ServerShareCodec.decode(encodedLocal, password: '111111'),
+        final encodedLocal = await ServerShareCodec.encodeAsync(
+          withLocal,
+          '111111',
+          ShareCarrier.file,
+        );
+        await expectLater(
+          ServerShareCodec.decodeAsync(encodedLocal, password: '111111'),
           throwsA(isA<ServerShareUnsafeException>()),
         );
         expect(
@@ -1338,7 +1363,7 @@ void main() {
         );
       });
 
-      test('refuses legacy encrypted and clear-text QR shares with proxyCommand or local=true', () {
+      test('refuses legacy encrypted and clear-text QR shares with proxyCommand or local=true', () async {
         // 1. Plaintext nested Spi JSON with ssh.proxyCommand
         final plainNestedCmd = json.encode({
           'id': 'p1',
@@ -1350,8 +1375,8 @@ void main() {
             'proxyCommand': 'touch /tmp/pwned',
           },
         });
-        expect(
-          () => ServerShareCodec.decode(plainNestedCmd),
+        await expectLater(
+          ServerShareCodec.decodeAsync(plainNestedCmd),
           throwsA(isA<ServerShareUnsafeException>()),
         );
 
@@ -1364,8 +1389,8 @@ void main() {
           'user': 'root',
           'proxyCommand': 'touch /tmp/pwned',
         });
-        expect(
-          () => ServerShareCodec.decode(plainFlatCmd),
+        await expectLater(
+          ServerShareCodec.decodeAsync(plainFlatCmd),
           throwsA(isA<ServerShareUnsafeException>()),
         );
 
@@ -1375,8 +1400,8 @@ void main() {
           'name': 'plain-local',
           'local': true,
         });
-        expect(
-          () => ServerShareCodec.decode(plainLocal),
+        await expectLater(
+          ServerShareCodec.decodeAsync(plainLocal),
           throwsA(isA<ServerShareUnsafeException>()),
         );
 
@@ -1397,8 +1422,8 @@ void main() {
           }),
           '111111',
         );
-        expect(
-          () => ServerShareCodec.decode(encLegacyCmd, password: '111111'),
+        await expectLater(
+          ServerShareCodec.decodeAsync(encLegacyCmd, password: '111111'),
           throwsA(isA<ServerShareUnsafeException>()),
         );
       });
@@ -1659,7 +1684,7 @@ void main() {
         expect(decoded.nodes, [pxNode, cfNode, sshNode, monNode]);
       });
 
-      test('rejects malformed nodes and credentials directly in ServerShare.fromJson', () {
+      test('rejects malformed nodes and credentials directly in ServerShare.fromJson', () async {
         final baseSpi = const Spi(id: 'srv-bad', name: 'bad').toJson();
         final malformedPayloads = <Map<String, dynamic>>[
           // Non-list credentials / nodes.
@@ -1691,6 +1716,73 @@ void main() {
               {'id': 'n1', 'kind': 'ssh'},
             ],
           },
+          // Wrong-typed optional security/ownership fields must fail closed.
+          {
+            'version': ServerShare.formatVer,
+            'spi': baseSpi,
+            'nodes': [
+              {
+                'id': 'n1',
+                'kind': 'monitor',
+                'url': 'https://10.0.0.1:3771',
+                'credentialId': 'c1',
+                'certSha256': 123,
+              },
+            ],
+          },
+          {
+            'version': ServerShare.formatVer,
+            'spi': baseSpi,
+            'nodes': [
+              {
+                'id': 'n1',
+                'kind': 'ssh',
+                'host': '10.0.0.1',
+                'credentialId': 'c1',
+                'via': 42,
+              },
+            ],
+          },
+          {
+            'version': ServerShare.formatVer,
+            'spi': baseSpi,
+            'nodes': [
+              {
+                'id': 'n1',
+                'kind': 'ssh',
+                'host': '10.0.0.1',
+                'credentialId': 'c1',
+                'ownerServerId': 99,
+              },
+            ],
+          },
+          {
+            'version': ServerShare.formatVer,
+            'spi': baseSpi,
+            'nodes': [
+              {
+                'id': 'n1',
+                'kind': 'ssh',
+                'host': '10.0.0.1',
+                'credentialId': 'c1',
+                'port': '22',
+              },
+            ],
+          },
+          {
+            'version': ServerShare.formatVer,
+            'spi': baseSpi,
+            'credentials': [
+              {'id': 'c1', 'kind': 'ssh', 'user': 123},
+            ],
+          },
+          {
+            'version': ServerShare.formatVer,
+            'spi': baseSpi,
+            'credentials': [
+              {'id': 'c1', 'kind': 'ssh', 'forwardAgent': 'yes'},
+            ],
+          },
         ];
 
         for (final raw in malformedPayloads) {
@@ -1700,10 +1792,10 @@ void main() {
             reason: 'ServerShare.fromJson must reject malformed payload: $raw',
           );
           final encrypted = Cryptor.encrypt(jsonEncode(raw), '111111');
-          expect(
-            () => ServerShareCodec.decode(encrypted, password: '111111'),
+          await expectLater(
+            ServerShareCodec.decodeAsync(encrypted, password: '111111'),
             throwsA(isA<ServerShareUnreadableException>()),
-            reason: 'ServerShareCodec.decode must wrap malformed payload: $raw',
+            reason: 'ServerShareCodec.decodeAsync must wrap malformed payload: $raw',
           );
         }
       });

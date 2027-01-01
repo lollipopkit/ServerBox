@@ -208,10 +208,27 @@ class _AgentCard extends ConsumerWidget {
       rules = overview.error == null
           ? _line(Icons.hourglass_empty, libL10n.loadingEllipsis, null)
           : _line(Icons.error_outline, '${libL10n.fail}: ${overview.error}', scheme.error);
-    } else if (alerts.alerts.isEmpty) {
-      rules = _line(Icons.check_circle_outline, l10n.monitorAlertsNone, Colors.green);
     } else {
-      rules = Column(children: [for (final alert in alerts.alerts) _AlertLine(alert: alert)]);
+      final errorLine = overview.error == null
+          ? null
+          : _line(Icons.error_outline, '${libL10n.fail}: ${overview.error}', scheme.error);
+      if (alerts.alerts.isEmpty) {
+        rules = errorLine == null
+            ? _line(Icons.check_circle_outline, l10n.monitorAlertsNone, Colors.green)
+            : Column(
+                children: [
+                  errorLine,
+                  _line(Icons.check_circle_outline, l10n.monitorAlertsNone, Colors.green),
+                ],
+              );
+      } else {
+        rules = Column(
+          children: [
+            ?errorLine,
+            for (final alert in alerts.alerts) _AlertLine(alert: alert),
+          ],
+        );
+      }
     }
 
     return CardX(

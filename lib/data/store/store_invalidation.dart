@@ -29,6 +29,7 @@ abstract final class StoreInvalidation {
     Set<InvalidatedStore> invalidated, {
     StoreBeforeSnapshot? before,
     bool fromSync = false,
+    bool cascadeServerDependents = true,
   }) {
     final servers = invalidated.contains(InvalidatedStore.servers);
     final serverOrder = invalidated.contains(InvalidatedStore.serverOrder);
@@ -66,30 +67,35 @@ abstract final class StoreInvalidation {
     if (nodes) Stores.node.invalidate(fromSync: fromSync);
     if (tailscale) Stores.tailscaleAccount.invalidate(fromSync: fromSync);
     if (bmcCredentials) Stores.bmcCredential.invalidate(fromSync: fromSync);
+    final cascadedDependents = servers && cascadeServerDependents;
     if (servers) {
       Stores.server.invalidate(fromSync: fromSync);
       if (!routeCredentials) Stores.credential.invalidate(fromSync: fromSync);
       if (!nodes) Stores.node.invalidate(fromSync: fromSync);
-      // A server delete cascades or unlinks these rows even when their own
-      // pass had no separate write.
-      Stores.portForward.invalidate(fromSync: fromSync);
-      Stores.remoteDesktop.invalidate(fromSync: fromSync);
-      Stores.snippet.invalidate(fromSync: fromSync);
-      Stores.pve.invalidate();
-      Stores.bmcTarget.invalidate(fromSync: fromSync);
-      Stores.serverDist.invalidate();
-      ConnectionStatsStore.invalidateCache();
+      if (cascadedDependents) {
+        // A server delete cascades or unlinks these rows even when their own
+        // pass had no separate write.
+        Stores.portForward.invalidate(fromSync: fromSync);
+        Stores.remoteDesktop.invalidate(fromSync: fromSync);
+        Stores.snippet.invalidate(fromSync: fromSync);
+        Stores.pve.invalidate();
+        Stores.bmcTarget.invalidate(fromSync: fromSync);
+        Stores.serverDist.invalidate();
+        ConnectionStatsStore.invalidateCache();
+      }
     } else if (keys || tailscale || routeCredentials || nodes) {
       Stores.server.invalidate(fromSync: fromSync);
     }
-    if ((bmcTargets || bmcCredentials) && !servers) {
+    if ((bmcTargets || bmcCredentials) && !cascadedDependents) {
       Stores.bmcTarget.invalidate(fromSync: fromSync);
     }
-    if (snippets && !servers) Stores.snippet.invalidate(fromSync: fromSync);
-    if (portForwards && !servers) {
+    if (snippets && !cascadedDependents) {
+      Stores.snippet.invalidate(fromSync: fromSync);
+    }
+    if (portForwards && !cascadedDependents) {
       Stores.portForward.invalidate(fromSync: fromSync);
     }
-    if (remoteDesktops && !servers) {
+    if (remoteDesktops && !cascadedDependents) {
       Stores.remoteDesktop.invalidate(fromSync: fromSync);
     }
 
@@ -103,7 +109,8 @@ abstract final class StoreInvalidation {
         if (keys) ReloadedStore.keys,
         if (tailscale) ReloadedStore.tailscaleAccounts,
         if (bmcCredentials) ReloadedStore.bmcCredentials,
-        if (bmcTargets || servers || bmcCredentials) ReloadedStore.bmcTargets,
+        if (bmcTargets || (servers && cascadeServerDependents) || bmcCredentials)
+          ReloadedStore.bmcTargets,
         if (containers) ReloadedStore.containers,
       },
       before: before,

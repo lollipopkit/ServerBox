@@ -302,4 +302,43 @@ void main() {
     await tester.pump();
     expect(notifier.liveCalls, beforeRefresh + 1);
   });
+
+  testWidgets('surfaces post-load refresh error above cached live groups', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    const spi = Spi(id: 's1', name: 'Alpha');
+    var calls = 0;
+    final notifier = _FakeMonitorOverviewNotifier(
+      onLive: () async {
+        calls++;
+        if (calls == 1) {
+          return const MonitorLive(
+            sessions: [
+              MonitorLiveSession(id: 'sess-1', what: 'cached-shell', attached: true),
+            ],
+          );
+        }
+        throw Exception('refresh dropped');
+      },
+    );
+
+    await pumpView(tester, spi: spi, notifier: notifier);
+    await tester.pump();
+    expect(find.text('cached-shell'), findsOneWidget);
+
+    await tester.tap(find.byTooltip(libL10n.refresh));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('cached-shell'), findsOneWidget);
+    expect(find.textContaining('refresh dropped'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.textContaining('refresh dropped')).dy,
+      lessThan(tester.getTopLeft(find.text('cached-shell')).dy),
+    );
+  });
 }

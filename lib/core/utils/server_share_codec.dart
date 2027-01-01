@@ -39,14 +39,17 @@ enum ShareCarrier {
   /// phone, paid once per share and once per scan.
   qr(iterations: 600000, ttl: Duration(minutes: 10)),
 
-  /// What a backup gets, against a passphrase the user chose. No deadline: a
-  /// file is saved to be opened later, and expiring it would only mean the
-  /// user's own copy stopped working.
-  file(iterations: Cryptor.defaultIterations, ttl: null);
+  /// Armored `age` (`AgeCryptor`, scrypt workFactor 17), matching backups,
+  /// against a passphrase the user chose. No deadline: a file is saved to be
+  /// opened later, and expiring it would only mean the user's own copy stopped
+  /// working.
+  file(iterations: null, ttl: null);
 
   const ShareCarrier({required this.iterations, required this.ttl});
 
-  final int iterations;
+  /// PBKDF2 iteration count for [qr] (`Cryptor` V02); null for [file]
+  /// (`AgeCryptor` scrypt).
+  final int? iterations;
   final Duration? ttl;
 }
 
@@ -388,35 +391,31 @@ abstract final class ServerShareCodec {
     return out.takeBytes();
   }
 
-  static String encode(
-    ServerShare share,
-    String password,
-    ShareCarrier carrier,
-  ) {
-    return Cryptor.encryptBytes(
-      _pack(json.encode(share.toJson())),
-      password,
-      iterations: carrier.iterations,
-    );
-  }
-
-  /// [encode] on another isolate.
+  /// Encodes [share] on a background isolate.
   ///
-  /// 600k rounds of PBKDF2 is most of a second, which on the isolate drawing
-  /// frames is the share button appearing not to work. `compute`, not
-  /// `Computer.shared`, for the reason `ssh_key_unlock` gives: the shared one
-  /// has to be turned on and is not under `flutter test`.
+  /// [ShareCarrier.file] (`.sbxsrv`) writes armored `age` via [AgeCryptor]
+  /// (scrypt workFactor 17). [ShareCarrier.qr] uses compact PBKDF2-600k
+  /// `Cryptor` V02 so a server + Ed25519 key still fits within [qrCapacity].
+  ///
+  /// Uses `compute` rather than `Computer.shared` so it runs cleanly under
+  /// `flutter test` without booting a global worker pool.
   static Future<String> encodeAsync(
     ServerShare share,
     String password,
     ShareCarrier carrier,
-  ) => compute(_encrypt, (
-    json.encode(share.toJson()),
-    password,
-    carrier.iterations,
-  ));
+  ) {
+    final jsonText = json.encode(share.toJson());
+    return switch (carrier) {
+      ShareCarrier.file => AgeCryptor.encrypt(_pack(jsonText), password),
+      ShareCarrier.qr => compute(_encryptQr, (
+        jsonText,
+        password,
+        carrier.iterations!,
+      )),
+    };
+  }
 
-  static String _encrypt((String, String, int) args) =>
+  static String _encryptQr((String, String, int) args) =>
       Cryptor.encryptBytes(_pack(args.$1), args.$2, iterations: args.$3);
 
   /// The largest symbol a share may be offered as, counted in modules across.
@@ -436,79 +435,45 @@ abstract final class ServerShareCodec {
   /// this pair is two numbers out of a table that has to agree.
   static const qrCapacity = 1465;
 
-  /// How long [encode] will make this payload, without paying the KDF to find
-  /// out.
+  /// How long [ShareCarrier.qr] encoding will make this payload, without paying
+  /// the KDF to find out.
   ///
   /// Exact, not an estimate: AES-GCM ciphertext is the plaintext's length plus
-  /// a 16-byte tag, and everything else in the envelope is fixed width. The
-  /// compression is run for real, because how well a payload compresses is the
-  /// one part that cannot be predicted from its length. Used to decide whether
-  /// to offer a QR at all — an RSA key does not fit in one, and finding that
-  /// out from `QrCode.fromData` throwing is finding it out too late.
-  static int encodedLengthOf(
-    ServerShare share, {
-    ShareCarrier carrier = ShareCarrier.qr,
-  }) {
+  /// a 16-byte tag, and everything else in the `Cryptor` V02 envelope is fixed
+  /// width. The compression is run for real, because how well a payload
+  /// compresses is the one part that cannot be predicted from its length. Used
+  /// to decide whether to offer a QR at all — an RSA key does not fit in one,
+  /// and finding that out from `QrCode.fromData` throwing is finding it out too
+  /// late.
+  static int encodedLengthOf(ServerShare share) {
     final plain = _pack(json.encode(share.toJson())).length;
-    // magic(12) + salt(32) + nonce(12) + tag(16), and four more for the
-    // iteration count — which `Cryptor` writes only when the cost is not its
-    // default, so the carrier decides whether those four are there.
-    final envelope = carrier.iterations == Cryptor.defaultIterations ? 72 : 76;
-    return ((plain + envelope + 2) ~/ 3) * 4;
+    // magic(12) + salt(32) + nonce(12) + tag(16) + custom-iterations(4) = 76.
+    return ((plain + 76 + 2) ~/ 3) * 4;
   }
 
   static bool fitsInQr(ServerShare share) =>
-      encodedLengthOf(share, carrier: ShareCarrier.qr) <= qrCapacity;
+      encodedLengthOf(share) <= qrCapacity;
 
-  /// Answers bytes rather than the unpacked text so that [_unpack] runs on the
-  /// calling isolate: everything it throws is this file's own exception, and
-  /// an exception raised inside `compute` has to survive being sent back.
-  static Uint8List _decrypt((String, String) args) =>
-      Cryptor.decryptBytes(args.$1, args.$2);
-
-  /// Whether [text] has to be decrypted before it can be read.
+  /// Whether [text] has to be decrypted before it can be read (armored/binary
+  /// `age` or legacy `LKFL_ENC`).
   ///
   /// False for a QR written by a build that predates this format, which is a
   /// bare `Spi` in clear text. Asked before prompting, so a user scanning an
   /// old code is not asked for a code that was never generated.
-  static bool needsPassword(String text) => Cryptor.isEncrypted(text.trim());
+  static bool needsPassword(String text) =>
+      AgeCryptor.isEncryptedText(text.trim());
 
-  /// Reads [text] into a payload, or throws saying why it could not.
+  /// Reads [text] into a payload on a background isolate, or throws saying why
+  /// it could not.
   ///
   /// Accepts two shapes, in this order:
-  /// - an encrypted [ServerShare], compressed or not — this build writes the
-  ///   compressed form, and a build between the format landing and compression
-  ///   arriving wrote the other;
+  /// - an encrypted [ServerShare] (armored/binary `age` or legacy `LKFL_ENC`),
+  ///   compressed or not;
   /// - a bare `Spi` JSON, which is every QR code shared before this format.
   ///
-  /// A clear-text `ServerShare` is **not** one of them, and [_fromPlain] says
-  /// why. The second shape is why this cannot simply parse and throw: dropping
-  /// it would mean a code printed and stuck on a rack stopped working on
-  /// upgrade. The compatibility runs one way only — a build that predates
-  /// [_packedMarker] reads a compressed payload as a failure to decrypt —
-  /// which is what the ten-minute deadline on a QR share makes affordable.
-  static ServerShare decode(String text, {String? password}) {
-    final trimmed = text.trim();
-    if (trimmed.length > _maxEncodedChars) {
-      throw const ServerShareUnreadableException('payload too large');
-    }
-
-    String plain;
-    if (Cryptor.isEncrypted(trimmed)) {
-      if (password == null || password.isEmpty) {
-        throw const ServerShareUnreadableException('password required');
-      }
-      // Whatever `decryptBytes` throws — a wrong password and a corrupt
-      // payload are the same `Exception` — is the caller's to show. Not
-      // wrapped, so the message the user reads is the one that says which.
-      plain = _unpack(Cryptor.decryptBytes(trimmed, password));
-    } else {
-      plain = trimmed;
-    }
-    return _fromPlain(plain, wasEncrypted: Cryptor.isEncrypted(trimmed));
-  }
-
-  /// [decode] with the key derivation on another isolate. See [encodeAsync].
+  /// A clear-text `ServerShare` is **not** accepted. [WrongPasswordException]
+  /// propagates untouched; malformed `age` envelopes are wrapped in
+  /// [ServerShareUnreadableException].
   static Future<ServerShare> decodeAsync(
     String text, {
     String? password,
@@ -517,16 +482,21 @@ abstract final class ServerShareCodec {
     if (trimmed.length > _maxEncodedChars) {
       throw const ServerShareUnreadableException('payload too large');
     }
-    if (!Cryptor.isEncrypted(trimmed)) {
+    if (!AgeCryptor.isEncryptedText(trimmed)) {
       return _fromPlain(trimmed, wasEncrypted: false);
     }
     if (password == null || password.isEmpty) {
       throw const ServerShareUnreadableException('password required');
     }
-    return _fromPlain(
-      _unpack(await compute(_decrypt, (trimmed, password))),
-      wasEncrypted: true,
-    );
+    final Uint8List raw;
+    try {
+      raw = await AgeCryptor.decrypt(utf8.encode(trimmed), password);
+    } on WrongPasswordException {
+      rethrow;
+    } on Exception catch (e) {
+      throw ServerShareUnreadableException(e);
+    }
+    return _fromPlain(_unpack(raw), wasEncrypted: true);
   }
 
   static ServerShare _fromPlain(String plain, {required bool wasEncrypted}) {
@@ -609,7 +579,6 @@ final class ServerShareResult {
   const ServerShareResult({
     required this.spi,
     required this.addedKeys,
-    this.addedProxy,
   });
 
   /// The server as it was actually written, with its id, name and key
@@ -619,10 +588,6 @@ final class ServerShareResult {
   /// Keys this added. Empty when the payload carried one the device already
   /// had, which is what re-importing the same share does.
   final List<PrivateKeyInfo> addedKeys;
-
-  /// Proxy this added, or null when no proxy was carried or an identical one
-  /// already existed locally.
-  final SshProxy? addedProxy;
 }
 
 /// Writes a decoded payload into the local stores.
@@ -786,15 +751,10 @@ abstract final class ServerShareInstaller {
       );
     }
 
-    SshProxy? addedProxy;
     String? mappedProxyId;
     final incomingProxy = share.proxy;
     if (incomingProxy != null && incomingProxy.isComplete) {
-      final (written, isNew) = _installProxy(incomingProxy);
-      mappedProxyId = written.id;
-      if (isNew) {
-        addedProxy = written;
-      }
+      mappedProxyId = _installProxy(incomingProxy);
     }
 
     var legacy = share.legacySpi ?? LegacySpiData(base: share.spi);
@@ -859,7 +819,6 @@ abstract final class ServerShareInstaller {
       rawNodes: lifted.nodes,
       pendingViaRefs: lifted.pendingViaRefs,
       addedKeys: addedKeys,
-      addedProxy: addedProxy,
       includeExistingInPlanner: true,
       dropUnmappedRoutes: false,
       validateEnabledOnly: true,
@@ -903,7 +862,6 @@ abstract final class ServerShareInstaller {
     required bool dropUnmappedRoutes,
     required bool validateEnabledOnly,
     List<PendingViaRef> pendingViaRefs = const [],
-    SshProxy? addedProxy,
   }) {
     // Remap any owned node/credential IDs that collide with existing rows in
     // SQLite (including promoted shared, held, or pending sync rows) so
@@ -1077,7 +1035,6 @@ abstract final class ServerShareInstaller {
     return ServerShareResult(
       spi: saved,
       addedKeys: addedKeys,
-      addedProxy: addedProxy,
     );
   }
 
@@ -1151,8 +1108,9 @@ abstract final class ServerShareInstaller {
 
   /// Installs a legacy v3/v4 [incoming] proxy into [Stores.node] /
   /// [Stores.credential] or reuses an identical local shared [ProxyNode]
-  /// without overwriting another proxy that merely shares the same name.
-  static (SshProxy proxy, bool isNew) _installProxy(SshProxy incoming) {
+  /// without overwriting another proxy that merely shares the same name,
+  /// returning the resolved [ProxyNode.id].
+  static String _installProxy(SshProxy incoming) {
     final existingNodes = Stores.node.fetch().whereType<ProxyNode>().where(
       (n) => n.isShared && n.via == null,
     );
@@ -1170,17 +1128,12 @@ abstract final class ServerShareInstaller {
         if (Stores.node.pendingCredOf(node.id) != null) continue;
         cred = null;
       }
-      final existingProxy = SshProxy(
-        id: node.id,
-        name: node.name ?? node.id,
-        type: node.type.toLegacy(),
-        host: node.host,
-        port: node.port,
-        user: cred?.user,
-        pwd: cred?.pwd,
-      );
-      if (existingProxy.sameTargetAs(incoming)) {
-        return (existingProxy, false);
+      if (node.type == incoming.type &&
+          node.host.trim() == incoming.host.trim() &&
+          node.port == incoming.port &&
+          (cred?.user ?? '') == (incoming.user ?? '') &&
+          (cred?.pwd ?? '') == (incoming.pwd ?? '')) {
+        return node.id;
       }
     }
 
@@ -1220,7 +1173,7 @@ abstract final class ServerShareInstaller {
       Stores.credential.put(cred);
     }
     Stores.node.put(lifted.node);
-    return (saved, true);
+    return lifted.node.id;
   }
 
   /// Returns the id to point the server at, and whether a row was written.

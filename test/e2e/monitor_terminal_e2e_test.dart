@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
+import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/terminal/monitor_terminal.dart';
 import 'package:server_box/data/terminal/tmux/tmux_control_client.dart';
@@ -135,7 +136,16 @@ void main() {
     await session.done.timeout(const Duration(seconds: 10));
     // The keep-alive must fail once the session is over, or the page would
     // sit on a dead terminal believing it is healthy
-    await expectLater(backend.ping(), throwsA(isA<StateError>()));
+    await expectLater(
+      backend.ping(),
+      throwsA(
+        isA<MonitorHttpErr>().having(
+          (e) => e.type,
+          'type',
+          MonitorHttpErrType.net,
+        ),
+      ),
+    );
   }, timeout: const Timeout(Duration(seconds: 60)));
 
   test('refuses to run a second command on the one PTY', () async {

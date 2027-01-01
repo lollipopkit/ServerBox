@@ -624,7 +624,13 @@ final class TmuxPageController {
         break;
       }
     }
-    if (restoredSession == null) return const TmuxLaunchPlan.none();
+    if (restoredSession == null) {
+      Loggers.app.info(
+        'Restored tmux session "${restoredState.sessionName}" not found, '
+        'falling back to picker',
+      );
+      return const TmuxLaunchPlan.none();
+    }
 
     final windows = restoredState.windowIndex == null
         ? const <TmuxWindowInfo>[]
@@ -637,19 +643,11 @@ final class TmuxPageController {
       windows: windows,
       tmuxBin: tmuxBin,
     );
-    if (restoredPlan.shouldLaunchTmux) {
-      _logInfo(
-        'Restoring tmux session "${restoredState.sessionName}"'
-        '${restoredPlan.windowIndex != null ? ' window ${restoredPlan.windowIndex}' : ''}',
-      );
-      return restoredPlan;
-    }
-
-    Loggers.app.info(
-      'Restored tmux session "${restoredState.sessionName}" not found, '
-      'falling back to picker',
+    _logInfo(
+      'Restoring tmux session "${restoredState.sessionName}"'
+      '${restoredPlan.windowIndex != null ? ' window ${restoredPlan.windowIndex}' : ''}',
     );
-    return const TmuxLaunchPlan.none();
+    return restoredPlan;
   }
 
   Future<TmuxLaunchPlan> _buildInitialForegroundLaunchPlan({

@@ -41,10 +41,9 @@ enum AppTab {
   /// `NavigationBar` stops fitting labels on a phone; it is not a cap the code
   /// enforces, but it is the number kept to.
   ///
-  /// **Not the declaration order, and it cannot be.** The declaration order is
-  /// what `_parseAppTabFromElement` resolves an `int` against, so moving a
-  /// case there would silently re-point every integer an older record holds at
-  /// a different tab.
+  /// **Not the declaration order.** Legacy integer indices stored by older
+  /// builds are resolved against [_legacyIndexTabs] rather than [values] so
+  /// retired tabs map to null without shifting later indices.
   ///
   /// Snippets are out because they are a library rather than a place: one is
   /// run against a server, from the server's own page, and the tab is where
@@ -83,7 +82,7 @@ enum AppTab {
   /// hand — puts the same page on screen twice and leaves "which position is
   /// Terminal" without an answer. First occurrence wins, so the order the user
   /// arranged is what survives.
-  static List<AppTab> parseAppTabsFromObj(dynamic val) {
+  static List<AppTab> parseAppTabsFromObj(Object? val) {
     if (val is List) {
       final tabs = <AppTab>{};
       for (final e in val) {
@@ -98,7 +97,7 @@ enum AppTab {
   }
 
   /// Helper function to parse a single AppTab from various element types
-  static AppTab? _parseAppTabFromElement(dynamic e) {
+  static AppTab? _parseAppTabFromElement(Object? e) {
     if (e is AppTab) {
       return e;
     } else if (e is String) {

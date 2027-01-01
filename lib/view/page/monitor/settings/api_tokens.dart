@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:async' as dart_async show AsyncError;
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' show llmL10n;
@@ -200,13 +201,26 @@ final class _MonitorApiTokensNotifier extends Notifier<_MonitorApiTokensState> {
     bool current() => ref.mounted && identical(holder, _holder) && seq == _loadSeq;
     try {
       final result = await holder.run((client) async {
-        final results = await Future.wait([
-          client.apiTokens(),
-          client.mcpPolicy(),
-        ]);
+        final List<MonitorApiToken> tokens;
+        final MonitorMcpPolicy policy;
+        try {
+          (tokens, policy) = await (
+            client.apiTokens(),
+            client.mcpPolicy(),
+          ).wait;
+        } on ParallelWaitError<
+          (List<MonitorApiToken>?, MonitorMcpPolicy?),
+          (dart_async.AsyncError?, dart_async.AsyncError?)
+        > catch (e) {
+          final cause = e.errors.$1 ?? e.errors.$2;
+          if (cause != null) {
+            Error.throwWithStackTrace(cause.error, cause.stackTrace);
+          }
+          rethrow;
+        }
         return (
-          tokens: results[0] as List<MonitorApiToken>,
-          policy: results[1] as MonitorMcpPolicy,
+          tokens: tokens,
+          policy: policy,
           endpointUrl: client.mcpEndpointUrl,
         );
       });

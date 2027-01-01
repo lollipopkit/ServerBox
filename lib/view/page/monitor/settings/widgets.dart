@@ -39,19 +39,19 @@ abstract final class MonitorUi {
   /// read the same as the three that did not.
   ///
   /// Silence is not the majority case, and the mark is not an exception. The
-  /// agent's `SETTINGS_LIVE_FIELDS` is three entries — the extended interval
-  /// and the two idle-pause settings — so the collection interval, the rules,
-  /// retention and the origins all wait for a restart, as does the whole push
-  /// half. What silence buys is that a *group* of fields no longer carries one
-  /// line per field: the collection group is three live fields and one that is
-  /// not, and only the one that is not now says anything.
+  /// agent's `SETTINGS_LIVE_FIELDS` is four entries — the extended interval,
+  /// the two idle-pause settings, and `disk_counts_network` — so the
+  /// collection interval, the rules, retention and the origins all wait for a
+  /// restart, as does the whole push half. What silence buys is that a *group*
+  /// of fields no longer carries one line per field: the collection group has
+  /// four live fields and one that is not, and only the one that is not now
+  /// says anything.
   ///
   /// The cost is that a `field` this app spells differently from the agent is
-  /// not live and not known, and [MonitorSettings.isLive] cannot tell those
-  /// apart — `live_fields` lists what is live, not what exists. So a
-  /// mistyped name here reads as "takes effect on save" and says nothing about
-  /// itself. The names are checked against `live_fields` in the agent's own
-  /// `settings` response.
+  /// absent from `live_fields` — `live_fields` lists what is live, not what
+  /// exists — so a mistyped live field name silently draws [restartNote]
+  /// instead of staying quiet. Use the `MonitorSettings.field*` constants,
+  /// which are verified against Rust `SETTINGS_LIVE_FIELDS` in tests.
   static Widget effectNote(MonitorSettings settings, String field) {
     if (settings.isLive(field)) return UIs.placeholder;
     return Padding(

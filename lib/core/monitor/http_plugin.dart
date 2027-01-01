@@ -70,7 +70,7 @@ mixin MonitorPluginHttp on MonitorHttpTransport {
       s != null && s != 401 && s != 426 && (s < 300 || s >= 400) && s < 600;
 
   static MonitorPluginScheduleResponse parseScheduleResponse(
-    Response<dynamic> resp, {
+    Response<Object?> resp, {
     required bool expectSchedules,
   }) {
     final status = resp.statusCode ?? 500;

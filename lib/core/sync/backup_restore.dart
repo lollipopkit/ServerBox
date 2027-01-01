@@ -15,6 +15,7 @@ import 'package:server_box/core/sync/category.dart';
 import 'package:server_box/core/sync/lkc.dart';
 import 'package:server_box/data/file/backend/local.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
+import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/res/misc.dart';
@@ -446,15 +447,26 @@ extension BackupV2Restore on BackupV2 {
               (entry.value as Map)['ownerServerId'] == null)
             entry.key,
       };
-      serversChanged = Stores.server.mergeLegacy(
-        restored.servers,
-        force: force,
-        notify: false,
-        appliedIds: appliedServerIds,
-        byName: false,
-        promotedNodeIds: promotedRouteNodeIds,
-        promotedCredentialIds: promotedRouteCredentialIds,
-      );
+      final hasLegacyServers = _hasLegacyServerRecords(restored.servers);
+      serversChanged = hasLegacyServers
+          ? Stores.server.mergeLegacy(
+              restored.servers,
+              force: force,
+              notify: false,
+              appliedIds: appliedServerIds,
+              byName: false,
+              promotedNodeIds: promotedRouteNodeIds,
+              promotedCredentialIds: promotedRouteCredentialIds,
+            )
+          : Stores.server.merge(
+              restored.servers,
+              force: force,
+              notify: false,
+              appliedIds: appliedServerIds,
+              byName: false,
+              promotedNodeIds: promotedRouteNodeIds,
+              promotedCredentialIds: promotedRouteCredentialIds,
+            );
       final parkedCreds = parkSharedRouteNames(
         restored.routeCredentials,
         table: 'credential',
@@ -826,4 +838,26 @@ extension BackupV2Restore on BackupV2 {
       stores: storeNotifications,
     );
   }
+}
+
+bool _hasLegacyServerRecords(Map<String, Object?> servers) {
+  for (final entry in servers.entries) {
+    if (isInternalStoreKey(entry.key)) continue;
+    final raw = entry.value;
+    if (raw is! Map) continue;
+    final rawRoutes = raw['routes'];
+    if (rawRoutes is List && rawRoutes.isNotEmpty) continue;
+    try {
+      final json = Map<String, dynamic>.from(raw);
+      json.putIfAbsent('id', () => entry.key);
+      if (LegacySpiData.fromJson(json).hasLegacyConnectionFields) {
+        return true;
+      }
+    } catch (_) {
+      // Conservatively route ambiguous/malformed entries through `mergeLegacy`,
+      // which skips them instead of letting `merge` overwrite existing routes.
+      return true;
+    }
+  }
+  return false;
 }

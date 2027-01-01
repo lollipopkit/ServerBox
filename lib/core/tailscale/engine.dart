@@ -16,7 +16,7 @@ enum TailscaleBackendState {
   starting,
   running;
 
-  static TailscaleBackendState fromWire(String? raw) => switch (raw) {
+  static TailscaleBackendState fromWire(Object? raw) => switch (raw) {
     'NeedsLogin' => needsLogin,
     'NeedsMachineAuth' => needsMachineAuth,
     'Stopped' => stopped,
@@ -54,20 +54,20 @@ final class TailscaleNodeState {
   factory TailscaleNodeState.fromJson(Map<String, dynamic> json) {
     final rawIps = json['ips'];
     return TailscaleNodeState(
-      state: TailscaleBackendState.fromWire(json['state'] as String?),
-      authUrl: _nonEmpty(json['authUrl'] as String?),
-      tailnet: _nonEmpty(json['tailnet'] as String?),
-      selfName: _nonEmpty(json['selfName'] as String?),
-      selfDnsName: _nonEmpty(json['selfDnsName'] as String?),
+      state: TailscaleBackendState.fromWire(json['state']),
+      authUrl: _nonEmpty(json['authUrl']),
+      tailnet: _nonEmpty(json['tailnet']),
+      selfName: _nonEmpty(json['selfName']),
+      selfDnsName: _nonEmpty(json['selfDnsName']),
       ips: rawIps is List
           ? [for (final ip in rawIps) if (ip is String && ip.isNotEmpty) ip]
           : const [],
-      lastError: _nonEmpty(json['lastError'] as String?),
+      lastError: _nonEmpty(json['lastError']),
     );
   }
 
-  static String? _nonEmpty(String? v) =>
-      v == null || v.isEmpty ? null : v;
+  static String? _nonEmpty(Object? v) =>
+      v is String && v.isNotEmpty ? v : null;
 
   @override
   bool operator ==(Object other) =>

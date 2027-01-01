@@ -130,6 +130,61 @@ final class SyncStatusIdle extends SyncStatus {
   const SyncStatusIdle();
 }
 
+/// Injectable environment for [SyncCoordinator] and [SyncStatusListenable]
+/// unit tests. Production calls use the live singletons directly.
+@visibleForTesting
+final class SyncCoordinatorEnv {
+  const SyncCoordinatorEnv({
+    required this.currentDestination,
+    required this.remoteIdOf,
+    required this.destinationChanges,
+    required this.bakRunning,
+    required this.bakLastFailure,
+    required this.bakRemoteTooNew,
+    required this.bakCheckpointAt,
+    required this.lkcRunning,
+    required this.lkcLastFailure,
+    required this.lkcTooNew,
+    required this.lkcLastSyncAt,
+    required this.fileRunning,
+    required this.fileLastFailure,
+    required this.fileTooNew,
+    required this.fileLastSyncAt,
+    required this.passwordMismatch,
+    required this.readsAhead,
+    required this.releaseKeyring,
+    required this.recheckKeyring,
+    required this.forgetCheckpoint,
+    required this.syncDestinationSnapshot,
+    required this.syncAllNow,
+    required this.lkcWrittenTag,
+  });
+
+  final SyncDestination Function() currentDestination;
+  final String? Function(SyncDestination dest) remoteIdOf;
+  final Listenable Function() destinationChanges;
+  final ValueNotifier<bool> bakRunning;
+  final ValueNotifier<Object?> bakLastFailure;
+  final ValueNotifier<SchemaTooNewException?> bakRemoteTooNew;
+  final int? Function() bakCheckpointAt;
+  final ValueNotifier<bool> lkcRunning;
+  final ValueNotifier<Object?> lkcLastFailure;
+  final ValueNotifier<bool> lkcTooNew;
+  final ValueNotifier<DateTime?> lkcLastSyncAt;
+  final ValueNotifier<bool> fileRunning;
+  final ValueNotifier<Object?> fileLastFailure;
+  final ValueNotifier<bool> fileTooNew;
+  final ValueNotifier<DateTime?> fileLastSyncAt;
+  final ValueListenable<Set<String>> passwordMismatch;
+  final bool Function() readsAhead;
+  final void Function(String remoteId) releaseKeyring;
+  final Future<void> Function() recheckKeyring;
+  final Future<void> Function() forgetCheckpoint;
+  final Future<void> Function(SyncDestination dest) syncDestinationSnapshot;
+  final Future<void> Function() syncAllNow;
+  final String? Function() lkcWrittenTag;
+}
+
 /// Coordinates destination enabling, manual sync, and aggregated status so UI
 /// code never mutates sync internals directly.
 abstract final class SyncCoordinator {
@@ -138,77 +193,146 @@ abstract final class SyncCoordinator {
   @visibleForTesting
   static Object? lastEnableFailure;
 
-  /// Whether any sync channel currently reports a password mismatch.
-  static bool get hasPasswordMismatch =>
-      SyncKeyring.passwordMismatch.value.isNotEmpty ||
-      bakSync.lastFailure.value is SyncPasswordMismatch ||
-      lkcLog.lastFailure.value is SyncPasswordMismatch ||
-      fileLog.lastFailure.value is SyncPasswordMismatch;
+  /// Optional test environment overriding the production sync singletons.
+  @visibleForTesting
+  static SyncCoordinatorEnv? envForTest;
 
-  /// Clears transient failure markers when disabling automatic sync.
+  /// Restores production singletons and clears test state.
+  @visibleForTesting
+  static void resetForTest() {
+    envForTest = null;
+    lastEnableFailure = null;
+  }
+
+  static final SyncCoordinatorEnv _prodEnv = _productionEnv();
+
+  static SyncCoordinatorEnv get _env => envForTest ?? _prodEnv;
+
+  static SyncCoordinatorEnv _productionEnv() => SyncCoordinatorEnv(
+    currentDestination: () => SyncDestination.current,
+    remoteIdOf: (dest) => dest.remoteId,
+    destinationChanges: () => SyncDestination.changes,
+    bakRunning: bakSync.running,
+    bakLastFailure: bakSync.lastFailure,
+    bakRemoteTooNew: BakSyncer.remoteTooNew,
+    bakCheckpointAt: () => bakSync.syncCheckpoint?.$3,
+    lkcRunning: lkcLog.running,
+    lkcLastFailure: lkcLog.lastFailure,
+    lkcTooNew: lkcLog.tooNew,
+    lkcLastSyncAt: lkcLog.lastSyncAt,
+    fileRunning: fileLog.running,
+    fileLastFailure: fileLog.lastFailure,
+    fileTooNew: fileLog.tooNew,
+    fileLastSyncAt: fileLog.lastSyncAt,
+    passwordMismatch: SyncKeyring.passwordMismatch,
+    readsAhead: () => SchemaVersion.readsAhead,
+    releaseKeyring: SyncKeyring.release,
+    recheckKeyring: SyncKeyring.recheck,
+    forgetCheckpoint: BakSyncer.forgetCheckpoint,
+    syncDestinationSnapshot: (dest) => switch (dest) {
+      SyncDestination.off => Future<void>.value(),
+      SyncDestination.icloud => bakSync.sync(rs: icloud, throttleMilli: 0),
+      SyncDestination.webdav =>
+        bakSync.sync(rs: SyncRemotes.webdav, throttleMilli: 0),
+      SyncDestination.lkc =>
+        bakSync.sync(rs: LkcSyncPrefs.storage, throttleMilli: 0),
+    },
+    syncAllNow: () async {
+      await bakSync.sync(throttleMilli: 0);
+      await Future.wait([lkcLog.sync(), fileLog.sync()]);
+    },
+    lkcWrittenTag: () => LkcSyncPrefs.storage.writtenTag(Miscs.bakFileName),
+  );
+
+  /// Whether any sync channel currently reports a password mismatch.
+  static bool get hasPasswordMismatch {
+    final env = _env;
+    return env.passwordMismatch.value.isNotEmpty ||
+        env.bakLastFailure.value is SyncPasswordMismatch ||
+        env.lkcLastFailure.value is SyncPasswordMismatch ||
+        env.fileLastFailure.value is SyncPasswordMismatch;
+  }
+
+  /// Clears transient failure markers across snapshot and log sync channels.
   static void clearFailures() {
-    bakSync.lastFailure.value = null;
-    BakSyncer.remoteTooNew.value = null;
+    final env = _env;
+    env.bakLastFailure.value = null;
+    env.bakRemoteTooNew.value = null;
+    env.lkcLastFailure.value = null;
+    env.lkcTooNew.value = false;
+    env.fileLastFailure.value = null;
+    env.fileTooNew.value = false;
   }
 
   /// Runs a full backup + log sync now, rechecking the keyring first if any
   /// channel reported a password mismatch.
   static Future<void> syncNow() async {
+    final env = _env;
     if (hasPasswordMismatch) {
-      await SyncKeyring.recheck();
+      await env.recheckKeyring();
     }
-    await bakSync.sync(throttleMilli: 0);
-    await Future.wait([lkcLog.sync(), fileLog.sync()]);
+    await env.syncAllNow();
   }
 
   /// Attempts the initial sync for [dest], encapsulating checkpoint reset,
   /// written-tag verification (LK Cloud), and rollback of failure/keyring state
   /// if enabling does not succeed.
   static Future<SyncEnableResult> enableDestination(SyncDestination dest) async {
+    final env = _env;
     lastEnableFailure = null;
     if (dest == SyncDestination.off) return const SyncEnableOk();
 
-    final prevFailure = bakSync.lastFailure.value;
-    final prevTooNew = BakSyncer.remoteTooNew.value;
-    final remoteId = dest.remoteId;
+    final prevFailure = env.bakLastFailure.value;
+    final prevTooNew = env.bakRemoteTooNew.value;
+    final remoteId = env.remoteIdOf(dest);
 
     void rollback() {
-      if (SyncDestination.current == dest) return;
-      if (remoteId != null) SyncKeyring.release(remoteId);
-      bakSync.lastFailure.value = prevFailure;
-      BakSyncer.remoteTooNew.value = prevTooNew;
+      if (env.currentDestination() == dest) return;
+      if (remoteId != null) env.releaseKeyring(remoteId);
+      env.bakLastFailure.value = prevFailure;
+      env.bakRemoteTooNew.value = prevTooNew;
+    }
+
+    void clearLogMarkers() {
+      switch (dest) {
+        case SyncDestination.lkc:
+          env.lkcLastFailure.value = null;
+          env.lkcTooNew.value = false;
+        case SyncDestination.icloud || SyncDestination.webdav:
+          env.fileLastFailure.value = null;
+          env.fileTooNew.value = false;
+        case SyncDestination.off:
+          break;
+      }
     }
 
     try {
       // What was learnt of the remote in use until now: its checkpoint would
       // skip the first write to this one, and its being too new forbid it.
-      await BakSyncer.forgetCheckpoint();
+      await env.forgetCheckpoint();
       switch (dest) {
         case SyncDestination.off:
           return const SyncEnableOk();
-        case SyncDestination.icloud:
-          await bakSync.sync(rs: icloud, throttleMilli: 0);
-          final err = bakSync.lastFailure.value;
-          if (err == null) return const SyncEnableOk();
-          rollback();
-          return _classify(err);
-        case SyncDestination.webdav:
-          await bakSync.sync(rs: SyncRemotes.webdav, throttleMilli: 0);
-          final err = bakSync.lastFailure.value;
-          if (err == null) return const SyncEnableOk();
+        case SyncDestination.icloud || SyncDestination.webdav:
+          await env.syncDestinationSnapshot(dest);
+          final err = env.bakLastFailure.value;
+          if (err == null) {
+            clearLogMarkers();
+            return const SyncEnableOk();
+          }
           rollback();
           return _classify(err);
         case SyncDestination.lkc:
-          final storage = LkcSyncPrefs.storage;
-          final before = storage.writtenTag(Miscs.bakFileName);
-          await bakSync.sync(rs: storage, throttleMilli: 0);
-          final after = storage.writtenTag(Miscs.bakFileName);
+          final before = env.lkcWrittenTag();
+          await env.syncDestinationSnapshot(dest);
+          final after = env.lkcWrittenTag();
           if (after == null || after == before) {
-            final err = bakSync.lastFailure.value;
+            final err = env.bakLastFailure.value;
             rollback();
             if (err == null) return const SyncEnableNotWritten();
             return _classify(err);
           }
+          clearLogMarkers();
           return const SyncEnableOk();
       }
     } catch (e, s) {
@@ -216,6 +340,12 @@ abstract final class SyncCoordinator {
       return _classify(e, s);
     }
   }
+
+  @visibleForTesting
+  static SyncEnableResult classifyForTest(
+    Object error, [
+    StackTrace? stackTrace,
+  ]) => _classify(error, stackTrace);
 
   static SyncEnableResult _classify(Object error, [StackTrace? stackTrace]) {
     lastEnableFailure = error;
@@ -233,15 +363,34 @@ abstract final class SyncCoordinator {
 
   /// Computes the current [SyncStatus] for [dest].
   static SyncStatus statusFor(SyncDestination dest, {bool running = false}) {
-    final at = bakSync.syncCheckpoint?.$3;
-    if (running || bakSync.running.value) {
+    final env = _env;
+    final bakAt = env.bakCheckpointAt();
+    final logAt = switch (dest) {
+      SyncDestination.lkc => env.lkcLastSyncAt.value?.millisecondsSinceEpoch,
+      SyncDestination.icloud || SyncDestination.webdav =>
+        env.fileLastSyncAt.value?.millisecondsSinceEpoch,
+      SyncDestination.off => null,
+    };
+    final at = switch ((bakAt, logAt)) {
+      (final a?, final b?) => a >= b ? a : b,
+      (final a?, null) => a,
+      (null, final b?) => b,
+      (null, null) => null,
+    };
+
+    final logRunning = switch (dest) {
+      SyncDestination.lkc => env.lkcRunning.value,
+      SyncDestination.icloud || SyncDestination.webdav => env.fileRunning.value,
+      SyncDestination.off => false,
+    };
+    if (running || env.bakRunning.value || logRunning) {
       return SyncStatusRunning(lastSyncAt: at);
     }
 
-    final mismatches = SyncKeyring.passwordMismatch.value;
+    final mismatches = env.passwordMismatch.value;
     final hasMismatch =
         mismatches.isNotEmpty &&
-        switch (dest.remoteId) {
+        switch (env.remoteIdOf(dest)) {
           final id? => mismatches.contains(id),
           null => false,
         };
@@ -250,11 +399,12 @@ abstract final class SyncCoordinator {
     }
 
     final isTooNew =
-        SchemaVersion.readsAhead ||
-        BakSyncer.remoteTooNew.value != null ||
+        env.readsAhead() ||
+        env.bakRemoteTooNew.value != null ||
         switch (dest) {
-          SyncDestination.lkc => lkcLog.tooNew.value,
-          SyncDestination.icloud || SyncDestination.webdav => fileLog.tooNew.value,
+          SyncDestination.lkc => env.lkcTooNew.value,
+          SyncDestination.icloud || SyncDestination.webdav =>
+            env.fileTooNew.value,
           SyncDestination.off => false,
         };
     if (isTooNew) {
@@ -264,12 +414,13 @@ abstract final class SyncCoordinator {
     Object? activeFailure(Object? e) =>
         e is SyncPasswordMismatch && !hasMismatch ? null : e;
     final logFailure = switch (dest) {
-      SyncDestination.lkc => lkcLog.lastFailure.value,
-      SyncDestination.icloud || SyncDestination.webdav => fileLog.lastFailure.value,
+      SyncDestination.lkc => env.lkcLastFailure.value,
+      SyncDestination.icloud || SyncDestination.webdav =>
+        env.fileLastFailure.value,
       SyncDestination.off => null,
     };
     final failure =
-        activeFailure(bakSync.lastFailure.value) ?? activeFailure(logFailure);
+        activeFailure(env.bakLastFailure.value) ?? activeFailure(logFailure);
     if (failure != null) {
       return SyncStatusFailed(failure, lastSyncAt: at);
     }
@@ -285,17 +436,22 @@ abstract final class SyncCoordinator {
 final class SyncStatusListenable extends ChangeNotifier
     implements ValueListenable<SyncStatus> {
   SyncStatusListenable({this._extraRunning}) {
+    final env = SyncCoordinator._env;
     _merged = Listenable.merge([
       if (_extraRunning != null) _extraRunning,
-      bakSync.running,
-      bakSync.lastFailure,
-      lkcLog.lastFailure,
-      fileLog.lastFailure,
-      SyncKeyring.passwordMismatch,
-      BakSyncer.remoteTooNew,
-      lkcLog.tooNew,
-      fileLog.tooNew,
-      SyncDestination.changes,
+      env.bakRunning,
+      env.lkcRunning,
+      env.fileRunning,
+      env.bakLastFailure,
+      env.lkcLastFailure,
+      env.fileLastFailure,
+      env.passwordMismatch,
+      env.bakRemoteTooNew,
+      env.lkcTooNew,
+      env.fileTooNew,
+      env.lkcLastSyncAt,
+      env.fileLastSyncAt,
+      env.destinationChanges(),
     ]);
     _merged.addListener(notifyListeners);
   }
@@ -305,7 +461,7 @@ final class SyncStatusListenable extends ChangeNotifier
 
   @override
   SyncStatus get value => SyncCoordinator.statusFor(
-    SyncDestination.current,
+    SyncCoordinator._env.currentDestination(),
     running: _extraRunning?.value ?? false,
   );
 

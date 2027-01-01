@@ -392,13 +392,21 @@ class MonitorShellBackend implements ShellBackend {
   /// so transport-liveness checks do not report a dead Monitor link as healthy.
   @override
   Future<void> ping() async {
-    if (_closed) throw StateError('Monitor terminal backend is closed');
+    if (_closed) {
+      throw const MonitorHttpErr(
+        type: MonitorHttpErrType.net,
+        message: 'Monitor terminal backend is closed',
+      );
+    }
     final session = _hasForegroundOwner
         ? _foregroundSession
         : _lastOpenedSession;
     if (session != null) {
       if (session._finished) {
-        throw StateError('Monitor terminal session has ended');
+        throw const MonitorHttpErr(
+          type: MonitorHttpErrType.net,
+          message: 'Monitor terminal session has ended',
+        );
       }
       return;
     }
@@ -421,7 +429,12 @@ class MonitorShellBackend implements ShellBackend {
     } finally {
       lease.release();
     }
-    if (_closed) throw StateError('Monitor terminal backend is closed');
+    if (_closed) {
+      throw const MonitorHttpErr(
+        type: MonitorHttpErrType.net,
+        message: 'Monitor terminal backend is closed',
+      );
+    }
   }
 
   @override

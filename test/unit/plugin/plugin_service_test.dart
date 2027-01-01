@@ -3093,7 +3093,7 @@ void main() {
     });
 
     test('parseScheduleResponse rejects malformed 2xx payloads', () {
-      Response<dynamic> makeResp(int status, dynamic data) => Response<dynamic>(
+      Response<Object?> makeResp(int status, Object? data) => Response<Object?>(
         requestOptions: RequestOptions(path: '/api/v1/apps/serverbox.storage/schedules'),
         statusCode: status,
         data: data,

@@ -245,7 +245,7 @@ class ContainerNotifier extends _$ContainerNotifier {
     }
     // The version belongs to the runtime on the previous host.
     state = state.copyWith(isBusy: false, version: null);
-    return refresh(target, isAuto: isAuto, generation: _refreshGeneration);
+    return _refresh(target, isAuto: isAuto, generation: _refreshGeneration);
   }
 
   Future<void> _requiresSudo(
@@ -476,6 +476,12 @@ class ContainerNotifier extends _$ContainerNotifier {
   Future<ContainerErr?> refresh(
     ContainerRefreshTarget target, {
     bool isAuto = false,
+    String? password,
+  }) => _refresh(target, isAuto: isAuto, password: password);
+
+  Future<ContainerErr?> _refresh(
+    ContainerRefreshTarget target, {
+    required bool isAuto,
     int? generation,
     String? password,
   }) async {
@@ -817,7 +823,7 @@ class ContainerNotifier extends _$ContainerNotifier {
     if (_pending.isEmpty || state.isBusy || state.runLog != null) return;
     // The refresh takes the queued request for its target and answers it; the
     // rest follow from its own finish.
-    await refresh(_pending.keys.first, isAuto: true, generation: generation);
+    await _refresh(_pending.keys.first, isAuto: true, generation: generation);
   }
 
   String get _runtime => state.type.name;
@@ -853,8 +859,11 @@ class ContainerNotifier extends _$ContainerNotifier {
   Future<ContainerErr?> start(String id, {String? password}) =>
       _action('start', id: id, password: password);
 
-  Future<ContainerErr?> delete(String id, bool force, {String? password}) =>
-      _action('remove', id: id, force: force, password: password);
+  Future<ContainerErr?> delete(
+    String id, {
+    bool force = false,
+    String? password,
+  }) => _action('remove', id: id, force: force, password: password);
 
   Future<ContainerErr?> restart(String id, {String? password}) =>
       _action('restart', id: id, password: password);
@@ -1163,7 +1172,8 @@ class ContainerNotifier extends _$ContainerNotifier {
     }
   }
 
-  Future<ffi.ContainerInteractiveCommand?> prepareInteractiveCommand(
+  Future<({ffi.ContainerInteractiveCommand? command, ContainerErr? error})>
+  prepareInteractiveCommand(
     String cmd, {
     ContainerRefreshTarget target = ContainerRefreshTarget.containers,
   }) async {
@@ -1174,14 +1184,31 @@ class ContainerNotifier extends _$ContainerNotifier {
     if (!sudo.isCompleted) {
       unawaited(_requiresSudo(sudo, type, target, containerHost));
     }
-    final needSudo = await sudo.future;
-    if (_isStaleRefresh(generation)) return null;
-    return ffi.containerInteractiveCommand(
-      command: cmd,
-      runtimeName: type.name,
-      containerHost: containerHost,
-      sudo: needSudo,
-      isWindows: _isWindows,
+    final bool needSudo;
+    try {
+      needSudo = await sudo.future;
+    } catch (e, trace) {
+      if (_isStaleRefresh(generation)) return (command: null, error: null);
+      Loggers.app.warning(
+        'Container interactive command connection failed',
+        e,
+        trace,
+      );
+      return (
+        command: null,
+        error: ContainerErr(type: ContainerErrType.noClient, message: '$e'),
+      );
+    }
+    if (_isStaleRefresh(generation)) return (command: null, error: null);
+    return (
+      command: ffi.containerInteractiveCommand(
+        command: cmd,
+        runtimeName: type.name,
+        containerHost: containerHost,
+        sudo: needSudo,
+        isWindows: _isWindows,
+      ),
+      error: null,
     );
   }
 

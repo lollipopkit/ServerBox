@@ -160,15 +160,15 @@ final class SshCredential extends Credential {
   SshCredential withId(String id) => copyWith(id: id);
 
   factory SshCredential.fromJson(Map<String, dynamic> json) => SshCredential(
-    id: json['id'] as String,
-    name: json['name'] as String?,
-    ownerServerId: json['ownerServerId'] as String?,
-    user: (json['user'] as String?) ?? 'root',
-    pwd: json['pwd'] as String?,
+    id: _reqStr(json, 'id', 'SshCredential'),
+    name: _optStr(json, 'name', 'SshCredential'),
+    ownerServerId: _optStr(json, 'ownerServerId', 'SshCredential'),
+    user: _optStr(json, 'user', 'SshCredential') ?? 'root',
+    pwd: _optStr(json, 'pwd', 'SshCredential'),
     keyIds: _stringList(json['keyIds']),
     identityFiles: _stringList(json['identityFiles']),
-    identityAgent: json['identityAgent'] as String?,
-    forwardAgent: (json['forwardAgent'] as bool?) ?? false,
+    identityAgent: _optStr(json, 'identityAgent', 'SshCredential'),
+    forwardAgent: _optBool(json, 'forwardAgent', 'SshCredential'),
   );
 
   @override
@@ -255,10 +255,10 @@ final class MonitorCredential extends Credential {
 
   factory MonitorCredential.fromJson(Map<String, dynamic> json) =>
       MonitorCredential(
-        id: json['id'] as String,
-        name: json['name'] as String?,
-        ownerServerId: json['ownerServerId'] as String?,
-        pwd: json['pwd'] as String?,
+        id: _reqStr(json, 'id', 'MonitorCredential'),
+        name: _optStr(json, 'name', 'MonitorCredential'),
+        ownerServerId: _optStr(json, 'ownerServerId', 'MonitorCredential'),
+        pwd: _optStr(json, 'pwd', 'MonitorCredential'),
       );
 
   @override
@@ -329,11 +329,11 @@ final class ProxyCredential extends Credential {
 
   factory ProxyCredential.fromJson(Map<String, dynamic> json) =>
       ProxyCredential(
-        id: json['id'] as String,
-        name: json['name'] as String?,
-        ownerServerId: json['ownerServerId'] as String?,
-        user: json['user'] as String?,
-        pwd: json['pwd'] as String?,
+        id: _reqStr(json, 'id', 'ProxyCredential'),
+        name: _optStr(json, 'name', 'ProxyCredential'),
+        ownerServerId: _optStr(json, 'ownerServerId', 'ProxyCredential'),
+        user: _optStr(json, 'user', 'ProxyCredential'),
+        pwd: _optStr(json, 'pwd', 'ProxyCredential'),
       );
 
   @override
@@ -407,11 +407,11 @@ final class CloudflareCredential extends Credential {
 
   factory CloudflareCredential.fromJson(Map<String, dynamic> json) =>
       CloudflareCredential(
-        id: json['id'] as String,
-        name: json['name'] as String?,
-        ownerServerId: json['ownerServerId'] as String?,
-        clientId: json['clientId'] as String,
-        clientSecret: json['clientSecret'] as String,
+        id: _reqStr(json, 'id', 'CloudflareCredential'),
+        name: _optStr(json, 'name', 'CloudflareCredential'),
+        ownerServerId: _optStr(json, 'ownerServerId', 'CloudflareCredential'),
+        clientId: _reqStr(json, 'clientId', 'CloudflareCredential'),
+        clientSecret: _reqStr(json, 'clientSecret', 'CloudflareCredential'),
       );
 
   @override
@@ -451,3 +451,23 @@ List<String> _stringList(Object? raw) {
   }
   return List.unmodifiable(out);
 }
+
+String _reqStr(Map<String, dynamic> json, String key, String type) =>
+    switch (json[key]) {
+      final String s => s,
+      _ => throw FormatException('$type.$key must be a String'),
+    };
+
+String? _optStr(Map<String, dynamic> json, String key, String type) =>
+    switch (json[key]) {
+      null => null,
+      final String s => s,
+      _ => throw FormatException('$type.$key must be a String'),
+    };
+
+bool _optBool(Map<String, dynamic> json, String key, String type) =>
+    switch (json[key]) {
+      null => false,
+      final bool b => b,
+      _ => throw FormatException('$type.$key must be a bool'),
+    };

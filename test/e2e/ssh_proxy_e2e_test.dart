@@ -571,7 +571,7 @@ void main() {
       final proxy = SshProxy(
         id: 'p-s5',
         name: 's5-noauth',
-        type: SshProxyType.socks5,
+        type: ProxyType.socks5,
         host: '127.0.0.1',
         port: socks5NoAuth.port,
       );
@@ -626,7 +626,7 @@ void main() {
       final badProxy = SshProxy(
         id: 'p-s5-bad',
         name: 's5-bad',
-        type: SshProxyType.socks5,
+        type: ProxyType.socks5,
         host: '127.0.0.1',
         port: socks5Auth.port,
         user: 'proxyuser',
@@ -635,7 +635,7 @@ void main() {
       final goodProxy = SshProxy(
         id: 'p-s5-good',
         name: 's5-good',
-        type: SshProxyType.socks5,
+        type: ProxyType.socks5,
         host: '127.0.0.1',
         port: socks5Auth.port,
         user: 'proxyuser',
@@ -679,14 +679,14 @@ void main() {
       final pNoAuth = SshProxy(
         id: 'p-http-noauth',
         name: 'http-noauth',
-        type: SshProxyType.http,
+        type: ProxyType.http,
         host: '127.0.0.1',
         port: httpNoAuth.port,
       );
       final pAuthBad = SshProxy(
         id: 'p-http-bad',
         name: 'http-bad',
-        type: SshProxyType.http,
+        type: ProxyType.http,
         host: '127.0.0.1',
         port: httpAuth.port,
         user: 'httpuser',
@@ -695,7 +695,7 @@ void main() {
       final pAuthGood = SshProxy(
         id: 'p-http-good',
         name: 'http-good',
-        type: SshProxyType.http,
+        type: ProxyType.http,
         host: '127.0.0.1',
         port: httpAuth.port,
         user: 'httpuser',
@@ -756,7 +756,7 @@ void main() {
       final proxy = SshProxy(
         id: 'p-alter',
         name: 's5-alter',
-        type: SshProxyType.socks5,
+        type: ProxyType.socks5,
         host: '127.0.0.1',
         port: socks5NoAuth.port,
       );
@@ -789,7 +789,7 @@ void main() {
       final proxy = SshProxy(
         id: 'p-chain',
         name: 's5-chain',
-        type: SshProxyType.socks5,
+        type: ProxyType.socks5,
         host: '127.0.0.1',
         port: socks5Auth.port,
         user: 'proxyuser',
@@ -833,14 +833,14 @@ void main() {
       final s5 = SshProxy(
         id: 'p-probe-s5',
         name: 'probe-s5',
-        type: SshProxyType.socks5,
+        type: ProxyType.socks5,
         host: '127.0.0.1',
         port: socks5NoAuth.port,
       );
       final http = SshProxy(
         id: 'p-probe-http',
         name: 'probe-http',
-        type: SshProxyType.http,
+        type: ProxyType.http,
         host: '127.0.0.1',
         port: httpAuth.port,
         user: 'httpuser',
@@ -895,7 +895,7 @@ void main() {
       final goodProxy = SshProxy(
         id: 'p-jump-ok',
         name: 'jump-ok',
-        type: SshProxyType.socks5,
+        type: ProxyType.socks5,
         host: '127.0.0.1',
         port: socks5NoAuth.port,
       );
@@ -977,7 +977,7 @@ void main() {
       final deadProxy = SshProxy(
         id: 'p-jump-dead',
         name: 'jump-dead',
-        type: SshProxyType.socks5,
+        type: ProxyType.socks5,
         host: '127.0.0.1',
         port: deadPort,
       );
@@ -1062,7 +1062,7 @@ void main() {
           final denyProxy = SshProxy(
             id: 'p-deny-$status',
             name: 'deny-$status',
-            type: SshProxyType.http,
+            type: ProxyType.http,
             host: '127.0.0.1',
             port: denyServer.port,
           );
@@ -1126,7 +1126,7 @@ void main() {
         final rulesetProxy = SshProxy(
           id: 'p-s5-ruleset',
           name: 's5-ruleset',
-          type: SshProxyType.socks5,
+          type: ProxyType.socks5,
           host: '127.0.0.1',
           port: rulesetServer.port,
         );
@@ -1168,7 +1168,7 @@ void main() {
       final httpProxy = SshProxy(
         id: 'p-http-502-retry',
         name: 'http-502-retry',
-        type: SshProxyType.http,
+        type: ProxyType.http,
         host: '127.0.0.1',
         port: httpNoAuth.port,
       );

@@ -3,36 +3,6 @@ import 'package:server_box/data/model/route/node.dart' show ProxyType;
 
 part 'ssh_proxy.g.dart';
 
-/// Supported network proxy protocols for dialing SSH connections.
-enum SshProxyType {
-  socks5,
-  http;
-
-  String get scheme => switch (this) {
-    socks5 => 'socks5',
-    http => 'http',
-  };
-
-  static SshProxyType fromName(Object? raw) => values.firstWhere(
-    (e) => e.name == raw,
-    orElse: () => socks5,
-  );
-}
-
-extension ProxyTypeLegacyX on ProxyType {
-  SshProxyType toLegacy() => switch (this) {
-    ProxyType.socks5 => SshProxyType.socks5,
-    ProxyType.http => SshProxyType.http,
-  };
-}
-
-extension SshProxyTypeRouteX on SshProxyType {
-  ProxyType toProxyType() => switch (this) {
-    SshProxyType.socks5 => ProxyType.socks5,
-    SshProxyType.http => ProxyType.http,
-  };
-}
-
 /// A reusable SOCKS5 or HTTP CONNECT proxy referenced by servers via `proxyId`.
 @JsonSerializable()
 class SshProxy {
@@ -43,10 +13,10 @@ class SshProxy {
   final String name;
 
   @JsonKey(
-    defaultValue: SshProxyType.socks5,
-    unknownEnumValue: SshProxyType.socks5,
+    defaultValue: ProxyType.socks5,
+    unknownEnumValue: ProxyType.socks5,
   )
-  final SshProxyType type;
+  final ProxyType type;
 
   /// Proxy hostname or IP address (IPv4 or IPv6, without brackets).
   final String host;
@@ -63,7 +33,7 @@ class SshProxy {
   const SshProxy({
     required this.id,
     required this.name,
-    this.type = SshProxyType.socks5,
+    this.type = ProxyType.socks5,
     required this.host,
     required this.port,
     this.user,
@@ -106,7 +76,7 @@ class SshProxy {
   SshProxy copyWith({
     String? id,
     String? name,
-    SshProxyType? type,
+    ProxyType? type,
     String? host,
     int? port,
     String? Function()? user,

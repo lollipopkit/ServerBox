@@ -79,7 +79,7 @@ void main() {
     const localProxy = SshProxy(
       id: 'local-p',
       name: 'shared-gw',
-      type: SshProxyType.http,
+      type: ProxyType.http,
       host: 'proxy.local',
       port: 8080,
     );
@@ -88,7 +88,7 @@ void main() {
     const backupProxy = SshProxy(
       id: 'remote-p',
       name: 'shared-gw',
-      type: SshProxyType.http,
+      type: ProxyType.http,
       host: 'proxy.local',
       port: 8080,
       user: 'ops',
@@ -130,7 +130,7 @@ void main() {
     const proxy = SshProxy(
       id: 'p-share',
       name: 'corp-s5',
-      type: SshProxyType.socks5,
+      type: ProxyType.socks5,
       host: '10.10.0.1',
       port: 1080,
       user: 'alice',
@@ -169,7 +169,6 @@ void main() {
       ),
     );
     final sameResult = ServerShareInstaller.install(legacyShare);
-    expect(sameResult.addedProxy, isNull);
     expect(_proxyViaOf(sameResult.spi.id), 'p-share');
     expect(_proxyStore.fetch(), hasLength(1));
 
@@ -185,9 +184,12 @@ void main() {
       ),
     );
     final renamedResult = ServerShareInstaller.install(otherShare);
-    expect(renamedResult.addedProxy, isNotNull);
-    expect(renamedResult.addedProxy!.name, isNot('corp-s5'));
-    expect(_proxyViaOf(renamedResult.spi.id), renamedResult.addedProxy!.id);
+    final addedProxyId = _proxyViaOf(renamedResult.spi.id);
+    expect(addedProxyId, isNotNull);
+    expect(addedProxyId, isNot('p-share'));
+    final addedProxyNode = Stores.node.fetchOne(addedProxyId!) as ProxyNode;
+    expect(addedProxyNode.name, isNot('corp-s5'));
+    expect(addedProxyNode.host, '10.10.0.2');
     expect(_proxyStore.fetch(), hasLength(2));
     expect(_proxyStore.fetchOne('p-share')!.host, '10.10.0.1');
   });
@@ -235,7 +237,7 @@ void main() {
     const proxy = SshProxy(
       id: 'p-sync',
       name: 'sync-s5',
-      type: SshProxyType.socks5,
+      type: ProxyType.socks5,
       host: '10.0.0.2',
       port: 1080,
     );
@@ -345,7 +347,7 @@ void main() {
       const localProxy = SshProxy(
         id: 'local-p',
         name: 'office',
-        type: SshProxyType.socks5,
+        type: ProxyType.socks5,
         host: '127.0.0.1',
         port: 1080,
       );
@@ -593,7 +595,7 @@ void main() {
       const localProxy = SshProxy(
         id: 'local-p',
         name: 'corp',
-        type: SshProxyType.socks5,
+        type: ProxyType.socks5,
         host: '10.0.0.2',
         port: 1080,
       );
@@ -607,7 +609,7 @@ void main() {
       const remoteProxy1 = SshProxy(
         id: 'remote-p1',
         name: 'corp',
-        type: SshProxyType.socks5,
+        type: ProxyType.socks5,
         host: '10.0.0.2',
         port: 1080,
       );
@@ -637,7 +639,7 @@ void main() {
       const remoteProxy2 = SshProxy(
         id: 'remote-p2',
         name: 'corp',
-        type: SshProxyType.socks5,
+        type: ProxyType.socks5,
         host: '10.0.0.2',
         port: 1080,
       );
@@ -702,7 +704,7 @@ void main() {
       const remoteProxy3 = SshProxy(
         id: 'remote-p3',
         name: 'corp',
-        type: SshProxyType.socks5,
+        type: ProxyType.socks5,
         host: '10.0.0.2',
         port: 1080,
       );
@@ -730,7 +732,7 @@ void main() {
       const remoteProxy4 = SshProxy(
         id: 'remote-p4',
         name: 'corp',
-        type: SshProxyType.socks5,
+        type: ProxyType.socks5,
         host: '10.0.0.2',
         port: 1080,
       );
@@ -774,7 +776,7 @@ void main() {
       const remoteProxy5 = SshProxy(
         id: 'remote-p5',
         name: 'corp',
-        type: SshProxyType.socks5,
+        type: ProxyType.socks5,
         host: '10.0.0.2',
         port: 1080,
       );
@@ -1400,7 +1402,7 @@ void main() {
         const SshProxy(
           id: 'p-secret',
           name: 'corp-auth',
-          type: SshProxyType.socks5,
+          type: ProxyType.socks5,
           host: 'proxy.corp.local',
           port: 1080,
           user: 'alice',
@@ -1592,7 +1594,7 @@ final class _TestProxyStore {
     return SshProxy(
       id: node.id,
       name: node.name!,
-      type: node.type.toLegacy(),
+      type: node.type,
       host: node.host,
       port: node.port,
       user: proxyCred?.user,

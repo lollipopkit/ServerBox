@@ -15,6 +15,7 @@ import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
 import 'package:server_box/data/res/terminal.dart';
 import 'package:server_box/data/terminal/snippet_runner.dart';
+import 'package:server_box/data/terminal/terminal_clipboard_image_paste.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/view/page/ssh/present_server.dart';

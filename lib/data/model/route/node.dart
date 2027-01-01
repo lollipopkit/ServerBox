@@ -243,16 +243,16 @@ final class SshNode extends Node {
   SshNode withVia(String? via) => copyWith(via: () => via);
 
   factory SshNode.fromJson(Map<String, dynamic> json) => SshNode(
-    id: json['id'] as String,
-    name: json['name'] as String?,
-    ownerServerId: json['ownerServerId'] as String?,
-    host: json['host'] as String,
-    port: (json['port'] as num?)?.toInt() ?? 22,
-    credentialId: json['credentialId'] as String,
-    via: json['via'] as String?,
-    legacyAlgorithms: (json['legacyAlgorithms'] as bool?) ?? false,
-    controlPath: json['controlPath'] as String?,
-    alias: normalizeAlias(json['alias'] as String?),
+    id: _reqStr(json, 'id', 'SshNode'),
+    name: _optStr(json, 'name', 'SshNode'),
+    ownerServerId: _optStr(json, 'ownerServerId', 'SshNode'),
+    host: _reqStr(json, 'host', 'SshNode'),
+    port: _optInt(json, 'port', 'SshNode') ?? 22,
+    credentialId: _reqStr(json, 'credentialId', 'SshNode'),
+    via: _optStr(json, 'via', 'SshNode'),
+    legacyAlgorithms: _optBool(json, 'legacyAlgorithms', 'SshNode'),
+    controlPath: _optStr(json, 'controlPath', 'SshNode'),
+    alias: normalizeAlias(_optStr(json, 'alias', 'SshNode')),
   );
 
   @override
@@ -372,14 +372,14 @@ final class MonitorNode extends Node {
   MonitorNode withVia(String? via) => copyWith(via: () => via);
 
   factory MonitorNode.fromJson(Map<String, dynamic> json) => MonitorNode(
-    id: json['id'] as String,
-    name: json['name'] as String?,
-    ownerServerId: json['ownerServerId'] as String?,
-    url: Uri.parse(json['url'] as String),
-    credentialId: json['credentialId'] as String,
-    certSha256: json['certSha256'] as String?,
-    allowInsecure: (json['allowInsecure'] as bool?) ?? false,
-    via: json['via'] as String?,
+    id: _reqStr(json, 'id', 'MonitorNode'),
+    name: _optStr(json, 'name', 'MonitorNode'),
+    ownerServerId: _optStr(json, 'ownerServerId', 'MonitorNode'),
+    url: Uri.parse(_reqStr(json, 'url', 'MonitorNode')),
+    credentialId: _reqStr(json, 'credentialId', 'MonitorNode'),
+    certSha256: _optStr(json, 'certSha256', 'MonitorNode'),
+    allowInsecure: _optBool(json, 'allowInsecure', 'MonitorNode'),
+    via: _optStr(json, 'via', 'MonitorNode'),
   );
 
   @override
@@ -486,14 +486,14 @@ final class ProxyNode extends Node {
   ProxyNode withVia(String? via) => copyWith(via: () => via);
 
   factory ProxyNode.fromJson(Map<String, dynamic> json) => ProxyNode(
-    id: json['id'] as String,
-    name: json['name'] as String?,
-    ownerServerId: json['ownerServerId'] as String?,
+    id: _reqStr(json, 'id', 'ProxyNode'),
+    name: _optStr(json, 'name', 'ProxyNode'),
+    ownerServerId: _optStr(json, 'ownerServerId', 'ProxyNode'),
     type: ProxyType.fromName(json['type']),
-    host: json['host'] as String,
-    port: (json['port'] as num).toInt(),
-    credentialId: json['credentialId'] as String?,
-    via: json['via'] as String?,
+    host: _reqStr(json, 'host', 'ProxyNode'),
+    port: _reqInt(json, 'port', 'ProxyNode'),
+    credentialId: _optStr(json, 'credentialId', 'ProxyNode'),
+    via: _optStr(json, 'via', 'ProxyNode'),
   );
 
   @override
@@ -632,10 +632,10 @@ final class TailscaleNode extends Node {
   TailscaleNode withVia(String? via) => this;
 
   factory TailscaleNode.fromJson(Map<String, dynamic> json) => TailscaleNode(
-    id: json['id'] as String,
-    name: json['name'] as String?,
-    ownerServerId: json['ownerServerId'] as String?,
-    accountId: json['accountId'] as String,
+    id: _reqStr(json, 'id', 'TailscaleNode'),
+    name: _optStr(json, 'name', 'TailscaleNode'),
+    ownerServerId: _optStr(json, 'ownerServerId', 'TailscaleNode'),
+    accountId: _reqStr(json, 'accountId', 'TailscaleNode'),
   );
 
   @override
@@ -718,11 +718,11 @@ final class TailcatNode extends Node {
   TailcatNode withVia(String? via) => this;
 
   factory TailcatNode.fromJson(Map<String, dynamic> json) => TailcatNode(
-    id: json['id'] as String,
-    name: json['name'] as String?,
-    ownerServerId: json['ownerServerId'] as String?,
-    address: json['address'] as String,
-    derpMapUrl: json['derpMapUrl'] as String?,
+    id: _reqStr(json, 'id', 'TailcatNode'),
+    name: _optStr(json, 'name', 'TailcatNode'),
+    ownerServerId: _optStr(json, 'ownerServerId', 'TailcatNode'),
+    address: _reqStr(json, 'address', 'TailcatNode'),
+    derpMapUrl: _optStr(json, 'derpMapUrl', 'TailcatNode'),
   );
 
   @override
@@ -796,10 +796,10 @@ final class CommandNode extends Node {
   CommandNode withVia(String? via) => this;
 
   factory CommandNode.fromJson(Map<String, dynamic> json) => CommandNode(
-    id: json['id'] as String,
-    name: json['name'] as String?,
-    ownerServerId: json['ownerServerId'] as String?,
-    command: json['command'] as String,
+    id: _reqStr(json, 'id', 'CommandNode'),
+    name: _optStr(json, 'name', 'CommandNode'),
+    ownerServerId: _optStr(json, 'ownerServerId', 'CommandNode'),
+    command: _reqStr(json, 'command', 'CommandNode'),
   );
 
   @override
@@ -924,11 +924,11 @@ final class CloudflareNode extends Node {
   CloudflareNode withVia(String? via) => this;
 
   factory CloudflareNode.fromJson(Map<String, dynamic> json) => CloudflareNode(
-    id: json['id'] as String,
-    name: json['name'] as String?,
-    ownerServerId: json['ownerServerId'] as String?,
-    hostname: json['hostname'] as String?,
-    credentialId: json['credentialId'] as String?,
+    id: _reqStr(json, 'id', 'CloudflareNode'),
+    name: _optStr(json, 'name', 'CloudflareNode'),
+    ownerServerId: _optStr(json, 'ownerServerId', 'CloudflareNode'),
+    hostname: _optStr(json, 'hostname', 'CloudflareNode'),
+    credentialId: _optStr(json, 'credentialId', 'CloudflareNode'),
   );
 
   @override
@@ -998,9 +998,9 @@ final class LocalNode extends Node {
   LocalNode withVia(String? via) => this;
 
   factory LocalNode.fromJson(Map<String, dynamic> json) => LocalNode(
-    id: json['id'] as String,
-    name: json['name'] as String?,
-    ownerServerId: json['ownerServerId'] as String?,
+    id: _reqStr(json, 'id', 'LocalNode'),
+    name: _optStr(json, 'name', 'LocalNode'),
+    ownerServerId: _optStr(json, 'ownerServerId', 'LocalNode'),
   );
 
   @override
@@ -1056,3 +1056,36 @@ bool isTailnetHost(String rawHost) {
   }
   return false;
 }
+
+String _reqStr(Map<String, dynamic> json, String key, String type) =>
+    switch (json[key]) {
+      final String s => s,
+      _ => throw FormatException('$type.$key must be a String'),
+    };
+
+String? _optStr(Map<String, dynamic> json, String key, String type) =>
+    switch (json[key]) {
+      null => null,
+      final String s => s,
+      _ => throw FormatException('$type.$key must be a String'),
+    };
+
+int _reqInt(Map<String, dynamic> json, String key, String type) =>
+    switch (json[key]) {
+      final num n when n.isFinite => n.toInt(),
+      _ => throw FormatException('$type.$key must be a finite num'),
+    };
+
+int? _optInt(Map<String, dynamic> json, String key, String type) =>
+    switch (json[key]) {
+      null => null,
+      final num n when n.isFinite => n.toInt(),
+      _ => throw FormatException('$type.$key must be a finite num'),
+    };
+
+bool _optBool(Map<String, dynamic> json, String key, String type) =>
+    switch (json[key]) {
+      null => false,
+      final bool b => b,
+      _ => throw FormatException('$type.$key must be a bool'),
+    };

@@ -1454,76 +1454,44 @@ class TerminalSession {
             error is TerminalSessionClosed ||
             pin != null;
 
-        var shouldRetry = false;
-        if (!blocked) {
+        bool decideRetry() {
+          if (blocked) return false;
           if (!inAction) {
-            // Connect or adopted-health-probe failure.
             if (pingFailedOnAdopted && wasAdopted && !recoveredAdopted) {
               recoveredAdopted = true;
               allowAdoptShared = false;
               allowAdoptMonitor = false;
-              shouldRetry = true;
-            } else if (error is! TimeoutException &&
-                !(error is MonitorHttpErr &&
-                    error.type == MonitorHttpErrType.invalidResponse)) {
-              if (wasAdopted && !recoveredAdopted) {
-                recoveredAdopted = true;
-                allowAdoptShared = false;
-                allowAdoptMonitor = false;
-                shouldRetry = true;
-              } else if (allowTransportFailover &&
-                  hasFallback &&
-                  failedTransport != null &&
-                  !excluded.contains(failedTransport)) {
-                final nextExcluded = {...excluded, failedTransport};
-                final remaining = SpiRouteQuery.orderedTransportsOf(
-                  server,
-                  allowed: const {
-                    ServerTransport.ssh,
-                    ServerTransport.monitorHttp,
-                  }.difference(nextExcluded),
-                );
-                if (remaining.isNotEmpty) {
-                  excluded.add(failedTransport);
-                  allowAdoptShared = false;
-                  allowAdoptMonitor = false;
-                  shouldRetry = true;
-                }
-              }
+              return true;
             }
-          } else if (canRetryActionError == null || canRetryActionError(error)) {
-            // Pre-shell / channel-open action failure.
-            final preferExcludeMonitor =
-                wasAdopted &&
-                failedTransport == ServerTransport.monitorHttp &&
-                allowTransportFailover &&
-                hasFallback;
-            if (wasAdopted && !recoveredAdopted && !preferExcludeMonitor) {
-              recoveredAdopted = true;
-              allowAdoptShared = false;
-              allowAdoptMonitor = false;
-              shouldRetry = true;
-            } else if (allowTransportFailover &&
-                hasFallback &&
-                failedTransport != null &&
-                !excluded.contains(failedTransport)) {
-              final nextExcluded = {...excluded, failedTransport};
-              final remaining = SpiRouteQuery.orderedTransportsOf(
-                server,
-                allowed: const {
-                  ServerTransport.ssh,
-                  ServerTransport.monitorHttp,
-                }.difference(nextExcluded),
-              );
-              if (remaining.isNotEmpty) {
-                excluded.add(failedTransport);
-                allowAdoptShared = false;
-                allowAdoptMonitor = false;
-                shouldRetry = true;
-              }
-            }
+            return false;
           }
+          if (canRetryActionError != null && !canRetryActionError(error)) {
+            return false;
+          }
+          // Pre-shell / channel-open action failure.
+          final preferExcludeMonitor =
+              wasAdopted &&
+              failedTransport == ServerTransport.monitorHttp &&
+              allowTransportFailover &&
+              hasFallback;
+          if (wasAdopted && !recoveredAdopted && !preferExcludeMonitor) {
+            recoveredAdopted = true;
+            allowAdoptShared = false;
+            allowAdoptMonitor = false;
+            return true;
+          }
+          if (allowTransportFailover &&
+              hasFallback &&
+              _tryExcludeFailedTransport(server, failedTransport, excluded)) {
+            allowAdoptShared = false;
+            allowAdoptMonitor = false;
+            return true;
+          }
+          return false;
         }
+
+        final shouldRetry = decideRetry();
+        if (!shouldRetry && !dropOnError) rethrow;
 
         if (shouldRetry && !allowTransportFailover && failedTransport != null) {
           // When transport failover is disabled (e.g. retrying an SSH `execute`
@@ -1538,21 +1506,42 @@ class TerminalSession {
           }
         }
 
-        if (shouldRetry || dropOnError) {
-          final alive = pingFailedOnAdopted
-              ? false
-              : await probeBackendAlive(timeout: pingTimeout);
-          if (!active()) {
-            if (isClosed) throw const TerminalSessionClosed();
-            rethrow;
-          }
-          dropBackend(alive: alive);
+        final alive = pingFailedOnAdopted
+            ? false
+            : await probeBackendAlive(timeout: pingTimeout);
+        if (!active()) {
+          if (isClosed) throw const TerminalSessionClosed();
+          rethrow;
         }
+        dropBackend(alive: alive);
 
         if (shouldRetry) continue;
         rethrow;
       }
     }
+  }
+
+  bool _tryExcludeFailedTransport(
+    Spi? server,
+    ServerTransport? failedTransport,
+    Set<ServerTransport> excluded,
+  ) {
+    if (server == null ||
+        failedTransport == null ||
+        excluded.contains(failedTransport)) {
+      return false;
+    }
+    final nextExcluded = {...excluded, failedTransport};
+    final remaining = SpiRouteQuery.orderedTransportsOf(
+      server,
+      allowed: const {
+        ServerTransport.ssh,
+        ServerTransport.monitorHttp,
+      }.difference(nextExcluded),
+    );
+    if (remaining.isEmpty) return false;
+    excluded.add(failedTransport);
+    return true;
   }
 
   /// Ends the session: the shell goes, and the connection with it when this

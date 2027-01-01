@@ -81,11 +81,25 @@ class ServerShareTooNewException implements Exception {
       'ServerShareTooNewException($version > ${ServerShare.formatVer})';
 }
 
+Map<String, dynamic> _asStringKeyMap(Object? raw, String label) {
+  if (raw is! Map) {
+    throw FormatException('$label must be a JSON object');
+  }
+  final out = <String, dynamic>{};
+  for (final entry in raw.entries) {
+    if (entry.key is! String) {
+      throw FormatException('$label keys must be Strings');
+    }
+    out[entry.key as String] = entry.value;
+  }
+  return out;
+}
+
 List<Credential> _credentialsFromJson(List<dynamic>? raw) => raw == null
     ? const <Credential>[]
     : [
         for (final item in raw)
-          Credential.fromJson(Map<String, dynamic>.from(item as Map)),
+          Credential.fromJson(_asStringKeyMap(item, 'ServerShare.credentials')),
       ];
 
 List<Map<String, dynamic>> _credentialsToJson(List<Credential> items) => [
@@ -96,7 +110,7 @@ List<Node> _nodesFromJson(List<dynamic>? raw) => raw == null
     ? const <Node>[]
     : [
         for (final item in raw)
-          Node.fromJson(Map<String, dynamic>.from(item as Map)),
+          Node.fromJson(_asStringKeyMap(item, 'ServerShare.nodes')),
       ];
 
 List<Map<String, dynamic>> _nodesToJson(List<Node> items) => [
@@ -175,7 +189,7 @@ abstract class ServerShare with _$ServerShare {
         share.nodes.isEmpty &&
         json['spi'] is Map) {
       final legacy = LegacySpiData.fromJson(
-        Map<String, dynamic>.from(json['spi'] as Map),
+        _asStringKeyMap(json['spi'], 'ServerShare.spi'),
       );
       if (legacy.hasLegacyConnectionFields) {
         return share.copyWith(spi: legacy.base, legacySpi: legacy);

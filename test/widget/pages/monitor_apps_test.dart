@@ -186,4 +186,47 @@ void main() {
     expect(n1.refreshCalls, 1);
     expect(n2.refreshCalls, 1);
   });
+
+  testWidgets('surfaces post-load refresh error alongside cached apps and on empty cached list', (
+    tester,
+  ) async {
+    const s1 = Spi(id: 's1', name: 'Alpha');
+    const s2 = Spi(id: 's2', name: 'Beta');
+    final n1 = _FakeWebAppsNotifier(
+      const WebAppsState(
+        offered: true,
+        apps: [
+          MonitorWebApp(
+            id: 'pub.cached',
+            title: {'en': 'CachedApp'},
+            state: 'installed',
+            version: '1.0',
+            latest: '1.0',
+            health: 'healthy',
+            proxy: true,
+          ),
+        ],
+        deskApps: [],
+        error: 'stale apps refresh error',
+      ),
+    );
+    final n2 = _FakeWebAppsNotifier(
+      const WebAppsState(
+        offered: true,
+        apps: [],
+        deskApps: [],
+        error: 'empty apps refresh error',
+      ),
+    );
+
+    await pumpView(tester, servers: [s1, s2], notifiers: {'s1': n1, 's2': n2});
+
+    expect(find.text('CachedApp'), findsOneWidget);
+    expect(find.text('stale apps refresh error'), findsOneWidget);
+    expect(find.text('empty apps refresh error'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('stale apps refresh error')).dy,
+      lessThan(tester.getTopLeft(find.text('CachedApp')).dy),
+    );
+  });
 }

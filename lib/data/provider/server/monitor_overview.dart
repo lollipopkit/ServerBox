@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fl_lib/fl_lib.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:server_box/core/monitor/http.dart';
@@ -188,9 +189,11 @@ class MonitorOverviewNotifier extends _$MonitorOverviewNotifier {
           update: result.update,
           updateNodeId: result.update != null ? answeringNodeId : null,
           updateGraph: result.update != null ? answeringGraph : null,
+          error: null,
         );
       }
-    } catch (e) {
+    } catch (e, s) {
+      Loggers.app.warning('Monitor overview read failed for $serverId', e, s);
       if (current()) state = state.copyWith(error: '$e');
     }
   }

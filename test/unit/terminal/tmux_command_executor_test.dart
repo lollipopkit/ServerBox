@@ -73,10 +73,13 @@ void main() {
 
       executor.close();
 
-      await expectLater(pending, throwsA(isA<StateError>()));
+      await expectLater(
+        pending,
+        throwsA(isA<TmuxCommandExecutorClosedException>()),
+      );
       await expectLater(
         executor.run('after-close'),
-        throwsA(isA<StateError>()),
+        throwsA(isA<TmuxCommandExecutorClosedException>()),
       );
       expect(executor.isClosed, isTrue);
     });

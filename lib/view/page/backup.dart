@@ -152,6 +152,7 @@ final class _BackupPageState extends ConsumerState<BackupPage>
 
   void _onBakSyncRunningChanged() {
     if (!bakSync.running.value &&
+        !fileLog.running.value &&
         mounted &&
         SyncDestination.current == SyncDestination.icloud) {
       _refreshIcloudStatus();
@@ -162,11 +163,13 @@ final class _BackupPageState extends ConsumerState<BackupPage>
   void initState() {
     super.initState();
     bakSync.running.addListener(_onBakSyncRunningChanged);
+    fileLog.running.addListener(_onBakSyncRunningChanged);
   }
 
   @override
   void dispose() {
     bakSync.running.removeListener(_onBakSyncRunningChanged);
+    fileLog.running.removeListener(_onBakSyncRunningChanged);
     _syncStatus.dispose();
     remoteLoading.dispose();
     lkcOps.dispose();

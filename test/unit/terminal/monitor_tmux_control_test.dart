@@ -685,6 +685,19 @@ void main() {
     await server.close(force: true);
     RouteDialService.onNetworkChanged();
     await expectLater(backend.ping(), throwsA(anything));
+
+    // Closed backend must fail with a typed MonitorHttpErr(net), not StateError.
+    backend.close();
+    await expectLater(
+      backend.ping(),
+      throwsA(
+        isA<MonitorHttpErr>().having(
+          (e) => e.type,
+          'type',
+          MonitorHttpErrType.net,
+        ),
+      ),
+    );
   });
 
   test('openTmuxControl and execute reject asynchronously rather than throwing synchronously', () async {

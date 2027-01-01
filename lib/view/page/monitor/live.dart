@@ -52,7 +52,8 @@ final class _MonitorLiveNotifier extends Notifier<_MonitorLiveState> {
       final live = await ref.read(monitorOverviewProvider(spiId).notifier).live();
       if (!ref.mounted) return;
       state = state.copyWith(live: live, error: null, loading: false);
-    } catch (e) {
+    } catch (e, s) {
+      Loggers.app.warning('Monitor live load failed for $spiId', e, s);
       if (!ref.mounted) return;
       state = state.copyWith(error: e, loading: false);
     }
@@ -122,6 +123,17 @@ class MonitorLiveView extends ConsumerWidget {
     return MonitorList(
       onRefresh: notifier.load,
       children: [
+        if (liveState.error case final error?)
+          MonitorGroup(
+            title: spi.name,
+            children: [
+              MonitorRow(
+                leading: Icon(Icons.error_outline, color: Theme.of(context).colorScheme.error),
+                title: libL10n.fail,
+                subtitle: '$error',
+              ),
+            ],
+          ),
         MonitorGroup(
           title: l10n.monitorLiveSessions,
           right: '${live.sessions.length}',

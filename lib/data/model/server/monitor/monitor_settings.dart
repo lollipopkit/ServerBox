@@ -27,10 +27,22 @@ class MonitorRule {
   });
 
   factory MonitorRule.fromJson(Map<String, dynamic> json) => MonitorRule(
-    name: json['name'] as String? ?? '',
-    monitorType: json['monitor_type'] as String? ?? '',
-    threshold: json['threshold'] as String? ?? '',
-    matcher: json['matcher'] as String? ?? '',
+    name: switch (json['name']) {
+      final String s => s,
+      _ => '',
+    },
+    monitorType: switch (json['monitor_type']) {
+      final String s => s,
+      _ => '',
+    },
+    threshold: switch (json['threshold']) {
+      final String s => s,
+      _ => '',
+    },
+    matcher: switch (json['matcher']) {
+      final String s => s,
+      _ => '',
+    },
   );
 
   Map<String, dynamic> toJson() => {
@@ -65,11 +77,10 @@ class MonitorDataRetention {
 
   factory MonitorDataRetention.fromJson(Map<String, dynamic> json) {
     return MonitorDataRetention(
-      metricsDays: (json['metrics_days'] as num?)?.toInt() ?? 30,
-      alertsDays: (json['alerts_days'] as num?)?.toInt() ?? 90,
-      cleanupIntervalHours:
-          (json['cleanup_interval_hours'] as num?)?.toInt() ?? 24,
-      maxDbSizeMb: (json['max_db_size_mb'] as num?)?.toInt() ?? 256,
+      metricsDays: _optInt(json['metrics_days']) ?? 30,
+      alertsDays: _optInt(json['alerts_days']) ?? 90,
+      cleanupIntervalHours: _optInt(json['cleanup_interval_hours']) ?? 24,
+      maxDbSizeMb: _optInt(json['max_db_size_mb']) ?? 256,
     );
   }
 
@@ -82,6 +93,26 @@ class MonitorDataRetention {
 }
 
 class MonitorSettings {
+  static const fieldIntervalSeconds = 'interval_seconds';
+  static const fieldExtendedIntervalSecs = 'extended_interval_secs';
+  static const fieldIdlePauseEnabled = 'idle_pause_enabled';
+  static const fieldIdlePauseThresholdSecs = 'idle_pause_threshold_secs';
+  static const fieldRules = 'rules';
+  static const fieldDataRetention = 'data_retention';
+  static const fieldCorsAllowedOrigins = 'cors_allowed_origins';
+  static const fieldDiskCountsNetwork = 'disk_counts_network';
+
+  static const allFieldNames = <String>{
+    fieldIntervalSeconds,
+    fieldExtendedIntervalSecs,
+    fieldIdlePauseEnabled,
+    fieldIdlePauseThresholdSecs,
+    fieldRules,
+    fieldDataRetention,
+    fieldCorsAllowedOrigins,
+    fieldDiskCountsNetwork,
+  };
+
   final int intervalSeconds;
 
   /// Null = the agent's own default, a much slower cadence than
@@ -132,15 +163,14 @@ class MonitorSettings {
   });
 
   factory MonitorSettings.fromJson(Map<String, dynamic> json) {
-    final retention = json['data_retention'];
+    final retention = json[fieldDataRetention];
     final defaults = json['data_retention_defaults'];
     return MonitorSettings(
-      intervalSeconds: (json['interval_seconds'] as num?)?.toInt() ?? 7,
-      extendedIntervalSecs: (json['extended_interval_secs'] as num?)?.toInt(),
-      idlePauseEnabled: json['idle_pause_enabled'] != false,
-      idlePauseThresholdSecs: (json['idle_pause_threshold_secs'] as num?)
-          ?.toInt(),
-      rules: switch (json['rules']) {
+      intervalSeconds: _optInt(json[fieldIntervalSeconds]) ?? 7,
+      extendedIntervalSecs: _optInt(json[fieldExtendedIntervalSecs]),
+      idlePauseEnabled: json[fieldIdlePauseEnabled] != false,
+      idlePauseThresholdSecs: _optInt(json[fieldIdlePauseThresholdSecs]),
+      rules: switch (json[fieldRules]) {
         final List<Object?> list => [
           for (final rule in list)
             if (rule is Map<String, dynamic>) MonitorRule.fromJson(rule),
@@ -150,11 +180,14 @@ class MonitorSettings {
       dataRetention: retention is Map<String, dynamic>
           ? MonitorDataRetention.fromJson(retention)
           : null,
-      corsAllowedOrigins: switch (json['cors_allowed_origins']) {
+      corsAllowedOrigins: switch (json[fieldCorsAllowedOrigins]) {
         final List<Object?> list => list.whereType<String>().toList(),
         _ => const [],
       },
-      diskCountsNetwork: json['disk_counts_network'] as bool?,
+      diskCountsNetwork: switch (json[fieldDiskCountsNetwork]) {
+        final bool b => b,
+        _ => null,
+      },
       liveFields: switch (json['live_fields']) {
         final List<Object?> list => list.whereType<String>().toList(),
         _ => const [],
@@ -176,15 +209,15 @@ class MonitorSettings {
   /// every field it names, so sending one the agent does not expect is a 400
   /// and *omitting* one it does expect clears it.
   Map<String, dynamic> toPayload() => {
-    'interval_seconds': intervalSeconds,
-    'extended_interval_secs': extendedIntervalSecs,
-    'idle_pause_enabled': idlePauseEnabled,
-    'idle_pause_threshold_secs': idlePauseThresholdSecs,
-    'rules': [for (final rule in rules) rule.toJson()],
-    'data_retention': dataRetention?.toJson(),
-    'cors_allowed_origins': corsAllowedOrigins,
+    fieldIntervalSeconds: intervalSeconds,
+    fieldExtendedIntervalSecs: extendedIntervalSecs,
+    fieldIdlePauseEnabled: idlePauseEnabled,
+    fieldIdlePauseThresholdSecs: idlePauseThresholdSecs,
+    fieldRules: [for (final rule in rules) rule.toJson()],
+    fieldDataRetention: dataRetention?.toJson(),
+    fieldCorsAllowedOrigins: corsAllowedOrigins,
     // Only to an agent that reported it; absent, the agent keeps its value.
-    'disk_counts_network': ?diskCountsNetwork,
+    fieldDiskCountsNetwork: ?diskCountsNetwork,
   };
 
   bool isLive(String field) => liveFields.contains(field);
@@ -215,3 +248,5 @@ class MonitorSettings {
     dataRetentionDefaults: dataRetentionDefaults,
   );
 }
+
+int? _optInt(Object? v) => v is num && v.isFinite ? v.toInt() : null;

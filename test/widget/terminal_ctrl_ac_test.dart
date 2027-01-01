@@ -16,6 +16,7 @@ import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/monitor_terminal.dart';
+import 'package:server_box/data/terminal/terminal_clipboard_image_paste.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
 import 'package:server_box/generated/l10n/l10n.dart';

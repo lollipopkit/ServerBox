@@ -388,7 +388,7 @@ extension on _ContainerPageState {
               await _execContainerAction(
                 ({password}) => _containerNotifier.delete(
                   id,
-                  force,
+                  force: force,
                   password: password,
                 ),
               );
@@ -422,23 +422,22 @@ extension on _ContainerPageState {
   }
 
   Future<void> _openInteractiveCommand(String cmd) async {
-    final SshPageArgs args;
-    try {
-      final prepared = await _containerNotifier.prepareInteractiveCommand(cmd);
-      if (!mounted || prepared == null) return;
-      args = SshPageArgs(
-        source: ServerSource(widget.args.spi),
-        initCmd: prepared.command,
-        initCmdSudo: prepared.needSudo,
-      );
-    } catch (e) {
-      if (!mounted) return;
+    final (:command, :error) = await _containerNotifier
+        .prepareInteractiveCommand(cmd);
+    if (!mounted) return;
+    if (error != null) {
       await context.showSheet(
         title: libL10n.error,
-        child: Text(_errorMessage(e.toString())),
+        child: Text(_errorMessage(error.message)),
       );
       return;
     }
+    if (command == null) return;
+    final args = SshPageArgs(
+      source: ServerSource(widget.args.spi),
+      initCmd: command.command,
+      initCmdSudo: command.needSudo,
+    );
     unawaited(SSHPage.route.go(context, args));
   }
 

@@ -248,7 +248,7 @@ void main() {
       const proxy = SshProxy(
         id: 'p-jump',
         name: 'jump-proxy',
-        type: SshProxyType.socks5,
+        type: ProxyType.socks5,
         host: '127.0.0.1',
         port: 1080,
       );
@@ -429,7 +429,7 @@ void main() {
       expect(fps.containsKey('s-old::ssh-ed25519'), isFalse);
     });
 
-    test('ServerShare v5 inlines shared nodes/credentials, omits jump/tailscale routes, and installs cleanly', () {
+    test('ServerShare v5 inlines shared nodes/credentials, omits jump/tailscale routes, and installs cleanly', () async {
       Stores.tailscaleAccount.put(const TailscaleAccount(id: 't1', name: 'ts'));
       Stores.node.put(const TailscaleNode(id: 'n-ts', name: 'ts', accountId: 't1'));
       Stores.credential.put(
@@ -530,8 +530,15 @@ void main() {
       );
 
       // Encode -> decode -> install onto the same DB (tests ID collision rewriting).
-      final encoded = ServerShareCodec.encode(share, '123456', ShareCarrier.file);
-      final decoded = ServerShareCodec.decode(encoded, password: '123456');
+      final encoded = await ServerShareCodec.encodeAsync(
+        share,
+        '123456',
+        ShareCarrier.file,
+      );
+      final decoded = await ServerShareCodec.decodeAsync(
+        encoded,
+        password: '123456',
+      );
       final result = ServerShareInstaller.install(decoded);
       expect(result.spi.id, isNot('app'));
       expect(result.spi.routes, hasLength(1));

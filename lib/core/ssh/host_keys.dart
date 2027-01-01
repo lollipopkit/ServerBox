@@ -364,7 +364,7 @@ Map<String, String> loadKnownHostFingerprints() {
 Future<void> _hostKeyPersistence = Future.value();
 
 Future<void> _enqueueHostKeyWrite(String what, void Function() body) {
-  _hostKeyPersistence = _hostKeyPersistence.then((_) async {
+  _hostKeyPersistence = _hostKeyPersistence.then((_) {
     try {
       body();
     } catch (e, stack) {
@@ -559,7 +559,6 @@ Future<bool> promptHostKeyExclusively(
       if (cancel.isCancelled) return false;
     }
   }
-  if (cancel?.isCancelled == true) return false;
 
   final entry = _PendingHostKeyPrompt(question);
   _pendingHostKeyPrompts[server] = entry;

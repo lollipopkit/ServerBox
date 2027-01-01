@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/sync/server_import_service.dart';
 import 'package:server_box/data/model/app/bak/backup_reader.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/legacy_spi.dart';
@@ -17,9 +18,12 @@ import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/model/server/ssh_credential.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
+import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/snippet.dart';
+import 'package:server_box/data/provider/store_reload.dart';
 import 'package:server_box/data/store/pending_ref.dart';
+import 'package:server_box/data/store/store_reload.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/backup/import_actions.dart';
@@ -59,10 +63,20 @@ void main() {
   });
 
   Future<(BuildContext, WidgetRef)> pumpHost(WidgetTester tester) async {
+    final container = ProviderContainer();
+    AppContainer.reset();
+    final unbind = AppContainer.bind(container);
+    installStoreReload();
+    addTearDown(() {
+      unbind();
+      StoreReload.reload = null;
+      container.dispose();
+    });
     late BuildContext ctx;
     late WidgetRef ref;
     await tester.pumpWidget(
-      ProviderScope(
+      UncontrolledProviderScope(
+        container: container,
         child: MaterialApp(
           locale: const Locale('en'),
           localizationsDelegates: app_locale.appLocalizationsDelegates,
@@ -249,7 +263,7 @@ void main() {
         ),
       );
 
-      BackupImportActions.persistImportedServers([
+      ServerImportService.persistImportedServers([
         (
           data: LegacySpiData(
             base: const Spi(id: 'srv-px', name: 'via-proxy'),
@@ -463,7 +477,7 @@ void main() {
       Stores.node.dropCache();
       Stores.credential.dropCache();
 
-      BackupImportActions.persistImportedServers([
+      ServerImportService.persistImportedServers([
         (
           data: LegacySpiData(
             base: const Spi(id: serverId, name: 'imported-srv'),
@@ -630,14 +644,14 @@ void main() {
 
   group('v53 route-native bulk import', () {
     test('serverImportModelDef is distinct from BackupReader.isBackup and parses cleanly', () {
-      final modelDef = BackupImportActions.serverImportModelDef;
+      final modelDef = ServerImportService.serverImportModelDef;
       final objectJson = jsonEncode(modelDef);
       final arrayJson = jsonEncode([modelDef]);
 
       expect(BackupReader.isBackup(objectJson), isFalse);
       expect(BackupReader.isBackup(arrayJson), isFalse);
 
-      final parsedObj = BackupImportActions.parseServerImportJson(objectJson);
+      final parsedObj = ServerImportService.parseServerImportJson(objectJson);
       expect(parsedObj, isA<ParsedRouteNativeImport>());
       final objBundle = (parsedObj as ParsedRouteNativeImport).bundles.single;
       expect(objBundle.servers, hasLength(1));
@@ -645,7 +659,7 @@ void main() {
       expect(objBundle.nodes, hasLength(1));
       expect(objBundle.credentials, hasLength(1));
 
-      final parsedArr = BackupImportActions.parseServerImportJson(arrayJson);
+      final parsedArr = ServerImportService.parseServerImportJson(arrayJson);
       expect(parsedArr, isA<ParsedRouteNativeImport>());
       expect(
         (parsedArr as ParsedRouteNativeImport).bundles.single.servers,
@@ -657,11 +671,11 @@ void main() {
       'multi-bundle v53 array keeps per-bundle ID namespaces isolated without cross-wiring',
       () {
         final first = Map<String, dynamic>.from(
-          jsonDecode(jsonEncode(BackupImportActions.serverImportModelDef))
+          jsonDecode(jsonEncode(ServerImportService.serverImportModelDef))
               as Map,
         );
         final second = Map<String, dynamic>.from(
-          jsonDecode(jsonEncode(BackupImportActions.serverImportModelDef))
+          jsonDecode(jsonEncode(ServerImportService.serverImportModelDef))
               as Map,
         );
         ((first['servers'] as List).single as Map)['name'] = 'Srv-A';
@@ -672,14 +686,14 @@ void main() {
         ((second['credentials'] as List).single as Map)['user'] = 'bob';
 
         final parsed =
-            BackupImportActions.parseServerImportJson(
+            ServerImportService.parseServerImportJson(
                   jsonEncode([first, second]),
                 )
                 as ParsedRouteNativeImport;
         expect(parsed.bundles, hasLength(2));
         expect(parsed.serverCount, 2);
 
-        BackupImportActions.persistImportedRouteBundles(parsed.bundles);
+        ServerImportService.persistImportedRouteBundles(parsed.bundles);
 
         final servers = Stores.server.fetch();
         expect(servers, hasLength(2));
@@ -719,7 +733,7 @@ void main() {
 
         // Foreign ownerServerId matching an existing unrelated server must fail closed.
         expect(
-          () => BackupImportActions.persistImportedRouteBundle(
+          () => ServerImportService.persistImportedRouteBundle(
             const RouteNativeImportBundle(
               servers: [
                 (
@@ -743,7 +757,7 @@ void main() {
 
         // Duplicate server ID inside a single bundle must also fail closed.
         expect(
-          () => BackupImportActions.persistImportedRouteBundle(
+          () => ServerImportService.persistImportedRouteBundle(
             const RouteNativeImportBundle(
               servers: [
                 (spi: Spi(id: 'dup', name: 'One'), pve: null),
@@ -963,7 +977,7 @@ void main() {
         );
 
         const importedPve = PveConfig(addr: 'https://new-pve:8006');
-        BackupImportActions.persistImportedRouteBundle(
+        ServerImportService.persistImportedRouteBundle(
           const RouteNativeImportBundle(
             servers: [
               (
@@ -1050,7 +1064,7 @@ void main() {
         expect(Stores.credential.fetch(), isEmpty);
 
         expect(
-          () => BackupImportActions.persistImportedRouteBundle(
+          () => ServerImportService.persistImportedRouteBundle(
             const RouteNativeImportBundle(
               servers: [
                 (

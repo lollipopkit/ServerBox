@@ -42,6 +42,7 @@ import 'package:server_box/data/terminal/program_status_alerts.dart';
 import 'package:server_box/data/terminal/session_manager.dart';
 import 'package:server_box/data/terminal/snippet_runner.dart';
 import 'package:server_box/data/terminal/terminal_a11y.dart';
+import 'package:server_box/data/terminal/terminal_clipboard_image_paste.dart';
 import 'package:server_box/data/terminal/terminal_reconnect_coordinator.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';

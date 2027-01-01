@@ -320,4 +320,68 @@ void main() {
     expect(find.text(libL10n.loadingEllipsis), findsOneWidget);
     expect(find.text('${libL10n.fail}: 502 bad gateway'), findsOneWidget);
   });
+
+  testWidgets('surfaces post-load refresh error alongside cached alerts', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    const s1 = Spi(id: 's1', name: 'Alpha');
+    const s2 = Spi(id: 's2', name: 'Beta');
+    await pumpView(
+      tester,
+      servers: [s1, s2],
+      serverStates: {
+        's1': _makeServer(
+          s1,
+          caps: const MonitorCapabilities(
+            version: 'v1.0.0',
+            features: {MonitorFeature.alerts},
+          ),
+        ),
+        's2': _makeServer(
+          s2,
+          caps: const MonitorCapabilities(
+            version: 'v1.0.0',
+            features: {MonitorFeature.alerts},
+          ),
+        ),
+      },
+      overviews: {
+        's1': _FakeMonitorOverviewNotifier(
+          MonitorOverviewState(
+            features: const {MonitorFeature.alerts},
+            alerts: MonitorAlerts(
+              alerts: [
+                MonitorAlert(
+                  rule: 'Disk Alert',
+                  monitorType: 'disk',
+                  matcher: '>',
+                  threshold: '90%',
+                  value: '95%',
+                  since: DateTime.now().subtract(const Duration(minutes: 5)),
+                ),
+              ],
+            ),
+            error: 'overview refresh failed',
+          ),
+        ),
+        's2': _FakeMonitorOverviewNotifier(
+          const MonitorOverviewState(
+            features: {MonitorFeature.alerts},
+            alerts: MonitorAlerts(alerts: []),
+            error: 'empty-alerts refresh failed',
+          ),
+        ),
+      },
+      onOpen: (_, _) {},
+    );
+
+    expect(find.text('Disk Alert'), findsOneWidget);
+    expect(find.text('${libL10n.fail}: overview refresh failed'), findsOneWidget);
+    expect(find.text(app_locale.l10n.monitorAlertsNone), findsOneWidget);
+    expect(find.text('${libL10n.fail}: empty-alerts refresh failed'), findsOneWidget);
+  });
 }

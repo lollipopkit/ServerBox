@@ -6,6 +6,7 @@ import 'package:server_box/core/utils/blake3.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
+import 'package:server_box/data/model/route/route_ids.dart';
 import 'package:server_box/data/model/route/route_query.dart';
 import 'package:server_box/data/model/server/monitor/agent_endpoint.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -345,15 +346,6 @@ abstract final class SpiRouteQuery {
     return out;
   }
 
-  static String _pureRouteHash(List<String> parts) {
-    final bytes = <int>[];
-    for (var i = 0; i < parts.length; i++) {
-      if (i > 0) bytes.add(0);
-      bytes.addAll(utf8.encode(parts[i]));
-    }
-    return blake3HexDart(bytes);
-  }
-
   /// Whether [primary] and [secondary] are the derived primary/fallback pair
   /// of one legacy `MonitorHttpCredential` (same Monitor agent at two URLs,
   /// sharing one token store). Independent `MonitorNode`s return false so one
@@ -366,9 +358,8 @@ abstract final class SpiRouteQuery {
     if (secondary.endpoint.isEmpty || secondary.endpoint == primary.endpoint) {
       return false;
     }
-    if (primary.nodeId != _pureRouteHash([serverId, 'monitor-node', '']) ||
-        secondary.nodeId !=
-            _pureRouteHash([serverId, 'monitor-node-alt', ''])) {
+    if (primary.nodeId != RouteIds.monitorNode(serverId) ||
+        secondary.nodeId != RouteIds.monitorNodeAlt(serverId)) {
       return false;
     }
     return secondary.pwd == primary.pwd &&

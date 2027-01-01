@@ -21,22 +21,37 @@ final class MonitorAgentFlow {
     this.thinkingLevel,
   });
 
-  factory MonitorAgentFlow.fromJson(Map<String, dynamic> j) => MonitorAgentFlow(
-    id: j['id'] as String,
-    title: j['title'] as String? ?? '',
-    status: MonitorAgentStatus.of(j['status'] as String?),
-    line: j['line'] as String? ?? '',
-    mode: LlmPermissionMode.of(j['mode']),
-    createdAt: _time(j['createdAt']) ?? DateTime.fromMillisecondsSinceEpoch(0),
-    updatedAt: _time(j['updatedAt']) ?? DateTime.fromMillisecondsSinceEpoch(0),
-    finishedAt: _time(j['finishedAt']),
-    waiting: switch (j['waiting']) {
-      final String s => MonitorAgentAsk.of(s),
-      _ => null,
-    },
-    model: MonitorAgentModel.maybe(j['model']),
-    thinkingLevel: j['thinkingLevel'] as String?,
-  );
+  factory MonitorAgentFlow.fromJson(Map<String, dynamic> j) {
+    final id = j['id'];
+    if (id is! String) {
+      throw const FormatException('MonitorAgentFlow.id must be a String');
+    }
+    return MonitorAgentFlow(
+      id: id,
+      title: switch (j['title']) {
+        final String s => s,
+        _ => '',
+      },
+      status: MonitorAgentStatus.of(j['status']),
+      line: switch (j['line']) {
+        final String s => s,
+        _ => '',
+      },
+      mode: LlmPermissionMode.of(j['mode']),
+      createdAt: _time(j['createdAt']) ?? DateTime.fromMillisecondsSinceEpoch(0),
+      updatedAt: _time(j['updatedAt']) ?? DateTime.fromMillisecondsSinceEpoch(0),
+      finishedAt: _time(j['finishedAt']),
+      waiting: switch (j['waiting']) {
+        final String s => MonitorAgentAsk.of(s),
+        _ => null,
+      },
+      model: MonitorAgentModel.maybe(j['model']),
+      thinkingLevel: switch (j['thinkingLevel']) {
+        final String s => s,
+        _ => null,
+      },
+    );
+  }
 
   final String id;
   final String title;
@@ -66,8 +81,17 @@ final class MonitorAgentModel {
   const MonitorAgentModel(this.provider, this.id, {this.name, this.reasoning = false});
 
   static MonitorAgentModel? maybe(Object? j) => switch (j) {
-    {'provider': final String p, 'id': final String id} =>
-      MonitorAgentModel(p, id, name: (j as Map)['name'] as String?, reasoning: j['reasoning'] == true),
+    final Map<Object?, Object?> m
+        when m['provider'] is String && m['id'] is String =>
+      MonitorAgentModel(
+        m['provider']! as String,
+        m['id']! as String,
+        name: switch (m['name']) {
+          final String s => s,
+          _ => null,
+        },
+        reasoning: m['reasoning'] == true,
+      ),
     _ => null,
   };
 
@@ -93,15 +117,19 @@ final class MonitorAgentChoices {
 
   factory MonitorAgentChoices.fromJson(Map<String, dynamic> j) => MonitorAgentChoices(
     models: [
-      for (final m in j['models'] as List? ?? const [])
-        ?MonitorAgentModel.maybe(m),
+      if (j['models'] case final List<Object?> list)
+        for (final m in list) ?MonitorAgentModel.maybe(m),
     ],
     thinkingLevels: [
-      for (final l in j['thinkingLevels'] as List? ?? const [])
-        if (l is String) l,
+      if (j['thinkingLevels'] case final List<Object?> list)
+        for (final l in list)
+          if (l is String) l,
     ],
     model: MonitorAgentModel.maybe(j['model']),
-    thinkingLevel: j['thinkingLevel'] as String? ?? 'off',
+    thinkingLevel: switch (j['thinkingLevel']) {
+      final String s => s,
+      _ => 'off',
+    },
   );
 
   final List<MonitorAgentModel> models;
@@ -123,7 +151,7 @@ enum MonitorAgentStatus {
   failed,
   cancelled;
 
-  static MonitorAgentStatus of(String? s) => switch (s) {
+  static MonitorAgentStatus of(Object? s) => switch (s) {
     'queued' => queued,
     'running' => running,
     'waiting' => waiting,
@@ -148,13 +176,18 @@ final class MonitorAgentFlows {
 
   factory MonitorAgentFlows.fromJson(Map<String, dynamic> j) => MonitorAgentFlows(
     flows: [
-      for (final f in j['flows'] as List? ?? const [])
-        if (f is Map<String, dynamic>) MonitorAgentFlow.fromJson(f),
+      if (j['flows'] case final List<Object?> list)
+        for (final f in list)
+          if (f is Map<String, dynamic> && f['id'] is String)
+            MonitorAgentFlow.fromJson(f),
     ],
     configured: j['configured'] == true,
     defaultMode: LlmPermissionMode.of(j['defaultMode']),
     bypassAllowed: j['bypassAllowed'] == true,
-    next: j['next'] as String?,
+    next: switch (j['next']) {
+      final String s => s,
+      _ => null,
+    },
   );
 
   final List<MonitorAgentFlow> flows;
@@ -408,10 +441,19 @@ final class MonitorAgentOutput {
   });
 
   factory MonitorAgentOutput.fromJson(Map<String, dynamic> j) => MonitorAgentOutput(
-    toolCallId: j['toolCallId'] as String? ?? '',
-    attempt: (j['attempt'] as num?)?.toInt(),
+    toolCallId: switch (j['toolCallId']) {
+      final String s => s,
+      _ => '',
+    },
+    attempt: switch (j['attempt']) {
+      final num n when n.isFinite => n.toInt(),
+      _ => null,
+    },
     lines: linesOf(j['lines']),
-    omitted: (j['omitted'] as num?)?.toInt() ?? 0,
+    omitted: switch (j['omitted']) {
+      final num n when n.isFinite => n.toInt(),
+      _ => 0,
+    },
   );
 
   final String toolCallId;
@@ -424,9 +466,9 @@ final class MonitorAgentOutput {
 
   /// The text of `[[stream, text], …]`, as `output` events carry it too.
   static List<String> linesOf(Object? raw) => [
-    if (raw is List)
-      for (final l in raw)
-        if (l is List && l.length == 2 && l[1] is String) l[1] as String,
+    if (raw case final List<Object?> list)
+      for (final l in list)
+        if (l case [_, final String text]) text,
   ];
 }
 
@@ -454,11 +496,11 @@ sealed class MonitorAgentEvent {
         _ => '',
       },
       attempt: switch (j['attempt']) {
-        final num n => n.toInt(),
+        final num n when n.isFinite => n.toInt(),
         _ => null,
       },
       offset: switch (j['offset']) {
-        final num n => n.toInt(),
+        final num n when n.isFinite => n.toInt(),
         _ => null,
       },
       lines: MonitorAgentOutput.linesOf(j['lines']),
@@ -476,11 +518,7 @@ sealed class MonitorAgentEvent {
 
   static MonitorAgentFlowEvent? _decodeFlow(Object? raw) {
     if (raw is! Map<String, dynamic> || raw['id'] is! String) return null;
-    try {
-      return MonitorAgentFlowEvent(MonitorAgentFlow.fromJson(raw));
-    } on TypeError {
-      return null;
-    }
+    return MonitorAgentFlowEvent(MonitorAgentFlow.fromJson(raw));
   }
 }
 

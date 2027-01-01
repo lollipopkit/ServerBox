@@ -13,6 +13,7 @@ import 'package:server_box/core/ssh/config.dart';
 import 'package:server_box/core/ssh/dial_hooks.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
+import 'package:server_box/core/sync/server_import_service.dart';
 import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/core/transport/prompt_queue.dart';
 import 'package:server_box/core/transport/route_transport.dart';
@@ -30,7 +31,6 @@ import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/page/backup/import_actions.dart';
 import 'package:server_box/view/page/backup/service.dart';
 
 import '../../helpers/route_fixture.dart';
@@ -368,8 +368,8 @@ Host serverbox-proxycommand-poc
       expect(optedIn.single.omittedProxyCommand, isNull);
     });
 
-    test('BackupImportActions.persistImportedServers strips proxyCommand by default', () {
-      BackupImportActions.persistImportedServers([
+    test('ServerImportService.persistImportedServers strips proxyCommand by default', () {
+      ServerImportService.persistImportedServers([
         (
           data: LegacySpiData(
             base: const Spi(id: 'bulk-1', name: 'bulk-poc'),
@@ -390,8 +390,8 @@ Host serverbox-proxycommand-poc
       expect(sshNode.via, isNull);
     });
 
-    test('BackupImportActions.persistImportedServers with allowProxyCommand leaves CommandNode unapproved', () {
-      BackupImportActions.persistImportedServers([
+    test('ServerImportService.persistImportedServers with allowProxyCommand leaves CommandNode unapproved', () {
+      ServerImportService.persistImportedServers([
         (
           data: LegacySpiData(
             base: const Spi(id: 'bulk-2', name: 'bulk-optin'),

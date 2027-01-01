@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/model/server/monitor/monitor_api_token.dart';
@@ -278,6 +279,47 @@ void main() {
       expect(policy.configScopes, MonitorApiToken.allScopes);
       expect(policy.commands.mode, MonitorMcpCommandPolicy.modeAllowAll);
     });
+    test('MonitorSettings field constants match Rust SETTINGS_LIVE_FIELDS', () {
+      final rustSource = File(
+        'monitor/src/api/server/settings.rs',
+      ).readAsStringSync();
+      final match = RegExp(
+        r'const\s+SETTINGS_LIVE_FIELDS\s*:\s*&\s*\[\s*&\s*str\s*\]\s*=\s*&\[([\s\S]*?)\];',
+      ).firstMatch(rustSource);
+      expect(
+        match,
+        isNotNull,
+        reason: 'SETTINGS_LIVE_FIELDS constant must exist in Rust settings.rs',
+      );
+      final rustLiveFields = [
+        for (final m in RegExp(r'"([^"]+)"').allMatches(match!.group(1)!))
+          m.group(1)!,
+      ];
+      expect(rustLiveFields, isNotEmpty);
+
+      final settings = MonitorSettings.fromJson({
+        ..._settingsResponse,
+        MonitorSettings.fieldDiskCountsNetwork: false,
+      });
+      final payloadKeys = settings.toPayload().keys.toSet();
+      for (final field in rustLiveFields) {
+        expect(
+          MonitorSettings.allFieldNames,
+          contains(field),
+          reason: 'Rust live field "$field" missing from MonitorSettings.allFieldNames',
+        );
+        expect(
+          payloadKeys,
+          contains(field),
+          reason: 'Rust live field "$field" missing from MonitorSettings.toPayload()',
+        );
+        expect(
+          settings.isLive(field),
+          isTrue,
+          reason: 'Rust live field "$field" missing from test _settingsResponse live_fields',
+        );
+      }
+    });
   });
 }
 
@@ -305,6 +347,7 @@ const _settingsResponse = <String, dynamic>{
     'extended_interval_secs',
     'idle_pause_enabled',
     'idle_pause_threshold_secs',
+    'disk_counts_network',
   ],
   'data_retention_defaults': {
     'metrics_days': 30,

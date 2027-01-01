@@ -47,7 +47,7 @@ abstract class MonitorHttpTransport {
   ///
   /// Used for endpoints that answer with a bare JSON array or preserve
   /// structured non-2xx status codes via [validateStatus].
-  Future<Response<dynamic>> getRaw(
+  Future<Response<Object?>> getRaw(
     String path, {
     Map<String, dynamic>? query,
     CancelToken? cancelToken,
@@ -59,7 +59,7 @@ abstract class MonitorHttpTransport {
   ///
   /// Status codes `401` and `426` are never swallowed by [validateStatus] so
   /// auth retry and protocol-upgrade handling stay enforced by the transport.
-  Future<Response<dynamic>> requestRaw(
+  Future<Response<Object?>> requestRaw(
     String method,
     String path, {
     Object? data,

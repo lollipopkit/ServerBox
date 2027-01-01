@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/sync/backup_kv_merge.dart';
 import 'package:server_box/core/sync/backup_restore.dart';
 import 'package:server_box/core/sync/category.dart';
+import 'package:server_box/core/sync/server_import_service.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
 import 'package:server_box/data/model/app/bak/backup_reader.dart';
 import 'package:server_box/data/model/app/error.dart';
@@ -13,7 +14,6 @@ import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/ssh_credential.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/page/backup/import_actions.dart';
 
 import '../../helpers/test_db.dart';
 
@@ -139,7 +139,7 @@ void main() {
   });
 
   test(
-    'BackupImportActions.persistImportedServers invalidates PveStore only when PVE configs are written',
+    'ServerImportService.persistImportedServers invalidates PveStore only when PVE configs are written',
     () async {
       await openTestDb();
       addTearDown(closeTestDb);
@@ -148,7 +148,7 @@ void main() {
       final sub = Stores.pve.watch().listen((_) => pveEvents++);
       addTearDown(sub.cancel);
 
-      BackupImportActions.persistImportedServers(const [
+      ServerImportService.persistImportedServers(const [
         (
           data: LegacySpiData(
             base: Spi(id: 'imp-no-pve', name: 'no-pve'),
@@ -160,7 +160,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(pveEvents, 0);
 
-      BackupImportActions.persistImportedServers(const [
+      ServerImportService.persistImportedServers(const [
         (
           data: LegacySpiData(
             base: Spi(id: 'imp-with-pve', name: 'with-pve'),

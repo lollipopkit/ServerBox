@@ -458,7 +458,7 @@ void main() {
 
     final staleSync = _FakeLkcSync();
     gate2.complete(staleSync);
-    await expectLater(f3, throwsA(isA<StateError>()));
+    await expectLater(f3, throwsA(isA<ThemeBlobAccountChangedException>()));
     expect(staleSync.disposed, isFalse);
   });
 }

@@ -510,7 +510,7 @@ extension on _MonitorSettingsViewState {
           type: TextInputType.number,
           suggestion: false,
         ),
-        MonitorUi.effectNote(settings, 'interval_seconds'),
+        MonitorUi.effectNote(settings, MonitorSettings.fieldIntervalSeconds),
         Input(
           controller: _extendedCtrl,
           label: '${l10n.extendedInterval} (${libL10n.second})',
@@ -519,7 +519,7 @@ extension on _MonitorSettingsViewState {
           type: TextInputType.number,
           suggestion: false,
         ),
-        MonitorUi.effectNote(settings, 'extended_interval_secs'),
+        MonitorUi.effectNote(settings, MonitorSettings.fieldExtendedIntervalSecs),
         ListTile(
           leading: const Icon(Icons.pause_circle_outline),
           title: TipText(l10n.idlePause, l10n.idlePauseTip),
@@ -528,7 +528,7 @@ extension on _MonitorSettingsViewState {
             onChanged: _notifier.setIdlePause,
           ),
         ).cardx,
-        MonitorUi.effectNote(settings, 'idle_pause_enabled'),
+        MonitorUi.effectNote(settings, MonitorSettings.fieldIdlePauseEnabled),
         Input(
           controller: _idleThresholdCtrl,
           label: '${l10n.idlePauseThreshold} (${libL10n.second})',
@@ -541,7 +541,7 @@ extension on _MonitorSettingsViewState {
         // nothing and passing the wrong one here would look identical —
         // `live_fields` is the agent's answer and has changed before, and the
         // day it moves one of these two the mark has to land on the right box.
-        MonitorUi.effectNote(settings, 'idle_pause_threshold_secs'),
+        MonitorUi.effectNote(settings, MonitorSettings.fieldIdlePauseThresholdSecs),
         if (s.diskCountsNetwork case final counts?) ...[
           ListTile(
             leading: const Icon(Icons.lan_outlined),
@@ -554,7 +554,7 @@ extension on _MonitorSettingsViewState {
               onChanged: _notifier.setDiskCountsNetwork,
             ),
           ).cardx,
-          MonitorUi.effectNote(settings, 'disk_counts_network'),
+          MonitorUi.effectNote(settings, MonitorSettings.fieldDiskCountsNetwork),
         ],
       ],
     );

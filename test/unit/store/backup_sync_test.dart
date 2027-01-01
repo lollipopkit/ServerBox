@@ -228,7 +228,7 @@ void main() {
       const SshProxy(
         id: 'p-bak-auth',
         name: 'bak-auth',
-        type: SshProxyType.socks5,
+        type: ProxyType.socks5,
         host: 'proxy.example.com',
         port: 1080,
         user: 'alice',

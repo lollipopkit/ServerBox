@@ -243,7 +243,7 @@ final class _MonitorRulesPageState extends ConsumerState<MonitorRulesPage> {
               onTap: () => _editRule(idx),
             ).cardx,
           MonitorUi.addBtn(() => _editRule(null)),
-          MonitorUi.effectNote(widget.args.settings, 'rules'),
+          MonitorUi.effectNote(widget.args.settings, MonitorSettings.fieldRules),
         ],
       ),
     );

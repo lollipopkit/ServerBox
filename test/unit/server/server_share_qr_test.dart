@@ -123,18 +123,14 @@ void main() {
       expect(ServerShareCodec.fitsInQr(_share(keys: 2)), isFalse);
     });
 
-    test('the measurement is what encoding actually produces', () {
-      // Both carriers, because the envelope is four bytes shorter at
-      // `Cryptor`'s default cost and only the QR carrier asks for more.
-      for (final carrier in ShareCarrier.values) {
-        final share = _share(keys: 1);
-        final encoded = ServerShareCodec.encode(share, '123456', carrier);
-        expect(
-          encoded.length,
-          ServerShareCodec.encodedLengthOf(share, carrier: carrier),
-          reason: '$carrier',
-        );
-      }
+    test('the measurement is what QR encoding actually produces', () async {
+      final share = _share(keys: 1);
+      final encoded = await ServerShareCodec.encodeAsync(
+        share,
+        '123456',
+        ShareCarrier.qr,
+      );
+      expect(encoded.length, ServerShareCodec.encodedLengthOf(share));
     });
 
     test('compression takes versions off the symbol', () {
@@ -150,15 +146,21 @@ void main() {
   });
 
   group('round trips', () {
-    test('what this build writes, this build reads', () {
+    test('what this build writes (.sbxsrv age), this build reads', () async {
       final share = _share(keys: 1);
-      final encoded = ServerShareCodec.encode(share, 'pw', ShareCarrier.file);
-      final back = ServerShareCodec.decode(encoded, password: 'pw');
+      final encoded = await ServerShareCodec.encodeAsync(
+        share,
+        'pw',
+        ShareCarrier.file,
+      );
+      expect(encoded, startsWith(AgeCryptor.armorHeader));
+      expect(ServerShareCodec.needsPassword(encoded), isTrue);
+      final back = await ServerShareCodec.decodeAsync(encoded, password: 'pw');
       expect(back.spi.name, share.spi.name);
       expect(back.keys.single.key, share.keys.single.key);
     });
 
-    test('a payload written before compression still reads', () {
+    test('a payload written before compression still reads', () async {
       // What `encode` produced between the format landing and the marker: the
       // plaintext is the JSON itself, so the first byte is `{`.
       final share = _share(keys: 1);
@@ -167,11 +169,11 @@ void main() {
         'pw',
         iterations: 1000,
       );
-      final back = ServerShareCodec.decode(legacy, password: 'pw');
+      final back = await ServerShareCodec.decodeAsync(legacy, password: 'pw');
       expect(back.keys.single.key, share.keys.single.key);
     });
 
-    test('a decompression bomb is refused rather than allocated', () {
+    test('a decompression bomb is refused rather than allocated', () async {
       // Compression is also where the size of the input stopped bounding the
       // size of the allocation. 8 MiB of one byte deflates to a couple of
       // kilobytes, and the envelope authenticates: whoever hands over a share
@@ -187,31 +189,51 @@ void main() {
         iterations: 1000,
       );
       expect(payload.length, lessThan(64 * 1024));
-      expect(
-        () => ServerShareCodec.decode(payload, password: 'pw'),
+      await expectLater(
+        ServerShareCodec.decodeAsync(payload, password: 'pw'),
         _tooLarge,
       );
     });
 
-    test('an oversized payload is refused before anything is derived', () {
+    test('an oversized payload is refused before anything is derived', () async {
       // Asserted on the message: without the cap this still throws, from
       // `json.decode` further down, and a test that only checked the type
       // would pass with the cap removed.
-      expect(
-        () => ServerShareCodec.decode('x' * ((1 << 20) + 1), password: 'pw'),
+      await expectLater(
+        ServerShareCodec.decodeAsync('x' * ((1 << 20) + 1), password: 'pw'),
         _tooLarge,
       );
     });
 
-    test('a wrong password still says so rather than blaming the format', () {
-      final encoded = ServerShareCodec.encode(
+    test('a wrong password still says so rather than blaming the format', () async {
+      final encoded = await ServerShareCodec.encodeAsync(
         _share(),
         'pw',
         ShareCarrier.file,
       );
-      expect(
-        () => ServerShareCodec.decode(encoded, password: 'nope'),
-        throwsA(isNot(isA<ServerShareUnreadableException>())),
+      await expectLater(
+        ServerShareCodec.decodeAsync(encoded, password: 'nope'),
+        throwsA(isA<WrongPasswordException>()),
+      );
+    });
+
+    test('a malformed age envelope is wrapped in ServerShareUnreadableException', () async {
+      const brokenAge =
+          '${AgeCryptor.armorHeader}\nnot-valid-age\n-----END AGE ENCRYPTED FILE-----';
+      expect(ServerShareCodec.needsPassword(brokenAge), isTrue);
+      await expectLater(
+        ServerShareCodec.decodeAsync(brokenAge, password: 'pw'),
+        throwsA(isA<ServerShareUnreadableException>()),
+      );
+    });
+
+    test('a corrupted legacy LKFL_ENC envelope is wrapped in ServerShareUnreadableException', () async {
+      final valid = Cryptor.encrypt('hello', 'pw', iterations: 1000);
+      final brokenLegacy = '${valid.substring(0, 20)}***not-base64***';
+      expect(ServerShareCodec.needsPassword(brokenLegacy), isTrue);
+      await expectLater(
+        ServerShareCodec.decodeAsync(brokenLegacy, password: 'pw'),
+        throwsA(isA<ServerShareUnreadableException>()),
       );
     });
   });

@@ -8,7 +8,7 @@ import 'package:server_box/core/ssh/proxy_socket.dart';
 import 'package:server_box/core/ssh/socks5.dart';
 import 'package:server_box/core/transport/route_transport.dart';
 import 'package:server_box/data/model/app/error.dart';
-import 'package:server_box/data/model/route/node.dart' show ProxyNode;
+import 'package:server_box/data/model/route/node.dart' show ProxyNode, ProxyType;
 import 'package:server_box/data/model/server/ssh_proxy.dart';
 
 Future<Uint8List> _readExact(StreamIterator<Uint8List> it, List<int> buf, int n) async {
@@ -139,7 +139,7 @@ void main() {
         proxy: SshProxy(
           id: 'p1',
           name: 's5',
-          type: SshProxyType.socks5,
+          type: ProxyType.socks5,
           host: InternetAddress.loopbackIPv4.address,
           port: server.port,
         ),
@@ -217,7 +217,7 @@ void main() {
         proxy: SshProxy(
           id: 'p1',
           name: 's5-auth',
-          type: SshProxyType.socks5,
+          type: ProxyType.socks5,
           host: InternetAddress.loopbackIPv4.address,
           port: server.port,
           user: 'bob',
@@ -400,7 +400,7 @@ void main() {
         proxy: SshProxy(
           id: 'p2',
           name: 'corp',
-          type: SshProxyType.http,
+          type: ProxyType.http,
           host: InternetAddress.loopbackIPv4.address,
           port: server.port,
           user: 'alice',
@@ -449,7 +449,7 @@ void main() {
           proxy: SshProxy(
             id: 'p2',
             name: 'corp',
-            type: SshProxyType.http,
+            type: ProxyType.http,
             host: InternetAddress.loopbackIPv4.address,
             port: server.port,
           ),
@@ -466,7 +466,7 @@ void main() {
           proxy: SshProxy(
             id: 'p2',
             name: 'corp',
-            type: SshProxyType.http,
+            type: ProxyType.http,
             host: InternetAddress.loopbackIPv4.address,
             port: server.port,
           ),
@@ -481,7 +481,7 @@ void main() {
           proxy: SshProxy(
             id: 'p2',
             name: 'corp',
-            type: SshProxyType.http,
+            type: ProxyType.http,
             host: InternetAddress.loopbackIPv4.address,
             port: server.port,
             user: 'bad:user',
@@ -519,7 +519,7 @@ void main() {
       final proxy = SshProxy(
         id: 'p-http',
         name: 'http',
-        type: SshProxyType.http,
+        type: ProxyType.http,
         host: InternetAddress.loopbackIPv4.address,
         port: server.port,
       );
@@ -565,7 +565,7 @@ void main() {
           proxy: SshProxy(
             id: 'p3',
             name: 'stall',
-            type: SshProxyType.socks5,
+            type: ProxyType.socks5,
             host: InternetAddress.loopbackIPv4.address,
             port: server.port,
           ),
@@ -605,7 +605,7 @@ void main() {
         proxy: SshProxy(
           id: 'p4',
           name: 'http',
-          type: SshProxyType.http,
+          type: ProxyType.http,
           host: InternetAddress.loopbackIPv4.address,
           port: server.port,
         ),
@@ -642,7 +642,7 @@ void main() {
               proxy: SshProxy(
                 id: 'p-partial',
                 name: 'partial',
-                type: SshProxyType.socks5,
+                type: ProxyType.socks5,
                 host: InternetAddress.loopbackIPv4.address,
                 port: server.port,
                 user: user,
@@ -723,7 +723,7 @@ void main() {
         final proxy = SshProxy(
           id: 'p-1xx',
           name: 'http-1xx',
-          type: SshProxyType.http,
+          type: ProxyType.http,
           host: InternetAddress.loopbackIPv4.address,
           port: server.port,
         );
@@ -791,7 +791,7 @@ void main() {
       final httpProxy = SshProxy(
         id: 'p-http-deny',
         name: 'http-deny',
-        type: SshProxyType.http,
+        type: ProxyType.http,
         host: InternetAddress.loopbackIPv4.address,
         port: httpServer.port,
       );
@@ -826,7 +826,7 @@ void main() {
       final socksProxy = SshProxy(
         id: 'p-s5-deny',
         name: 's5-deny',
-        type: SshProxyType.socks5,
+        type: ProxyType.socks5,
         host: InternetAddress.loopbackIPv4.address,
         port: socksServer.port,
       );
@@ -849,7 +849,7 @@ Future<RouteTransport> _connect({
   final socket = await Socket.connect(proxy.host, proxy.port);
   return ProxySocket.connectOverTransport(
     SocketRouteTransport(socket),
-    type: proxy.type.toProxyType(),
+    type: proxy.type,
     user: proxy.user,
     pwd: proxy.pwd,
     host: host,

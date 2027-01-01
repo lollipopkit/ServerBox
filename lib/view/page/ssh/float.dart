@@ -16,6 +16,7 @@ import 'package:server_box/data/provider/virtual_keyboard.dart';
 import 'package:server_box/data/res/terminal.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/monitor_terminal.dart';
+import 'package:server_box/data/terminal/terminal_clipboard_image_paste.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/virtual_key_support.dart';
 import 'package:server_box/view/page/ssh/present_server.dart';

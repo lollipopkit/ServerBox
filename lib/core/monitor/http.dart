@@ -618,7 +618,7 @@ class MonitorHttpClient extends MonitorHttpTransport
   );
 
   @override
-  Future<Response<dynamic>> getRaw(
+  Future<Response<Object?>> getRaw(
     String path, {
     Map<String, dynamic>? query,
     CancelToken? cancelToken,
@@ -632,7 +632,7 @@ class MonitorHttpClient extends MonitorHttpTransport
   );
 
   @override
-  Future<Response<dynamic>> requestRaw(
+  Future<Response<Object?>> requestRaw(
     String method,
     String path, {
     Object? data,
@@ -640,7 +640,7 @@ class MonitorHttpClient extends MonitorHttpTransport
     CancelToken? cancelToken,
     bool Function(int? status)? validateStatus,
   }) => _authed(
-    () => _session().request<dynamic>(
+    () => _session().request<Object?>(
       path,
       data: data,
       queryParameters: query,
@@ -1024,7 +1024,7 @@ class MonitorHttpClient extends MonitorHttpTransport
 
   @visibleForTesting
   static MonitorPluginScheduleResponse parseScheduleResponse(
-    Response<dynamic> resp, {
+    Response<Object?> resp, {
     required bool expectSchedules,
   }) => MonitorPluginHttp.parseScheduleResponse(
     resp,
