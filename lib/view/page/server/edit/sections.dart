@@ -63,6 +63,13 @@ final class PveSectionState {
     tokenSecretCtrl,
   ];
 
+  bool get hasAnyInput =>
+      addrCtrl.text.trim().isNotEmpty ||
+      pwdCtrl.text.trim().isNotEmpty ||
+      tokenIdCtrl.text.trim().isNotEmpty ||
+      tokenSecretCtrl.text.trim().isNotEmpty ||
+      (cert.value?.isNotEmpty ?? false);
+
   /// What the user can change here.
   List<Listenable> get fields => [
     addrCtrl,
@@ -82,6 +89,16 @@ final class PveSectionState {
     tokenIdCtrl.text = pve.tokenId ?? '';
     tokenSecretCtrl.text = pve.tokenSecret ?? '';
     cert.value = pve.certSha256;
+  }
+
+  void clear() {
+    addrCtrl.clear();
+    pwdCtrl.clear();
+    tokenIdCtrl.clear();
+    tokenSecretCtrl.clear();
+    useToken.value = true;
+    cert.value = null;
+    _certForgot = true;
   }
 
   void ensureLocalAddr() {
@@ -217,6 +234,11 @@ final class BmcSectionState {
   /// What the user can change here.
   List<Listenable> get fields => [addrCtrl, credId, cert];
 
+  bool get hasAnyInput =>
+      addrCtrl.text.trim().isNotEmpty ||
+      credId.value != null ||
+      (pinnedCertForCurrentAddr?.isNotEmpty ?? false);
+
   String? get pinnedCertForCurrentAddr =>
       _certAddr?.trim() == addrCtrl.text.trim() ? cert.value : null;
 
@@ -226,6 +248,13 @@ final class BmcSectionState {
     credId.value = bmc.credId;
     cert.value = bmc.certSha256;
     _certAddr = bmc.certSha256 != null ? bmc.addr.trim() : null;
+  }
+
+  void clear() {
+    addrCtrl.clear();
+    credId.value = null;
+    cert.value = null;
+    _certAddr = null;
   }
 
   void setPinnedCert({required String addr, required String pin}) {
@@ -342,6 +371,8 @@ final class WolSectionState {
 
   Iterable<TextEditingController> get secretControllers => [pwdCtrl];
 
+  bool get hasAnyInput => build() != null;
+
   /// What the user can change here.
   List<Listenable> get fields => [macCtrl, ipCtrl, pwdCtrl];
 
@@ -350,6 +381,12 @@ final class WolSectionState {
     macCtrl.text = wol.mac;
     ipCtrl.text = wol.ip;
     pwdCtrl.text = wol.pwd ?? '';
+  }
+
+  void clear() {
+    macCtrl.clear();
+    ipCtrl.clear();
+    pwdCtrl.clear();
   }
 
   WakeOnLanCfg? build() {

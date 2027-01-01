@@ -39,6 +39,56 @@ extension _RouteActions on _ServerEditPageState {
     _sudoPasswordRev.value++;
   }
 
+  bool get _isLocalSelected {
+    if (!_advancedMode.value) return _local.value;
+    final storeNodes = {for (final n in Stores.node.fetch()) n.id: n};
+    final draft = _routeDraft.value;
+    final merged = draft.mergedMaps(
+      serverId: _serverId,
+      storeNodes: storeNodes,
+      storeCreds: const {},
+    );
+    return draft.routes.any(
+      (r) => r.enabled && merged.nodesById[r.nodeId] is LocalNode,
+    );
+  }
+
+  void _onRouteSelectionChanged() => _syncLocalOptionalRetention();
+
+  /// Captures which non-local optional sections already hold data when entering
+  /// local mode so existing or synced configurations stay editable instead of
+  /// vanishing mid-edit or being silently hidden.
+  void _syncLocalOptionalRetention({bool force = false}) {
+    final isLocal = _isLocalSelected;
+    if (force || (isLocal && !_wasLocalSelected)) {
+      if (isLocal) {
+        _keepLocalPve.value =
+            _pve.hasAnyInput ||
+            (force && widget.args?.section == ServerEditSection.pve);
+        _keepLocalBmc.value = _bmc.hasAnyInput;
+        _keepLocalWol.value = _wol.hasAnyInput;
+      }
+    }
+    _wasLocalSelected = isLocal;
+  }
+
+  void _clearLocalPve() {
+    _pve.clear();
+    _storedSecrets.removeAll(_pve.secretControllers);
+    _keepLocalPve.value = false;
+  }
+
+  void _clearLocalBmc() {
+    _bmc.clear();
+    _keepLocalBmc.value = false;
+  }
+
+  void _clearLocalWol() {
+    _wol.clear();
+    _storedSecrets.removeAll(_wol.secretControllers);
+    _keepLocalWol.value = false;
+  }
+
   bool get _hasAnySshConfigured {
     if (!_advancedMode.value) return _useSsh.value && !_local.value;
     final storeNodes = {for (final n in Stores.node.fetch()) n.id: n};

@@ -232,6 +232,14 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
   final _useMonitorHttp = ValueNotifier(false);
   final _preferMonitorHttp = ValueNotifier(false);
   final _local = ValueNotifier(false);
+  late final bool _localHasPve = LocalServer.hasPve;
+  late final bool _localSupportsBmc = LocalServer.supportsBmc;
+  late final _keepLocalPve = ValueNotifier<bool>(
+    widget.args?.section == ServerEditSection.pve,
+  );
+  final _keepLocalBmc = ValueNotifier<bool>(false);
+  final _keepLocalWol = ValueNotifier<bool>(false);
+  bool _wasLocalSelected = false;
   final _simpleNeedsDirectHost = ValueNotifier(false);
   final _switchUndo = ValueNotifier<_SwitchSimpleUndo?>(null);
   final _advancedSwitchUndo = ValueNotifier<_SwitchAdvancedUndo?>(null);
@@ -328,6 +336,9 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
     super.initState();
     _ipController.addListener(_onSshHostChanged);
     _monitor.addrCtrl.addListener(_onMonitorAddrChanged);
+    _local.addListener(_onRouteSelectionChanged);
+    _advancedMode.addListener(_onRouteSelectionChanged);
+    _routeDraft.addListener(_onRouteSelectionChanged);
     _serverId = widget.args?.spi?.id ?? ShortId.generate();
     if (widget.args?.tailcatAddress?.trim() case final tailcatAddr?
         when tailcatAddr.isNotEmpty) {
@@ -374,6 +385,9 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
     _cfProbeSeq++;
     _ipController.removeListener(_onSshHostChanged);
     _monitor.addrCtrl.removeListener(_onMonitorAddrChanged);
+    _local.removeListener(_onRouteSelectionChanged);
+    _advancedMode.removeListener(_onRouteSelectionChanged);
+    _routeDraft.removeListener(_onRouteSelectionChanged);
     _nameController.dispose();
     _ipController.dispose();
     _portController.dispose();
@@ -408,6 +422,9 @@ class _ServerEditPageState extends ConsumerState<ServerEditPage>
     _useMonitorHttp.dispose();
     _preferMonitorHttp.dispose();
     _local.dispose();
+    _keepLocalPve.dispose();
+    _keepLocalBmc.dispose();
+    _keepLocalWol.dispose();
     _simpleNeedsDirectHost.dispose();
     _switchUndo.dispose();
     _advancedSwitchUndo.dispose();

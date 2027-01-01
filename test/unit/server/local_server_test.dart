@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/local/server.dart';
@@ -202,6 +203,32 @@ void main() {
       final spi = localFixture(parked: true).save();
       final caps = SpiCapabilities.ofSpi(spi);
       expect(caps, LocalCapabilities(supported: LocalServer.isSupported));
+    });
+
+    test('local host PVE and BMC probes follow platform defaults and overrides', () {
+      addTearDown(() {
+        LocalServer.hasPveOverride = null;
+        LocalServer.supportsBmcOverride = null;
+      });
+      LocalServer.hasPveOverride = null;
+      LocalServer.supportsBmcOverride = null;
+      if (!Platform.isLinux) {
+        expect(LocalServer.hasPve, isFalse);
+      }
+      expect(
+        LocalServer.supportsBmc,
+        LocalServer.isSupported && !Platform.isMacOS,
+      );
+
+      LocalServer.hasPveOverride = true;
+      LocalServer.supportsBmcOverride = false;
+      expect(LocalServer.hasPve, isTrue);
+      expect(LocalServer.supportsBmc, isFalse);
+
+      LocalServer.hasPveOverride = false;
+      LocalServer.supportsBmcOverride = true;
+      expect(LocalServer.hasPve, isFalse);
+      expect(LocalServer.supportsBmc, isTrue);
     });
   });
 }

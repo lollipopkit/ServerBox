@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_tty/fl_tty.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:server_box/data/model/server/system.dart';
 
 /// The device the app runs on, added as a server — see `Spi.local`.
@@ -15,6 +18,36 @@ abstract final class LocalServer {
   /// is not one to offer.
   static bool get isSupported =>
       (isLinux || isMacOS || isWindows) && ProcessExec.isSupported;
+
+  @visibleForTesting
+  static bool? hasPveOverride;
+
+  @visibleForTesting
+  static bool? supportsBmcOverride;
+
+  /// Whether this device appears to be a Proxmox VE host.
+  ///
+  /// Proxmox VE only runs on Debian Linux. Checking the standard binary and
+  /// pmxcfs mount point avoids spawning a subprocess on the UI path.
+  static bool get hasPve {
+    if (hasPveOverride case final override?) return override;
+    if (!isLinux || !isSupported) return false;
+    try {
+      return File('/usr/bin/pveversion').existsSync() ||
+          Directory('/etc/pve').existsSync();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Whether this device could plausibly have an out-of-band Redfish BMC.
+  ///
+  /// Linux and Windows workstations/servers may expose a motherboard BMC;
+  /// Apple Silicon/Intel Macs and unsupported mobile platforms do not.
+  static bool get supportsBmc {
+    if (supportsBmcOverride case final override?) return override;
+    return isSupported && !isMacOS;
+  }
 
   /// What the status script is generated for on this device.
   ///

@@ -69,81 +69,147 @@ extension _BehaviourWidgets on _ServerEditPageState {
   /// [ExpandTile] rather than a page each: a group's fields belong to the
   /// server being edited, and a page would be a second form with its own save.
   Widget _buildOptionalGroup() {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _buildGroupTitle(l10n.optional),
-        _buildOptionalTile(
-          icon: Icons.tune,
-          title: l10n.sshAdvanced,
-          summary: Text(l10n.sshAdvancedTip),
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        _advancedMode,
+        _routeDraft,
+        _local,
+        _keepLocalPve,
+        _keepLocalBmc,
+        _keepLocalWol,
+        _systemType,
+      ]),
+      builder: (_, _) {
+        final isLocal = _isLocalSelected;
+        final showPve = !isLocal || _localHasPve || _keepLocalPve.value;
+        final showBmc = !isLocal || _localSupportsBmc || _keepLocalBmc.value;
+        final showWol = !isLocal || _keepLocalWol.value;
+        final showLocalPveClear = isLocal && !_localHasPve;
+        final showLocalBmcClear = isLocal && !_localSupportsBmc;
+
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _buildFileTransport(),
-            _buildMosh(),
-            _buildScriptDir(),
-            _buildSystemType(),
-          ],
-        ),
-        _buildOptionalTile(
-          icon: Icons.image_outlined,
-          title: l10n.appearanceAndPlace,
-          summary: Text(l10n.appearanceAndPlaceTip),
-          children: [
-            Input(
-              controller: _logoUrlCtrl,
-              type: TextInputType.url,
-              icon: Icons.image,
-              label: 'Logo URL',
-              hint: 'https://example.com/logo.png',
-              suggestion: false,
+            _buildGroupTitle(l10n.optional),
+            if (!isLocal)
+              _buildOptionalTile(
+                key: const ValueKey('optional_ssh_advanced'),
+                icon: Icons.tune,
+                title: l10n.sshAdvanced,
+                summary: Text(l10n.sshAdvancedTip),
+                children: [
+                  _buildFileTransport(),
+                  _buildMosh(),
+                  _buildScriptDir(isLocal: false),
+                  _buildSystemType(),
+                ],
+              ),
+            _buildOptionalTile(
+              key: const ValueKey('optional_appearance'),
+              icon: Icons.image_outlined,
+              title: l10n.appearanceAndPlace,
+              summary: Text(l10n.appearanceAndPlaceTip),
+              children: [
+                Input(
+                  controller: _logoUrlCtrl,
+                  type: TextInputType.url,
+                  icon: Icons.image,
+                  label: 'Logo URL',
+                  hint: 'https://example.com/logo.png',
+                  suggestion: false,
+                ),
+                _buildGeo(),
+              ],
             ),
-            _buildGeo(),
+            // Where "remove temperature from the status script" is actually done,
+            // which is what the detail page's advice on an unreadable section
+            // points at.
+            _buildOptionalTile(
+              key: const ValueKey('optional_status_collection'),
+              icon: MingCute.dashboard_line,
+              title: l10n.statusCollection,
+              summary: Text(l10n.statusCollectionTip),
+              children: [
+                _buildDisabledCmdTypes(),
+                _buildCustomCmds(),
+                _buildStorageCollection(),
+                if (isLocal) _buildScriptDir(isLocal: true),
+                if (isLocal && _systemType.value != null) _buildSystemType(),
+                _buildCustomDev(),
+              ],
+            ),
+            if (showPve)
+              _buildOptionalTile(
+                key: _pve.key,
+                icon: MingCute.server_line,
+                title: 'PVE',
+                summary: const Text('Proxmox VE'),
+                initiallyExpanded:
+                    widget.args?.section == ServerEditSection.pve,
+                children: [
+                  _buildPVEs(),
+                  if (showLocalPveClear)
+                    _buildClearOptionalTile(
+                      key: const ValueKey('clear_local_pve'),
+                      onClear: _clearLocalPve,
+                    ),
+                ],
+              ),
+            if (showBmc)
+              _buildOptionalTile(
+                key: const ValueKey('optional_bmc'),
+                icon: MingCute.chip_line,
+                title: 'BMC (Redfish)',
+                // The mark, not the word: a right-aligned summary is a phrase read
+                // at a glance, and this one is the same word in every locale. The
+                // sentence is under the heading's `?`, first, because what matters
+                // about this one is that nothing here is guaranteed and this is
+                // where someone decides to turn it on.
+                summary: Feature.bmc.mark(),
+                tip: _withBetaTip(Feature.bmc, l10n.bmcTip),
+                children: [
+                  _buildBmc(),
+                  if (showLocalBmcClear)
+                    _buildClearOptionalTile(
+                      key: const ValueKey('clear_local_bmc'),
+                      onClear: _clearLocalBmc,
+                    ),
+                ],
+              ),
+            if (showWol)
+              _buildOptionalTile(
+                key: const ValueKey('optional_wol'),
+                icon: Icons.power_settings_new,
+                title: 'Wake on LAN',
+                summary: Feature.wakeOnLan.mark(),
+                tip: _withBetaTip(Feature.wakeOnLan, l10n.wolTip),
+                children: [
+                  _buildWOLs(),
+                  if (isLocal)
+                    _buildClearOptionalTile(
+                      key: const ValueKey('clear_local_wol'),
+                      onClear: _clearLocalWol,
+                    ),
+                ],
+              ),
           ],
-        ),
-        // Where "remove temperature from the status script" is actually done,
-        // which is what the detail page's advice on an unreadable section
-        // points at.
-        _buildOptionalTile(
-          icon: MingCute.dashboard_line,
-          title: l10n.statusCollection,
-          summary: Text(l10n.statusCollectionTip),
-          children: [
-            _buildDisabledCmdTypes(),
-            _buildCustomCmds(),
-            _buildStorageCollection(),
-            _buildCustomDev(),
-          ],
-        ),
-        _buildOptionalTile(
-          key: _pve.key,
-          icon: MingCute.server_line,
-          title: 'PVE',
-          summary: const Text('Proxmox VE'),
-          initiallyExpanded: widget.args?.section == ServerEditSection.pve,
-          children: [_buildPVEs()],
-        ),
-        _buildOptionalTile(
-          icon: MingCute.chip_line,
-          title: 'BMC (Redfish)',
-          // The mark, not the word: a right-aligned summary is a phrase read
-          // at a glance, and this one is the same word in every locale. The
-          // sentence is under the heading's `?`, first, because what matters
-          // about this one is that nothing here is guaranteed and this is
-          // where someone decides to turn it on.
-          summary: Feature.bmc.mark(),
-          tip: _withBetaTip(Feature.bmc, l10n.bmcTip),
-          children: [_buildBmc()],
-        ),
-        _buildOptionalTile(
-          icon: Icons.power_settings_new,
-          title: 'Wake on LAN',
-          summary: Feature.wakeOnLan.mark(),
-          tip: _withBetaTip(Feature.wakeOnLan, l10n.wolTip),
-          children: [_buildWOLs()],
-        ),
-      ],
+        );
+      },
     );
+  }
+
+  Widget _buildClearOptionalTile({
+    required Key key,
+    required VoidCallback onClear,
+  }) {
+    final color = Theme.of(context).colorScheme.error;
+    return ListTile(
+      key: key,
+      leading: Icon(Icons.delete_outline, color: color),
+      title: Text(libL10n.clear, style: TextStyle(color: color)),
+      onTap: onClear,
+    ).cardx;
   }
 
   /// A folded group: what it is on the left, what it amounts to on the right,
@@ -199,11 +265,12 @@ extension _BehaviourWidgets on _ServerEditPageState {
     });
   }
 
-  Widget _buildScriptDir() {
+  Widget _buildScriptDir({required bool isLocal}) {
+    final pathLabel = isLocal ? libL10n.path : l10n.remotePath;
     return Input(
       controller: _scriptDirCtrl,
       type: TextInputType.text,
-      label: '${l10n.remotePath} (Shell ${libL10n.install})',
+      label: '$pathLabel (Shell ${libL10n.install})',
       icon: Icons.folder,
       hint: '~/.config/server_box',
       suggestion: false,

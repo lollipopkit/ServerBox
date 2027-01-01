@@ -253,6 +253,7 @@ extension _SectionActions on _ServerEditPageState {
   void _openSection(ServerEditSection section) {
     switch (section) {
       case ServerEditSection.pve:
+        _keepLocalPve.value = true;
         _pve.ensureLocalAddr();
         WidgetsBinding.instance.addPostFrameCallback((_) {
           final ctx = _pve.key.currentContext;
@@ -361,6 +362,8 @@ extension _SectionActions on _ServerEditPageState {
     final allAvailableCmdTypes = ShellCmdType.all.map((e) => e.displayName);
     disabledCmdTypes.removeWhere((e) => !allAvailableCmdTypes.contains(e));
     _disabledCmdTypes.value = disabledCmdTypes;
+
+    _syncLocalOptionalRetention(force: true);
   }
 
   Future<void> _onTapPrivateKey(ValueNotifier<List<String>> keyIds) async {
