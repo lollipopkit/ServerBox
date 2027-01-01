@@ -71,7 +71,7 @@ dependencies:
   xterm_plus:
     git:
       url: https://github.com/lollipopkit/xterm.dart.git
-      ref: e53fa13dd8cb6f0b82328aec71a5117b78a3bf16
+      ref: dee67a178ee0b089202e805152cc505c6870fb81
   watch_connectivity:
     path: packages/watch_connectivity
   plain_notification_token:

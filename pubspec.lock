@@ -2217,8 +2217,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: e53fa13dd8cb6f0b82328aec71a5117b78a3bf16
-      resolved-ref: e53fa13dd8cb6f0b82328aec71a5117b78a3bf16
+      ref: dee67a178ee0b089202e805152cc505c6870fb81
+      resolved-ref: dee67a178ee0b089202e805152cc505c6870fb81
       url: "https://github.com/lollipopkit/xterm.dart.git"
     source: git
     version: "4.2.0"
