@@ -12,7 +12,6 @@ import 'package:server_box/view/page/bmc/common.dart';
 import 'package:server_box/view/page/bmc/credential/edit.dart';
 import 'package:server_box/view/page/bmc/edit.dart';
 import 'package:server_box/view/widget/master_detail_editor_slot.dart';
-import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/status/server_side_tile.dart';
 
 /// The BMC accounts, and how many targets each one opens.
@@ -37,7 +36,13 @@ class _BmcCredentialsListPageState
   /// Opens [target] in the editor's place, asked first when that has unsaved
   /// edits.
   Future<void> _openEditor(Object target) async {
-    if (await _slot.open(target, isMounted: () => mounted)) {
+    if (await _slot.open(
+      target,
+      isMounted: () => mounted,
+      stillValid: (t) =>
+          t is! String ||
+          ref.read(bmcCredentialProvider).creds.any((c) => c.id == t),
+    )) {
       setState(() {});
     }
   }
@@ -112,7 +117,7 @@ class _BmcCredentialsListPageState
         child: MasterDetailEditorSlot(
           preserveOffstage: _slot.hasDraft,
           editor: editor,
-          emptyDetail: _buildEmptyDetail(context, wide: true),
+          emptyDetail: _emptyDetail(wide: true),
           listBuilder: (context, wide) => wide
               ? _buildWideList(
                   context,
@@ -189,7 +194,11 @@ class _BmcCredentialsListPageState
   }) {
     return Column(
       children: [
-        _buildSearchHeader(context, wide: true),
+        MasterDetailSearchHeader(
+          controller: _searchCtrl,
+          onChanged: (v) => setState(() => _query = v),
+          onAdd: () => _onAdd(wide: true),
+        ),
         Expanded(
           child: filtered.isEmpty
               ? Center(
@@ -237,12 +246,16 @@ class _BmcCredentialsListPageState
     final query = rawQuery.trim();
     return Column(
       children: [
-        _buildSearchHeader(context, wide: false),
+        MasterDetailSearchHeader(
+          controller: _searchCtrl,
+          onChanged: (v) => setState(() => _query = v),
+          onAdd: () => _onAdd(wide: false),
+        ),
         Expanded(
           child: filtered.isEmpty
               ? (query.isNotEmpty
-                    ? _buildSearchEmpty(context, query)
-                    : _buildEmptyDetail(context, wide: false))
+                    ? MasterDetailSearchEmpty(query: query)
+                    : _emptyDetail(wide: false))
               : ListView.builder(
                   padding: context.padBottom(
                     const EdgeInsets.fromLTRB(12, 8, 12, 24),
@@ -284,94 +297,15 @@ class _BmcCredentialsListPageState
     );
   }
 
-  Widget _buildSearchHeader(BuildContext context, {required bool wide}) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ConstrainedBox(
-          constraints: const BoxConstraints(
-            minHeight: CustomAppBar.appBarHeight,
-          ),
-          child: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(10, 4, 6, 4),
-            child: Row(
-              children: [
-                Expanded(
-                  child: SearchPill(
-                    controller: _searchCtrl,
-                    hint: libL10n.search,
-                    compact: true,
-                    onChanged: (v) => setState(() => _query = v),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Btn.icon(
-                  text: libL10n.add,
-                  icon: const Icon(Icons.add, size: 19),
-                  onTap: () => _onAdd(wide: wide),
-                ),
-              ],
-            ),
-          ),
-        ),
-        Divider(
-          height: Hairline.thickness,
-          thickness: Hairline.thickness,
-          color: Hairline.color(context),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSearchEmpty(BuildContext context, String query) {
-    return CustomScrollView(
-      slivers: [
-        SliverFillRemaining(
-          hasScrollBody: false,
-          child: Padding(
-            padding: context.padBottom(const EdgeInsets.all(24)),
-            child: Center(
-              child: EmptyMark(icon: Icons.search_off, label: query),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildEmptyDetail(BuildContext context, {required bool wide}) {
-    final scheme = Theme.of(context).colorScheme;
-    return CustomScrollView(
-      slivers: [
-        SliverFillRemaining(
-          hasScrollBody: false,
-          child: Center(
-            child: Padding(
-              padding: context.padBottom(const EdgeInsets.all(24)),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.developer_board,
-                    size: 36,
-                    color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(libL10n.empty, style: UIs.textGrey),
-                  const SizedBox(height: 16),
-                  FilledButton.tonalIcon(
-                    onPressed: () => _onAdd(wide: wide),
-                    icon: const Icon(Icons.add, size: 17),
-                    label: Text(libL10n.add),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
+  Widget _emptyDetail({required bool wide}) => EmptyPane(
+    icon: Icons.developer_board,
+    label: libL10n.empty,
+    action: FilledButton.tonalIcon(
+      onPressed: () => _onAdd(wide: wide),
+      icon: const Icon(Icons.add, size: 17),
+      label: Text(libL10n.add),
+    ),
+  );
 
   void _onAdd({required bool wide}) {
     if (wide) {

@@ -229,6 +229,7 @@ abstract final class RouteDialService {
   /// change so the next dial starts fresh from the top of `Spi.routes` while
   /// allowing active leases to finish cleanly (#2107).
   static void onNetworkChanged() {
+    DialNetworkProbe.invalidate();
     _sharedRouteMonitorPool.invalidateAll();
     sharedSshHopPool.invalidateAll();
     sharedMonitorHopPool.invalidateAll();

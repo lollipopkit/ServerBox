@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:server_box/data/model/terminal/palette.dart';
 import 'package:server_box/data/model/terminal/theme_mode.dart';
+import 'package:server_box/data/res/app_theme_pair.dart';
 import 'package:server_box/data/res/terminal_palettes.dart';
 import 'package:server_box/data/store/picked_files.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -266,24 +267,18 @@ abstract final class TerminalLook {
     return baseBg;
   }
 
-  /// The app's own built light and dark themes, populated by `MyApp._buildApp`
-  /// (same pattern as `ServerFullScreenTheme.dark`). Reused by [chromeThemeOf]
-  /// so cross-brightness terminal chrome does not rebuild [ThemeData] per
-  /// frame and preserves opposite-brightness dynamic colors.
-  static ThemeData? appLightTheme;
-  static ThemeData? appDarkTheme;
-
   /// App chrome theme in [brightness], preserving `.fsbt` theme packages,
   /// component themes, and font fallbacks when the terminal is pinned opposite
   /// to the app's own brightness. Returns `Theme.of(context)` untouched when
-  /// brightness already matches.
+  /// brightness already matches, and otherwise reuses [AppThemePair] when
+  /// provided above [context].
   static ThemeData chromeThemeOf(
     BuildContext context, {
     required Brightness brightness,
   }) {
     final appTheme = Theme.of(context);
     if (appTheme.brightness == brightness) return appTheme;
-    final cached = brightness == Brightness.dark ? appDarkTheme : appLightTheme;
+    final cached = AppThemePair.maybeOf(context)?.ofBrightness(brightness);
     if (cached != null && cached.brightness == brightness) return cached;
     return buildAppTheme(
       AppThemeSource.current(),

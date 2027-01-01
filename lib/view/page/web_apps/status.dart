@@ -4,7 +4,7 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/server/monitor/monitor_desk_app.dart';
 import 'package:server_box/data/model/server/monitor/monitor_stack.dart';
 import 'package:server_box/data/provider/server/web_apps.dart';
-import 'package:server_box/view/page/server/detail/readout.dart';
+import 'package:server_box/view/widget/status/readout_verdict.dart';
 
 /// What a deployed web app's row says about it, and the colour of its dot:
 /// the server page's card and the Web apps tab say the same.

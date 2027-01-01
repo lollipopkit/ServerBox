@@ -385,3 +385,13 @@ extension _Utils on _ServerPageState {
     _uiNotifier.bump();
   }
 }
+
+/// Route-backed display address resolution for [StatusCardItem] entries.
+extension StatusCardItemRouteX on StatusCardItem {
+  /// Address or host string included in text search and switcher subtitles.
+  String get displayAddr => switch (this) {
+    ServerCardItem(:final spi) => SpiRouteQuery.displayAddrOf(spi),
+    BmcCardItem(:final target) => target.displayAddr,
+    UptimerCardItem(:final monitor) => monitor.displayAddr,
+  };
+}

@@ -1359,7 +1359,12 @@ final class WatchSync {
   Future<void> _setupOnce() {
     if (_disposed) return Future.value();
     final existing = _ready;
-    if (existing != null) return existing;
+    if (existing != null) {
+      if (_wc != null && Stores.isReady) {
+        _storeDebouncer.start();
+      }
+      return existing;
+    }
     final setup = _setup();
     _ready = setup;
     setup.catchError((Object _, StackTrace _) {

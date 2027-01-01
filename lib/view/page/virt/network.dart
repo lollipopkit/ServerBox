@@ -391,7 +391,7 @@ class _VirtNetworkViewState extends ConsumerState<VirtNetworkView>
       warn: false,
       indexNote: libvirt ? 'net-dumpxml' : 'interfaces',
       rows: [
-        paneDisc(
+        paneDisclosure(
           'config',
           Icons.code,
           libvirt ? 'virsh net-dumpxml ${net.name}' : '/etc/network/interfaces',

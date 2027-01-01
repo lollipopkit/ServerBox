@@ -1,6 +1,8 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:server_box/core/extension/context/inset.dart';
 import 'package:server_box/view/widget/edit_guard.dart';
+import 'package:server_box/view/widget/search_pill.dart';
 
 /// Tracks the active master-detail editor target, its [GlobalKey], and
 /// [EditGuard.mayReplace] gating across wide switches and narrow opens.
@@ -86,11 +88,23 @@ final class MasterDetailEditorController {
   /// Switches the inline editor to [target], asking [EditGuard.mayReplace]
   /// first when the current editor holds unsaved edits.
   ///
+  /// When [stillValid] is supplied and returns false after the guard prompt
+  /// (e.g. a concurrent sync deleted [target] while the prompt was open),
+  /// clears the selection instead of selecting the stale target.
+  ///
   /// If [target] is already mounted in the editor slot (such as an
   /// auto-previewed first row), pins it without asking or recreating state.
   /// Returns true when the caller should rebuild.
-  Future<bool> open(Object target, {required bool Function() isMounted}) async {
+  Future<bool> open(
+    Object target, {
+    required bool Function() isMounted,
+    bool Function(Object target)? stillValid,
+  }) async {
     if (target == _editorTarget) {
+      if (stillValid != null && !stillValid(target)) {
+        select(null);
+        return true;
+      }
       if (_selected != target) {
         _selected = target;
         return true;
@@ -99,6 +113,10 @@ final class MasterDetailEditorController {
     }
     if (!await EditGuard.mayReplace(_editorKey.currentContext)) return false;
     if (!isMounted()) return false;
+    if (stillValid != null && !stillValid(target)) {
+      select(null);
+      return true;
+    }
     select(target);
     return true;
   }
@@ -210,6 +228,97 @@ class MasterDetailEditorSlot extends StatelessWidget {
           color: Hairline.color(context),
         ),
         Expanded(child: editor ?? emptyDetail),
+      ],
+    );
+  }
+}
+
+/// Shared search + add header (with optional trailing action and filter bar)
+/// for master-detail CRUD list pages.
+class MasterDetailSearchHeader extends StatelessWidget {
+  const MasterDetailSearchHeader({
+    super.key,
+    required this.controller,
+    required this.onChanged,
+    this.onAdd,
+    this.trailing,
+    this.filterBar,
+    this.hint,
+  });
+
+  final TextEditingController controller;
+  final ValueChanged<String> onChanged;
+  final VoidCallback? onAdd;
+  final Widget? trailing;
+  final Widget? filterBar;
+  final String? hint;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: CustomAppBar.appBarHeight,
+          ),
+          child: Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(10, 4, 6, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SearchPill(
+                    controller: controller,
+                    hint: hint ?? libL10n.search,
+                    compact: true,
+                    onChanged: onChanged,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                trailing ??
+                    Btn.icon(
+                      text: libL10n.add,
+                      icon: const Icon(Icons.add, size: 19),
+                      onTap: onAdd,
+                    ),
+              ],
+            ),
+          ),
+        ),
+        if (filterBar case final bar?)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: bar,
+          ),
+        Divider(
+          height: Hairline.thickness,
+          thickness: Hairline.thickness,
+          color: Hairline.color(context),
+        ),
+      ],
+    );
+  }
+}
+
+/// Shared empty search-result placeholder for master-detail CRUD list pages.
+class MasterDetailSearchEmpty extends StatelessWidget {
+  const MasterDetailSearchEmpty({super.key, required this.query});
+
+  final String query;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomScrollView(
+      slivers: [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Padding(
+            padding: context.padBottom(const EdgeInsets.all(24)),
+            child: Center(
+              child: EmptyMark(icon: Icons.search_off, label: query),
+            ),
+          ),
+        ),
       ],
     );
   }

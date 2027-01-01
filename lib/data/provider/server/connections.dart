@@ -12,7 +12,6 @@ import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/server/all.dart';
-import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/provider/server/refresh_scheduler.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/provider/server/try_limiter.dart';
@@ -340,12 +339,6 @@ final class ServerConnections {
 
 final serverConnectionsProvider = Provider<ServerConnections>((ref) {
   final connections = ServerConnections(ref);
-  final unregister = ref
-      .read(serverLifecycleProvider)
-      .onRefresh(connections.refresh);
-  ref.onDispose(() {
-    unregister();
-    connections._dispose();
-  });
+  ref.onDispose(connections._dispose);
   return connections;
 });

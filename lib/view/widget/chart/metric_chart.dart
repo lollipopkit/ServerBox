@@ -53,6 +53,16 @@ class MetricChartSpec {
   /// Whether the newest sample point draws a terminal dot.
   final bool showEndDot;
 
+  /// Whether `null` or non-finite samples break runs even when timestamps are
+  /// uniformly spaced.
+  final bool breakOnNull;
+
+  /// Whether short runs (1–2 points) draw endpoint dots.
+  final bool showShortRunDots;
+
+  /// Optional secondary X-axis formatter displayed below tooltip values.
+  final String Function(double x)? formatX;
+
   /// Optional explicit upper bound for the Y axis; falls back to `100` for
   /// percentage charts and auto-scales otherwise.
   final double? yMax;
@@ -81,6 +91,9 @@ class MetricChartSpec {
     this.axis = 1,
     this.areaFill = true,
     this.showEndDot = false,
+    this.breakOnNull = false,
+    this.showShortRunDots = false,
+    this.formatX,
     this.yMax,
     this.animate = true,
     this.singleLegendExcept,
@@ -110,7 +123,11 @@ class MetricChart extends StatelessWidget {
     final activeRuns = <List<List<Offset>>>[];
     final breaks = sampleBreaks(spec.times);
     for (final s in spec.series) {
-      final runs = s.runsAgainst(spec.times, breaks: breaks);
+      final runs = s.runsAgainst(
+        spec.times,
+        breaks: breaks,
+        breakOnNull: spec.breakOnNull,
+      );
       if (runs.isEmpty) continue;
       activeSeries.add(s);
       activeRuns.add(runs);
@@ -177,7 +194,9 @@ class MetricChart extends StatelessWidget {
       smooth: smooth,
       areaFill: spec.areaFill,
       showEndDot: spec.showEndDot,
+      showShortRunDots: spec.showShortRunDots,
       format: spec.format,
+      formatX: spec.formatX,
       tooltipFont: Theme.of(context).textTheme.bodyMedium!,
     );
 
@@ -196,6 +215,7 @@ class MetricChart extends StatelessWidget {
         spec.animate &&
         clampedAxis >= 1 &&
         !deferAnim &&
+        !spec.breakOnNull &&
         breaks.isEmpty &&
         spec.bands.isEmpty;
 
@@ -752,6 +772,30 @@ class _InteractiveMetricChartPlotState
                                                           ],
                                                         ),
                                                       ),
+                                                  if (data.formatX?.call(
+                                                        tooltip.dataX,
+                                                      )
+                                                      case final xLabel?
+                                                      when xLabel.isNotEmpty)
+                                                    Padding(
+                                                      padding:
+                                                          const EdgeInsets.only(
+                                                            top: 2,
+                                                          ),
+                                                      child: Text(
+                                                        xLabel,
+                                                        style: data
+                                                            .tooltipTextStyle
+                                                            .copyWith(
+                                                              fontSize: 10,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w400,
+                                                              color: Colors
+                                                                  .white70,
+                                                            ),
+                                                      ),
+                                                    ),
                                                 ],
                                               ),
                                             ),

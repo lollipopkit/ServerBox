@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_secure_storage/test/test_flutter_secure_storage_platform.dart';
+import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -26,6 +28,7 @@ void main() {
   });
 
   setUp(() async {
+    await SudoPassword.resetAdoptionForTesting();
     FlutterSecureStorage.setMockInitialValues({});
     await openTestDb(initStores: true);
     spi = seedSshServer(
@@ -78,4 +81,36 @@ void main() {
     await SudoPassword.adoptKeychain();
     expect(SudoPassword.saved('s'), 'old');
   });
+
+  test('retries keychain adoption after a transient read failure and clears unreadable state', () async {
+    final platform = _FlakySecureStorage({'sudo_pwd_s': 'recovered'});
+    FlutterSecureStoragePlatform.instance = platform;
+
+    platform.failReads = true;
+    await SudoPassword.adoptKeychain();
+    await expectLater(
+      SudoPassword.resolveForTerminal(spi),
+      throwsA(isA<SudoPasswordUnreadable>()),
+    );
+
+    platform.failReads = false;
+    await SudoPassword.adoptKeychain();
+    expect(SudoPassword.saved('s'), 'recovered');
+    expect(await SudoPassword.resolveForTerminal(spi), 'recovered');
+  });
+}
+
+final class _FlakySecureStorage extends TestFlutterSecureStoragePlatform {
+  _FlakySecureStorage(super.data);
+
+  bool failReads = false;
+
+  @override
+  Future<String?> read({
+    required String key,
+    required Map<String, String> options,
+  }) async {
+    if (failReads) throw StateError('keychain temporarily locked');
+    return super.read(key: key, options: options);
+  }
 }

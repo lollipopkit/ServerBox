@@ -4,6 +4,7 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
+import 'package:meta/meta.dart';
 import 'package:pointycastle/api.dart';
 import 'package:server_box/src/rust/api/ssh_asym.dart' as asym;
 import 'package:server_box/src/rust/api/ssh_crypto.dart' as rust;
@@ -673,19 +674,39 @@ final class _NativeAead implements SSHAeadCipher {
 /// library that will not load leaves pointycastle, as it does on the main
 /// isolate, and says so.
 Future<void>? _installed;
+var _installGen = 0;
 
-Future<void> installNativeSshCrypto({ExternalLibrary? library}) =>
-    _installed ??= () async {
-      try {
-        if (!RustLib.instance.initialized) {
+@visibleForTesting
+Future<void> Function(ExternalLibrary? library)? rustLibInitOverrideForTesting;
+
+Future<void> installNativeSshCrypto({ExternalLibrary? library}) {
+  final existing = _installed;
+  if (existing != null) return existing;
+  final gen = ++_installGen;
+  var failed = false;
+  final run = () async {
+    try {
+      if (!RustLib.instance.initialized) {
+        final init = rustLibInitOverrideForTesting;
+        if (init != null) {
+          await init(library);
+        } else {
           await RustLib.init(externalLibrary: library);
         }
-        sshCryptoBackend = const NativeSshCrypto();
-      } catch (e, s) {
-        Loggers.app.warning(
-          'No native SSH crypto on this isolate; PQ KEX and ML-DSA disabled',
-          e,
-          s,
-        );
       }
-    }();
+      sshCryptoBackend = const NativeSshCrypto();
+    } catch (e, s) {
+      failed = true;
+      if (_installGen == gen) _installed = null;
+      Loggers.app.warning(
+        'No native SSH crypto on this isolate; PQ KEX and ML-DSA disabled',
+        e,
+        s,
+      );
+    }
+  }();
+  if (!failed && _installGen == gen) {
+    _installed = run;
+  }
+  return run;
+}

@@ -3,16 +3,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/data/provider/server/metric.dart';
 import 'package:server_box/data/provider/server/reading_fmt.dart';
 import 'package:server_box/data/provider/server/single.dart';
+import 'package:server_box/data/res/app_theme_pair.dart';
 import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/view/page/server/card/title.dart';
 import 'package:server_box/view/widget/chart/metric_chart.dart';
 import 'package:server_box/view/widget/status/metric_row.dart';
 
-/// The app's dark theme as last built, for burn-in protection to draw in
-/// whatever brightness the app is in.
+/// Burn-in protection surface that draws in the ambient dark theme regardless
+/// of the app's current brightness.
 abstract final class ServerFullScreenTheme {
-  static ThemeData? dark;
-
   /// [child] on black in the dark theme when [on]; as it is otherwise, with
   /// the same widgets around it either way.
   static Widget burnIn(
@@ -21,7 +20,7 @@ abstract final class ServerFullScreenTheme {
     required Widget child,
   }) {
     final current = Theme.of(context);
-    final theme = on ? _dark(current).toAmoled : current;
+    final theme = on ? _dark(context, current).toAmoled : current;
     return Theme(
       data: theme,
       child: ColoredBox(
@@ -37,8 +36,8 @@ abstract final class ServerFullScreenTheme {
     );
   }
 
-  static ThemeData _dark(ThemeData current) {
-    if (dark case final dark?) return dark;
+  static ThemeData _dark(BuildContext context, ThemeData current) {
+    if (AppThemePair.maybeOf(context)?.dark case final dark?) return dark;
     if (current.brightness == Brightness.dark) return current;
     return ThemeData(
       colorScheme: ColorScheme.fromSeed(

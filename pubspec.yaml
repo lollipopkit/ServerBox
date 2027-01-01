@@ -31,7 +31,6 @@ dependencies:
   flutter_displaymode: ^0.7.0
   flutter_markdown_plus: ^1.0.12
   flutter_svg: ^2.5.0
-  fl_chart: ^1.3.1
   freezed_annotation: ^3.0.0
   get_it: ^9.3.0
   hive_ce: ^2.24.0
@@ -124,9 +123,11 @@ dependencies:
   collection: ^1.19.1
   mime: ^2.0.0
   xml: ^7.0.1
-  yaml: ^3.1.3
+  # Exact pin: `lib/data/file/structured_formatter.dart` (`_validateYamlForPreview`)
+  # imports private `package:yaml/src/*` event/parser internals; re-verify that
+  # validation whenever bumping this version.
+  yaml: 3.1.4
   flutter_local_notifications: ^23.0.4
-  connectivity_plus: ^7.3.1
 dependency_overrides:
   # fl_pi_llm_ui asks for fl_lib from git; the submodule is the one.
   fl_lib:

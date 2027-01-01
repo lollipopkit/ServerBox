@@ -25,14 +25,34 @@ abstract final class Lkc {
     oidc: LkcOidc(clientId: 'serverbox', redirectUrl: redirectUrl),
   );
 
+  static bool _listeningUser = false;
+  static StreamSubscription<String>? _apnsTokenSub;
+
   static Future<void> init() async {
-    client.user.addListener(_onUser);
-    if (isIOS) ApnsToken().onTokenRefresh.listen(_onApnsToken);
+    if (!_listeningUser) {
+      client.user.addListener(_onUser);
+      _listeningUser = true;
+    }
+    if (isIOS && _apnsTokenSub == null) {
+      _apnsTokenSub = ApnsToken().onTokenRefresh.listen(_onApnsToken);
+    }
     try {
       await client.init();
     } catch (e, s) {
       Loggers.app.warning('LK Cloud init', e, s);
     }
+  }
+
+  static void dispose() {
+    if (_listeningUser) {
+      client.user.removeListener(_onUser);
+      _listeningUser = false;
+    }
+    unawaited(_apnsTokenSub?.cancel());
+    _apnsTokenSub = null;
+    _pushFor = null;
+    _pushToken = null;
+    _apnsToken = null;
   }
 
   /// The user and token this launch registered for push.

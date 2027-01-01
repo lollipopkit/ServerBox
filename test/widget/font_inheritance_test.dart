@@ -4,6 +4,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/setting/seq/srv_func_seq.dart';
@@ -17,7 +18,7 @@ Widget _app(Widget child) => MaterialApp(
   theme: ThemeData(fontFamily: 'Test UI', fontFamilyFallback: _fallback),
   locale: const Locale('zh'),
   localizationsDelegates: const [
-    ...app_locale.appLocalizationsDelegates,
+    ...appLocalizationsDelegates,
   ],
   supportedLocales: AppLocalizations.supportedLocales,
   home: Builder(builder: (context) {

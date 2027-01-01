@@ -71,6 +71,27 @@ void main() {
     expect(AppMotion.pref, MotionPref.reduce);
   });
 
+  test('init rebinds when Stores.setting is replaced without dispose', () async {
+    await openTestDb();
+    addTearDown(closeTestDb);
+
+    Stores.setting.motionPref.put(MotionPref.reduce);
+    await AppMotion.init();
+    expect(AppMotion.pref, MotionPref.reduce);
+
+    final firstStore = Stores.setting;
+    await closeTestDb();
+    await openTestDb();
+    expect(identical(Stores.setting, firstStore), isFalse);
+
+    Stores.setting.motionPref.put(MotionPref.full);
+    await AppMotion.init();
+    expect(AppMotion.pref, MotionPref.full);
+
+    Stores.setting.motionPref.put(MotionPref.system);
+    expect(AppMotion.pref, MotionPref.system);
+  });
+
   test('init ignores stale macOS channel response after dispose and re-init', () async {
     await openTestDb();
     addTearDown(closeTestDb);

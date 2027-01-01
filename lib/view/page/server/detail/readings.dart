@@ -1003,12 +1003,13 @@ extension on _ServerDetailPageState {
     await showRowsSheet<void>(
       context,
       rows: (_) => [
-        Consumer(
-          builder: (_, sheetRef, _) {
-            sheetRef.watch(_detailViewProvider(_viewKey));
-            final currentSrv = sheetRef.watch(
-              serverProvider(widget.args.spi.id),
-            );
+        ValBuilder<int>(
+          listenable: _viewRevision,
+          builder: (_) => Consumer(
+            builder: (_, sheetRef, _) {
+              final currentSrv = sheetRef.watch(
+                serverProvider(widget.args.spi.id),
+              );
             final devices = MetricDevices.of(
               currentSrv,
               kind,
@@ -1067,6 +1068,7 @@ extension on _ServerDetailPageState {
               ],
             );
           },
+        ),
         ),
       ],
     );

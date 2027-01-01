@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:server_box/data/model/app/motion.dart';
 import 'package:server_box/data/res/misc.dart';
+import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
 
 /// Whether the app moves less, from the device's accessibility settings and
@@ -34,6 +35,7 @@ abstract final class AppMotion {
   static bool _macReduces = false;
   static bool _started = false;
   static int _initGen = 0;
+  static SettingStore? _boundSetting;
   static ValueListenable<MotionPref>? _prefListenable;
 
   /// The macOS runner's: asked once, and it calls back on every change.
@@ -50,15 +52,20 @@ abstract final class AppMotion {
   }
 
   /// Starts following the preference and the device. Once, after the settings
-  /// store is open.
+  /// store is open (rebinds cleanly if [Stores.setting] was replaced).
   static Future<void> init() async {
-    if (_started) return;
-    final listenable = Stores.setting.motionPref.listenable();
-    final gen = ++_initGen;
-    _started = true;
+    final setting = Stores.setting;
+    if (_started && identical(_boundSetting, setting)) return;
+    final wasStarted = _started;
+    _prefListenable?.removeListener(_onPrefChanged);
+    final listenable = setting.motionPref.listenable();
+    _boundSetting = setting;
     _prefListenable = listenable;
     _pref.value = listenable.value;
     listenable.addListener(_onPrefChanged);
+    if (wasStarted) return;
+    final gen = ++_initGen;
+    _started = true;
     if (isMacOS) {
       _channel.setMethodCallHandler((call) async {
         if (call.method == 'reduceMotionChanged' && call.arguments is bool) {
@@ -84,6 +91,7 @@ abstract final class AppMotion {
     _initGen++;
     _prefListenable?.removeListener(_onPrefChanged);
     _prefListenable = null;
+    _boundSetting = null;
     if (isMacOS) {
       _channel.setMethodCallHandler(null);
     }
@@ -101,9 +109,15 @@ abstract final class AppMotion {
   static set debugPref(MotionPref pref) => _pref.value = pref;
 
   static bool _platformReduces() {
-    final features =
-        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures;
-    return features.disableAnimations || features.reduceMotion || _macReduces;
+    try {
+      final features =
+          WidgetsBinding.instance.platformDispatcher.accessibilityFeatures;
+      return features.disableAnimations ||
+          features.reduceMotion ||
+          _macReduces;
+    } catch (_) {
+      return _macReduces;
+    }
   }
 }
 

@@ -2088,6 +2088,34 @@ void main() {
         '${monitorState.transportLabel} v0.9.5',
       );
     });
+
+    test(
+      'ServerLifecycle.requestRefresh routes to serverConnectionsProvider lazily on a fresh container',
+      () async {
+        final spi = seedSshServer(
+          name: 'lazy-refresh',
+          id: 'lazy-refresh',
+          host: '10.0.0.42',
+        );
+        final calls = <int>[];
+        final container = ProviderContainer(
+          overrides: [
+            serverProvider(spi.id).overrideWith(
+              () => _ConnectedPollNotifier(spi.id, calls),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        // Reading lifecycle alone must not eagerly instantiate connections.
+        final lifecycle = container.read(serverLifecycleProvider);
+        expect(container.read(serverConnectionsProvider.exists), isFalse);
+
+        await lifecycle.requestRefresh(spi: spi);
+        expect(container.read(serverConnectionsProvider.exists), isTrue);
+        expect(calls, [1]);
+      },
+    );
   });
 }
 

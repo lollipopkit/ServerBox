@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:fl_chart/fl_chart.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_lib/generated/l10n/lib_l10n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +15,7 @@ import 'package:server_box/view/page/uptimer/common.dart';
 import 'package:server_box/view/page/uptimer/detail.dart';
 import 'package:server_box/view/page/uptimer/detail_sections.dart';
 import 'package:server_box/view/page/uptimer/edit.dart';
+import 'package:server_box/view/widget/chart/metric_chart.dart';
 import 'package:server_box/view/widget/status/density.dart';
 import 'package:server_box/view/widget/status/element_flight.dart';
 import 'package:server_box/view/widget/status/status_shell.dart';
@@ -699,7 +699,7 @@ void main() {
   );
 
   testWidgets(
-    'UptimerDetailPage latency chart snaps immediately when gap positions change and animates when unchanged',
+    'UptimerDetailPage latency chart splits runs across null gaps, shows short-run dots, and formats timestamp tooltips',
     (tester) async {
       final user = ValueNotifier<LkcUser?>(_user);
       addTearDown(user.dispose);
@@ -783,50 +783,50 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final initialKey = tester.widget<LineChart>(find.byType(LineChart)).key;
-      final initialState = tester.state<AnimatedWidgetBaseState<LineChart>>(
-        find.byType(LineChart),
-      );
+      expect(find.byType(MetricChart), findsOneWidget);
+      var plot = tester.widget<MetricChartPlot>(find.byType(MetricChartPlot));
+      expect(plot.data.series.single.runs, const [
+        [
+          Offset(1699950000, 38),
+          Offset(1699960000, 44),
+          Offset(1700000000, 46),
+        ],
+      ]);
+      expect(plot.data.showsDots, isFalse);
 
-      // Refresh with updated values and same (empty) gap positions -> reuses
-      // the LineChart State and starts an implicit animation.
+      // Refresh with updated values and no outage gap keeps a single run.
       phase = 1;
       await tester.tap(find.byIcon(Icons.refresh).first);
-      await tester.pump();
-      await tester.pump();
-      expect(find.byType(LineChart), findsOneWidget);
-      final state1 = tester.state<AnimatedWidgetBaseState<LineChart>>(
-        find.byType(LineChart),
-      );
-      expect(
-        tester.widget<LineChart>(find.byType(LineChart)).key,
-        equals(initialKey),
-      );
-      expect(identical(state1, initialState), isTrue);
-      expect(state1.animation.status, AnimationStatus.forward);
       await tester.pumpAndSettle();
+      plot = tester.widget<MetricChartPlot>(find.byType(MetricChartPlot));
+      expect(plot.data.series.single.runs, const [
+        [
+          Offset(1699950000, 50),
+          Offset(1699960000, 55),
+          Offset(1700000000, 60),
+        ],
+      ]);
 
-      // Refresh introducing a null latency gap -> outer AnimatedSwitcher does
-      // not crossfade (still a single LineChart), while inner LineChart mounts
-      // a fresh State at dismissed/0.0 so the gap renders on frame 1 with no
-      // stale FlSpot.lerp interpolation.
+      // Refresh introducing a null latency gap splits into 2 runs with dots.
       phase = 2;
       await tester.tap(find.byIcon(Icons.refresh).first);
+      await tester.pumpAndSettle();
+      expect(find.byType(MetricChart), findsOneWidget);
+      plot = tester.widget<MetricChartPlot>(find.byType(MetricChartPlot));
+      expect(plot.data.series.single.runs, const [
+        [Offset(1699950000, 50)],
+        [Offset(1700000000, 60)],
+      ]);
+      expect(plot.data.showsDots, isTrue);
+
+      // Tapping the chart shows both latency value and formatted timestamp.
+      await tester.ensureVisible(find.byType(MetricChartPlot));
+      await tester.pumpAndSettle();
+      final box = tester.getRect(find.byType(MetricChartPlot));
+      await tester.tapAt(Offset(box.right - 8, box.center.dy));
       await tester.pump();
-      await tester.pump();
-      expect(find.byType(LineChart), findsOneWidget);
-      final chartAfterGap = tester.widget<LineChart>(find.byType(LineChart));
-      final state2 = tester.state<AnimatedWidgetBaseState<LineChart>>(
-        find.byType(LineChart),
-      );
-      expect(chartAfterGap.key, isNot(equals(initialKey)));
-      expect(identical(state2, initialState), isFalse);
-      expect(state2.animation.status, AnimationStatus.dismissed);
-      expect(state2.animation.value, 0.0);
-      expect(
-        chartAfterGap.data.lineBarsData.single.spots[1],
-        equals(FlSpot.nullSpot),
-      );
+      expect(find.text('60 ms'), findsWidgets);
+      expect(find.text(formatTimestampUnix(1700000000)), findsOneWidget);
     },
   );
 

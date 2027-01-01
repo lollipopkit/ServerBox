@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -38,187 +37,46 @@ List<Widget> _gapped(List<Widget> rows) => [
     Padding(padding: const EdgeInsets.only(bottom: virtPaneRowGap), child: row),
 ];
 
-final class _VirtPaneUiState {
-  const _VirtPaneUiState({
-    this.open = const {},
-    this.indexWidth = 206,
-  });
-
-  final Set<String> open;
-  final double indexWidth;
-
-  _VirtPaneUiState copyWith({
-    Set<String>? open,
-    double? indexWidth,
-  }) => _VirtPaneUiState(
-    open: open ?? this.open,
-    indexWidth: indexWidth ?? this.indexWidth,
-  );
-}
-
-final _virtPaneUiProvider = NotifierProvider.autoDispose
-    .family<_VirtPaneUiNotifier, _VirtPaneUiState, Object>(
-      _VirtPaneUiNotifier.new,
-    );
-
-final class _VirtPaneUiNotifier extends Notifier<_VirtPaneUiState> {
-  _VirtPaneUiNotifier(Object _);
-
-  @override
-  _VirtPaneUiState build() => const _VirtPaneUiState();
-
-  bool addOpen(String key) {
-    if (state.open.contains(key)) return false;
-    state = state.copyWith(open: {...state.open, key});
-    return true;
-  }
-
-  bool removeOpen(String key) {
-    if (!state.open.contains(key)) return false;
-    state = state.copyWith(open: {...state.open}..remove(key));
-    return true;
-  }
-
-  void toggleOpen(String key) {
-    if (state.open.contains(key)) {
-      removeOpen(key);
-    } else {
-      addOpen(key);
-    }
-  }
-
-  void clearOpen() {
-    if (state.open.isEmpty) return;
-    state = state.copyWith(open: const {});
-  }
-
-  void setIndexWidth(double width) {
-    if (state.indexWidth == width) return;
-    state = state.copyWith(indexWidth: width);
-  }
-}
-
-final class _PaneOpenSet extends SetBase<String> {
-  _PaneOpenSet(this._pane);
-
-  final VirtPaneRows<StatefulWidget> _pane;
-
-  @override
-  bool add(String value) => _pane._addPaneOpen(value);
-
-  @override
-  bool contains(Object? element) => _pane._readPaneOpen().contains(element);
-
-  @override
-  Iterator<String> get iterator => _pane._readPaneOpen().iterator;
-
-  @override
-  int get length => _pane._readPaneOpen().length;
-
-  @override
-  String? lookup(Object? element) => _pane._readPaneOpen().lookup(element);
-
-  @override
-  bool remove(Object? value) =>
-      value is String && _pane._removePaneOpen(value);
-
-  @override
-  void clear() => _pane._clearPaneOpen();
-
-  @override
-  Set<String> toSet() => Set<String>.of(_pane._readPaneOpen());
-}
-
 /// The design's sectioned pane, as every view of it draws it — a guest's
 /// Hardware, Settings and Backup views, a pool, a network: groups under a
 /// title and a rule, the index of them beside where there is room, and the
 /// rows the design has (a field, a stepper, a switch, a device that opens).
 mixin VirtPaneRows<W extends StatefulWidget> on State<W> {
-  final _paneUiKey = Object();
-  ValueNotifier<_VirtPaneUiState>? _fallbackUi;
-
-  ValueNotifier<_VirtPaneUiState> _getFallbackUi() =>
-      _fallbackUi ??= ValueNotifier(const _VirtPaneUiState());
+  final _indexWidth = ValueNotifier<double>(206);
 
   @override
   void dispose() {
-    _fallbackUi?.dispose();
+    _indexWidth.dispose();
     super.dispose();
   }
 
   /// Open device rows, by key; `config` for the configuration file.
-  late final Set<String> paneOpen = _PaneOpenSet(this);
+  final paneOpen = <String>{};
   final _groupKeys = <String, GlobalKey>{};
 
   static const _indexMin = 160.0;
   static const _indexMax = 320.0;
 
-  Set<String> _readPaneOpen() => switch (this) {
-    final ConsumerState cs => cs.ref.read(_virtPaneUiProvider(_paneUiKey)).open,
-    _ => _getFallbackUi().value.open,
-  };
-
-  bool _addPaneOpen(String key) => switch (this) {
-    final ConsumerState cs =>
-      cs.ref.read(_virtPaneUiProvider(_paneUiKey).notifier).addOpen(key),
-    _ => () {
-      final f = _getFallbackUi();
-      if (f.value.open.contains(key)) return false;
-      f.value = f.value.copyWith(open: {...f.value.open, key});
-      return true;
-    }(),
-  };
-
-  bool _removePaneOpen(String key) => switch (this) {
-    final ConsumerState cs =>
-      cs.ref.read(_virtPaneUiProvider(_paneUiKey).notifier).removeOpen(key),
-    _ => () {
-      final f = _getFallbackUi();
-      if (!f.value.open.contains(key)) return false;
-      f.value = f.value.copyWith(open: {...f.value.open}..remove(key));
-      return true;
-    }(),
-  };
-
-  void _togglePaneOpen(String key) {
-    switch (this) {
-      case final ConsumerState cs:
-        cs.ref.read(_virtPaneUiProvider(_paneUiKey).notifier).toggleOpen(key);
-      default:
-        final f = _getFallbackUi();
-        final open = f.value.open;
-        f.value = f.value.copyWith(
-          open: open.contains(key)
-              ? ({...open}..remove(key))
-              : {...open, key},
-        );
-    }
+  void togglePaneOpen(String key) {
+    setState(() {
+      if (!paneOpen.remove(key)) paneOpen.add(key);
+    });
   }
 
-  void _clearPaneOpen() {
-    switch (this) {
-      case final ConsumerState cs:
-        cs.ref.read(_virtPaneUiProvider(_paneUiKey).notifier).clearOpen();
-      default:
-        final f = _getFallbackUi();
-        if (f.value.open.isEmpty) return;
-        f.value = f.value.copyWith(open: const {});
-    }
+  void setPaneOpen(String key, bool open) {
+    setState(() {
+      if (open) {
+        paneOpen.add(key);
+      } else {
+        paneOpen.remove(key);
+      }
+    });
   }
 
   void _dragIndexWidth(double delta) {
-    switch (this) {
-      case final ConsumerState cs:
-        final cur = cs.ref.read(_virtPaneUiProvider(_paneUiKey)).indexWidth;
-        cs.ref
-            .read(_virtPaneUiProvider(_paneUiKey).notifier)
-            .setIndexWidth((cur + delta).clamp(_indexMin, _indexMax));
-      default:
-        final f = _getFallbackUi();
-        final next = (f.value.indexWidth + delta).clamp(_indexMin, _indexMax);
-        if (next != f.value.indexWidth) {
-          f.value = f.value.copyWith(indexWidth: next);
-        }
+    final next = (_indexWidth.value + delta).clamp(_indexMin, _indexMax);
+    if (next != _indexWidth.value) {
+      _indexWidth.value = next;
     }
   }
 
@@ -295,13 +153,9 @@ mixin VirtPaneRows<W extends StatefulWidget> on State<W> {
       );
     }
 
-    if (this case final ConsumerState cs) {
-      final ui = cs.ref.watch(_virtPaneUiProvider(_paneUiKey));
-      return buildWithWidth(ui.indexWidth);
-    }
-    return ValBuilder<_VirtPaneUiState>(
-      listenable: _getFallbackUi(),
-      builder: (ui) => buildWithWidth(ui.indexWidth),
+    return ValBuilder<double>(
+      listenable: _indexWidth,
+      builder: buildWithWidth,
     );
   }
 
@@ -791,33 +645,22 @@ mixin VirtPaneRows<W extends StatefulWidget> on State<W> {
     );
   }
 
-  /// The rows a [paneDisc] opened, unfolded under it rather than put on screen
-  /// between two frames.
+  /// The rows a [paneDisclosure] opened, unfolded under it rather than put on
+  /// screen between two frames.
   ///
   /// A [Reveal] per device rather than one around all of them, so a fold moves
   /// one group of rows and the rest of the pane stays where it is.
   ///
   /// Spaced by [_gapped], since a `Reveal` is one element of the group's row
   /// list and the group's per-row padding stops at its edge.
-  Widget paneReveal(String key, List<Widget> rows) {
-    if (this case final ConsumerState cs) {
-      final open = cs.ref.watch(
-        _virtPaneUiProvider(_paneUiKey).select((s) => s.open.contains(key)),
-      );
-      return Reveal(open: open, children: _gapped(rows));
-    }
-    return ValBuilder<_VirtPaneUiState>(
-      listenable: _getFallbackUi(),
-      builder: (ui) =>
-          Reveal(open: ui.open.contains(key), children: _gapped(rows)),
-    );
-  }
+  Widget paneReveal(String key, List<Widget> rows) =>
+      Reveal(open: paneOpen.contains(key), children: _gapped(rows));
 
   /// A device's row, which opens and closes its own rows under it.
   ///
   /// [badge] sits after the label (a snapshot's "current"), and [marked]
   /// draws the icon in the primary colour while the row is closed.
-  Widget paneDisc(
+  Widget paneDisclosure(
     String key,
     IconData icon,
     String label,
@@ -826,69 +669,57 @@ mixin VirtPaneRows<W extends StatefulWidget> on State<W> {
     Widget? badge,
     bool marked = false,
   }) {
-    Widget buildRow(bool open) {
-      final scheme = Theme.of(context).colorScheme;
-      return paneBox(
-        key: ValueKey('hw:disc:$key'),
-        padding: const EdgeInsets.all(13),
-        color: open ? scheme.surfaceContainerHigh : null,
-        onTap: onTap ?? () => _togglePaneOpen(key),
-        // Most of the row for the label, not all of it: a long name (a
-        // snapshot's, deep in the tree, on a phone) ellipsises before the
-        // summary is gone. The summary takes whatever the label leaves.
-        child: LayoutBuilder(
-          builder: (context, cons) => Row(
-            children: [
-              paneIcon(icon, color: open || marked ? scheme.primary : null),
-              UIs.width13,
-              ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: cons.maxWidth * 0.6),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: UIs.text13.copyWith(fontWeight: FontWeight.w500),
-                      ),
+    final open = paneOpen.contains(key);
+    final scheme = Theme.of(context).colorScheme;
+    return paneBox(
+      key: ValueKey('hw:disc:$key'),
+      padding: const EdgeInsets.all(13),
+      color: open ? scheme.surfaceContainerHigh : null,
+      onTap: onTap ?? () => togglePaneOpen(key),
+      // Most of the row for the label, not all of it: a long name (a
+      // snapshot's, deep in the tree, on a phone) ellipsises before the
+      // summary is gone. The summary takes whatever the label leaves.
+      child: LayoutBuilder(
+        builder: (context, cons) => Row(
+          children: [
+            paneIcon(icon, color: open || marked ? scheme.primary : null),
+            UIs.width13,
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: cons.maxWidth * 0.6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: UIs.text13.copyWith(fontWeight: FontWeight.w500),
                     ),
-                    if (badge != null) ...[UIs.width7, badge],
-                  ],
-                ),
+                  ),
+                  if (badge != null) ...[UIs.width7, badge],
+                ],
               ),
-              UIs.width13,
-              Expanded(
-                child: Text(
-                  summary,
-                  textAlign: TextAlign.end,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: UIs.text12Grey,
-                ),
+            ),
+            UIs.width13,
+            Expanded(
+              child: Text(
+                summary,
+                textAlign: TextAlign.end,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: UIs.text12Grey,
               ),
-              UIs.width7,
-              Icon(
-                open ? Icons.expand_less : Icons.expand_more,
-                size: 17,
-                color: scheme.outline,
-              ),
-            ],
-          ),
+            ),
+            UIs.width7,
+            Icon(
+              open ? Icons.expand_less : Icons.expand_more,
+              size: 17,
+              color: scheme.outline,
+            ),
+          ],
         ),
-      );
-    }
-
-    if (this case final ConsumerState cs) {
-      final open = cs.ref.watch(
-        _virtPaneUiProvider(_paneUiKey).select((s) => s.open.contains(key)),
-      );
-      return buildRow(open);
-    }
-    return ValBuilder<_VirtPaneUiState>(
-      listenable: _getFallbackUi(),
-      builder: (ui) => buildRow(ui.open.contains(key)),
+      ),
     );
   }
 

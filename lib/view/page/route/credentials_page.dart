@@ -23,7 +23,6 @@ import 'package:server_box/view/widget/embedded_edit_scaffold.dart';
 import 'package:server_box/view/widget/local_vault_sheet.dart';
 import 'package:server_box/view/widget/master_detail_editor_slot.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
-import 'package:server_box/view/widget/search_pill.dart';
 
 String credentialKindLabel(CredentialKind kind) => switch (kind) {
   CredentialKind.ssh => 'SSH',
@@ -66,6 +65,13 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
     final allCreds = ref.watch(routeCredentialsProvider);
     ref.watch(serversProvider);
     ref.watch(routeNodesProvider);
+    ref.listen(routeCredentialsProvider, (_, next) {
+      final selectedId = _slot.selectedId;
+      if (selectedId != null &&
+          !next.any((c) => c.isShared && c.id == selectedId)) {
+        setState(() => _slot.select(null));
+      }
+    });
 
     final shared = [
       for (final c in allCreds)
@@ -90,11 +96,6 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
     final active = selectedId == null
         ? null
         : shared.firstWhereOrNull((c) => c.id == selectedId);
-    if (selectedId != null && active == null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _slot.clearIfSelected(selectedId)) setState(() {});
-      });
-    }
 
     final Widget? activeEditor;
     if (_slot.isCreating) {
@@ -103,6 +104,7 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
         args: SharedCredentialEditArgs(
           initialKind: _kindFilter ?? CredentialKind.ssh,
           embedded: true,
+          onDirtyChanged: (dirty) => _slot.markDirty(dirty),
           onSaved: (saved) => setState(() => _slot.select(saved.id)),
           onDeleted: () => setState(() => _slot.select(null)),
         ),
@@ -113,6 +115,11 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
         args: SharedCredentialEditArgs(
           credential: active,
           embedded: true,
+          onDirtyChanged: (dirty) {
+            if (_slot.markDirty(dirty, pinTarget: active.id)) {
+              setState(() {});
+            }
+          },
           onSaved: (saved) => setState(() => _slot.select(saved.id)),
           onDeleted: () => setState(() => _slot.select(null)),
         ),
@@ -124,6 +131,7 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
 
     return MasterDetailEditorSlot(
       listWidth: 288,
+      preserveOffstage: _slot.hasDraft,
       editor: activeEditor,
       emptyDetail: EmptyPane(
         icon: Icons.key_outlined,
@@ -151,31 +159,14 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
     required bool wide,
     required String? selectedId,
   }) {
+    final trimmedQuery = _query.trim();
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-          child: Row(
-            children: [
-              Expanded(
-                child: SearchPill(
-                  controller: _searchCtrl,
-                  hint: libL10n.search,
-                  onChanged: (v) => setState(() => _query = v),
-                ),
-              ),
-              UIs.width7,
-              Btn.icon(
-                icon: const Icon(Icons.add),
-                text: libL10n.add,
-                onTap: () => _onAdd(wide),
-              ),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-          child: EdgeFadeRow(
+        MasterDetailSearchHeader(
+          controller: _searchCtrl,
+          onChanged: (v) => setState(() => _query = v),
+          onAdd: () => _onAdd(wide),
+          filterBar: EdgeFadeRow(
             child: SegmentedTabs<CredentialKind?>(
               selected: _kindFilter,
               onSelected: (v) => setState(() => _kindFilter = v),
@@ -187,14 +178,11 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
             ),
           ),
         ),
-        Divider(
-          height: Hairline.thickness,
-          thickness: Hairline.thickness,
-          color: Hairline.color(context),
-        ),
         Expanded(
           child: filtered.isEmpty
-              ? Center(child: Text(libL10n.empty, style: UIs.textGrey))
+              ? (trimmedQuery.isNotEmpty
+                    ? MasterDetailSearchEmpty(query: trimmedQuery)
+                    : Center(child: Text(libL10n.empty, style: UIs.textGrey)))
               : ListView.builder(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 8,
@@ -235,7 +223,13 @@ class _SharedCredentialsPageState extends ConsumerState<SharedCredentialsPage> {
   /// that has unsaved edits.
   Future<void> _open(String? id) async {
     final target = id ?? MasterDetailEditorController.creating;
-    if (await _slot.open(target, isMounted: () => mounted)) {
+    if (await _slot.open(
+      target,
+      isMounted: () => mounted,
+      stillValid: (t) =>
+          t is! String ||
+          ref.read(routeCredentialsProvider).any((c) => c.isShared && c.id == t),
+    )) {
       setState(() {});
     }
   }
@@ -273,6 +267,7 @@ final class SharedCredentialEditArgs {
     this.initialKind = CredentialKind.ssh,
     this.lockKind = false,
     this.embedded = false,
+    this.onDirtyChanged,
     this.onSaved,
     this.onDeleted,
   });
@@ -281,6 +276,7 @@ final class SharedCredentialEditArgs {
   final CredentialKind initialKind;
   final bool lockKind;
   final bool embedded;
+  final ValueChanged<bool>? onDirtyChanged;
   final ValueChanged<Credential>? onSaved;
   final VoidCallback? onDeleted;
 }
@@ -312,6 +308,8 @@ class _SharedCredentialEditPageState
   List<String> _keyIds = [];
   bool _forwardAgent = false;
   Credential? _loaded;
+  bool _lastReportedDirty = false;
+  bool _syncing = false;
 
   Credential? get _existing => _loaded;
   bool get _embedded => widget.args?.embedded ?? false;
@@ -328,37 +326,97 @@ class _SharedCredentialEditPageState
   ];
   late List<Object?> _stored;
 
+  void _notifyDirty() {
+    if (_syncing) return;
+    final dirty = !listEquals(_entered, _stored);
+    if (dirty == _lastReportedDirty) return;
+    _lastReportedDirty = dirty;
+    widget.args?.onDirtyChanged?.call(dirty);
+  }
+
+  void _syncFromCredential(
+    Credential? cur, {
+    required CredentialKind fallbackKind,
+    bool notify = true,
+  }) {
+    _syncing = true;
+    try {
+      _loaded = cur;
+      _kind = cur?.kind ?? fallbackKind;
+      _nameCtrl.clear();
+      _userCtrl.clear();
+      _pwdCtrl.clear();
+      _agentCtrl.clear();
+      _keyIds = [];
+      _forwardAgent = false;
+      if (cur != null) {
+        _nameCtrl.text = cur.name ?? '';
+        switch (cur) {
+          case SshCredential(
+            :final user,
+            :final pwd,
+            :final keyIds,
+            :final identityAgent,
+            :final forwardAgent,
+          ):
+            _userCtrl.text = user;
+            _pwdCtrl.text = pwd ?? '';
+            _keyIds = List<String>.from(keyIds);
+            _agentCtrl.text = identityAgent ?? '';
+            _forwardAgent = forwardAgent;
+          case MonitorCredential(:final pwd):
+            _pwdCtrl.text = pwd ?? '';
+          case ProxyCredential(:final user, :final pwd):
+            _userCtrl.text = user ?? '';
+            _pwdCtrl.text = pwd ?? '';
+          case CloudflareCredential(:final clientId, :final clientSecret):
+            _userCtrl.text = clientId;
+            _pwdCtrl.text = clientSecret;
+        }
+      } else if (_kind == CredentialKind.ssh) {
+        _userCtrl.text = 'root';
+      }
+      _stored = _entered;
+    } finally {
+      _syncing = false;
+    }
+    if (notify) _notifyDirty();
+  }
+
   @override
   void initState() {
     super.initState();
-    final cur = _loaded = widget.args?.credential;
-    _kind = cur?.kind ?? widget.args?.initialKind ?? CredentialKind.ssh;
-    if (cur != null) {
-      _nameCtrl.text = cur.name ?? '';
-      switch (cur) {
-        case SshCredential(:final user, :final pwd, :final keyIds, :final identityAgent, :final forwardAgent):
-          _userCtrl.text = user;
-          _pwdCtrl.text = pwd ?? '';
-          _keyIds = List<String>.from(keyIds);
-          _agentCtrl.text = identityAgent ?? '';
-          _forwardAgent = forwardAgent;
-        case MonitorCredential(:final pwd):
-          _pwdCtrl.text = pwd ?? '';
-        case ProxyCredential(:final user, :final pwd):
-          _userCtrl.text = user ?? '';
-          _pwdCtrl.text = pwd ?? '';
-        case CloudflareCredential(:final clientId, :final clientSecret):
-          _userCtrl.text = clientId;
-          _pwdCtrl.text = clientSecret;
+    _syncFromCredential(
+      widget.args?.credential,
+      fallbackKind: widget.args?.initialKind ?? CredentialKind.ssh,
+    );
+    _fields.addListener(_notifyDirty);
+  }
+
+  @override
+  void didUpdateWidget(covariant SharedCredentialEditPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = widget.args?.credential;
+    final idChanged = next?.id != _loaded?.id;
+    final updatedClean = next != _loaded && listEquals(_entered, _stored);
+    if (idChanged || updatedClean) {
+      final wasDirty = _lastReportedDirty;
+      _syncFromCredential(
+        next,
+        fallbackKind: widget.args?.initialKind ?? CredentialKind.ssh,
+        notify: false,
+      );
+      if (wasDirty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _notifyDirty();
+        });
       }
-    } else if (_kind == CredentialKind.ssh) {
-      _userCtrl.text = 'root';
     }
-    _stored = _entered;
   }
 
   @override
   void dispose() {
+    _fields.removeListener(_notifyDirty);
     _nameCtrl.dispose();
     _userCtrl.dispose();
     _pwdCtrl.dispose();
@@ -406,15 +464,23 @@ class _SharedCredentialEditPageState
                 SegmentedTabs<CredentialKind>(
                   expand: true,
                   selected: _kind,
-                  onSelected: (v) => setState(() {
-                    final untouched = listEquals(_entered, _stored);
-                    _kind = v;
-                    if (v == CredentialKind.ssh &&
-                        _userCtrl.text.trim().isEmpty) {
-                      _userCtrl.text = 'root';
+                  onSelected: (v) {
+                    _syncing = true;
+                    try {
+                      setState(() {
+                        final untouched = listEquals(_entered, _stored);
+                        _kind = v;
+                        if (v == CredentialKind.ssh &&
+                            _userCtrl.text.trim().isEmpty) {
+                          _userCtrl.text = 'root';
+                        }
+                        if (untouched) _stored = _entered;
+                      });
+                    } finally {
+                      _syncing = false;
                     }
-                    if (untouched) _stored = _entered;
-                  }),
+                    _notifyDirty();
+                  },
                   segments: [
                     for (final k in CredentialKind.values)
                       SegmentedTab(value: k, label: credentialKindLabel(k)),
@@ -462,9 +528,15 @@ class _SharedCredentialEditPageState
                     title: const Text('ForwardAgent'),
                     trailing: SwitchX(
                       value: _forwardAgent,
-                      onChanged: (v) => setState(() => _forwardAgent = v),
+                      onChanged: (v) {
+                        setState(() => _forwardAgent = v);
+                        _notifyDirty();
+                      },
                     ),
-                    onTap: () => setState(() => _forwardAgent = !_forwardAgent),
+                    onTap: () {
+                      setState(() => _forwardAgent = !_forwardAgent);
+                      _notifyDirty();
+                    },
                   ).cardx,
                 ],
               ],
@@ -533,6 +605,7 @@ class _SharedCredentialEditPageState
         );
         if (picked == null || !mounted) return;
         setState(() => _keyIds = [for (final k in picked) k.id]);
+        _notifyDirty();
       },
     ).cardx;
   }
@@ -637,12 +710,13 @@ class _SharedCredentialEditPageState
         );
     }
 
+    final observedInitial = _existing;
     if (!await ensureVaultPersisted(context) || !mounted) return;
 
-    if (_existing != null) {
-      Credential? observed = _existing;
+    if (observedInitial != null) {
+      Credential? observed = observedInitial;
       while (true) {
-        final latest = Stores.credential.fetchOneRaw(_existing!.id);
+        final latest = Stores.credential.fetchOneRaw(observedInitial.id);
         if (latest == observed) break;
         final overwrite = await context.showSheet<bool>(
           title: libL10n.attention,
@@ -652,7 +726,7 @@ class _SharedCredentialEditPageState
         if (overwrite != true || !mounted) return;
         // Recheck after the confirmation sheet closes: if sync wrote yet
         // another revision while the prompt was open, confirm again.
-        final afterPrompt = Stores.credential.fetchOneRaw(_existing!.id);
+        final afterPrompt = Stores.credential.fetchOneRaw(observedInitial.id);
         if (afterPrompt == latest) break;
         observed = latest;
       }
@@ -677,6 +751,7 @@ class _SharedCredentialEditPageState
     }
     _loaded = built;
     _stored = _entered;
+    _notifyDirty();
     if (_embedded) {
       widget.args?.onSaved?.call(built);
       Toast.success(libL10n.success);

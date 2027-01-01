@@ -1,10 +1,7 @@
-import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 
-import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier;
-import 'package:flutter/services.dart' show ServicesBinding;
 import 'package:meta/meta.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/data/model/route/node.dart';
@@ -538,17 +535,9 @@ final class DialTraceBuffer {
   void dispose() => version.dispose();
 }
 
-/// Detects the current coarse network types using `connectivity_plus` with a
-/// `NetworkInterface.list` fallback when the plugin is unavailable (for example
-/// headless tests, worker isolates, or Linux setups without NetworkManager).
+/// Detects the current coarse network types via pure `dart:io`
+/// [NetworkInterface.list] inspection (no platform plugin required).
 abstract final class DialNetworkProbe {
-  @visibleForTesting
-  static Future<List<ConnectivityResult>> Function()? checkConnectivityOverride;
-
-  @visibleForTesting
-  static Stream<List<ConnectivityResult>> Function()?
-  onConnectivityChangedOverride;
-
   @visibleForTesting
   static Future<List<NetworkInterface>> Function()? listInterfacesOverride;
 
@@ -561,9 +550,8 @@ abstract final class DialNetworkProbe {
   static Future<List<DialNetworkKind>>? _inFlight;
   static int _inFlightEpoch = 0;
   static int _epoch = 0;
-  static StreamSubscription<List<ConnectivityResult>>? _changeSub;
 
-  /// Monotonic counter bumped on every connectivity change event so callers can
+  /// Monotonic counter bumped on every connectivity invalidation so callers can
   /// detect whether a probe result predates a newer network transition.
   static int get epoch => _epoch;
 
@@ -571,6 +559,14 @@ abstract final class DialNetworkProbe {
   static DateTime Function()? nowOverride;
 
   static DateTime _now() => (nowOverride ?? DateTime.now)();
+
+  /// Invalidates cached and in-flight network probes on a connectivity change.
+  static void invalidate() {
+    _epoch++;
+    _inFlight = null;
+    _cached = null;
+    _cachedAt = null;
+  }
 
   @visibleForTesting
   static void seedCacheForTesting(
@@ -583,15 +579,11 @@ abstract final class DialNetworkProbe {
 
   @visibleForTesting
   static void resetCacheForTesting() {
-    unawaited(_changeSub?.cancel());
-    _changeSub = null;
-    _cached = null;
-    _cachedAt = null;
-    _inFlight = null;
-    _epoch++;
+    invalidate();
     _inFlightEpoch = _epoch;
     nowOverride = null;
-    onConnectivityChangedOverride = null;
+    listInterfacesOverride = null;
+    operatingSystemOverride = null;
   }
 
   /// Most recently observed network types when still fresh within [_cacheTtl],
@@ -608,53 +600,7 @@ abstract final class DialNetworkProbe {
     return const [DialNetworkKind.unknown];
   }
 
-  static bool get _hasOverrides =>
-      checkConnectivityOverride != null ||
-      listInterfacesOverride != null ||
-      onConnectivityChangedOverride != null;
-
-  static bool get _hasServicesBinding {
-    try {
-      ServicesBinding.instance;
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  static void _ensureChangeListener() {
-    if (_changeSub != null) return;
-    final streamFactory = onConnectivityChangedOverride;
-    if (streamFactory == null && !_hasServicesBinding) return;
-    try {
-      final stream = streamFactory != null
-          ? streamFactory()
-          : Connectivity().onConnectivityChanged;
-      _changeSub = stream.listen(
-        (results) {
-          _epoch++;
-          _inFlight = null;
-          final mapped = _mapConnectivityResults(results);
-          if (mapped.isNotEmpty &&
-              !(mapped.length == 1 && mapped.first == DialNetworkKind.other)) {
-            _cached = mapped;
-            _cachedAt = _now();
-          } else {
-            _cached = null;
-            _cachedAt = null;
-          }
-        },
-        onError: (_) {
-          _epoch++;
-          _inFlight = null;
-          _cached = null;
-          _cachedAt = null;
-        },
-      );
-    } catch (_) {
-      // MissingPluginException or unsupported platform stream.
-    }
-  }
+  static bool get _hasOverrides => listInterfacesOverride != null;
 
   /// Probes the current network types for a new dial.
   ///
@@ -662,9 +608,6 @@ abstract final class DialNetworkProbe {
   /// same connectivity epoch) so network switches are never masked by a stale
   /// cache, while updating [cachedOrUnknown] for synchronous fallback.
   static Future<List<DialNetworkKind>> detect() {
-    if (onConnectivityChangedOverride != null) {
-      _ensureChangeListener();
-    }
     if (!_hasOverrides) {
       final existing = _inFlight;
       if (existing != null && _inFlightEpoch == _epoch) return existing;
@@ -683,38 +626,6 @@ abstract final class DialNetworkProbe {
   }
 
   static Future<List<DialNetworkKind>> _detectNow(int myEpoch) async {
-    List<DialNetworkKind>? fromPlugin;
-    final shouldTryPlugin =
-        checkConnectivityOverride != null || _hasServicesBinding;
-    if (shouldTryPlugin) {
-      try {
-        final check =
-            checkConnectivityOverride ?? () => Connectivity().checkConnectivity();
-        final raw = await check();
-        // Only activate the platform EventChannel after `checkConnectivity()`
-        // succeeds: calling `receiveBroadcastStream().listen` when the plugin
-        // is not registered (such as in widget tests) reports a
-        // `MissingPluginException` directly to `FlutterError.onError`.
-        if (checkConnectivityOverride == null) {
-          _ensureChangeListener();
-        }
-        final mapped = _mapConnectivityResults(raw);
-        if (mapped.isNotEmpty &&
-            !(mapped.length == 1 && mapped.first == DialNetworkKind.other)) {
-          fromPlugin = mapped;
-        }
-      } catch (_) {
-        // MissingPluginException in widget tests or D-Bus/NetworkManager
-        // absence on Linux — fall back to interface inspection below.
-      }
-    }
-
-    if (fromPlugin != null) {
-      if (myEpoch != _epoch) return cachedOrUnknown;
-      _remember(fromPlugin, myEpoch);
-      return fromPlugin;
-    }
-
     try {
       final listIfaces =
           listInterfacesOverride ??
@@ -723,6 +634,12 @@ abstract final class DialNetworkProbe {
             includeLinkLocal: false,
           );
       final ifaces = await listIfaces();
+      if (myEpoch != _epoch) return cachedOrUnknown;
+      if (ifaces.isEmpty) {
+        const none = [DialNetworkKind.none];
+        _remember(none, myEpoch);
+        return none;
+      }
       final inferred = inferFromInterfaceNames(
         [for (final i in ifaces) i.name],
         operatingSystem: operatingSystemOverride ?? Platform.operatingSystem,
@@ -748,37 +665,6 @@ abstract final class DialNetworkProbe {
     if (_hasOverrides || myEpoch != _epoch) return;
     _cached = kinds;
     _cachedAt = _now();
-  }
-
-  static List<DialNetworkKind> _mapConnectivityResults(
-    List<ConnectivityResult> results,
-  ) {
-    final out = <DialNetworkKind>[];
-    void add(DialNetworkKind kind) {
-      if (!out.contains(kind)) out.add(kind);
-    }
-
-    for (final r in results) {
-      switch (r) {
-        case ConnectivityResult.wifi:
-          add(DialNetworkKind.wifi);
-        case ConnectivityResult.mobile:
-          add(DialNetworkKind.cellular);
-        case ConnectivityResult.ethernet:
-          add(DialNetworkKind.ethernet);
-        case ConnectivityResult.vpn:
-          add(DialNetworkKind.vpn);
-        case ConnectivityResult.bluetooth:
-          add(DialNetworkKind.bluetooth);
-        case ConnectivityResult.satellite:
-          add(DialNetworkKind.satellite);
-        case ConnectivityResult.other:
-          add(DialNetworkKind.other);
-        case ConnectivityResult.none:
-          add(DialNetworkKind.none);
-      }
-    }
-    return List.unmodifiable(out);
   }
 
   @visibleForTesting

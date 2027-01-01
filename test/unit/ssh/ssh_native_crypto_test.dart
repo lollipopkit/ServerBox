@@ -304,6 +304,58 @@ void main() {
       expect(sealed, 32 + 16);
     });
 
+    test('retries installation after synchronous and async FFI init failures', () async {
+      final lib = rustLibPathForTest();
+      final (
+        afterSyncFailure,
+        afterAsyncFailure,
+        retriedDistinct,
+        cachedAfterSuccess,
+        sealed,
+      ) = await Isolate.run(() async {
+        // Synchronous throw before the first await must not trigger
+        // LateInitializationError or latch a failed Future.
+        rustLibInitOverrideForTesting = (_) {
+          throw StateError('synchronous FFI error');
+        };
+        final syncFail = installNativeSshCrypto();
+        await syncFail;
+        final afterSync = sshCryptoBackend != null;
+
+        rustLibInitOverrideForTesting = (_) async {
+          throw StateError('async FFI error');
+        };
+        final asyncFail = installNativeSshCrypto();
+        await asyncFail;
+        final afterAsync = sshCryptoBackend != null;
+
+        rustLibInitOverrideForTesting = null;
+        final second = installNativeSshCrypto(
+          library: ExternalLibrary.open(lib),
+        );
+        final distinct =
+            !identical(second, syncFail) && !identical(second, asyncFail);
+        final cached = identical(installNativeSshCrypto(), second);
+        await second;
+        final aead = sshCryptoBackend!.createAead(
+          'aes128-gcm@openssh.com',
+          Uint8List(16),
+        );
+        return (
+          afterSync,
+          afterAsync,
+          distinct,
+          cached,
+          aead!.seal(Uint8List(12), Uint8List(0), Uint8List(32)).length,
+        );
+      });
+      expect(afterSyncFailure, isFalse);
+      expect(afterAsyncFailure, isFalse);
+      expect(retriedDistinct, isTrue);
+      expect(cachedAfterSuccess, isTrue);
+      expect(sealed, 32 + 16);
+    });
+
     test('ChaCha20-Poly1305 is left to dartssh2', () {
       expect(
         native.createAead('chacha20-poly1305@openssh.com', _bytes(64)),

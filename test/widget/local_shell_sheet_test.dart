@@ -3,6 +3,7 @@ import 'package:fl_tty/fl_tty.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/generated/l10n/l10n_en.dart';
 import 'package:server_box/view/page/setting/entries/local_shell_sheet.dart';
@@ -35,7 +36,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         locale: const Locale('en'),
-        localizationsDelegates: const [...app_locale.appLocalizationsDelegates],
+        localizationsDelegates: const [...appLocalizationsDelegates],
         supportedLocales: AppLocalizations.supportedLocales,
         home: Builder(
           builder: (context) {
@@ -148,7 +149,7 @@ void main() {
         MaterialApp(
           locale: const Locale('en'),
           localizationsDelegates: const [
-            ...app_locale.appLocalizationsDelegates,
+            ...appLocalizationsDelegates,
           ],
           supportedLocales: AppLocalizations.supportedLocales,
           home: Builder(

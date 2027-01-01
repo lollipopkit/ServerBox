@@ -32,7 +32,9 @@ final class MetricChartPlotData {
   final bool smooth;
   final bool areaFill;
   final bool showEndDot;
+  final bool showShortRunDots;
   final String Function(double) format;
+  final String Function(double x)? formatX;
   final TextStyle tooltipFont;
 
   const MetricChartPlotData({
@@ -43,7 +45,9 @@ final class MetricChartPlotData {
     required this.smooth,
     required this.areaFill,
     required this.showEndDot,
+    this.showShortRunDots = false,
     required this.format,
+    this.formatX,
     required this.tooltipFont,
   });
 
@@ -54,8 +58,12 @@ final class MetricChartPlotData {
   double get interval => viewport.interval;
   double get gridAlpha => chartGridLineAlpha(axis);
 
-  /// Whether any dot is drawn (either a lone sample or [showEndDot]).
-  bool get showsDots => showEndDot || series.any((s) => s.hasLonePoint);
+  /// Whether any dot is drawn (lone sample, [showEndDot], or [showShortRunDots]).
+  bool get showsDots =>
+      showEndDot ||
+      series.any((s) => s.hasLonePoint) ||
+      (showShortRunDots &&
+          series.any((s) => s.runs.any((r) => r.length <= 2)));
 
   /// Tooltip text style inheriting only the theme's font families.
   TextStyle get tooltipTextStyle => TextStyle(
@@ -80,6 +88,7 @@ typedef ChartTooltipItem = ({
 typedef ChartTooltipSelection = ({
   double anchorX,
   double anchorY,
+  double dataX,
   List<ChartTooltipItem> items,
 });
 
@@ -166,6 +175,7 @@ ChartTooltipSelection? resolveChartTooltip({
   return (
     anchorX: anchorX,
     anchorY: (sumY / items.length).clamp(0.0, plotHeight),
+    dataX: bestX,
     items: items,
   );
 }
@@ -347,6 +357,11 @@ class MetricChartPainter extends CustomPainter {
           canvas.drawPath(area, fillPaint);
         }
         canvas.drawPath(path, stroke);
+        if (data.showShortRunDots && pts.length == 2) {
+          dotPaint ??= Paint()..color = color;
+          canvas.drawCircle(pts.first, 2.0, dotPaint);
+          canvas.drawCircle(pts.last, 2.0, dotPaint);
+        }
       }
 
       if (data.showEndDot && lastRunPts != null && lastRunPts.length > 1) {
@@ -366,7 +381,9 @@ class MetricChartPainter extends CustomPainter {
       old.data.smooth != data.smooth ||
       old.data.areaFill != data.areaFill ||
       old.data.showEndDot != data.showEndDot ||
+      old.data.showShortRunDots != data.showShortRunDots ||
       old.data.format != data.format ||
+      old.data.formatX != data.formatX ||
       old.labelStyle != labelStyle ||
       old.textScaler != textScaler ||
       old.fromViewport != fromViewport ||

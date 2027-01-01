@@ -201,127 +201,8 @@ const _kFuncBarInset = kFuncBarInset;
   return (entries: entries, any: entries.any((e) => e.available));
 }
 
-const _detailUnset = Object();
-
-final class _DetailViewState {
-  const _DetailViewState({
-    required this.range,
-    this.custom,
-    this.customAnswer,
-    this.customBusy = false,
-    this.revision = 0,
-  });
-
-  final HistoryRange range;
-  final ({DateTime from, DateTime to})? custom;
-  final HistoryRangeAnswer? customAnswer;
-  final bool customBusy;
-  final int revision;
-
-  _DetailViewState copyWith({
-    HistoryRange? range,
-    Object? custom = _detailUnset,
-    Object? customAnswer = _detailUnset,
-    bool? customBusy,
-    int? revision,
-  }) => _DetailViewState(
-    range: range ?? this.range,
-    custom: identical(custom, _detailUnset)
-        ? this.custom
-        : custom as ({DateTime from, DateTime to})?,
-    customAnswer: identical(customAnswer, _detailUnset)
-        ? this.customAnswer
-        : customAnswer as HistoryRangeAnswer?,
-    customBusy: customBusy ?? this.customBusy,
-    revision: revision ?? this.revision,
-  );
-}
-
-final _detailViewProvider = NotifierProvider.autoDispose
-    .family<_DetailViewNotifier, _DetailViewState, (Object, String)>(
-      _DetailViewNotifier.new,
-    );
-
-final class _DetailViewNotifier extends Notifier<_DetailViewState> {
-  _DetailViewNotifier(this.key);
-
-  final (Object, String) key;
-
-  final rangeWindows = <HistoryRange, HistoryRangeAnswer>{};
-  final rangeBusy = <HistoryRange>{};
-  final devicePick = <ServerMetricKind, Set<String>>{};
-  final cardsOpen = <String, bool>{};
-  final cardsFull = <String>{};
-
-  _DetailViewState? _draft;
-
-  _DetailViewState get current => _draft ?? state;
-
-  @override
-  _DetailViewState build() {
-    final initialRange =
-        ref.read(detailRangeProvider(key.$2)) ?? HistoryRange.live;
-    return _DetailViewState(range: initialRange);
-  }
-
-  void setRange(HistoryRange value) {
-    final next = current.copyWith(range: value);
-    if (_draft != null) {
-      _draft = next;
-    } else {
-      state = next;
-    }
-  }
-
-  void setCustom(({DateTime from, DateTime to})? value) {
-    final next = current.copyWith(custom: value);
-    if (_draft != null) {
-      _draft = next;
-    } else {
-      state = next;
-    }
-  }
-
-  void setCustomAnswer(HistoryRangeAnswer? value) {
-    final next = current.copyWith(customAnswer: value);
-    if (_draft != null) {
-      _draft = next;
-    } else {
-      state = next;
-    }
-  }
-
-  void setCustomBusy(bool value) {
-    final next = current.copyWith(customBusy: value);
-    if (_draft != null) {
-      _draft = next;
-    } else {
-      state = next;
-    }
-  }
-
-  void batch(VoidCallback update) {
-    if (_draft != null) {
-      update();
-      return;
-    }
-    _draft = state;
-    try {
-      update();
-      final next = _draft!;
-      state = next.copyWith(revision: next.revision + 1);
-    } finally {
-      _draft = null;
-    }
-  }
-}
-
 class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
-  final _stateKey = Object();
-
-  (Object, String) get _viewKey => (_stateKey, widget.args.spi.id);
-  _DetailViewNotifier get _viewNotifier =>
-      ref.read(_detailViewProvider(_viewKey).notifier);
+  final _viewRevision = ValueNotifier<int>(0);
 
   /// The cards that are not one of the metrics the page is built around.
   ///
@@ -353,8 +234,7 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
   MetricWindow? _cachedRangeWindow;
   /// Which of a metric's devices the chart draws, where the reader has said.
   /// Absent means [MetricDevices.defaults], which is what a page opens on.
-  Map<ServerMetricKind, Set<String>> get _devicePick =>
-      _viewNotifier.devicePick;
+  final _devicePick = <ServerMetricKind, Set<String>>{};
 
   /// The window the chart draws when the reader named one outright, and what
   /// came back for it.
@@ -362,16 +242,9 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
   /// Wins over [_range] while it is set: the presets are the common windows,
   /// not the only ones an agent can answer for, and what it keeps is the
   /// agent's to say — see `MonitorCapabilities.historyFrom`.
-  ({DateTime from, DateTime to})? get _custom => _viewNotifier.current.custom;
-  set _custom(({DateTime from, DateTime to})? value) =>
-      _viewNotifier.setCustom(value);
-
-  HistoryRangeAnswer? get _customAnswer => _viewNotifier.current.customAnswer;
-  set _customAnswer(HistoryRangeAnswer? value) =>
-      _viewNotifier.setCustomAnswer(value);
-
-  bool get _customBusy => _viewNotifier.current.customBusy;
-  set _customBusy(bool value) => _viewNotifier.setCustomBusy(value);
+  ({DateTime from, DateTime to})? _custom;
+  HistoryRangeAnswer? _customAnswer;
+  bool _customBusy = false;
 
   /// Which server, and which request, the history on this page belongs to.
   ///
@@ -384,8 +257,7 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
   late final PluginService _pluginService;
 
   /// The window the chart draws, and what has been fetched for it.
-  HistoryRange get _range => _viewNotifier.current.range;
-  set _range(HistoryRange value) => _viewNotifier.setRange(value);
+  HistoryRange _range = HistoryRange.live;
 
   /// What a range answered, and when it was asked.
   ///
@@ -393,9 +265,8 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
   /// of a visit would otherwise slide forward against a chart that is not
   /// being refetched, and the gap at its end would grow without anything
   /// having happened.
-  Map<HistoryRange, HistoryRangeAnswer> get _rangeWindows =>
-      _viewNotifier.rangeWindows;
-  Set<HistoryRange> get _rangeBusy => _viewNotifier.rangeBusy;
+  final _rangeWindows = <HistoryRange, HistoryRangeAnswer>{};
+  final _rangeBusy = <HistoryRange>{};
 
   final _settings = Stores.setting;
 
@@ -421,7 +292,7 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
   /// appearing, a window resize changing the column count), and a card that
   /// decided for itself would re-apply its default each time — which is what
   /// made the About card spring open on every poll.
-  Map<String, bool> get _cardsOpen => _viewNotifier.cardsOpen;
+  final _cardsOpen = <String, bool>{};
 
   /// Whether the card [key] is open, opened on first use if [initially].
   bool _cardExpanded(String key, bool initially) =>
@@ -431,7 +302,7 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
 
   /// Which cards list every row rather than the first [kReadoutCardRows], by
   /// their `cardKey`; kept here for the reason [_cardsOpen] is.
-  Set<String> get _cardsFull => _viewNotifier.cardsFull;
+  final _cardsFull = <String>{};
 
   /// Servers whose PVE `virtHostProvider` has already been subscribed during
   /// this visit, so transient SSH reconnects do not tear down the session.
@@ -440,9 +311,11 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
   void _toggleFull(String key) =>
       _cardsFull.contains(key) ? _cardsFull.remove(key) : _cardsFull.add(key);
 
-  /// Applies [update] and notifies [_detailViewProvider] listeners.
+  /// Applies [update] and notifies this page and any open detail sheets.
   void _rebuild(VoidCallback update) {
-    if (mounted) _viewNotifier.batch(update);
+    if (!mounted) return;
+    setState(update);
+    _viewRevision.value++;
   }
 
   @override
@@ -451,6 +324,7 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
     _coreScrollTimer?.cancel();
     _coreScrollTimer = null;
     _scrollCtrl.dispose();
+    _viewRevision.dispose();
     super.dispose();
   }
 
@@ -476,6 +350,18 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
     _historyGeneration++;
     final nextRange =
         ref.read(detailRangeProvider(widget.args.spi.id)) ?? HistoryRange.live;
+    _range = nextRange;
+    _custom = null;
+    _customAnswer = null;
+    _customBusy = false;
+    _rangeWindows.clear();
+    _rangeBusy.clear();
+    _devicePick.clear();
+    _cardsOpen.clear();
+    _cardsFull.clear();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _viewRevision.value++;
+    });
     if (nextRange != HistoryRange.live) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_selectRange(nextRange));
@@ -497,6 +383,7 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
     _pluginService = ref.read(pluginServiceProvider);
     _pluginService.acquireProbeFocus(serverId);
     final initialRange = ref.read(detailRangeProvider(serverId));
+    _range = initialRange ?? HistoryRange.live;
     if (initialRange != null && initialRange != HistoryRange.live) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_selectRange(initialRange));
@@ -515,7 +402,6 @@ class _ServerDetailPageState extends ConsumerState<ServerDetailPage> {
   @override
   Widget build(BuildContext context) {
     final serverId = widget.args.spi.id;
-    ref.watch(_detailViewProvider(_viewKey));
     // Every pick, the current one too: a window whose request failed is
     // asked again, while one cached or in flight is not (`_selectRange`).
     ref.listen<HistoryRange?>(detailRangeProvider(serverId), (_, next) {

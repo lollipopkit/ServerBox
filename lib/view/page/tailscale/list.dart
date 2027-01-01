@@ -16,7 +16,6 @@ import 'package:server_box/view/page/edit_args.dart';
 import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/page/tailscale/edit.dart';
 import 'package:server_box/view/widget/master_detail_editor_slot.dart';
-import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/status/server_side_tile.dart';
 
 /// Lists reusable userspace Tailscale / Headscale accounts.
@@ -37,7 +36,13 @@ class _TailscaleAccountsListPageState
   /// Opens [target] in the editor's place, asked first when that has unsaved
   /// edits.
   Future<void> _openEditor(Object target) async {
-    if (await _slot.open(target, isMounted: () => mounted)) {
+    if (await _slot.open(
+      target,
+      isMounted: () => mounted,
+      stillValid: (t) =>
+          t is! String ||
+          ref.read(tailscaleAccountProvider).accounts.any((a) => a.id == t),
+    )) {
       setState(() {});
     }
   }
@@ -74,21 +79,22 @@ class _TailscaleAccountsListPageState
     final accounts = ref.watch(tailscaleAccountProvider).accounts;
     ref.watch(serversProvider);
     ref.watch(routeNodesProvider);
+    ref.listen(tailscaleAccountProvider, (_, next) {
+      final selectedId = _slot.selectedId;
+      if (selectedId != null && !next.accounts.any((a) => a.id == selectedId)) {
+        setState(() => _slot.select(null));
+      }
+    });
 
     final usageCount = <String, int>{
       for (final acc in accounts)
         acc.id: Stores.tailscaleAccount.serversUsing(acc.id),
     };
 
-    TailscaleAccount? activeAccount;
-    if (_slot.selectedId case final String id) {
-      activeAccount = accounts.firstWhereOrNull((a) => a.id == id);
-      if (activeAccount == null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _slot.clearIfSelected(id)) setState(() {});
-        });
-      }
-    }
+    final activeAccount = switch (_slot.selectedId) {
+      final String id => accounts.firstWhereOrNull((a) => a.id == id),
+      null => null,
+    };
 
     return Scaffold(
       body: SafeArea(
@@ -122,7 +128,7 @@ class _TailscaleAccountsListPageState
             return MasterDetailEditorSlot(
               preserveOffstage: _slot.hasDraft,
               editor: editor,
-              emptyDetail: _buildEmptyDetail(context, wide: true),
+              emptyDetail: _emptyDetail(wide: true),
               listBuilder: (context, wide) => wide
                   ? _buildWideList(
                       context,
@@ -204,7 +210,11 @@ class _TailscaleAccountsListPageState
     final trimmedQuery = query.trim();
     return Column(
       children: [
-        _buildSearchHeader(context, wide: true),
+        MasterDetailSearchHeader(
+          controller: _searchCtrl,
+          onChanged: (v) => setState(() => _query = v),
+          onAdd: () => _onAdd(wide: true),
+        ),
         Expanded(
           child: filtered.isEmpty
               ? Center(
@@ -276,12 +286,16 @@ class _TailscaleAccountsListPageState
     final query = rawQuery.trim();
     return Column(
       children: [
-        _buildSearchHeader(context, wide: false),
+        MasterDetailSearchHeader(
+          controller: _searchCtrl,
+          onChanged: (v) => setState(() => _query = v),
+          onAdd: () => _onAdd(wide: false),
+        ),
         Expanded(
           child: filtered.isEmpty
               ? (query.isNotEmpty
-                    ? _buildSearchEmpty(context, query)
-                    : _buildEmptyDetail(context, wide: false))
+                    ? MasterDetailSearchEmpty(query: query)
+                    : _emptyDetail(wide: false))
               : ListView.builder(
                   padding: context.padBottom(
                     const EdgeInsets.fromLTRB(12, 8, 12, 24),
@@ -358,105 +372,15 @@ class _TailscaleAccountsListPageState
     );
   }
 
-  Widget _buildSearchHeader(BuildContext context, {required bool wide}) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ConstrainedBox(
-          constraints: const BoxConstraints(
-            minHeight: CustomAppBar.appBarHeight,
-          ),
-          child: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(10, 4, 6, 4),
-            child: Row(
-              children: [
-                Expanded(
-                  child: SearchPill(
-                    controller: _searchCtrl,
-                    hint: libL10n.search,
-                    compact: true,
-                    onChanged: (v) => setState(() => _query = v),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Btn.icon(
-                  text: libL10n.add,
-                  icon: const Icon(Icons.add, size: 19),
-                  onTap: () => _onAdd(wide: wide),
-                ),
-              ],
-            ),
-          ),
-        ),
-        Divider(
-          height: Hairline.thickness,
-          thickness: Hairline.thickness,
-          color: Hairline.color(context),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSearchEmpty(BuildContext context, String query) {
-    return CustomScrollView(
-      slivers: [
-        SliverFillRemaining(
-          hasScrollBody: false,
-          child: Padding(
-            padding: context.padBottom(const EdgeInsets.all(24)),
-            child: Center(
-              child: EmptyMark(icon: Icons.search_off, label: query),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildEmptyDetail(BuildContext context, {required bool wide}) {
-    final scheme = Theme.of(context).colorScheme;
-    return CustomScrollView(
-      slivers: [
-        SliverFillRemaining(
-          hasScrollBody: false,
-          child: Center(
-            child: Padding(
-              padding: context.padBottom(const EdgeInsets.all(24)),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.hub_outlined,
-                    size: 36,
-                    color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(libL10n.empty, style: UIs.textGrey),
-                  const SizedBox(height: 16),
-                  Btn.row(
-                    onTap: () => _onAdd(wide: wide),
-                    icon: Icon(Icons.add, size: 18, color: scheme.primary),
-                    gap: 6,
-                    mainAxisSize: MainAxisSize.min,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    text: libL10n.add,
-                    textStyle: TextStyle(
-                      color: scheme.primary,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
+  Widget _emptyDetail({required bool wide}) => EmptyPane(
+    icon: Icons.hub_outlined,
+    label: libL10n.empty,
+    action: FilledButton.tonalIcon(
+      onPressed: () => _onAdd(wide: wide),
+      icon: const Icon(Icons.add, size: 17),
+      label: Text(libL10n.add),
+    ),
+  );
 
   void _onAdd({required bool wide}) {
     if (wide) {

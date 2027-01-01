@@ -3,7 +3,7 @@
 // threw before it set the app's own strings, so switching to Italian left
 // half the settings in English and the next launch on a blank page (#1643).
 import 'package:flutter_test/flutter_test.dart';
-import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/generated/l10n/l10n_fr.dart';
 

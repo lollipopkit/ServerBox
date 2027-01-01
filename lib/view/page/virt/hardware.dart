@@ -184,7 +184,7 @@ class _VirtHardwareViewState extends ConsumerState<VirtHardwareView>
           busy,
           (p) => placeOfPending(hw, p.key) == VirtPendingPlace.other,
         ),
-        paneDisc('config', Icons.code, name, open ? '' : path),
+        paneDisclosure('config', Icons.code, name, open ? '' : path),
         paneReveal('config', [
           Container(
             key: const ValueKey('hw:config:text'),

@@ -12,12 +12,13 @@ void main() {
   tearDown(installAppRoutes);
 
   testWidgets(
-    'register forwards openSsh, openLocalFiles, openServerFiles, openServerEdit, and openPluginRun',
+    'register forwards openSsh, openLocalFiles, openServerFiles, openServerEdit, openServerDetail, and openPluginRun',
     (tester) async {
     SshPageArgs? seenSsh;
     LocalFilePageArgs? seenLocal;
     ServerFilePageArgs? seenServer;
     ServerEditArgs? seenEdit;
+    SpiRequiredArgs? seenDetail;
     PluginRunArgs? seenPlugin;
     BuildContext? capturedContext;
 
@@ -36,6 +37,9 @@ void main() {
       openServerEdit: (context, args) async {
         seenEdit = args;
         return true;
+      },
+      openServerDetail: (context, args) async {
+        seenDetail = args;
       },
       openPluginRun: (context, args) async {
         seenPlugin = args;
@@ -81,6 +85,10 @@ void main() {
     );
     expect(seenEdit, same(editArgs));
     expect(editResult, isTrue);
+
+    const detailArgs = SpiRequiredArgs(spi);
+    await AppRoutes.openServerDetail(capturedContext!, detailArgs);
+    expect(seenDetail, same(detailArgs));
 
     const pluginArgs = PluginRunArgs('example.plugin', initialServerId: 'srv-route');
     await AppRoutes.openPluginRun(capturedContext!, pluginArgs);

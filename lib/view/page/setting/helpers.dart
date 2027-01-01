@@ -6,18 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
 
-final class _HostRefreshNotifier extends Notifier<int> {
-  _HostRefreshNotifier(Object _);
-
-  @override
-  int build() => 0;
-
-  void bump() => state++;
-}
-
-final _hostRefreshProvider = NotifierProvider.autoDispose
-    .family<_HostRefreshNotifier, int, Object>(_HostRefreshNotifier.new);
-
 /// Bounded single-line value text for [ListTile.trailing] in settings rows,
 /// preventing long filenames or user-entered values from consuming the tile width.
 ///
@@ -117,12 +105,6 @@ abstract class AppSettingsHost<W extends ConsumerStatefulWidget>
   TextEditingController get serverLogoCtrl;
   TextEditingController get serverMarkCtrl;
 
-  final _hostRefreshKey = Object();
-
-  /// Watches host-level refresh signals in subclasses that rely on the default
-  /// [refresh] implementation.
-  void watchHostRefresh() => ref.watch(_hostRefreshProvider(_hostRefreshKey));
-
   /// Redraws after something a listenable does not cover.
   ///
   /// The Linux page reads `Rootfs.profiles`, which is built by scanning a
@@ -130,7 +112,7 @@ abstract class AppSettingsHost<W extends ConsumerStatefulWidget>
   /// install or a removal changes it.
   void refresh() {
     if (!mounted) return;
-    ref.read(_hostRefreshProvider(_hostRefreshKey).notifier).bump();
+    setState(() {});
   }
 
   Future<void> showTextSettingSheet({

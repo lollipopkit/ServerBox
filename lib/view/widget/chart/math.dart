@@ -31,11 +31,18 @@ class HistorySeries {
 
   /// Splits [values] into contiguous runs against [times] (or sample indices
   /// when [times] is empty), skipping `null` and non-finite entries and
-  /// breaking only at sample indices in [breaks] ([sampleBreaks]).
+  /// breaking at sample indices in [breaks] ([sampleBreaks]) — and also at
+  /// `null`/non-finite samples when [breakOnNull] is true.
   List<List<Offset>> runsAgainst(
     List<int> times, {
     Set<int> breaks = const {},
-  }) => splitChartRuns(values, times, breaks: breaks);
+    bool breakOnNull = false,
+  }) => splitChartRuns(
+    values,
+    times,
+    breaks: breaks,
+    breakOnNull: breakOnNull,
+  );
 
   double? get latest {
     for (var i = values.length - 1; i >= 0; i--) {
@@ -47,11 +54,13 @@ class HistorySeries {
 }
 
 /// Splits [values] into contiguous runs of finite samples, skipping `null` and
-/// non-finite entries and breaking only on sample indices in [breaks].
+/// non-finite entries and breaking on sample indices in [breaks] (and on
+/// `null`/non-finite entries when [breakOnNull] is true).
 List<List<Offset>> splitChartRuns(
   List<double?> values,
   List<int> times, {
   Set<int> breaks = const {},
+  bool breakOnNull = false,
 }) {
   final runs = <List<Offset>>[];
   var current = <Offset>[];
@@ -62,7 +71,10 @@ List<List<Offset>> splitChartRuns(
   for (var i = 0; i < length; i++) {
     broken = broken || breaks.contains(i);
     final v = values[i];
-    if (v == null || !v.isFinite) continue;
+    if (v == null || !v.isFinite) {
+      if (breakOnNull) broken = true;
+      continue;
+    }
     if (broken && current.isNotEmpty) {
       runs.add(current);
       current = <Offset>[];

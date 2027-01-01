@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/app.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/res/season.dart';
 import 'package:server_box/data/store/setting.dart';
@@ -120,7 +121,7 @@ Widget _app(Widget intro) => ProviderScope(
   overrides: [serversProvider.overrideWith(_NoServers.new)],
   child: MaterialApp(
     locale: const Locale('en'),
-    localizationsDelegates: app_locale.appLocalizationsDelegates,
+    localizationsDelegates: appLocalizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     home: Builder(
       builder: (context) {

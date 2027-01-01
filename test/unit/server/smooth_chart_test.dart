@@ -4,6 +4,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/data/model/app/motion.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
@@ -18,7 +19,7 @@ Widget _wrapChart(
 }) {
   return MaterialApp(
     locale: const Locale('en'),
-    localizationsDelegates: app_locale.appLocalizationsDelegates,
+    localizationsDelegates: appLocalizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     home: MediaQuery(
       data: MediaQueryData(disableAnimations: disableAnimations),
@@ -207,6 +208,21 @@ void main() {
       expect(splitChartRuns(const [5, 10, 15], const [1000, 2000]), const [
         [Offset(1000, 5), Offset(2000, 10)],
       ]);
+    });
+
+    test('breakOnNull splits uniformly spaced runs across null and non-finite entries', () {
+      expect(
+        splitChartRuns(
+          const [10, 20, null, 30, double.nan, 40],
+          const [100, 200, 300, 400, 500, 600],
+          breakOnNull: true,
+        ),
+        const [
+          [Offset(100, 10), Offset(200, 20)],
+          [Offset(400, 30)],
+          [Offset(600, 40)],
+        ],
+      );
     });
   });
 
@@ -726,6 +742,47 @@ void main() {
       // Multi-line wrap grows taller than a single 11pt line.
       expect(tester.getSize(readingFinder).height, greaterThan(20));
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('renders secondary formatX tooltip line and enables short-run dots', (
+      tester,
+    ) async {
+      await getIt.reset();
+      await tester.pumpWidget(
+        _wrapChart(
+          MetricChart(
+            MetricChartSpec(
+              series: const [
+                HistorySeries('', Color(0xFF2196F3), [42, 48]),
+              ],
+              times: const [1700000000, 1700000060],
+              format: (v) => '${v.round()} ms',
+              formatX: (x) => 'ts:${x.round()}',
+              showShortRunDots: true,
+              height: 120,
+              axis: 1,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final plot = tester.widget<MetricChartPlot>(find.byType(MetricChartPlot));
+      expect(plot.data.showsDots, isTrue);
+
+      final box = tester.getRect(find.byType(MetricChartPlot));
+      await tester.tapAt(Offset(box.right - 8, box.center.dy));
+      await tester.pump();
+
+      final tooltipScroll = find.byType(SingleChildScrollView);
+      expect(
+        find.descendant(of: tooltipScroll, matching: find.text('48 ms')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: tooltipScroll, matching: find.text('ts:1700000060')),
+        findsOneWidget,
+      );
     });
   });
 }

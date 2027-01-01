@@ -6,11 +6,6 @@ import 'package:fl_pi_llm/fl_pi_llm.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/app.dart';
 import 'package:server_box/core/monitor/monitor_login_devices.dart';
-import 'package:server_box/core/service/theme_host.dart';
-import 'package:server_box/core/store_hooks.dart';
-import 'package:server_box/data/provider/plugin/plugins.dart'
-    show installPluginBridges;
-import 'package:server_box/data/provider/server_lifecycle_binders.dart';
 import 'package:server_box/data/res/season.dart';
 import 'package:server_box/src/rust/frb_generated.dart';
 
@@ -24,11 +19,7 @@ import 'package:server_box/src/rust/frb_generated.dart';
 /// loads both at launch. Here they are the libraries the build hooks put under
 /// `build/native_assets`.
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
-  initThemeHost();
-  installStoreHooks();
-  installAppRoutes();
-  installPluginBridges();
-  installServerLifecycleBinders();
+  installAppBindings();
   // The platform Keychain/Keystore is not there under `flutter test`, and
   // what one test's agent handed out is not the next test's.
   MonitorLoginDevices.store = MemoryDeviceTokenStore();

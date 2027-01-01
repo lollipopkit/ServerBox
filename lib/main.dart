@@ -22,12 +22,10 @@ import 'package:server_box/core/service/desktop_startup.dart';
 import 'package:server_box/core/service/diagnostics_upload.dart';
 import 'package:server_box/core/service/native_exit.dart';
 import 'package:server_box/core/service/port_forward_keep_alive.dart';
-import 'package:server_box/core/service/theme_host.dart';
 import 'package:server_box/core/service/watch_sync.dart';
 import 'package:server_box/core/service/widget_sync.dart';
 import 'package:server_box/core/ssh/key_passphrase.dart';
 import 'package:server_box/core/ssh/native_crypto.dart';
-import 'package:server_box/core/store_hooks.dart';
 import 'package:server_box/core/sync/file_log.dart';
 import 'package:server_box/core/sync/lkc_log.dart';
 import 'package:server_box/core/sync/remotes.dart';
@@ -41,11 +39,6 @@ import 'package:server_box/data/file/backend/local.dart';
 import 'package:server_box/data/model/server/dist_license.dart';
 import 'package:server_box/data/provider/app_container.dart';
 import 'package:server_box/data/provider/app_mcp/app_mcp.dart';
-import 'package:server_box/data/provider/plugin/plugins.dart'
-    show installPluginBridges;
-import 'package:server_box/data/provider/server/connections.dart';
-import 'package:server_box/data/provider/server_lifecycle_binders.dart';
-import 'package:server_box/data/provider/store_reload.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/data/res/misc.dart';
 import 'package:server_box/data/res/terminal.dart';
@@ -71,8 +64,8 @@ import 'package:server_box/view/page/rescue/rescue_app.dart';
 import 'package:server_box/view/page/rescue/schema_too_new.dart';
 import 'package:server_box/view/page/rescue/store_key_lost.dart';
 import 'package:server_box/view/tray.dart';
-import 'package:server_box/view/widget/host_key_sheet.dart';
-import 'package:server_box/view/widget/proxy_command_sheet.dart';
+
+final List<StreamSubscription<Object?>> _bakEditSubs = [];
 
 Future<void> main(List<String> args) async {
   await _runInZone(() async {
@@ -198,20 +191,10 @@ Future<void> initApp(
   // As early as there is a binding: until the first report arrives, a bar is
   // laid out as if nothing covered it.
   MethodChans.watchWindowControls();
-  // Before anything connects: a host key or ProxyCommand question with no
-  // dialog is refused.
-  installHostKeySheet();
-  installProxyCommandSheet();
-  // Before anything restores or syncs, wire store cleanup/invalidation hooks
-  // and let providers reload what it rewrote.
-  installStoreHooks();
-  installStoreReload();
-  installAppRoutes();
-  installPluginBridges();
-  installServerLifecycleBinders();
-  // Registers the ServerLifecycle refresh handler so ServersNotifier mutations
-  // can trigger refreshes without depending on ServerConnections directly.
-  container.read(serverConnectionsProvider);
+  // Before anything connects, restores, or renders: wire theme host, SSH
+  // verification sheets, store hooks/reloads, route delegates, plugin bridges,
+  // and server lifecycle binders.
+  installAppBindings();
 
   // Before anything that can fail, so that a failure during startup is at
   // least recorded — the errors worth catching most are the ones that stop the
@@ -526,9 +509,6 @@ Future<void> _initData({
 
   if (Stores.setting.betaTest.fetch()) AppUpdate.chan = AppUpdateChan.beta;
 
-  // Before anything below reads a theme.
-  initThemeHost();
-
   // Before the fonts and the theme read the paths it fixes.
   StoredPaths.repair(
     alsoRepair: [Stores.setting.fontPath, Stores.setting.sshBgImage],
@@ -693,7 +673,12 @@ void _startBackgroundServices({bool enableCloudSync = true}) {
         }),
       );
     }
-    BakSyncer.watchEdits(() => bakSync.syncSoon());
+    for (final sub in _bakEditSubs) {
+      unawaited(sub.cancel());
+    }
+    _bakEditSubs
+      ..clear()
+      ..addAll(BakSyncer.watchEdits(() => bakSync.syncSoon()));
     fileLog.init();
     if (SyncRemotes.fileRemote case final rs?) {
       _startInheritLegacyRemote(rs);

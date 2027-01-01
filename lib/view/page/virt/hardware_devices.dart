@@ -25,94 +25,19 @@ enum _NewDevice {
   };
 }
 
-const _unset = Object();
-
-final class _DevicesState {
-  const _DevicesState({
-    this.devKind,
-    this.devPick,
-    this.cdMedia,
-    this.usbByAddress = false,
-    this.hostDevs,
-  });
-
-  final _NewDevice? devKind;
-  final VirtHostDevice? devPick;
-  final VirtPoolVolume? cdMedia;
-  final bool usbByAddress;
-  final Future<VirtHostDevices>? hostDevs;
-
-  _DevicesState copyWith({
-    Object? devKind = _unset,
-    Object? devPick = _unset,
-    Object? cdMedia = _unset,
-    bool? usbByAddress,
-    Object? hostDevs = _unset,
-  }) => _DevicesState(
-    devKind: identical(devKind, _unset) ? this.devKind : devKind as _NewDevice?,
-    devPick: identical(devPick, _unset)
-        ? this.devPick
-        : devPick as VirtHostDevice?,
-    cdMedia: identical(cdMedia, _unset)
-        ? this.cdMedia
-        : cdMedia as VirtPoolVolume?,
-    usbByAddress: usbByAddress ?? this.usbByAddress,
-    hostDevs: identical(hostDevs, _unset)
-        ? this.hostDevs
-        : hostDevs as Future<VirtHostDevices>?,
-  );
-}
-
-final _devicesProvider = NotifierProvider.autoDispose
-    .family<_DevicesNotifier, _DevicesState, Object>(_DevicesNotifier.new);
-
-final class _DevicesNotifier extends Notifier<_DevicesState> {
-  _DevicesNotifier(this.key);
-
-  final Object key;
-
-  @override
-  _DevicesState build() => const _DevicesState();
-
-  /// What the host has is read anew: a device may have been plugged in since.
-  void openAdd(_NewDevice kind) => state = state.copyWith(
-    devKind: kind,
-    devPick: null,
-    cdMedia: null,
-    hostDevs: null,
-  );
-
-  void selectKind(_NewDevice kind) =>
-      state = state.copyWith(devKind: kind, devPick: null);
-
-  void setCdMedia(VirtPoolVolume? media) =>
-      state = state.copyWith(cdMedia: media);
-
-  void setUsbByAddress(bool byAddress) =>
-      state = state.copyWith(usbByAddress: byAddress, devPick: null);
-
-  void setDevPick(VirtHostDevice? pick) => state = state.copyWith(devPick: pick);
-
-  void setHostDevs(Future<VirtHostDevices> future) =>
-      state = state.copyWith(hostDevs: future);
-
-  void clearSelection() => state = state.copyWith(devPick: null, cdMedia: null);
-}
-
 /// CD-ROMs, cloud-init, USB/PCI passthrough, and TPM group for
 /// [VirtHardwareView].
 mixin VirtHardwareDevicesMixin<W extends ConsumerStatefulWidget>
     on ConsumerState<W>, VirtPaneRows<W>, VirtEditPane<W>, VirtHardwareBaseMixin<W> {
-  final _devicesKey = Object();
-
-  _DevicesNotifier get _devicesNotifier =>
-      ref.read(_devicesProvider(_devicesKey).notifier);
+  _NewDevice? _devKind;
+  VirtHostDevice? _devPick;
+  VirtPoolVolume? _cdMedia;
+  bool _usbByAddress = false;
+  Future<VirtHostDevices>? _hostDevs;
 
   /// CD-ROMs, host USB and PCI devices, and the TPM: the design's
   /// "CD-ROM and passthrough".
   VirtPaneGroup devicesGroup(VirtHardware hw, bool busy) {
-    watchHwBase();
-    ref.watch(_devicesProvider(_devicesKey));
     final drives = [
       for (final d in hw.disks)
         if (d.kind == VirtHwDiskKind.cdrom) d,
@@ -140,16 +65,15 @@ mixin VirtHardwareDevicesMixin<W extends ConsumerStatefulWidget>
       rows: [
         for (final d in drives)
           if (d.cloudInit) ..._cloudInitRows(hw, d, busy) else ...[
-            paneDisc(
+            paneDisclosure(
               d.key,
               Icons.album_outlined,
               '${d.key} · ${l10n.virtHwCdrom}',
               d.source == null ? l10n.virtHwNoMedia : hwBaseName(d.source!),
               onTap: () {
-                paneOpen.contains(d.key)
-                    ? paneOpen.remove(d.key)
-                    : paneOpen.add(d.key);
-                hwBumpPane();
+                setState(() {
+                  if (!paneOpen.remove(d.key)) paneOpen.add(d.key);
+                });
                 hwIsos ??= hwLoadIsos();
               },
             ),
@@ -224,7 +148,7 @@ mixin VirtHardwareDevicesMixin<W extends ConsumerStatefulWidget>
   /// A cloud-init drive: what it is, and taking it off. Its contents are
   /// not media to swap.
   List<Widget> _cloudInitRows(VirtHardware hw, VirtHwDisk d, bool busy) => [
-    paneDisc(
+    paneDisclosure(
       d.key,
       Icons.cloud_outlined,
       '${d.key} · cloud-init',
@@ -270,7 +194,7 @@ mixin VirtHardwareDevicesMixin<W extends ConsumerStatefulWidget>
   };
 
   List<Widget> _deviceRows(VirtHardware hw, VirtHwDevice d, bool busy) => [
-    paneDisc(d.key, hwDeviceIcon(d.kind), hwDeviceName(d.kind), d.detail ?? d.key),
+    paneDisclosure(d.key, hwDeviceIcon(d.kind), hwDeviceName(d.kind), d.detail ?? d.key),
     ...buildPendingRows(hw, busy, (p) => p.key == d.key, indent: true),
     paneReveal(d.key, [
       paneField(
@@ -309,21 +233,18 @@ mixin VirtHardwareDevicesMixin<W extends ConsumerStatefulWidget>
     List<_NewDevice> kinds,
     bool busy,
   ) {
-    final devState = ref.watch(_devicesProvider(_devicesKey));
-    final kind = kinds.contains(devState.devKind)
-        ? devState.devKind
-        : kinds.firstOrNull;
+    final kind = kinds.contains(_devKind) ? _devKind : kinds.firstOrNull;
     // The kind shown may not be the one picked (a TPM added since): what it
     // offers is read as it is shown.
-    if (kind != null && _needsLoad(kind, devState)) {
+    if (kind != null && _needsLoad(kind)) {
       Future.microtask(() {
         if (!mounted) return;
         _loadFor(kind);
       });
     }
-    final pick = devState.devPick;
-    final cdMedia = devState.cdMedia;
-    final usbByAddress = devState.usbByAddress;
+    final pick = _devPick;
+    final cdMedia = _cdMedia;
+    final usbByAddress = _usbByAddress;
     final VirtHwChange? change = switch (kind) {
       null => null,
       _NewDevice.cdrom => VirtHwAddCdrom(media: cdMedia),
@@ -340,7 +261,7 @@ mixin VirtHardwareDevicesMixin<W extends ConsumerStatefulWidget>
     };
     final issue = change == null ? null : virtHwIssue(hw, change, host: editHostKind);
     return [
-      paneDisc('__add_dev', Icons.add_circle_outline, l10n.virtHwNewDevice,
+      paneDisclosure('__add_dev', Icons.add_circle_outline, l10n.virtHwNewDevice,
           kinds.map(_newDeviceName).join(' · ')),
       if (kinds.length > 1)
         paneSeg(
@@ -352,7 +273,10 @@ mixin VirtHardwareDevicesMixin<W extends ConsumerStatefulWidget>
           indent: true,
           onSelected: (name) {
             final next = kinds.firstWhere((k) => _newDeviceName(k) == name);
-            _devicesNotifier.selectKind(next);
+            setState(() {
+              _devKind = next;
+              _devPick = null;
+            });
             _loadFor(next);
           },
         ),
@@ -365,7 +289,7 @@ mixin VirtHardwareDevicesMixin<W extends ConsumerStatefulWidget>
                 icon: Icons.block,
                 label: l10n.virtHwEmpty,
                 selected: cdMedia == null,
-                onTap: () => _devicesNotifier.setCdMedia(null),
+                onTap: () => setState(() => _cdMedia = null),
               ),
               for (final m in isos)
                 VirtPaneChoice(
@@ -374,7 +298,7 @@ mixin VirtHardwareDevicesMixin<W extends ConsumerStatefulWidget>
                   label: m.volume.name,
                   sub: m.volume.capacity?.bytes2Str,
                   selected: cdMedia?.volume.id == m.volume.id,
-                  onTap: () => _devicesNotifier.setCdMedia(m),
+                  onTap: () => setState(() => _cdMedia = m),
                 ),
             ], indent: true);
           },
@@ -391,14 +315,16 @@ mixin VirtHardwareDevicesMixin<W extends ConsumerStatefulWidget>
           usbByAddress ? l10n.virtUsbByAddress : l10n.virtUsbByVendor,
           key: 'dev:add:usb-naming',
           indent: true,
-          onSelected: (v) =>
-              _devicesNotifier.setUsbByAddress(v == l10n.virtUsbByAddress),
+          onSelected: (v) => setState(() {
+            _usbByAddress = v == l10n.virtUsbByAddress;
+            _devPick = null;
+          }),
         ),
       if (kind == _NewDevice.usb && usbByAddress)
         paneText(l10n.virtUsbAddressTip, indent: true),
       if (kind == _NewDevice.usb || kind == _NewDevice.pci)
         FutureBuilder<VirtHostDevices>(
-          future: devState.hostDevs,
+          future: _hostDevs,
           builder: (_, snap) {
             // A read under way is waited for, whatever the one before it said.
             if (snap.connectionState != ConnectionState.done) {
@@ -466,7 +392,7 @@ mixin VirtHardwareDevicesMixin<W extends ConsumerStatefulWidget>
                           if (x.groupSize > 1) l10n.virtHwIommuShared(x.groupSize),
                         ].nonNulls.join(' · '),
                         selected: pick != null && _hostDevKey(pick) == _hostDevKey(x),
-                        onTap: () => _devicesNotifier.setDevPick(x),
+                        onTap: () => setState(() => _devPick = x),
                       ),
                   ], indent: true),
               ],
@@ -489,7 +415,12 @@ mixin VirtHardwareDevicesMixin<W extends ConsumerStatefulWidget>
               ? null
               : () => saveHwChange(hw, change, () {
                   hwAdding = null;
-                  _devicesNotifier.clearSelection();
+                  if (mounted) {
+                    setState(() {
+                      _devPick = null;
+                      _cdMedia = null;
+                    });
+                  }
                 }),
         ),
       ]),
@@ -498,14 +429,19 @@ mixin VirtHardwareDevicesMixin<W extends ConsumerStatefulWidget>
 
   Future<void> _openAddDevice(_NewDevice kind) async {
     hwOpenAddBlock(VirtHwAdd.dev);
-    _devicesNotifier.openAdd(kind);
+    setState(() {
+      _devKind = kind;
+      _devPick = null;
+      _cdMedia = null;
+      _hostDevs = null;
+    });
     _loadFor(kind);
     // The TPM's state is a volume on PVE: where it goes is asked.
     if (editIsPve) await hwLoadDiskPools();
   }
 
-  bool _needsLoad(_NewDevice kind, _DevicesState s) => switch (kind) {
-    _NewDevice.usb || _NewDevice.pci => s.hostDevs == null,
+  bool _needsLoad(_NewDevice kind) => switch (kind) {
+    _NewDevice.usb || _NewDevice.pci => _hostDevs == null,
     _NewDevice.cdrom => hwIsos == null,
     _NewDevice.tpm => false,
   };
@@ -519,7 +455,7 @@ mixin VirtHardwareDevicesMixin<W extends ConsumerStatefulWidget>
   void _loadFor(_NewDevice kind) {
     switch (kind) {
       case _NewDevice.usb || _NewDevice.pci:
-        if (ref.read(_devicesProvider(_devicesKey)).hostDevs == null) _readHostDevs();
+        if (_hostDevs == null) _readHostDevs();
       case _NewDevice.cdrom:
         hwIsos ??= hwLoadIsos();
       case _NewDevice.tpm:
@@ -527,9 +463,9 @@ mixin VirtHardwareDevicesMixin<W extends ConsumerStatefulWidget>
     }
   }
 
-  void _readHostDevs() => _devicesNotifier.setHostDevs(
-    editNotifier.hostDevices(editGuest.id)..ignore(),
-  );
+  void _readHostDevs() => setState(() {
+    _hostDevs = editNotifier.hostDevices(editGuest.id)..ignore();
+  });
 
   Future<void> _removeDevice(VirtHardware hw, VirtHwDevice d) async {
     if (!await showVirtRemoveDeviceSheet(context, d, editGuest.name) || !mounted) {

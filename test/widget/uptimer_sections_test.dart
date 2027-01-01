@@ -1,9 +1,9 @@
-import 'package:fl_chart/fl_chart.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/data/model/uptimer/uptimer.dart';
 import 'package:server_box/data/provider/uptimer/detail.dart';
 import 'package:server_box/data/res/chart_palette.dart';
@@ -16,6 +16,7 @@ import 'package:server_box/view/page/uptimer/detail_uptime.dart';
 import 'package:server_box/view/page/uptimer/edit_http_section.dart';
 import 'package:server_box/view/page/uptimer/edit_sections.dart';
 import 'package:server_box/view/page/uptimer/edit_validator.dart';
+import 'package:server_box/view/widget/chart/metric_chart.dart';
 
 void main() {
   const monitor = UptimerMonitorCard(
@@ -82,7 +83,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
-          localizationsDelegates: app_locale.appLocalizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Builder(
             builder: (context) {
@@ -160,12 +161,13 @@ void main() {
     expect(rightmost.color, StatePalette.failed.withValues(alpha: 0.85));
 
     // Latency chart renders and breaks the series at the null measurement.
-    final chart = tester.widget<LineChart>(find.byType(LineChart));
-    final spots = chart.data.lineBarsData.single.spots;
-    expect(spots, hasLength(3));
-    expect(spots[0], const FlSpot(0, 42));
-    expect(spots[1], FlSpot.nullSpot);
-    expect(spots[2], const FlSpot(2, 50));
+    expect(find.byType(MetricChart), findsOneWidget);
+    final plot = tester.widget<MetricChartPlot>(find.byType(MetricChartPlot));
+    expect(plot.data.series.single.runs, const [
+      [Offset(1700000000, 42)],
+      [Offset(1700000120, 50)],
+    ]);
+    expect(plot.data.showsDots, isTrue);
   });
 
   testWidgets('UptimerLatencyCard heartbeat visibility handles all-null and single 0 ms points', (
@@ -196,7 +198,7 @@ void main() {
         onRetry: () {},
       ),
     );
-    expect(find.byType(LineChart), findsNothing);
+    expect(find.byType(MetricChart), findsNothing);
 
     const zeroMsDetail = UptimerDetailState(
       latency: UptimerLatencyData(
@@ -216,8 +218,11 @@ void main() {
         onRetry: () {},
       ),
     );
-    final chart = tester.widget<LineChart>(find.byType(LineChart));
-    expect(chart.data.lineBarsData.single.spots, [const FlSpot(0, 0)]);
+    final plot = tester.widget<MetricChartPlot>(find.byType(MetricChartPlot));
+    expect(plot.data.series.single.runs, const [
+      [Offset(1700000000, 0)],
+    ]);
+    expect(plot.data.showsDots, isTrue);
   });
 
   testWidgets('Uptimer edit sections render target, schedule, behaviour, and HTTP optional groups', (

@@ -3,8 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/server/monitor/monitor_stack.dart';
 import 'package:server_box/generated/l10n/l10n_en.dart';
-import 'package:server_box/view/page/server/detail/readout.dart';
 import 'package:server_box/view/page/web_apps/status.dart';
+import 'package:server_box/view/widget/status/readout_verdict.dart';
 
 MonitorWebApp _app({required String state, String? health}) => MonitorWebApp(
   id: 'pub.app',

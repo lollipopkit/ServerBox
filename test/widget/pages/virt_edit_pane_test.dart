@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/virt/virt.dart';
 import 'package:server_box/data/model/virt/virt_hardware.dart';
@@ -180,7 +181,7 @@ class _HarnessPaneState extends ConsumerState<_HarnessPane>
             ),
           ]),
           paneCallout('Warn Title', 'Warn Body'),
-          paneDisc('dev1', Icons.usb, 'USB 0', 'summary'),
+          paneDisclosure('dev1', Icons.usb, 'USB 0', 'summary'),
           paneReveal('dev1', [paneText('revealed detail', indent: true)]),
         ],
       ),
@@ -241,7 +242,7 @@ void main() {
         ],
         child: MaterialApp(
           locale: const Locale('en'),
-          localizationsDelegates: app_locale.appLocalizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Builder(
             builder: (context) {

@@ -330,7 +330,7 @@ class _VirtSnapshotsViewState extends ConsumerState<VirtSnapshotsView>
     final externalRefusal = chain?.externalRefusal;
     void close() => _uiNotifier.setCreating(false);
     return [
-      paneDisc(
+      paneDisclosure(
         'snapshot:form',
         Icons.add_circle_outline,
         l10n.virtSnapshotCreate,
@@ -479,7 +479,7 @@ class _VirtSnapshotsViewState extends ConsumerState<VirtSnapshotsView>
       Padding(
         key: ValueKey(key),
         padding: inset,
-        child: paneDisc(
+        child: paneDisclosure(
           key,
           snap.withMemory ? Icons.memory : Icons.save_outlined,
           snap.name,

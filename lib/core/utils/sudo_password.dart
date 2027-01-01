@@ -156,7 +156,24 @@ abstract final class SudoPassword {
   /// removes them there; once, or again at the next launch when the keychain
   /// fails.
   /// TODO: remove with [_adopted] once no install can still hold them.
-  static Future<void> adoptKeychain() => _adopting ??= _adopt();
+  static Future<void> adoptKeychain() {
+    final existing = _adopting;
+    if (existing != null) return existing;
+    late final Future<void> run;
+    run = _adopt().then(
+      (_) {
+        if (identical(_adopting, run) && _unread.isNotEmpty) {
+          _adopting = null;
+        }
+      },
+      onError: (Object e, StackTrace s) {
+        if (identical(_adopting, run)) _adopting = null;
+        Error.throwWithStackTrace(e, s);
+      },
+    );
+    _adopting = run;
+    return run;
+  }
 
   static Future<void>? _adopting;
 
@@ -164,8 +181,16 @@ abstract final class SudoPassword {
   /// nothing stands in for it ([resolveForTerminal]).
   static final _unread = <String>{};
 
+  @visibleForTesting
+  static Future<void> resetAdoptionForTesting() async {
+    _adopting = null;
+    _unread.clear();
+    await _adopted.set(false);
+  }
+
   static Future<void> _adopt() async {
     if (_adopted.get()) return;
+    _unread.clear();
     for (final id in Stores.server.fetch().map((e) => e.id)) {
       final key = 'sudo_pwd_$id';
       try {

@@ -18,7 +18,6 @@ import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/routes.dart';
 import 'package:server_box/view/page/server/card/style.dart';
-import 'package:server_box/view/page/server/detail/view.dart';
 import 'package:server_box/view/widget/chart/mini_charts.dart';
 import 'package:server_box/view/widget/connection_trace_sheet.dart';
 
@@ -461,14 +460,14 @@ class _ServerOverviewState extends ConsumerState<ServerOverview> {
         onOpenServer: () {
           final spi = ref.read(serversProvider).servers[serverId];
           if (spi == null || !mounted) return;
-          ServerDetailPage.route.go(context, SpiRequiredArgs(spi));
+          unawaited(AppRoutes.openServerDetail(context, SpiRequiredArgs(spi)));
         },
       );
     }
     return () {
       final spi = ref.read(serversProvider).servers[serverId];
       if (spi == null || !mounted) return;
-      ServerDetailPage.route.go(context, SpiRequiredArgs(spi));
+      unawaited(AppRoutes.openServerDetail(context, SpiRequiredArgs(spi)));
     };
   }
 

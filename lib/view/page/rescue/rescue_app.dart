@@ -1,6 +1,7 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 
 /// What `main` runs instead of the app when the launch cannot go on: [page]
@@ -34,10 +35,11 @@ class RescueApp extends StatelessWidget {
       // call replaces, and `MyApp` makes them from its own home builder.
       home: Builder(
         builder: (context) {
-          context.setLibL10n();
-          if (AppLocalizations.of(context) case final appL10n?) {
-            l10n = appL10n;
-          }
+          syncAppL10n(
+            context,
+            includeLlm: false,
+            onAppL10n: (appL10n) => l10n = appL10n,
+          );
           return page;
         },
       ),

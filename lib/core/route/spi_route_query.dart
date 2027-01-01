@@ -10,7 +10,6 @@ import 'package:server_box/data/model/route/route_ids.dart';
 import 'package:server_box/data/model/route/route_query.dart';
 import 'package:server_box/data/model/server/monitor/agent_endpoint.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/model/status/card_item.dart';
 import 'package:server_box/data/store/stores.dart';
 
 /// A direct (no `via` hop, no pending `via`) enabled `MonitorNode` endpoint
@@ -488,14 +487,4 @@ abstract final class SpiRouteQuery {
     };
     return blake3HexDart(utf8.encode(jsonEncode(payload)));
   }
-}
-
-/// Route-backed display address resolution for [StatusCardItem] entries.
-extension StatusCardItemRouteX on StatusCardItem {
-  /// Address or host string included in text search and switcher subtitles.
-  String get displayAddr => switch (this) {
-    ServerCardItem(:final spi) => SpiRouteQuery.displayAddrOf(spi),
-    BmcCardItem(:final target) => target.displayAddr,
-    UptimerCardItem(:final monitor) => monitor.displayAddr,
-  };
 }

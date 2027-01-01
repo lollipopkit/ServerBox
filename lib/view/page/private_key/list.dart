@@ -15,7 +15,6 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/private_key/edit.dart';
 import 'package:server_box/view/page/private_key/generate.dart';
 import 'package:server_box/view/widget/master_detail_editor_slot.dart';
-import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/status/server_side_tile.dart';
 
 class PrivateKeysListPage extends ConsumerStatefulWidget {
@@ -34,7 +33,12 @@ class _PrivateKeyListState extends ConsumerState<PrivateKeysListPage>
   /// Opens [target] in the editor's place, asked first when that has unsaved
   /// edits.
   Future<void> _openEditor(Object target) async {
-    if (await _slot.open(target, isMounted: () => mounted)) {
+    if (await _slot.open(
+      target,
+      isMounted: () => mounted,
+      stillValid: (t) =>
+          t is! String || ref.read(privateKeyProvider).keys.any((k) => k.id == t),
+    )) {
       setState(() {});
     }
   }
@@ -69,6 +73,12 @@ class _PrivateKeyListState extends ConsumerState<PrivateKeysListPage>
     ref.watch(serversProvider);
     ref.watch(routeCredentialsProvider);
     ref.watch(routeNodesProvider);
+    ref.listen(privateKeyProvider, (_, next) {
+      final selectedId = _slot.selectedId;
+      if (selectedId != null && !next.keys.any((k) => k.id == selectedId)) {
+        setState(() => _slot.select(null));
+      }
+    });
     final usageCount = <String, int>{
       for (final item in pkis)
         item.id: Stores.key.dependantsOf(item.id).affectedServerIds.length,
@@ -80,15 +90,10 @@ class _PrivateKeyListState extends ConsumerState<PrivateKeysListPage>
         if (_matches(item, needle)) item,
     ];
 
-    PrivateKeyInfo? activeKey;
-    if (_slot.selectedId case final String id) {
-      activeKey = pkis.firstWhereOrNull((k) => k.id == id);
-      if (activeKey == null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _slot.clearIfSelected(id)) setState(() {});
-        });
-      }
-    }
+    final activeKey = switch (_slot.selectedId) {
+      final String id => pkis.firstWhereOrNull((k) => k.id == id),
+      null => null,
+    };
 
     final isCreating = _slot.isCreating;
     final detailKey = isCreating
@@ -106,7 +111,7 @@ class _PrivateKeyListState extends ConsumerState<PrivateKeysListPage>
         child: MasterDetailEditorSlot(
           preserveOffstage: _slot.hasDraft,
           editor: editor,
-          emptyDetail: _buildEmptyDetail(context, wide: true),
+          emptyDetail: _emptyDetail(wide: true),
           listBuilder: (context, wide) => wide
               ? _buildWideList(
                   context,
@@ -184,7 +189,11 @@ class _PrivateKeyListState extends ConsumerState<PrivateKeysListPage>
     final trimmedQuery = query.trim();
     return Column(
       children: [
-        _buildSearchHeader(context, wide: true),
+        MasterDetailSearchHeader(
+          controller: _searchCtrl,
+          onChanged: (v) => setState(() => _query = v),
+          trailing: _buildAddMenu(context, wide: true),
+        ),
         Expanded(
           child: filtered.isEmpty
               ? Center(
@@ -225,12 +234,16 @@ class _PrivateKeyListState extends ConsumerState<PrivateKeysListPage>
     final query = rawQuery.trim();
     return Column(
       children: [
-        _buildSearchHeader(context, wide: false),
+        MasterDetailSearchHeader(
+          controller: _searchCtrl,
+          onChanged: (v) => setState(() => _query = v),
+          trailing: _buildAddMenu(context, wide: false),
+        ),
         Expanded(
           child: filtered.isEmpty
               ? (query.isNotEmpty
-                    ? _buildSearchEmpty(context, query)
-                    : _buildEmptyDetail(context, wide: false))
+                    ? MasterDetailSearchEmpty(query: query)
+                    : _emptyDetail(wide: false))
               : ListView.builder(
                   padding: context.padBottom(
                     const EdgeInsets.fromLTRB(12, 8, 12, 24),
@@ -250,61 +263,26 @@ class _PrivateKeyListState extends ConsumerState<PrivateKeysListPage>
     );
   }
 
-  Widget _buildSearchHeader(BuildContext context, {required bool wide}) {
+  Widget _buildAddMenu(BuildContext context, {required bool wide}) {
     final scheme = Theme.of(context).colorScheme;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ConstrainedBox(
-          constraints: const BoxConstraints(
-            minHeight: CustomAppBar.appBarHeight,
-          ),
-          child: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(10, 4, 6, 4),
-            child: Row(
-              children: [
-                Expanded(
-                  child: SearchPill(
-                    controller: _searchCtrl,
-                    hint: libL10n.search,
-                    compact: true,
-                    onChanged: (v) => setState(() => _query = v),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                ContextMenuButton(
-                  tooltip: libL10n.add,
-                  actions: () => [
-                    ContextMenuAction(
-                      icon: Icons.vpn_key_outlined,
-                      text: l10n.sshKeyGenerate,
-                      onTap: () => unawaited(_openGenerate()),
-                    ),
-                    ContextMenuAction(
-                      icon: Icons.file_open_outlined,
-                      text: libL10n.import,
-                      onTap: () => _openImport(wide: wide),
-                    ),
-                  ],
-                  child: Padding(
-                    padding: const EdgeInsets.all(6),
-                    child: Icon(
-                      Icons.add,
-                      size: 19,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+    return ContextMenuButton(
+      tooltip: libL10n.add,
+      actions: () => [
+        ContextMenuAction(
+          icon: Icons.vpn_key_outlined,
+          text: l10n.sshKeyGenerate,
+          onTap: () => unawaited(_openGenerate()),
         ),
-        Divider(
-          height: Hairline.thickness,
-          thickness: Hairline.thickness,
-          color: Hairline.color(context),
+        ContextMenuAction(
+          icon: Icons.file_open_outlined,
+          text: libL10n.import,
+          onTap: () => _openImport(wide: wide),
         ),
       ],
+      child: Padding(
+        padding: const EdgeInsets.all(6),
+        child: Icon(Icons.add, size: 19, color: scheme.onSurfaceVariant),
+      ),
     );
   }
 
@@ -411,67 +389,27 @@ class _PrivateKeyListState extends ConsumerState<PrivateKeysListPage>
     );
   }
 
-  Widget _buildSearchEmpty(BuildContext context, String query) {
-    return CustomScrollView(
-      slivers: [
-        SliverFillRemaining(
-          hasScrollBody: false,
-          child: Padding(
-            padding: context.padBottom(const EdgeInsets.all(24)),
-            child: Center(
-              child: EmptyMark(icon: Icons.search_off, label: query),
-            ),
-          ),
+  Widget _emptyDetail({required bool wide}) => EmptyPane(
+    icon: Icons.vpn_key_outlined,
+    label: libL10n.empty,
+    action: Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      alignment: WrapAlignment.center,
+      children: [
+        FilledButton.tonalIcon(
+          onPressed: () => unawaited(_openGenerate()),
+          icon: const Icon(Icons.vpn_key_outlined, size: 17),
+          label: Text(l10n.sshKeyGenerate),
+        ),
+        FilledButton.tonalIcon(
+          onPressed: () => _openImport(wide: wide),
+          icon: const Icon(Icons.file_open_outlined, size: 17),
+          label: Text(libL10n.import),
         ),
       ],
-    );
-  }
-
-  Widget _buildEmptyDetail(BuildContext context, {required bool wide}) {
-    final scheme = Theme.of(context).colorScheme;
-    return CustomScrollView(
-      slivers: [
-        SliverFillRemaining(
-          hasScrollBody: false,
-          child: Center(
-            child: Padding(
-              padding: context.padBottom(const EdgeInsets.all(24)),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.vpn_key_outlined,
-                    size: 36,
-                    color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(libL10n.empty, style: UIs.textGrey),
-                  const SizedBox(height: 16),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    alignment: WrapAlignment.center,
-                    children: [
-                      FilledButton.tonalIcon(
-                        onPressed: () => unawaited(_openGenerate()),
-                        icon: const Icon(Icons.vpn_key_outlined, size: 17),
-                        label: Text(l10n.sshKeyGenerate),
-                      ),
-                      FilledButton.tonalIcon(
-                        onPressed: () => _openImport(wide: wide),
-                        icon: const Icon(Icons.file_open_outlined, size: 17),
-                        label: Text(libL10n.import),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
+    ),
+  );
 
   Future<void> _openGenerate() async {
     final beforeIds = {for (final k in ref.read(privateKeyProvider).keys) k.id};

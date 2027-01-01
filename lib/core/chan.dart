@@ -227,7 +227,10 @@ abstract final class MethodChans {
     if (_islandBrandColors == (bg, fg)) return;
     _islandBrandColors = (bg, fg);
     try {
-      await _channel.invokeMethod('setIslandBrandColors', {'bg': bg, 'fg': fg});
+      await _channel.invokeMethod<void>('setIslandBrandColors', {
+        'bg': bg,
+        'fg': fg,
+      });
     } catch (e, s) {
       _islandBrandColors = null;
       Loggers.app.warning('Failed to set island brand colors', e, s);
@@ -254,7 +257,7 @@ abstract final class MethodChans {
   static Future<bool> setPrivacyBlur(bool enabled) async {
     if (!isIOS && !isAndroid) return true;
     try {
-      await _channel.invokeMethod('setPrivacyBlur', enabled);
+      await _channel.invokeMethod<void>('setPrivacyBlur', enabled);
       return true;
     } catch (e, s) {
       Loggers.app.warning('Failed to set privacy blur', e, s);
@@ -308,7 +311,7 @@ abstract final class MethodChans {
     if (_privacyBlurLocked == locked) return;
     _privacyBlurLocked = locked;
     try {
-      await _channel.invokeMethod('setPrivacyBlurLocked', locked);
+      await _channel.invokeMethod<void>('setPrivacyBlurLocked', locked);
     } catch (e, s) {
       _privacyBlurLocked = null;
       Loggers.app.warning('Failed to set privacy blur lock', e, s);
@@ -326,7 +329,7 @@ abstract final class MethodChans {
     if (!isAndroid) return false;
     try {
       Loggers.app.info('Updating Android sessions: $payload');
-      await _channel.invokeMethod('updateSessions', payload);
+      await _channel.invokeMethod<void>('updateSessions', payload);
       return true;
     } on PlatformException catch (e, s) {
       // Denied notification permission or deferred background FGS restarts are
@@ -355,7 +358,7 @@ abstract final class MethodChans {
   static Future<bool> notificationsAllowed() async {
     if (!isAndroid) return true;
     try {
-      return await _channel.invokeMethod('notificationsAllowed') == true;
+      return await _channel.invokeMethod<bool>('notificationsAllowed') == true;
     } catch (e, s) {
       Loggers.app.warning('Failed to read the notification permission', e, s);
       // Assumed granted: a failure here is this app's, and reporting it as the
@@ -708,15 +711,21 @@ abstract final class MethodChans {
   /// handler is set.
   static void watchWindowControls() {
     if (!isIOS) return;
+    watchWindowControlsOn(_windowControlsChannel);
+  }
+
+  @visibleForTesting
+  static void watchWindowControlsOn(MethodChannel channel) {
     Rect? rect(Object? raw) => switch (raw) {
       [final num l, final num t, final num r, final num b] =>
         Rect.fromLTRB(l.toDouble(), t.toDouble(), r.toDouble(), b.toDouble()),
       _ => null,
     };
     void apply(Object? raw) {
-      final state = raw as Map? ?? const {};
+      final state = raw is Map ? raw : const <Object?, Object?>{};
       WindowControls.zones.value = [
-        for (final z in (state['zones'] as List?) ?? const []) ?rect(z),
+        if (state['zones'] case final List<Object?> zones)
+          for (final z in zones) ?rect(z),
       ];
       WindowControls.verticalBar.value = rect(state['bar']);
       WindowControls.topBar.value = rect(state['topBar']);
@@ -737,19 +746,23 @@ abstract final class MethodChans {
     // The reply to the read below can arrive after a push sent later, and
     // would put back what was there before it.
     var pushed = false;
-    _windowControlsChannel.setMethodCallHandler((call) async {
+    channel.setMethodCallHandler((call) async {
       if (call.method == 'changed') {
         pushed = true;
-        apply(call.arguments);
+        try {
+          apply(call.arguments);
+        } catch (e, s) {
+          Loggers.app.warning('windowControls', e, s);
+        }
       }
     });
-    _windowControlsChannel
+    channel
         .invokeMethod<Object?>('state')
         .then((raw) {
           if (!pushed) apply(raw);
         })
-        .catchError((Object e) {
-          Loggers.app.warning('windowControls', e);
+        .catchError((Object e, StackTrace s) {
+          Loggers.app.warning('windowControls', e, s);
         });
   }
 

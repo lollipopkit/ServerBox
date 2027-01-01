@@ -1,4 +1,6 @@
+import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/chan.dart';
 import 'package:server_box/data/res/misc.dart';
@@ -105,6 +107,60 @@ void main() {
         isNull,
       );
       expect(calls, 0);
+    });
+  });
+
+  group('watchWindowControlsOn', () {
+    const winChannel = MethodChannel('${Miscs.pkgName}/window_controls_test');
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(winChannel, null);
+      winChannel.setMethodCallHandler(null);
+      WindowControls.zones.value = const [];
+      WindowControls.verticalBar.value = null;
+      WindowControls.topBar.value = null;
+      WindowControls.fold.value = null;
+      WindowControls.cornerInsets.value = EdgeInsets.zero;
+    });
+
+    test('ignores malformed non-Map initial state and non-List zones', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(winChannel, (call) async => 'not-a-map');
+
+      MethodChans.watchWindowControlsOn(winChannel);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(WindowControls.zones.value, isEmpty);
+      expect(WindowControls.verticalBar.value, isNull);
+      expect(WindowControls.topBar.value, isNull);
+      expect(WindowControls.fold.value, isNull);
+      expect(WindowControls.cornerInsets.value, EdgeInsets.zero);
+
+      const codec = StandardMethodCodec();
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(
+            winChannel.name,
+            codec.encodeMethodCall(
+              const MethodCall('changed', {
+                'zones': 'not-a-list',
+                'bar': 'bad',
+                'topBar': [1, 2],
+                'fold': [1, 2, 3],
+                'corners': [1, 2, 3, 4],
+              }),
+            ),
+            (_) {},
+          );
+
+      expect(WindowControls.zones.value, isEmpty);
+      expect(WindowControls.verticalBar.value, isNull);
+      expect(WindowControls.topBar.value, isNull);
+      expect(WindowControls.fold.value, isNull);
+      expect(
+        WindowControls.cornerInsets.value,
+        const EdgeInsets.fromLTRB(1, 2, 3, 4),
+      );
     });
   });
 }

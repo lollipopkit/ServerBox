@@ -2,9 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dartssh2/dartssh2.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/connection.dart';
 import 'package:server_box/core/route/dial_trace.dart';
@@ -124,9 +122,6 @@ final class _SequencedProxyDialer implements NodeDialer {
 void main() {
   setUpAll(initRustLibForTest);
   tearDown(() {
-    DialNetworkProbe.checkConnectivityOverride = null;
-    DialNetworkProbe.listInterfacesOverride = null;
-    DialNetworkProbe.operatingSystemOverride = null;
     DialNetworkProbe.resetCacheForTesting();
   });
 
@@ -194,24 +189,12 @@ void main() {
   });
 
   group('DialNetworkProbe', () {
-    test('maps connectivity_plus multi-result combinations', () async {
-      DialNetworkProbe.checkConnectivityOverride = () async => const [
-        ConnectivityResult.wifi,
-        ConnectivityResult.vpn,
-        ConnectivityResult.wifi,
-      ];
-
-      final kinds = await DialNetworkProbe.detect();
-      expect(kinds, [DialNetworkKind.wifi, DialNetworkKind.vpn]);
-    });
-
-    test('falls back to NetworkInterface.list on plugin failure or other', () async {
-      DialNetworkProbe.checkConnectivityOverride = () async =>
-          throw MissingPluginException('no plugin');
+    test('classifies multi-interface NetworkInterface.list combinations and empty as none', () async {
       DialNetworkProbe.listInterfacesOverride = () async => [
         _FakeNetworkInterface('wlan0'),
         _FakeNetworkInterface('tun0'),
         _FakeNetworkInterface('rmnet_data0'),
+        _FakeNetworkInterface('wlan1'),
       ];
       DialNetworkProbe.operatingSystemOverride = 'android';
 
@@ -220,9 +203,6 @@ void main() {
         [DialNetworkKind.wifi, DialNetworkKind.vpn, DialNetworkKind.cellular],
       );
 
-      DialNetworkProbe.checkConnectivityOverride = () async => const [
-        ConnectivityResult.other,
-      ];
       DialNetworkProbe.listInterfacesOverride = () async => [
         _FakeNetworkInterface('enp3s0'),
         _FakeNetworkInterface('tailscale0'),
@@ -233,9 +213,12 @@ void main() {
         await DialNetworkProbe.detect(),
         [DialNetworkKind.ethernet, DialNetworkKind.vpn],
       );
+
+      DialNetworkProbe.listInterfacesOverride = () async => const [];
+      expect(await DialNetworkProbe.detect(), [DialNetworkKind.none]);
     });
 
-    test('distinguishes iOS en0 from macOS en0 and returns unknown on failure', () async {
+    test('distinguishes iOS en0 from macOS en0 and returns unknown on failure or unrecognized names', () async {
       expect(
         DialNetworkProbe.inferFromInterfaceNames(
           const ['en0', 'utun3'],
@@ -251,15 +234,17 @@ void main() {
         [DialNetworkKind.vpn],
       );
 
-      DialNetworkProbe.checkConnectivityOverride = () async =>
-          throw StateError('unavailable');
+      DialNetworkProbe.listInterfacesOverride = () async => [
+        _FakeNetworkInterface('custom_if0'),
+      ];
+      expect(await DialNetworkProbe.detect(), [DialNetworkKind.unknown]);
+
       DialNetworkProbe.listInterfacesOverride = () async =>
           throw const SocketException('no interfaces');
-
       expect(await DialNetworkProbe.detect(), [DialNetworkKind.unknown]);
     });
 
-    test('cachedOrUnknown returns fresh cache and returns unknown once expired', () async {
+    test('cachedOrUnknown returns fresh cache and returns unknown once expired or invalidated', () async {
       var now = DateTime.utc(2026, 12, 18, 1, 0, 0);
       DialNetworkProbe.nowOverride = () => now;
       DialNetworkProbe.seedCacheForTesting(
@@ -278,28 +263,16 @@ void main() {
       );
       now = now.subtract(const Duration(seconds: 1));
       expect(DialNetworkProbe.cachedOrUnknown, [DialNetworkKind.unknown]);
-    });
 
-    test('updates cachedOrUnknown immediately on connectivity change and probes fresh per dial', () async {
-      final changes = StreamController<List<ConnectivityResult>>.broadcast();
-      addTearDown(changes.close);
-      var current = const [ConnectivityResult.wifi];
-      DialNetworkProbe.checkConnectivityOverride = () async => current;
-      DialNetworkProbe.onConnectivityChangedOverride = () => changes.stream;
-
-      expect(await DialNetworkProbe.detect(), [DialNetworkKind.wifi]);
-
-      // Simulate switching from Wi-Fi to cellular within the TTL window.
-      current = const [ConnectivityResult.mobile];
-      changes.add(const [ConnectivityResult.mobile]);
-      await Future<void>.microtask(() {});
-
+      // Explicit invalidation bumps epoch and clears fresh cache immediately.
+      final epochBefore = DialNetworkProbe.epoch;
+      DialNetworkProbe.seedCacheForTesting(
+        const [DialNetworkKind.cellular],
+        at: now,
+      );
       expect(DialNetworkProbe.cachedOrUnknown, [DialNetworkKind.cellular]);
-      expect(await DialNetworkProbe.detect(), [DialNetworkKind.cellular]);
-
-      // An `other` event invalidates the stale cache rather than keeping `cellular`.
-      changes.add(const [ConnectivityResult.other]);
-      await Future<void>.microtask(() {});
+      DialNetworkProbe.invalidate();
+      expect(DialNetworkProbe.epoch, greaterThan(epochBefore));
       expect(DialNetworkProbe.cachedOrUnknown, [DialNetworkKind.unknown]);
     });
   });
@@ -704,8 +677,8 @@ void main() {
 
   group('RouteDialer trace instrumentation', () {
     test('records failed candidate and winning fallback candidate stages', () async {
-      DialNetworkProbe.checkConnectivityOverride = () async => const [
-        ConnectivityResult.wifi,
+      DialNetworkProbe.listInterfacesOverride = () async => [
+        _FakeNetworkInterface('wlan0'),
       ];
       final buffer = DialTraceBuffer();
       final spi = _testSpi('srv-trace');
@@ -802,8 +775,8 @@ void main() {
     });
 
     test('records failing upstream hop and marks downstream hop notReached', () async {
-      DialNetworkProbe.checkConnectivityOverride = () async => const [
-        ConnectivityResult.mobile,
+      DialNetworkProbe.listInterfacesOverride = () async => [
+        _FakeNetworkInterface('rmnet_data0'),
       ];
       final buffer = DialTraceBuffer();
       final spi = _testSpi('srv-hop-fail');
@@ -879,8 +852,8 @@ void main() {
     });
 
     test('records race mode winner trace cleanly', () async {
-      DialNetworkProbe.checkConnectivityOverride = () async => const [
-        ConnectivityResult.wifi,
+      DialNetworkProbe.listInterfacesOverride = () async => [
+        _FakeNetworkInterface('wlan0'),
       ];
       final buffer = DialTraceBuffer();
       final spi = _testSpi('srv-race');
@@ -960,8 +933,8 @@ void main() {
     });
 
     test('skips recording when pre-cancelled and marks upstream hops ok on downstream failure', () async {
-      DialNetworkProbe.checkConnectivityOverride = () async => const [
-        ConnectivityResult.wifi,
+      DialNetworkProbe.listInterfacesOverride = () async => [
+        _FakeNetworkInterface('wlan0'),
       ];
       final buffer = DialTraceBuffer();
       final spi = _testSpi('srv-cancel-and-hop');
@@ -1033,8 +1006,8 @@ void main() {
     });
 
     test('redacts dial-time server name at capture, survives unprintable errors, and keeps pending hops unreached', () async {
-      DialNetworkProbe.checkConnectivityOverride = () async => const [
-        ConnectivityResult.wifi,
+      DialNetworkProbe.listInterfacesOverride = () async => [
+        _FakeNetworkInterface('wlan0'),
       ];
       final buffer = DialTraceBuffer();
       final spi = Spi(id: 'srv-rename', name: 'accounts-west');
@@ -1299,8 +1272,8 @@ void main() {
     });
 
     test('records launched race losers as cancelled and keeps unlaunched routes absent', () async {
-      DialNetworkProbe.checkConnectivityOverride = () async => const [
-        ConnectivityResult.wifi,
+      DialNetworkProbe.listInterfacesOverride = () async => [
+        _FakeNetworkInterface('wlan0'),
       ];
       final buffer = DialTraceBuffer();
       final spi = _testSpi('srv-race-losers');
@@ -1394,8 +1367,8 @@ void main() {
     });
 
     test('preserves first verification pass when race winner needs key unlock', () async {
-      DialNetworkProbe.checkConnectivityOverride = () async => const [
-        ConnectivityResult.wifi,
+      DialNetworkProbe.listInterfacesOverride = () async => [
+        _FakeNetworkInterface('wlan0'),
       ];
       final buffer = DialTraceBuffer();
       final spi = _testSpi('srv-race-unlock');
@@ -1535,12 +1508,9 @@ void main() {
       expect(attempt.hops[1].transportMs, 12);
     });
 
-    test('discards stale network probe reply when a newer connectivity event arrives before trace emission', () async {
-      final changes = StreamController<List<ConnectivityResult>>.broadcast();
-      addTearDown(changes.close);
-      final staleProbe = Completer<List<ConnectivityResult>>();
-      DialNetworkProbe.checkConnectivityOverride = () => staleProbe.future;
-      DialNetworkProbe.onConnectivityChangedOverride = () => changes.stream;
+    test('discards stale network probe reply when invalidated before trace emission', () async {
+      final staleProbe = Completer<List<NetworkInterface>>();
+      DialNetworkProbe.listInterfacesOverride = () => staleProbe.future;
 
       final buffer = DialTraceBuffer();
       final spi = _testSpi('srv-stale-probe');
@@ -1572,11 +1542,10 @@ void main() {
           required cancel,
           beforeFirstContactPrompt,
         }) async {
-          // Newer connectivity change arrives while initial probe is still pending.
-          changes.add(const [ConnectivityResult.mobile]);
-          await Future<void>.microtask(() {});
-          // Stale Wi-Fi probe reply completes after the cellular switch.
-          staleProbe.complete(const [ConnectivityResult.wifi]);
+          // Network transition invalidates the in-flight probe before it completes.
+          DialNetworkProbe.invalidate();
+          // Stale Wi-Fi probe reply completes after invalidation.
+          staleProbe.complete([_FakeNetworkInterface('wlan0')]);
           await Future<void>.microtask(() {});
           throw const SocketException('Connection refused');
         },
@@ -1588,7 +1557,7 @@ void main() {
       );
 
       final trace = buffer.latestForServer(spi.id)!;
-      expect(trace.networks, [DialNetworkKind.cellular]);
+      expect(trace.networks, [DialNetworkKind.unknown]);
     });
 
     test('records cold Monitor bastion auth failure under auth stage instead of transport', () async {
@@ -1742,8 +1711,8 @@ void main() {
     });
 
     test('keeps Monitor hop trace attached through /login so upstream proxy failure records under transport', () async {
-      DialNetworkProbe.checkConnectivityOverride = () async => const [
-        ConnectivityResult.wifi,
+      DialNetworkProbe.listInterfacesOverride = () async => [
+        _FakeNetworkInterface('wlan0'),
       ];
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));

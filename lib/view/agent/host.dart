@@ -28,6 +28,50 @@ export 'package:server_box/data/provider/ai/redact_source.dart'
 /// The Agent on fl_pi_llm: what this app tells fl_pi_llm_ui about itself, and
 /// what it does once the runtime starts.
 abstract final class LlmHost {
+  static final List<VoidCallback> _initDisposers = [];
+  static final List<VoidCallback> _runtimeDisposers = [];
+  static bool _onStartRegistered = false;
+  static bool _active = false;
+  static int _initGen = 0;
+  static void Function()? _inFlightRelease;
+
+  static void _onRedactChanged() => Llm.setRedact(_redact());
+
+  static void _onChatsWorkingChanged() {
+    if (Chats.working.value) {
+      _inFlightRelease ??= InFlightWork.hold();
+    } else {
+      _inFlightRelease?.call();
+      _inFlightRelease = null;
+    }
+  }
+
+  static void _detachRuntime() {
+    for (final dispose in _runtimeDisposers) {
+      dispose();
+    }
+    _runtimeDisposers.clear();
+  }
+
+  static void _detachInit() {
+    for (final dispose in _initDisposers) {
+      dispose();
+    }
+    _initDisposers.clear();
+    _inFlightRelease?.call();
+    _inFlightRelease = null;
+  }
+
+  /// Detaches all listeners and subscriptions registered by [init] and runtime
+  /// start.
+  @visibleForTesting
+  static void dispose() {
+    _initGen++;
+    _active = false;
+    _detachRuntime();
+    _detachInit();
+  }
+
   /// Configures the Agent. After the stores are open.
   ///
   /// The runtime starts when the Agent is first used (`Llm.runtime`): one
@@ -46,6 +90,10 @@ abstract final class LlmHost {
       AppContainer.maybeContainer != null,
       'AppContainer must be bound before LlmHost.init',
     );
+    final gen = ++_initGen;
+    _active = false;
+    _detachRuntime();
+    _detachInit();
     // TODO: remove once no install has it: the switch the modes replaced.
     Stores.setting.remove('agentAutoRunSafe', updateLastUpdateTsOnRemove: false);
     _configure();
@@ -62,6 +110,8 @@ abstract final class LlmHost {
       Loggers.app.severe('The Agent did not set up', e, s);
       return;
     }
+    if (gen != _initGen) return;
+    _active = true;
     // Applied at once, not at the next launch: turning it on is what someone
     // does after pasting a key in, and a restore or a sync changes the rules.
     for (final p in [
@@ -70,42 +120,65 @@ abstract final class LlmHost {
       Stores.setting.agentRedactAllow,
       Stores.setting.agentRedactRules,
     ]) {
-      p.listenable().addListener(() => Llm.setRedact(_redact()));
+      final listenable = p.listenable();
+      listenable.addListener(_onRedactChanged);
+      _initDisposers.add(() => listenable.removeListener(_onRedactChanged));
     }
     // What changed while `Llm.init` was setting up, before the listeners.
     Llm.setRedact(_redact());
     await LegacyAskAiMigration.run();
-    Llm.onStart(_started);
+    if (gen != _initGen || !_active) return;
     // The app-wide Agent's instructions list the servers: a server added,
     // renamed or connected is in the next open chat's prompt.
-    AppContainer.container.listen(
+    final serversSub = AppContainer.container.listen(
       serversProvider.select((s) => (s.serverOrder, s.servers)),
       (_, _) => Chats.reconfigureSoon(),
     );
-    Stores.setting.agentLocalExec.listenable().addListener(
-      Chats.reconfigureSoon,
+    _initDisposers.add(serversSub.close);
+    final localExec = Stores.setting.agentLocalExec.listenable();
+    localExec.addListener(Chats.reconfigureSoon);
+    _initDisposers.add(() => localExec.removeListener(Chats.reconfigureSoon));
+    Chats.working.addListener(_onChatsWorkingChanged);
+    _initDisposers.add(
+      () => Chats.working.removeListener(_onChatsWorkingChanged),
     );
-    _holdWhileWorking();
+    _onChatsWorkingChanged();
+    if (!_onStartRegistered) {
+      _onStartRegistered = true;
+      Llm.onStart(_started);
+    } else if (Llm.started) {
+      unawaited(
+        Llm.runtime()
+            .then((rt) {
+              if (gen == _initGen && _active) return _started(rt);
+            })
+            .catchError(
+              (Object e, StackTrace s) =>
+                  Loggers.app.warning('Re-attaching Agent runtime', e, s),
+            ),
+      );
+    }
   }
-
-  static bool _listeningPlugins = false;
 
   /// What only a running runtime needs.
   static Future<void> _started(FlPiLlm rt) async {
-    if (!_listeningPlugins) {
-      _listeningPlugins = true;
-      // Subscribe lazily when the Agent starts rather than during cold app
-      // boot, preserving lazy Wasmtime/plugin initialization.
-      AppContainer.container.listen(
-        pluginsProvider,
-        (_, _) => Chats.reconfigureSoon(),
-      );
-      Stores.setting.pluginAgentCommands.listenable().addListener(
-        Chats.reconfigureSoon,
-      );
-    }
+    final gen = _initGen;
+    if (!_active) return;
+    _detachRuntime();
+    // Subscribe lazily when the Agent starts rather than during cold app
+    // boot, preserving lazy Wasmtime/plugin initialization.
+    final pluginsSub = AppContainer.container.listen(
+      pluginsProvider,
+      (_, _) => Chats.reconfigureSoon(),
+    );
+    _runtimeDisposers.add(pluginsSub.close);
+    final pluginCommands = Stores.setting.pluginAgentCommands.listenable();
+    pluginCommands.addListener(Chats.reconfigureSoon);
+    _runtimeDisposers.add(
+      () => pluginCommands.removeListener(Chats.reconfigureSoon),
+    );
     // Kinds and counts only, never a value.
-    rt.redactions.stream.listen((turn) {
+    final redactionsSub = rt.redactions.stream.listen((turn) {
       Diag.crumb(
         SbDiag.agent,
         'redacted',
@@ -114,35 +187,25 @@ abstract final class LlmHost {
         },
       );
     });
+    _runtimeDisposers.add(() => unawaited(redactionsSub.cancel()));
     // In the background: each server connects on its own, and one that wants
     // a sign-in says so on the tools page. A chat opened before its server
     // connected gets the server's tools once it does.
     McpTools.changes.addListener(Chats.reconfigureSoon);
+    _runtimeDisposers.add(
+      () => McpTools.changes.removeListener(Chats.reconfigureSoon),
+    );
     if (LlmStores.tool.enabled.get()) unawaited(McpTools.connectStored());
     try {
-      await Skills.syncBuiltin(await builtinSkills());
+      final skills = await builtinSkills();
+      if (gen != _initGen || !_active) return;
+      await Skills.syncBuiltin(skills);
+      if (gen != _initGen || !_active) return;
       // Chats opened while syncing receive the updated skills.
       await Chats.reconfigure();
     } catch (e, s) {
       Loggers.app.warning('Built-in skills', e, s);
     }
-  }
-
-  static var _holding = false;
-
-  /// [InFlightWork] while a chat writes a reply or runs a tool.
-  static void _holdWhileWorking() {
-    if (_holding) return;
-    _holding = true;
-    void Function()? release;
-    Chats.working.addListener(() {
-      if (Chats.working.value) {
-        release ??= InFlightWork.hold();
-      } else {
-        release?.call();
-        release = null;
-      }
-    });
   }
 
   /// Where the skills the app ships are, among its assets.

@@ -26,54 +26,16 @@ class _MemDraft {
   final int? swapMib;
 }
 
-const _unset = Object();
-
-final class _CpuMemDraftState {
-  const _CpuMemDraftState({this.cpu, this.mem});
-
-  final _CpuDraft? cpu;
-  final _MemDraft? mem;
-
-  _CpuMemDraftState copyWith({
-    Object? cpu = _unset,
-    Object? mem = _unset,
-  }) => _CpuMemDraftState(
-    cpu: identical(cpu, _unset) ? this.cpu : cpu as _CpuDraft?,
-    mem: identical(mem, _unset) ? this.mem : mem as _MemDraft?,
-  );
-}
-
-final _cpuMemDraftProvider = NotifierProvider.autoDispose
-    .family<_CpuMemDraftNotifier, _CpuMemDraftState, Object>(
-      _CpuMemDraftNotifier.new,
-    );
-
-final class _CpuMemDraftNotifier extends Notifier<_CpuMemDraftState> {
-  _CpuMemDraftNotifier(this.key);
-
-  final Object key;
-
-  @override
-  _CpuMemDraftState build() => const _CpuMemDraftState();
-
-  void setCpu(_CpuDraft? value) => state = state.copyWith(cpu: value);
-  void setMem(_MemDraft? value) => state = state.copyWith(mem: value);
-}
-
 /// CPU and Memory groups for [VirtHardwareView].
 mixin VirtHardwareCpuMemMixin<W extends ConsumerStatefulWidget>
     on ConsumerState<W>, VirtPaneRows<W>, VirtEditPane<W>, VirtHardwareBaseMixin<W> {
-  final _cpuMemKey = Object();
-
-  _CpuMemDraftNotifier get _cpuMemNotifier =>
-      ref.read(_cpuMemDraftProvider(_cpuMemKey).notifier);
+  _CpuDraft? _cpuDraft;
+  _MemDraft? _memDraft;
 
   // --- CPU ---
 
   VirtPaneGroup cpuGroup(VirtHardware hw, bool busy) {
-    final cpuDraft = ref.watch(
-      _cpuMemDraftProvider(_cpuMemKey).select((s) => s.cpu),
-    );
+    final cpuDraft = _cpuDraft;
     final saved = _CpuDraft(hw.cpu.sockets, hw.cpu.cores, hw.cpu.online);
     final d = cpuDraft ?? saved;
     final threads = hw.cpu.threads;
@@ -81,7 +43,7 @@ mixin VirtHardwareCpuMemMixin<W extends ConsumerStatefulWidget>
     final maxCpus = hw.limits.hostCpus ?? 4096;
     void edit(_CpuDraft next) {
       hwDrafted.putIfAbsent('cpu', () => hw);
-      _cpuMemNotifier.setCpu(next);
+      setState(() => _cpuDraft = next);
     }
     final changed =
         cpuDraft != null &&
@@ -200,7 +162,7 @@ mixin VirtHardwareCpuMemMixin<W extends ConsumerStatefulWidget>
               icon: Icons.close,
               onTap: () {
                 hwDrafted.remove('cpu');
-                _cpuMemNotifier.setCpu(null);
+                setState(() => _cpuDraft = null);
               },
             ),
             VirtPaneAction(
@@ -218,7 +180,9 @@ mixin VirtHardwareCpuMemMixin<W extends ConsumerStatefulWidget>
                         cores: d.cores,
                         online: d.online,
                       ),
-                      () => _cpuMemNotifier.setCpu(null),
+                      () {
+                        if (mounted) setState(() => _cpuDraft = null);
+                      },
                     ),
             ),
           ]),
@@ -256,9 +220,7 @@ mixin VirtHardwareCpuMemMixin<W extends ConsumerStatefulWidget>
       mib < 1024 || (!up && mib == 1024) ? 256 : 1024;
 
   VirtPaneGroup memGroup(VirtHardware hw, bool busy) {
-    final memDraft = ref.watch(
-      _cpuMemDraftProvider(_cpuMemKey).select((s) => s.mem),
-    );
+    final memDraft = _memDraft;
     final saved = _MemDraft(
       hw.memory.mib,
       hw.memory.minMib,
@@ -267,7 +229,7 @@ mixin VirtHardwareCpuMemMixin<W extends ConsumerStatefulWidget>
     final d = memDraft ?? saved;
     void edit(_MemDraft next) {
       hwDrafted.putIfAbsent('mem', () => hw);
-      _cpuMemNotifier.setMem(next);
+      setState(() => _memDraft = next);
     }
     final changed =
         memDraft != null &&
@@ -403,7 +365,7 @@ mixin VirtHardwareCpuMemMixin<W extends ConsumerStatefulWidget>
               icon: Icons.close,
               onTap: () {
                 hwDrafted.remove('mem');
-                _cpuMemNotifier.setMem(null);
+                setState(() => _memDraft = null);
               },
             ),
             VirtPaneAction(
@@ -426,7 +388,9 @@ mixin VirtHardwareCpuMemMixin<W extends ConsumerStatefulWidget>
                         minMib: d.minMib,
                         swapMib: d.swapMib,
                       ),
-                      () => _cpuMemNotifier.setMem(null),
+                      () {
+                        if (mounted) setState(() => _memDraft = null);
+                      },
                     ),
             ),
           ]),

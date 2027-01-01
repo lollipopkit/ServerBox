@@ -358,7 +358,7 @@ class _VirtBackupViewState extends ConsumerState<VirtBackupView>
     final deleting = ui.confirm == 'job:${j.id}';
     // One line until opened: when, where, and whether it runs at all. A
     // guest can be in several jobs, and each in full was a screen of rows.
-    final row = paneDisc(
+    final row = paneDisclosure(
       key,
       Icons.schedule,
       j.schedule ?? '-',
@@ -635,7 +635,7 @@ class _VirtBackupViewState extends ConsumerState<VirtBackupView>
       node: _guest.node,
     );
     return [
-      paneDisc(key, Icons.backup_outlined, _when(b), summary),
+      paneDisclosure(key, Icons.backup_outlined, _when(b), summary),
       paneReveal(key, [
         paneField(
           Icons.description_outlined,

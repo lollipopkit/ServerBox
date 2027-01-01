@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/app.dart' show installAppRoutes;
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/core/monitor/monitor_login_devices.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/data/file/transfer.dart';
@@ -180,7 +181,7 @@ void main() {
         ],
         child: MaterialApp(
           locale: const Locale('en'),
-          localizationsDelegates: app_locale.appLocalizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Consumer(
             builder: (context, ref, _) {
@@ -352,6 +353,7 @@ void main() {
         openLocalFiles: (_, _) => pickLocal(),
         openServerFiles: (_, _) async => null,
         openServerEdit: (_, _) async => null,
+        openServerDetail: (_, _) async {},
         openPluginRun: (_, _) async {},
       );
     });

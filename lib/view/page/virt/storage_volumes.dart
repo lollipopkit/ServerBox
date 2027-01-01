@@ -258,7 +258,7 @@ mixin VirtPoolVolumesMixin<W extends ConsumerStatefulWidget>
             ),
           );
     return [
-      paneDisc(
+      paneDisclosure(
         '__newvol',
         Icons.add_circle_outline,
         l10n.virtVolNew,
@@ -360,7 +360,7 @@ mixin VirtPoolVolumesMixin<W extends ConsumerStatefulWidget>
     final working = vs.working.contains(v.id);
     final locked = busy || working;
     return [
-      paneDisc(key, _volumeIcon(v), v.name, summary),
+      paneDisclosure(key, _volumeIcon(v), v.name, summary),
       if (paneOpen.contains(key)) ...[
         if (v.path case final p?)
           paneField(Icons.folder_outlined, libL10n.path, p, mono: true, indent: true),
@@ -551,7 +551,7 @@ mixin VirtPoolVolumesMixin<W extends ConsumerStatefulWidget>
       );
       final v = vols.firstWhereOrNull((v) => v.name == file);
       if (v != null && mounted) {
-        paneOpen.add('vol:${v.id}');
+        setPaneOpen('vol:${v.id}', true);
         _volNotifier.bump();
       }
     } catch (_) {

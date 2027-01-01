@@ -3,24 +3,28 @@ import 'dart:async';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_lib/theme.dart';
-import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' show LlmL10nX;
 import 'package:flutter/services.dart' show PredictiveBackEvent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/app_navigator.dart';
 import 'package:server_box/core/chan.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/core/local/server.dart';
 import 'package:server_box/core/motion.dart';
 import 'package:server_box/core/service/diagnostics_upload.dart';
+import 'package:server_box/core/service/theme_host.dart';
 import 'package:server_box/core/ssh_discovery/sources.dart';
 import 'package:server_box/core/ssh_discovery/ssh_discovery.dart';
+import 'package:server_box/core/store_hooks.dart';
 import 'package:server_box/core/utils/hardware_modifiers.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
+import 'package:server_box/data/provider/server_lifecycle_binders.dart';
+import 'package:server_box/data/provider/store_reload.dart';
+import 'package:server_box/data/res/app_theme_pair.dart';
 import 'package:server_box/data/res/build_data.dart';
 import 'package:server_box/data/res/chart_palette.dart';
 import 'package:server_box/data/res/season.dart';
-import 'package:server_box/data/res/terminal.dart';
 import 'package:server_box/data/res/url.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
@@ -33,8 +37,8 @@ import 'package:server_box/view/page/plugin/run.dart';
 import 'package:server_box/view/page/rescue/local_vault_unlock.dart';
 import 'package:server_box/view/page/route/credentials_page.dart';
 import 'package:server_box/view/page/routes.dart';
+import 'package:server_box/view/page/server/detail/view.dart';
 import 'package:server_box/view/page/server/edit/edit.dart';
-import 'package:server_box/view/page/server/full_screen.dart';
 import 'package:server_box/view/page/setting/group.dart';
 import 'package:server_box/view/page/setting/platform/platform_pub.dart';
 import 'package:server_box/view/page/setting/tiles.dart';
@@ -43,8 +47,10 @@ import 'package:server_box/view/page/ssh/widget/session_keep_alive_notice.dart';
 import 'package:server_box/view/widget/column_inset.dart';
 import 'package:server_box/view/widget/diagnostics_level_picker.dart';
 import 'package:server_box/view/widget/grant_permission_sheet.dart';
+import 'package:server_box/view/widget/host_key_sheet.dart';
 import 'package:server_box/view/widget/linux_renderer_warmup.dart';
 import 'package:server_box/view/widget/local_vault_lock_gate.dart';
+import 'package:server_box/view/widget/proxy_command_sheet.dart';
 import 'package:server_box/view/widget/shared_credential_tile.dart';
 import 'package:server_box/view/widget/snow/view.dart';
 import 'package:server_box/view/widget/ssh_discovery/view.dart';
@@ -52,6 +58,21 @@ import 'package:server_box/view/widget/surface_widgets.dart';
 import 'package:server_box/view/widget/terminal_look_scope.dart';
 
 part 'intro.dart';
+
+/// Registers startup hooks and bridges shared between `main` and tests.
+///
+/// Leaves `installAppSyncRecords()` to run after `_openStores()` because
+/// `SyncCategory.define()` reads `Stores.setting`.
+void installAppBindings() {
+  initThemeHost();
+  installHostKeySheet();
+  installProxyCommandSheet();
+  installStoreHooks();
+  installStoreReload();
+  installAppRoutes();
+  installPluginBridges();
+  installServerLifecycleBinders();
+}
 
 /// Registers peer-page route delegates so mutually reachable pages stay acyclic.
 void installAppRoutes() {
@@ -62,6 +83,7 @@ void installAppRoutes() {
     openServerFiles: (context, args) => ServerFilePage.route.go(context, args),
     openServerEdit: (context, args) =>
         ServerEditPage.route.go(context, args: args),
+    openServerDetail: (context, args) => ServerDetailPage.route.go(context, args),
     openPluginRun: (context, args) =>
         PluginRunPage.route.go(context, args: args),
   );
@@ -264,9 +286,6 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
     Color? darkSeed,
   }) {
     final themeMode = ThemePackages.effectiveMode;
-    ServerFullScreenTheme.dark = dark;
-    TerminalLook.appLightTheme = light;
-    TerminalLook.appDarkTheme = dark;
     final locale = Stores.setting.locale.fetch().toLocale;
 
     return MaterialApp(
@@ -326,12 +345,16 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
         // package:flutter/material.dart migrate to material_ui (#1591). It
         // hands them the theme and localizations, which they look up by the
         // legacy types.
-        // ignore: deprecated_member_use
-        return MaterialUiCompatibilityBridge(
-          child: MotionScope(
-            child: ThemeSplashGate(
-              child: AppBackground(
-                child: isLinux ? LinuxRendererWarmup(child: content) : content,
+        return AppThemePair(
+          light: light,
+          dark: dark,
+          // ignore: deprecated_member_use
+          child: MaterialUiCompatibilityBridge(
+            child: MotionScope(
+              child: ThemeSplashGate(
+                child: AppBackground(
+                  child: isLinux ? LinuxRendererWarmup(child: content) : content,
+                ),
               ),
             ),
           ),
@@ -349,18 +372,14 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
       home: _introFuture == null
           ? Builder(
               builder: (context) {
-                context.setLibL10n();
-                context.setLlmL10n();
-                _syncLocale(AppLocalizations.of(context));
+                syncAppL10n(context, onAppL10n: _syncLocale);
                 return _buildHomeWithWindowFrame();
               },
             )
           : FutureBuilder<List<IntroPageBuilder>>(
               future: _introFuture,
               builder: (context, snapshot) {
-                context.setLibL10n();
-                context.setLlmL10n();
-                _syncLocale(AppLocalizations.of(context));
+                syncAppL10n(context, onAppL10n: _syncLocale);
 
                 Widget child;
                 var hasWindowFrame = false;

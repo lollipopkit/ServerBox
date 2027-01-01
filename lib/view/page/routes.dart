@@ -24,8 +24,8 @@ final class PluginRunArgs {
 ///
 /// Keeps mutual page transitions (`SFTP <-> SSH`, `TransferList -> LocalFile`,
 /// `sendTo -> LocalFile/ServerFile`, `Route/Tailscale -> ServerEdit`,
-/// `ServerDetail -> PluginRun`) acyclic without losing `AppRoute.go` behavior
-/// or predictive-back transitions.
+/// `ServerOverview -> ServerDetail`, `ServerDetail -> PluginRun`) acyclic
+/// without losing `AppRoute.go` behavior or predictive-back transitions.
 abstract final class AppRoutes {
   static Future<void> Function(BuildContext context, SshPageArgs args)?
   _openSsh;
@@ -35,6 +35,8 @@ abstract final class AppRoutes {
   _openServerFiles;
   static Future<bool?> Function(BuildContext context, ServerEditArgs? args)?
   _openServerEdit;
+  static Future<void> Function(BuildContext context, SpiRequiredArgs args)?
+  _openServerDetail;
   static Future<void> Function(BuildContext context, PluginRunArgs args)?
   _openPluginRun;
 
@@ -50,6 +52,8 @@ abstract final class AppRoutes {
     openServerFiles,
     required Future<bool?> Function(BuildContext context, ServerEditArgs? args)
     openServerEdit,
+    required Future<void> Function(BuildContext context, SpiRequiredArgs args)
+    openServerDetail,
     required Future<void> Function(BuildContext context, PluginRunArgs args)
     openPluginRun,
   }) {
@@ -57,6 +61,7 @@ abstract final class AppRoutes {
     _openLocalFiles = openLocalFiles;
     _openServerFiles = openServerFiles;
     _openServerEdit = openServerEdit;
+    _openServerDetail = openServerDetail;
     _openPluginRun = openPluginRun;
   }
 
@@ -102,6 +107,19 @@ abstract final class AppRoutes {
     if (fn == null) {
       throw StateError(
         'AppRoutes.openServerEdit used before installAppRoutes()',
+      );
+    }
+    return fn(context, args);
+  }
+
+  static Future<void> openServerDetail(
+    BuildContext context,
+    SpiRequiredArgs args,
+  ) {
+    final fn = _openServerDetail;
+    if (fn == null) {
+      throw StateError(
+        'AppRoutes.openServerDetail used before installAppRoutes()',
       );
     }
     return fn(context, args);

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
 import 'package:server_box/data/provider/bmc/bmc.dart';
 import 'package:server_box/data/provider/bmc/targets.dart';
@@ -146,7 +147,7 @@ void main() {
           bmcProvider(target.id).overrideWith(() => bmc),
         ],
         child: MaterialApp(
-          localizationsDelegates: app_locale.appLocalizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           builder: (_, child) => ToastHost(child: child ?? const SizedBox()),
           home: Builder(
@@ -249,7 +250,7 @@ void main() {
           bmcProvider(target.id).overrideWith(() => bmc),
         ],
         child: MaterialApp(
-          localizationsDelegates: app_locale.appLocalizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           builder: (_, child) => ToastHost(child: child ?? const SizedBox()),
           home: Builder(

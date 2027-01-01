@@ -262,7 +262,7 @@ Filesystem     Type 1K-blocks    Used Available Use% Mounted on
     test('the trend buffer carries over between refreshes', () async {
       // What the chart cards are drawn from. Handing every refresh a fresh
       // buffer left them holding only the sample taken moments ago, which
-      // fl_chart plots as a single point against the left edge.
+      // MetricChart plots as a single point against the left edge.
       final previous = InitStatus.status;
       previous.history.add(StatusHistorySample(timeMs: 1, cpu: 1));
       previous.history.add(StatusHistorySample(timeMs: 2, cpu: 2));

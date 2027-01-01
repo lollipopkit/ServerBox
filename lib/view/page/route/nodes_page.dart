@@ -31,7 +31,6 @@ import 'package:server_box/view/widget/embedded_edit_scaffold.dart';
 import 'package:server_box/view/widget/local_vault_sheet.dart';
 import 'package:server_box/view/widget/master_detail_editor_slot.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
-import 'package:server_box/view/widget/search_pill.dart';
 import 'package:server_box/view/widget/shared_credential_tile.dart';
 
 export 'package:server_box/view/page/route/node_kind_ui.dart';
@@ -71,6 +70,19 @@ class _SharedNodesPageState extends ConsumerState<SharedNodesPage> {
     final allNodes = ref.watch(routeNodesProvider);
     ref.watch(serversProvider);
     ref.watch(routeCredentialsProvider);
+    ref.listen(routeNodesProvider, (_, next) {
+      final selectedId = _slot.selectedId;
+      if (selectedId != null &&
+          !next.any(
+            (n) =>
+                n.isShared &&
+                n is! TailscaleNode &&
+                n is! LocalNode &&
+                n.id == selectedId,
+          )) {
+        setState(() => _slot.select(null));
+      }
+    });
 
     // TailscaleNodes are managed via Tailscale Accounts; exclude them here so
     // they don't appear as duplicate editable rows.
@@ -97,11 +109,6 @@ class _SharedNodesPageState extends ConsumerState<SharedNodesPage> {
     final active = selectedId == null
         ? null
         : shared.firstWhereOrNull((n) => n.id == selectedId);
-    if (selectedId != null && active == null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _slot.clearIfSelected(selectedId)) setState(() {});
-      });
-    }
 
     final Widget? activeEditor;
     if (_slot.isCreating) {
@@ -110,6 +117,7 @@ class _SharedNodesPageState extends ConsumerState<SharedNodesPage> {
         args: SharedNodeEditArgs(
           initialKind: _kindFilter ?? NodeKind.ssh,
           embedded: true,
+          onDirtyChanged: (dirty) => _slot.markDirty(dirty),
           onSaved: (saved) => setState(() => _slot.select(saved.id)),
           onDeleted: () => setState(() => _slot.select(null)),
         ),
@@ -120,6 +128,11 @@ class _SharedNodesPageState extends ConsumerState<SharedNodesPage> {
         args: SharedNodeEditArgs(
           node: active,
           embedded: true,
+          onDirtyChanged: (dirty) {
+            if (_slot.markDirty(dirty, pinTarget: active.id)) {
+              setState(() {});
+            }
+          },
           onSaved: (saved) => setState(() => _slot.select(saved.id)),
           onDeleted: () => setState(() => _slot.select(null)),
         ),
@@ -131,6 +144,7 @@ class _SharedNodesPageState extends ConsumerState<SharedNodesPage> {
 
     return MasterDetailEditorSlot(
       listWidth: 288,
+      preserveOffstage: _slot.hasDraft,
       editor: activeEditor,
       emptyDetail: EmptyPane(
         icon: Icons.hub_outlined,
@@ -158,48 +172,30 @@ class _SharedNodesPageState extends ConsumerState<SharedNodesPage> {
     required bool wide,
     required String? selectedId,
   }) {
+    final trimmedQuery = _query.trim();
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-          child: Row(
-            children: [
-              Expanded(
-                child: SearchPill(
-                  controller: _searchCtrl,
-                  hint: libL10n.search,
-                  onChanged: (v) => setState(() => _query = v),
-                ),
-              ),
-              UIs.width7,
-              Btn.icon(
-                icon: const Icon(Icons.add),
-                text: libL10n.add,
-                onTap: () => _onAdd(wide),
-              ),
-            ],
+        MasterDetailSearchHeader(
+          controller: _searchCtrl,
+          onChanged: (v) => setState(() => _query = v),
+          onAdd: () => _onAdd(wide),
+          filterBar: EdgeFadeRow(
+            child: SegmentedTabs<NodeKind?>(
+              selected: _kindFilter,
+              onSelected: (v) => setState(() => _kindFilter = v),
+              segments: [
+                SegmentedTab(value: null, label: libL10n.all),
+                for (final kind in _editableSharedNodeKinds)
+                  SegmentedTab(value: kind, label: nodeKindLabel(kind)),
+              ],
+            ),
           ),
-        ),
-        EdgeFadeRow(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-          child: SegmentedTabs<NodeKind?>(
-            selected: _kindFilter,
-            onSelected: (v) => setState(() => _kindFilter = v),
-            segments: [
-              SegmentedTab(value: null, label: libL10n.all),
-              for (final kind in _editableSharedNodeKinds)
-                SegmentedTab(value: kind, label: nodeKindLabel(kind)),
-            ],
-          ),
-        ),
-        Divider(
-          height: Hairline.thickness,
-          thickness: Hairline.thickness,
-          color: Hairline.color(context),
         ),
         Expanded(
           child: filtered.isEmpty
-              ? Center(child: Text(libL10n.empty, style: UIs.textGrey))
+              ? (trimmedQuery.isNotEmpty
+                    ? MasterDetailSearchEmpty(query: trimmedQuery)
+                    : Center(child: Text(libL10n.empty, style: UIs.textGrey)))
               : ListView.builder(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 8,
@@ -240,7 +236,21 @@ class _SharedNodesPageState extends ConsumerState<SharedNodesPage> {
   /// that has unsaved edits.
   Future<void> _open(String? id) async {
     final target = id ?? MasterDetailEditorController.creating;
-    if (await _slot.open(target, isMounted: () => mounted)) {
+    if (await _slot.open(
+      target,
+      isMounted: () => mounted,
+      stillValid: (t) =>
+          t is! String ||
+          ref
+              .read(routeNodesProvider)
+              .any(
+                (n) =>
+                    n.isShared &&
+                    n is! TailscaleNode &&
+                    n is! LocalNode &&
+                    n.id == t,
+              ),
+    )) {
       setState(() {});
     }
   }
@@ -276,6 +286,7 @@ final class SharedNodeEditArgs {
     this.initialKind = NodeKind.ssh,
     this.lockKind = false,
     this.embedded = false,
+    this.onDirtyChanged,
     this.onSaved,
     this.onDeleted,
   });
@@ -284,6 +295,7 @@ final class SharedNodeEditArgs {
   final NodeKind initialKind;
   final bool lockKind;
   final bool embedded;
+  final ValueChanged<bool>? onDirtyChanged;
   final ValueChanged<Node>? onSaved;
   final VoidCallback? onDeleted;
 }
@@ -328,9 +340,119 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
   Node? _loaded;
   String? _loadedPendingVia;
   String? _loadedPendingCred;
+  bool _lastReportedDirty = false;
+  bool _syncing = false;
 
   Node? get _existing => _loaded;
   bool get _embedded => widget.args?.embedded ?? false;
+
+  void _notifyDirty() {
+    if (_syncing) return;
+    final dirty = !listEquals(_entered, _stored);
+    if (dirty == _lastReportedDirty) return;
+    _lastReportedDirty = dirty;
+    widget.args?.onDirtyChanged?.call(dirty);
+  }
+
+  void _syncFromNode(
+    Node? cur, {
+    required NodeKind fallbackKind,
+    bool notify = true,
+  }) {
+    _syncing = true;
+    try {
+      _loaded = cur;
+      _loadedPendingVia = cur == null ? null : Stores.node.pendingViaOf(cur.id);
+      _loadedPendingCred = cur != null && cur.kind.credentialOptional
+          ? Stores.node.pendingCredOf(cur.id)
+          : null;
+      _kind = cur?.kind ?? fallbackKind;
+      _nameCtrl.clear();
+      _hostCtrl.clear();
+      _portCtrl.clear();
+      _urlCtrl.clear();
+      _certCtrl.clear();
+      _controlPathCtrl.clear();
+      _tailcatAddrCtrl.clear();
+      _derpCtrl.clear();
+      _commandCtrl.clear();
+      _cfHostnameCtrl.clear();
+      _proxyType = ProxyType.socks5;
+      _credentialId = null;
+      _credEdited = false;
+      _viaNodeId = null;
+      _viaEdited = false;
+      _legacyAlgorithms = false;
+      _allowInsecure = false;
+      _certPinnedUrl = null;
+      _certPinnedHopSnapshot = null;
+
+      if (cur != null) {
+        _nameCtrl.text = cur.name ?? '';
+        switch (cur) {
+          case SshNode(
+            :final host,
+            :final port,
+            :final credentialId,
+            :final via,
+            :final legacyAlgorithms,
+            :final controlPath,
+          ):
+            _hostCtrl.text = host;
+            _portCtrl.text = '$port';
+            _credentialId = credentialId;
+            _viaNodeId = via;
+            _legacyAlgorithms = legacyAlgorithms;
+            _controlPathCtrl.text = controlPath ?? '';
+          case MonitorNode(
+            :final url,
+            :final credentialId,
+            :final certSha256,
+            :final allowInsecure,
+            :final via,
+          ):
+            _urlCtrl.text = url.toString();
+            _credentialId = credentialId;
+            _certCtrl.text = certSha256 ?? '';
+            _allowInsecure = allowInsecure;
+            _viaNodeId = via;
+            if (certSha256 != null && certSha256.isNotEmpty) {
+              _certPinnedUrl = url.toString();
+              _certPinnedHopSnapshot = _liveHopSnapshot();
+            }
+          case ProxyNode(
+            :final type,
+            :final host,
+            :final port,
+            :final credentialId,
+            :final via,
+          ):
+            _proxyType = type;
+            _hostCtrl.text = host;
+            _portCtrl.text = '$port';
+            _credentialId = credentialId;
+            _viaNodeId = via;
+          case TailcatNode(:final address, :final derpMapUrl):
+            _tailcatAddrCtrl.text = address;
+            _derpCtrl.text = derpMapUrl ?? '';
+          case CommandNode(:final command):
+            _commandCtrl.text = command;
+          case CloudflareNode(:final hostname, :final credentialId):
+            _cfHostnameCtrl.text = hostname ?? '';
+            _credentialId = credentialId;
+          case TailscaleNode():
+          case LocalNode():
+            break;
+        }
+      } else {
+        _portCtrl.text = _kind == NodeKind.proxy ? '1080' : '22';
+      }
+      _stored = _entered;
+    } finally {
+      _syncing = false;
+    }
+    if (notify) _notifyDirty();
+  }
 
   String? _currentEffectiveVia() {
     if (_viaNodeId != null) return _viaNodeId;
@@ -364,6 +486,8 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
     _proxyType,
     _credentialId,
     _viaNodeId,
+    _viaEdited,
+    _credEdited,
     _legacyAlgorithms,
     _allowInsecure,
   ];
@@ -372,77 +496,46 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
   @override
   void initState() {
     super.initState();
-    final cur = _loaded = widget.args?.node;
-    _loadedPendingVia = cur == null ? null : Stores.node.pendingViaOf(cur.id);
-    _loadedPendingCred = cur != null && cur.kind.credentialOptional
-        ? Stores.node.pendingCredOf(cur.id)
+    _syncFromNode(
+      widget.args?.node,
+      fallbackKind: widget.args?.initialKind ?? NodeKind.ssh,
+    );
+    _fields.addListener(_notifyDirty);
+  }
+
+  @override
+  void didUpdateWidget(covariant SharedNodeEditPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = widget.args?.node;
+    final nextPendingVia =
+        next == null ? null : Stores.node.pendingViaOf(next.id);
+    final nextPendingCred = next != null && next.kind.credentialOptional
+        ? Stores.node.pendingCredOf(next.id)
         : null;
-    _kind = cur?.kind ?? widget.args?.initialKind ?? NodeKind.ssh;
-    if (cur != null) {
-      _nameCtrl.text = cur.name ?? '';
-      switch (cur) {
-        case SshNode(
-          :final host,
-          :final port,
-          :final credentialId,
-          :final via,
-          :final legacyAlgorithms,
-          :final controlPath,
-        ):
-          _hostCtrl.text = host;
-          _portCtrl.text = '$port';
-          _credentialId = credentialId;
-          _viaNodeId = via;
-          _legacyAlgorithms = legacyAlgorithms;
-          _controlPathCtrl.text = controlPath ?? '';
-        case MonitorNode(
-          :final url,
-          :final credentialId,
-          :final certSha256,
-          :final allowInsecure,
-          :final via,
-        ):
-          _urlCtrl.text = url.toString();
-          _credentialId = credentialId;
-          _certCtrl.text = certSha256 ?? '';
-          _allowInsecure = allowInsecure;
-          _viaNodeId = via;
-          if (certSha256 != null && certSha256.isNotEmpty) {
-            _certPinnedUrl = url.toString();
-            _certPinnedHopSnapshot = _liveHopSnapshot();
-          }
-        case ProxyNode(
-          :final type,
-          :final host,
-          :final port,
-          :final credentialId,
-          :final via,
-        ):
-          _proxyType = type;
-          _hostCtrl.text = host;
-          _portCtrl.text = '$port';
-          _credentialId = credentialId;
-          _viaNodeId = via;
-        case TailcatNode(:final address, :final derpMapUrl):
-          _tailcatAddrCtrl.text = address;
-          _derpCtrl.text = derpMapUrl ?? '';
-        case CommandNode(:final command):
-          _commandCtrl.text = command;
-        case CloudflareNode(:final hostname, :final credentialId):
-          _cfHostnameCtrl.text = hostname ?? '';
-          _credentialId = credentialId;
-        case TailscaleNode():
-        case LocalNode():
-          break;
+    final idChanged = next?.id != _loaded?.id;
+    final updatedClean =
+        (next != _loaded ||
+            nextPendingVia != _loadedPendingVia ||
+            nextPendingCred != _loadedPendingCred) &&
+        listEquals(_entered, _stored);
+    if (idChanged || updatedClean) {
+      final wasDirty = _lastReportedDirty;
+      _syncFromNode(
+        next,
+        fallbackKind: widget.args?.initialKind ?? NodeKind.ssh,
+        notify: false,
+      );
+      if (wasDirty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _notifyDirty();
+        });
       }
-    } else {
-      _portCtrl.text = _kind == NodeKind.proxy ? '1080' : '22';
     }
-    _stored = _entered;
   }
 
   @override
   void dispose() {
+    _fields.removeListener(_notifyDirty);
     _nameCtrl.dispose();
     _hostCtrl.dispose();
     _portCtrl.dispose();
@@ -510,18 +603,26 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
                 EdgeFadeRow(
                   child: SegmentedTabs<NodeKind>(
                     selected: _kind,
-                    onSelected: (v) => setState(() {
-                      final untouched = listEquals(_entered, _stored);
-                      _kind = v;
-                      _credentialId = null;
-                      _viaNodeId = null;
-                      if (v == NodeKind.ssh) _portCtrl.text = '22';
-                      if (v == NodeKind.proxy) {
-                        _portCtrl.text =
-                            _proxyType == ProxyType.socks5 ? '1080' : '8080';
+                    onSelected: (v) {
+                      _syncing = true;
+                      try {
+                        setState(() {
+                          final untouched = listEquals(_entered, _stored);
+                          _kind = v;
+                          _credentialId = null;
+                          _viaNodeId = null;
+                          if (v == NodeKind.ssh) _portCtrl.text = '22';
+                          if (v == NodeKind.proxy) {
+                            _portCtrl.text =
+                                _proxyType == ProxyType.socks5 ? '1080' : '8080';
+                          }
+                          if (untouched) _stored = _entered;
+                        });
+                      } finally {
+                        _syncing = false;
                       }
-                      if (untouched) _stored = _entered;
-                    }),
+                      _notifyDirty();
+                    },
                     segments: [
                       for (final k in _editableSharedNodeKinds)
                         SegmentedTab(value: k, label: nodeKindLabel(k)),
@@ -597,9 +698,15 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
             title: Text(l10n.sshLegacyAlgorithms),
             trailing: SwitchX(
               value: _legacyAlgorithms,
-              onChanged: (v) => setState(() => _legacyAlgorithms = v),
+              onChanged: (v) {
+                setState(() => _legacyAlgorithms = v);
+                _notifyDirty();
+              },
             ),
-            onTap: () => setState(() => _legacyAlgorithms = !_legacyAlgorithms),
+            onTap: () {
+              setState(() => _legacyAlgorithms = !_legacyAlgorithms);
+              _notifyDirty();
+            },
           ).cardx,
           if (controlMasterSupported && _viaNodeId == null)
             Input(
@@ -654,9 +761,15 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
               title: Text(l10n.monitorAllowInsecureHttp),
               trailing: SwitchX(
                 value: _allowInsecure,
-                onChanged: (v) => setState(() => _allowInsecure = v),
+                onChanged: (v) {
+                  setState(() => _allowInsecure = v);
+                  _notifyDirty();
+                },
               ),
-              onTap: () => setState(() => _allowInsecure = !_allowInsecure),
+              onTap: () {
+                setState(() => _allowInsecure = !_allowInsecure);
+                _notifyDirty();
+              },
             ).cardx,
         ];
       case NodeKind.proxy:
@@ -666,12 +779,20 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
             child: SegmentedTabs<ProxyType>(
               expand: true,
               selected: _proxyType,
-              onSelected: (v) => setState(() {
-                _proxyType = v;
-                if (_existing == null) {
-                  _portCtrl.text = v == ProxyType.socks5 ? '1080' : '8080';
+              onSelected: (v) {
+                _syncing = true;
+                try {
+                  setState(() {
+                    _proxyType = v;
+                    if (_existing == null) {
+                      _portCtrl.text = v == ProxyType.socks5 ? '1080' : '8080';
+                    }
+                  });
+                } finally {
+                  _syncing = false;
                 }
-              }),
+                _notifyDirty();
+              },
               segments: const [
                 SegmentedTab(value: ProxyType.socks5, label: 'SOCKS5'),
                 SegmentedTab(value: ProxyType.http, label: 'HTTP'),
@@ -744,10 +865,13 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
             hostCtrl: _cfHostnameCtrl,
             credentialId: _credentialId,
             pendingCredentialId: _pendingCredId,
-            onCredentialChanged: (id) => setState(() {
-              _credentialId = id;
-              _credEdited = true;
-            }),
+            onCredentialChanged: (id) {
+              setState(() {
+                _credentialId = id;
+                _credEdited = true;
+              });
+              _notifyDirty();
+            },
           ),
         ];
       case NodeKind.tailscale:
@@ -766,10 +890,13 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
     selectedId: _credentialId,
     pendingId: _pendingCredId,
     required: required,
-    onChanged: (id) => setState(() {
-      _credentialId = id;
-      _credEdited = true;
-    }),
+    onChanged: (id) {
+      setState(() {
+        _credentialId = id;
+        _credEdited = true;
+      });
+      _notifyDirty();
+    },
   );
 
   Widget _buildViaTile({
@@ -829,11 +956,13 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
             _viaNodeId = null;
             _viaEdited = true;
           });
+          _notifyDirty();
         } else if (picked.node != null) {
           setState(() {
             _viaNodeId = picked.node!.id;
             _viaEdited = true;
           });
+          _notifyDirty();
         } else if (picked.tailscaleAccountId != null) {
           final tsNode = Stores.node.ensureTailscaleNode(
             picked.tailscaleAccountId!,
@@ -844,6 +973,7 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
             _viaNodeId = tsNode.id;
             _viaEdited = true;
           });
+          _notifyDirty();
         }
       },
     ).cardx;
@@ -1146,18 +1276,21 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
         return;
     }
 
+    final observedInitial = _existing;
+    final observedInitialPendingVia = _loadedPendingVia;
+    final observedInitialPendingCred = _loadedPendingCred;
     if (!await ensureVaultPersisted(context) || !mounted) return;
 
-    if (_existing != null) {
-      Node? observedNode = _existing;
-      var observedPendingVia = _loadedPendingVia;
-      var observedPendingCred = _loadedPendingCred;
+    if (observedInitial != null) {
+      Node? observedNode = observedInitial;
+      var observedPendingVia = observedInitialPendingVia;
+      var observedPendingCred = observedInitialPendingCred;
       while (true) {
-        final latestNode = Stores.node.fetchOneRaw(_existing!.id);
-        final latestPendingVia = Stores.node.pendingViaOf(_existing!.id);
+        final latestNode = Stores.node.fetchOneRaw(observedInitial.id);
+        final latestPendingVia = Stores.node.pendingViaOf(observedInitial.id);
         final latestPendingCred =
             latestNode != null && latestNode.kind.credentialOptional
-            ? Stores.node.pendingCredOf(_existing!.id)
+            ? Stores.node.pendingCredOf(observedInitial.id)
             : null;
         if (latestNode == observedNode &&
             latestPendingVia == observedPendingVia &&
@@ -1173,11 +1306,11 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
         // Recheck after the confirmation sheet closes: if sync wrote yet
         // another revision (including its `via` or pending refs) while the
         // prompt was open, confirm again.
-        final afterNode = Stores.node.fetchOneRaw(_existing!.id);
-        final afterPendingVia = Stores.node.pendingViaOf(_existing!.id);
+        final afterNode = Stores.node.fetchOneRaw(observedInitial.id);
+        final afterPendingVia = Stores.node.pendingViaOf(observedInitial.id);
         final afterPendingCred =
             afterNode != null && afterNode.kind.credentialOptional
-            ? Stores.node.pendingCredOf(_existing!.id)
+            ? Stores.node.pendingCredOf(observedInitial.id)
             : null;
         if (afterNode == latestNode &&
             afterPendingVia == latestPendingVia &&
@@ -1262,13 +1395,14 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
       return;
     }
     _loaded = toSave;
-    _stored = _entered;
     _loadedPendingVia = Stores.node.pendingViaOf(toSave.id);
     _loadedPendingCred = toSave.kind.credentialOptional
         ? Stores.node.pendingCredOf(toSave.id)
         : null;
     _viaEdited = false;
     _credEdited = false;
+    _stored = _entered;
+    _notifyDirty();
     if (_embedded) {
       widget.args?.onSaved?.call(toSave);
       Toast.success(libL10n.success);

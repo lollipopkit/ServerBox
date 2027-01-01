@@ -24,6 +24,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/app_navigator.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/core/route/host_key_probe.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
@@ -238,7 +239,7 @@ void main() {
                 useMaterial3: true,
               ),
               localizationsDelegates: const [
-                ...app_locale.appLocalizationsDelegates,
+                ...appLocalizationsDelegates,
               ],
               supportedLocales: AppLocalizations.supportedLocales,
               locale: const Locale('en'),

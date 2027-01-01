@@ -8,42 +8,15 @@ import 'package:server_box/view/page/virt/common.dart';
 import 'package:server_box/view/page/virt/edit_pane.dart';
 import 'package:server_box/view/page/virt/hardware_base.dart';
 
-final class _BootDraftState {
-  const _BootDraftState({this.order, this.on = const {}});
-
-  final List<String>? order;
-  final Set<String> on;
-}
-
-final _bootDraftProvider = NotifierProvider.autoDispose
-    .family<_BootDraftNotifier, _BootDraftState, Object>(_BootDraftNotifier.new);
-
-final class _BootDraftNotifier extends Notifier<_BootDraftState> {
-  _BootDraftNotifier(this.key);
-
-  final Object key;
-
-  @override
-  _BootDraftState build() => const _BootDraftState();
-
-  void setDraft(List<String> order, Set<String> on) =>
-      state = _BootDraftState(order: order, on: on);
-
-  void clear() => state = const _BootDraftState();
-}
-
 /// Boot order and firmware group for [VirtHardwareView].
 mixin VirtHardwareBootMixin<W extends ConsumerStatefulWidget>
     on ConsumerState<W>, VirtPaneRows<W>, VirtEditPane<W>, VirtHardwareBaseMixin<W> {
-  final _bootKey = Object();
-
-  _BootDraftNotifier get _bootNotifier =>
-      ref.read(_bootDraftProvider(_bootKey).notifier);
+  List<String>? _bootOrder;
+  Set<String> _bootOn = const {};
 
   /// The boot order, arrows and a numbered place as the design draws it.
   /// Starting with the host is the Settings view's.
   VirtPaneGroup bootGroup(VirtHardware hw, bool busy) {
-    watchHwBase();
     final saved = hw.boot;
     final waits = hwWaits(hw, const ['boot', 'firmware', 'bios', 'efidisk0']);
     final rows = <Widget>[];
@@ -95,14 +68,13 @@ mixin VirtHardwareBootMixin<W extends ConsumerStatefulWidget>
       ]);
     }
     if (saved != null) {
-      final draft = ref.watch(_bootDraftProvider(_bootKey));
-      final order = draft.order ?? _bootDevices(hw);
-      final on = draft.order == null ? {...saved} : draft.on;
+      final order = _bootOrder ?? _bootDevices(hw);
+      final on = _bootOrder == null ? {...saved} : _bootOn;
       final picked = [
         for (final k in order)
           if (on.contains(k)) k,
       ];
-      final changed = draft.order != null && picked.join(',') != saved.join(',');
+      final changed = _bootOrder != null && picked.join(',') != saved.join(',');
       void move(int i, int dir) {
         final list = [...order];
         final j = i + dir;
@@ -110,7 +82,10 @@ mixin VirtHardwareBootMixin<W extends ConsumerStatefulWidget>
         list[i] = list[j];
         list[j] = moved;
         hwDrafted.putIfAbsent('boot', () => hw);
-        _bootNotifier.setDraft(list, on);
+        setState(() {
+          _bootOrder = list;
+          _bootOn = on;
+        });
       }
 
       rows.addAll([
@@ -123,10 +98,10 @@ mixin VirtHardwareBootMixin<W extends ConsumerStatefulWidget>
             device: _bootDevice(hw, k),
             onToggle: () {
               hwDrafted.putIfAbsent('boot', () => hw);
-              _bootNotifier.setDraft(
-                order,
-                on.contains(k) ? ({...on}..remove(k)) : {...on, k},
-              );
+              setState(() {
+                _bootOrder = order;
+                _bootOn = on.contains(k) ? ({...on}..remove(k)) : {...on, k};
+              });
             },
             onUp: i == 0 ? null : () => move(i, -1),
             onDown: i == order.length - 1 ? null : () => move(i, 1),
@@ -144,7 +119,10 @@ mixin VirtHardwareBootMixin<W extends ConsumerStatefulWidget>
               icon: Icons.close,
               onTap: () {
                 hwDrafted.remove('boot');
-                _bootNotifier.clear();
+                setState(() {
+                  _bootOrder = null;
+                  _bootOn = const {};
+                });
               },
             ),
             VirtPaneAction(
@@ -158,7 +136,14 @@ mixin VirtHardwareBootMixin<W extends ConsumerStatefulWidget>
                       hw,
                       (h) => (h.boot?.join(','), _bootDevices(h).join(',')),
                       VirtHwSetBoot(picked),
-                      _bootNotifier.clear,
+                      () {
+                        if (mounted) {
+                          setState(() {
+                            _bootOrder = null;
+                            _bootOn = const {};
+                          });
+                        }
+                      },
                     ),
             ),
           ]),

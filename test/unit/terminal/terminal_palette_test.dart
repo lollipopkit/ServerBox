@@ -8,6 +8,7 @@ import 'package:server_box/core/color/oklch.dart';
 import 'package:server_box/data/model/terminal/palette.dart';
 import 'package:server_box/data/model/terminal/palette_codec.dart';
 import 'package:server_box/data/model/terminal/theme_mode.dart';
+import 'package:server_box/data/res/app_theme_pair.dart';
 import 'package:server_box/data/res/terminal.dart';
 import 'package:server_box/data/res/terminal_palettes.dart';
 import 'package:server_box/data/res/url.dart';
@@ -239,12 +240,6 @@ void main() {
         const roseLightSurface = Color(0xFFFFF8F8);
         const roseDarkScaffold = Color(0xFF140D0E);
         const roseDarkSurface = Color(0xFF1A1112);
-        final prevLight = TerminalLook.appLightTheme;
-        final prevDark = TerminalLook.appDarkTheme;
-        addTearDown(() {
-          TerminalLook.appLightTheme = prevLight;
-          TerminalLook.appDarkTheme = prevDark;
-        });
 
         final lightTheme = ThemeData(
           brightness: Brightness.light,
@@ -268,8 +263,6 @@ void main() {
         final transparentDarkTheme = darkTheme.copyWith(
           scaffoldBackgroundColor: Colors.transparent,
         );
-        TerminalLook.appLightTheme = lightTheme;
-        TerminalLook.appDarkTheme = darkTheme;
 
         store.termPaletteLightId.put(TerminalPalettes.serverBoxId);
         store.termPaletteDarkId.put(TerminalPalettes.serverBoxId);
@@ -280,25 +273,33 @@ void main() {
         late Color lightPreviewBg;
         late Color darkPreviewBg;
 
-        Future<void> pumpApp(ThemeData theme) async {
+        Future<void> pumpApp(
+          ThemeData theme, {
+          required ThemeData pairLight,
+          required ThemeData pairDark,
+        }) async {
           await tester.pumpWidget(
-            MaterialApp(
-              theme: theme,
-              home: Builder(
-                builder: (context) {
-                  look = TerminalLook.resolve(context);
-                  lightPreviewBg = TerminalLook.previewBackgroundOf(
-                    context,
-                    TerminalPalettes.serverBox,
-                    isDark: false,
-                  );
-                  darkPreviewBg = TerminalLook.previewBackgroundOf(
-                    context,
-                    TerminalPalettes.serverBox,
-                    isDark: true,
-                  );
-                  return const SizedBox.shrink();
-                },
+            AppThemePair(
+              light: pairLight,
+              dark: pairDark,
+              child: MaterialApp(
+                theme: theme,
+                home: Builder(
+                  builder: (context) {
+                    look = TerminalLook.resolve(context);
+                    lightPreviewBg = TerminalLook.previewBackgroundOf(
+                      context,
+                      TerminalPalettes.serverBox,
+                      isDark: false,
+                    );
+                    darkPreviewBg = TerminalLook.previewBackgroundOf(
+                      context,
+                      TerminalPalettes.serverBox,
+                      isDark: true,
+                    );
+                    return const SizedBox.shrink();
+                  },
+                ),
               ),
             ),
           );
@@ -306,14 +307,14 @@ void main() {
         }
 
         // Opaque scaffold takes precedence over surface in both light and dark.
-        await pumpApp(lightTheme);
+        await pumpApp(lightTheme, pairLight: lightTheme, pairDark: darkTheme);
         expect(look.background, roseLightScaffold);
         expect(look.opaqueBackground, roseLightScaffold);
         expect(look.theme.background, roseLightScaffold);
         expect(lightPreviewBg, roseLightScaffold);
         expect(darkPreviewBg, roseDarkScaffold);
 
-        await pumpApp(darkTheme);
+        await pumpApp(darkTheme, pairLight: lightTheme, pairDark: darkTheme);
         expect(look.background, roseDarkScaffold);
         expect(look.opaqueBackground, roseDarkScaffold);
         expect(look.theme.background, roseDarkScaffold);
@@ -322,15 +323,17 @@ void main() {
 
         // Pin terminal light inside dark app: uses app light scaffold.
         store.termTheme.put(TerminalThemeMode.light);
-        await pumpApp(darkTheme);
+        await pumpApp(darkTheme, pairLight: lightTheme, pairDark: darkTheme);
         expect(look.background, roseLightScaffold);
         expect(look.theme.background, roseLightScaffold);
 
         // Transparent scaffold (wallpaper/gradient) falls back to colorScheme.surface.
-        TerminalLook.appLightTheme = transparentLightTheme;
-        TerminalLook.appDarkTheme = transparentDarkTheme;
         store.termTheme.put(TerminalThemeMode.followApp);
-        await pumpApp(transparentLightTheme);
+        await pumpApp(
+          transparentLightTheme,
+          pairLight: transparentLightTheme,
+          pairDark: transparentDarkTheme,
+        );
         expect(look.background, roseLightSurface);
         expect(look.opaqueBackground, roseLightSurface);
         expect(look.theme.background, roseLightSurface);
@@ -424,16 +427,10 @@ void main() {
       (tester) async {
         const customSeed = Color(0xFF2E7D32);
         final prevSeed = UIs.colorSeed;
-        final prevLight = TerminalLook.appLightTheme;
-        final prevDark = TerminalLook.appDarkTheme;
         addTearDown(() {
           UIs.colorSeed = prevSeed;
-          TerminalLook.appLightTheme = prevLight;
-          TerminalLook.appDarkTheme = prevDark;
         });
         UIs.colorSeed = customSeed;
-        TerminalLook.appLightTheme = null;
-        TerminalLook.appDarkTheme = null;
         store.appCardRadius.put(22.0);
         store.termTheme.put(TerminalThemeMode.light);
         store.termPaletteLightId.put(TerminalPalettes.solarizedId);
@@ -469,8 +466,8 @@ void main() {
           capturedLook.opaqueBackground,
           TerminalPalettes.solarized.light.background,
         );
-        // When MyApp has cached the opposite-brightness theme, chromeThemeOf
-        // reuses it directly instead of rebuilding ThemeData each frame.
+        // When AppThemePair provides the opposite-brightness theme,
+        // chromeThemeOf reuses it directly instead of rebuilding ThemeData.
         const dynamicPrimary = Color(0xFF6A1B9A);
         final cachedLight = ThemeData(
           colorScheme: ColorScheme.fromSeed(
@@ -478,24 +475,27 @@ void main() {
             brightness: Brightness.light,
           ).copyWith(primary: dynamicPrimary),
         );
-        TerminalLook.appLightTheme = cachedLight;
         late ThemeData resolvedChrome;
         await tester.pumpWidget(
-          MaterialApp(
-            theme: ThemeData.dark(),
-            home: Builder(
-              builder: (outer) {
-                resolvedChrome = TerminalLook.chromeThemeOf(
-                  outer,
-                  brightness: Brightness.light,
-                );
-                return TerminalLookScope(
-                  builder: (context, _) {
-                    innerTheme = Theme.of(context);
-                    return const SizedBox.shrink();
-                  },
-                );
-              },
+          AppThemePair(
+            light: cachedLight,
+            dark: ThemeData.dark(),
+            child: MaterialApp(
+              theme: ThemeData.dark(),
+              home: Builder(
+                builder: (outer) {
+                  resolvedChrome = TerminalLook.chromeThemeOf(
+                    outer,
+                    brightness: Brightness.light,
+                  );
+                  return TerminalLookScope(
+                    builder: (context, _) {
+                      innerTheme = Theme.of(context);
+                      return const SizedBox.shrink();
+                    },
+                  );
+                },
+              ),
             ),
           ),
         );
