@@ -4,7 +4,7 @@
 /// - `settleTakenAtWith` open-time & stat-time dual-transport failover,
 /// - `isStatTransportFailure` error classification,
 /// - `StaleDestinationException` and route-change invalidation
-///   (`sameFileEndpoint`, `fileEndpointRouteDigest`, `verifyMonitorSnapshotRoutes`),
+///   (`isSameFileEndpoint`, `computeFileEndpointRouteDigest`, `verifyMonitorSnapshotRoutes`),
 /// - Monitor `runPinned` route-signature TOCTOU verification and file-vs-dir
 ///   overwrite blocking in `settleTakenNamesPinnedWith`,
 /// - `transferEntriesToDirectoryWith` POSIX EXDEV (18) & Windows
@@ -38,7 +38,6 @@ import 'package:server_box/view/page/file/file_workspace_scope.dart';
 import 'package:server_box/view/page/file/send_to_backend.dart';
 import 'package:server_box/view/page/file/send_to_conflicts.dart';
 import 'package:server_box/view/page/file/send_to_dir_transfer.dart';
-import 'package:server_box/view/page/file/send_to_rules.dart';
 
 import '../../helpers/route_fixture.dart';
 import '../../helpers/rust_lib_helper.dart';
@@ -122,24 +121,24 @@ void main() {
   });
 
   group('route-change invalidation and StaleDestinationException', () {
-    test('sameFileEndpoint detects id, routes, dialMode, and fileTransport changes', () {
+    test('isSameFileEndpoint detects id, routes, dialMode, and fileTransport changes', () {
       final base = seedDualServer(id: 'srv-eq', name: 'Box');
-      expect(sameFileEndpoint(base, base), isTrue);
-      expect(sameFileEndpoint(base, base.copyWith(name: 'Renamed')), isTrue);
-      expect(sameFileEndpoint(base, base.copyWith(id: 'other')), isFalse);
+      expect(isSameFileEndpoint(base, base), isTrue);
+      expect(isSameFileEndpoint(base, base.copyWith(name: 'Renamed')), isTrue);
+      expect(isSameFileEndpoint(base, base.copyWith(id: 'other')), isFalse);
       expect(
-        sameFileEndpoint(
+        isSameFileEndpoint(
           base,
           base.copyWith(routes: base.routes.reversed.toList()),
         ),
         isFalse,
       );
       expect(
-        sameFileEndpoint(base, base.copyWith(dialMode: DialMode.race)),
+        isSameFileEndpoint(base, base.copyWith(dialMode: DialMode.race)),
         isFalse,
       );
       expect(
-        sameFileEndpoint(
+        isSameFileEndpoint(
           base,
           base.copyWith(
             sshUsage: const SshUsage(fileTransport: SshFileTransport.scp),
@@ -149,7 +148,7 @@ void main() {
       );
     });
 
-    test('fileEndpointRouteDigest changes on in-place node and credential edits', () {
+    test('computeFileEndpointRouteDigest changes on in-place node and credential edits', () {
       final spi = seedDualServer(
         id: 'srv-digest',
         name: 'Box',
@@ -157,15 +156,15 @@ void main() {
         monitorUrl: 'https://10.0.0.10:3770',
         monitorPwd: 'pw1',
       );
-      final before = fileEndpointRouteDigest(spi);
-      expect(before, computeFileEndpointRouteDigest(spi));
+      final before = computeFileEndpointRouteDigest(spi);
+      expect(before, isNotEmpty);
 
       // Edit MonitorNode URL in place without changing `Spi.routes`.
       final monNode = Stores.node.fetchOne('srv-digest:mon')! as MonitorNode;
       Stores.node.put(
         monNode.copyWith(url: Uri.parse('https://10.0.0.99:3770')),
       );
-      final afterUrl = fileEndpointRouteDigest(spi);
+      final afterUrl = computeFileEndpointRouteDigest(spi);
       expect(afterUrl, isNot(before));
 
       // Edit MonitorCredential password in place.
@@ -173,7 +172,7 @@ void main() {
           Stores.credential.fetchOne('srv-digest:mon-cred')!
               as route.MonitorCredential;
       Stores.credential.put(cred.copyWith(pwd: () => 'pw2'));
-      final afterCred = fileEndpointRouteDigest(spi);
+      final afterCred = computeFileEndpointRouteDigest(spi);
       expect(afterCred, isNot(afterUrl));
     });
 

@@ -118,6 +118,8 @@ class PrivateKeyStore extends EntityStore<PrivateKeyInfo> {
         .map((r) => r['credential_id'] as String)
         .toList();
     runStoreTransaction(() {
+      onStoreRollback(dropCache);
+      onStoreRollback(() => _credentials?.dropCache());
       final at = SyncClock.now();
       final credSync = SyncedTable('credential');
       db.execute('DELETE FROM $table WHERE $idColumn = ?;', [id]);
@@ -128,8 +130,7 @@ class PrivateKeyStore extends EntityStore<PrivateKeyInfo> {
         credSync.stamp(cid, at: at);
       }
     });
-    _credentials?.invalidate();
-    _onServerChanged?.call();
-    if (notify) invalidate();
+    finishWrite(notify: notify, related: [_credentials]);
+    if (notify) afterStoreCommit(() => _onServerChanged?.call());
   }
 }

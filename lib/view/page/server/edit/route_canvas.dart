@@ -1141,7 +1141,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
         node.isOwned &&
         node is! LocalNode &&
         node.ownerServerId == widget.serverId &&
-        _isOwnedClosureSyncedWithStore(
+        isOwnedRouteClosureSyncedWithStore(
           node.id,
           allNodes: allNodes,
           allCreds: allCreds,
@@ -1297,7 +1297,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
         routeNode.isOwned &&
         routeNode is! LocalNode &&
         routeNode.ownerServerId == widget.serverId &&
-        _isOwnedClosureSyncedWithStore(
+        isOwnedRouteClosureSyncedWithStore(
           routeNode.id,
           allNodes: allNodes,
           allCreds: allCreds,
@@ -1585,7 +1585,14 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
           }
         }
       case _CanvasVertexActionKind.promote:
-        if (targetNode != null) await _promoteNode(targetNode.id);
+        if (targetNode != null) {
+          await promoteRouteNodeWithSheet(
+            context,
+            ref,
+            targetNode.id,
+            onPromoted: widget.onPromoted,
+          );
+        }
       case _CanvasVertexActionKind.deleteRoute:
         if (targetIdx != null) {
           final next = List<ServerRoute>.from(workingDraft.routes)
@@ -1697,27 +1704,6 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
       widget.onChanged(updated);
     }
   }
-
-  bool _isOwnedClosureSyncedWithStore(
-    String startNodeId, {
-    required Map<String, Node> allNodes,
-    required Map<String, rc.Credential> allCreds,
-    required Map<String, Node> storeNodes,
-    required Map<String, rc.Credential> storeCreds,
-  }) => isOwnedRouteClosureSyncedWithStore(
-    startNodeId,
-    allNodes: allNodes,
-    allCreds: allCreds,
-    storeNodes: storeNodes,
-    storeCreds: storeCreds,
-  );
-
-  Future<void> _promoteNode(String nodeId) => promoteRouteNodeWithSheet(
-    context,
-    ref,
-    nodeId,
-    onPromoted: widget.onPromoted,
-  );
 
   Future<void> _openAddRoute(
     RouteDraftState baseDraft, {

@@ -1,4 +1,4 @@
-/// Which machine an Agent tool call is about ([AgentSshTarget]), and the
+/// Which machine an Agent tool call is about ([AgentTarget]), and the
 /// handle a tool works on once it is resolved ([AgentShellHandle]).
 library;
 
@@ -45,8 +45,8 @@ typedef AgentShellHandle = ({
 /// type: remote execution is not the same thing as "a server in the list", and
 /// the tools have stopped assuming it is.
 @immutable
-sealed class AgentSshTarget {
-  const AgentSshTarget();
+sealed class AgentTarget {
+  const AgentTarget();
 
   /// Reads the target out of a tool call.
   ///
@@ -56,7 +56,7 @@ sealed class AgentSshTarget {
   /// Exactly one, never a default: a call naming both is a model that has lost
   /// track of which machine it is on, and picking one of them for it would run
   /// the command somewhere nobody chose.
-  factory AgentSshTarget.fromArguments(AgentCommand proposal) {
+  factory AgentTarget.fromArguments(AgentCommand proposal) {
     final serverId = proposal.serverId;
     final sessionId = proposal.sessionId;
     if (serverId != null && sessionId != null) {
@@ -81,7 +81,7 @@ sealed class AgentSshTarget {
 }
 
 /// A server the user has configured in the app.
-final class ConfiguredServerTarget extends AgentSshTarget {
+final class ConfiguredServerTarget extends AgentTarget {
   const ConfiguredServerTarget(this.serverId);
 
   final String serverId;
@@ -93,12 +93,12 @@ final class ConfiguredServerTarget extends AgentSshTarget {
 /// schema is unchanged and the model has one place to say which machine it
 /// means. The reserved id cannot collide with a configured server's — see
 /// [LocalDevice.id].
-final class LocalTarget extends AgentSshTarget {
+final class LocalTarget extends AgentTarget {
   const LocalTarget();
 }
 
 /// A host connected to for this conversation only.
-final class AdHocSessionTarget extends AgentSshTarget {
+final class AdHocSessionTarget extends AgentTarget {
   const AdHocSessionTarget(this.sessionId);
 
   final String sessionId;

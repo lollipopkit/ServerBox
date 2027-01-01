@@ -181,7 +181,7 @@ abstract final class Stores {
     );
     getIt.registerLazySingleton<TailscaleAccountStore>(
       () => TailscaleAccountStore(
-        onNodesChanged: () => node.invalidate(),
+        nodes: () => node,
         onServersChanged: () => server.invalidate(),
       ),
     );

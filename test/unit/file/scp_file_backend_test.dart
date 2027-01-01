@@ -531,5 +531,34 @@ void main() {
       expect(upstreamCancelled, isTrue);
       await backend.close();
     });
+
+    test('withoutEscalation shares close state and open-session tracking with parent', () async {
+      final execStarted = Completer<void>();
+      final execRelease = Completer<SSHSession>();
+      final lateSession = _FakeSession(autoClose: false);
+
+      final client = _FakeSshClient((command) {
+        execStarted.complete();
+        return execRelease.future;
+      });
+
+      final escalation = _FakeEscalation(onRun: (_) async => '');
+      final parent = ScpFileBackend(client, escalation: escalation);
+      final view = parent.withoutEscalation();
+      expect(identical(view, parent), isFalse);
+
+      final pending = view.mkdir('/tmp/derived');
+      await execStarted.future;
+
+      await parent.close();
+      execRelease.complete(lateSession);
+
+      await expectLater(pending, throwsA(isA<ScpShellException>()));
+      expect(lateSession.closed, isTrue);
+      await expectLater(
+        view.mkdir('/tmp/after-parent-close'),
+        throwsA(isA<ScpShellException>()),
+      );
+    });
   });
 }

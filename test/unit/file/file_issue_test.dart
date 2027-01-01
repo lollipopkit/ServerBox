@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/tailscale/errors.dart';
+import 'package:server_box/data/file/backend/scp_protocol.dart';
 import 'package:server_box/data/file/backend/sftp_escalation.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/file/file_issue.dart';
@@ -311,5 +312,32 @@ void main() {
     for (final error in ['No such file', 'Connection closed', 'failure', null]) {
       expect(isPermissionDenied(error), isFalse, reason: '$error');
     }
+  });
+
+  test('ScpException preserves timeout causes without leaking spoofed transport text', () {
+    expect(
+      classifyFileError(
+        ScpException(
+          'scp: the remote side never finished',
+          cause: TimeoutException('exit timed out'),
+        ),
+      ),
+      FileIssue.timeout,
+    );
+    expect(
+      classifyFileError(
+        const ScpException(
+          'scp: Permission denied',
+          cause: SocketException('Permission denied'),
+        ),
+      ),
+      FileIssue.unknown,
+    );
+    expect(
+      classifyFileError(
+        const ScpException('scp: /etc/shadow: Permission denied'),
+      ),
+      FileIssue.denied,
+    );
   });
 }

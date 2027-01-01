@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/data/model/app/scripts/cmd_types.dart';
 import 'package:server_box/data/model/server/block_device.dart';
@@ -191,4 +193,37 @@ final class TopProcessEntry {
     required this.cpuPercent,
     required this.memPercent,
   });
+}
+
+/// Resolves a canonical OS identifier (`linux`, `macos`, `freebsd`, `windows`,
+/// or `bsd`) matching Monitor's `std::env::consts::OS` and
+/// `TargetOs::from_str_lossy`.
+String resolveCanonicalServerOs(ServerStatus status, {bool isLocal = false}) {
+  if (isLocal) {
+    return switch (Platform.operatingSystem) {
+      'macos' => 'macos',
+      'linux' => 'linux',
+      'windows' => 'windows',
+      'freebsd' => 'freebsd',
+      final other => other,
+    };
+  }
+  return switch (status.system) {
+    SystemType.linux => 'linux',
+    SystemType.windows => 'windows',
+    SystemType.bsd => () {
+      final sys = (status.more[StatusCmdType.sys] ?? '').toLowerCase();
+      final kernel = (status.kernel ?? '').toLowerCase();
+      if (sys.contains('darwin') ||
+          sys.contains('macos') ||
+          sys.contains('mac os') ||
+          kernel.contains('darwin')) {
+        return 'macos';
+      }
+      if (sys.contains('freebsd') || kernel.contains('freebsd')) {
+        return 'freebsd';
+      }
+      return 'bsd';
+    }(),
+  };
 }

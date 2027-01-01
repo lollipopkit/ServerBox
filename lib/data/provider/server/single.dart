@@ -43,7 +43,6 @@ import 'package:server_box/data/model/server/status/net_speed.dart';
 import 'package:server_box/data/model/server/status/status_history.dart';
 import 'package:server_box/data/model/server/status/temp.dart';
 import 'package:server_box/data/model/server/system.dart';
-import 'package:server_box/data/provider/plugin/metrics.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/provider/server/monitor_http_source.dart';
@@ -617,10 +616,9 @@ class ServerNotifier extends _$ServerNotifier
     );
     _rememberDist(status);
     if (publishMetrics) {
-      publishCoreServerMetrics(
-        ref,
-        state.spi.id,
-        status,
+      ref.read(serverLifecycleProvider).notifyServerMetrics(
+        serverId: state.spi.id,
+        status: status,
         serverName: state.spi.name,
         isLocal: effectiveTransport == ServerTransport.local,
       );
@@ -981,7 +979,6 @@ class ServerNotifier extends _$ServerNotifier
       activeRouteHasVia: false,
     );
     if (!_deleted && ref.mounted) {
-      publishCoreServerOffline(ref, state.spi.id);
       ref.read(serverLifecycleProvider).notifyServerFailed(
         serverId: state.spi.id,
         error: status.err,
@@ -1009,7 +1006,6 @@ class ServerNotifier extends _$ServerNotifier
       activeRouteHasVia: false,
     );
     if (!_deleted && ref.mounted) {
-      publishCoreServerOffline(ref, state.spi.id);
       _notifyServerClosed(ServerCloseReason.closed);
     }
   }

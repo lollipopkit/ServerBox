@@ -1,10 +1,6 @@
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:server_box/core/route/hop_pool.dart';
-import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/server_capabilities.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/file/backend/local.dart';
@@ -46,56 +42,6 @@ bool serverFilesUseAgent(
     return false;
   }
   return SpiCapabilities.filesViaAgent(spi);
-}
-
-/// Whether [a] and [b] reach the same files the same way: the same server,
-/// route topology, dial mode, and file transport.
-bool sameFileEndpoint(Spi a, Spi b) =>
-    a.id == b.id &&
-    listEquals(a.routes, b.routes) &&
-    a.dialMode == b.dialMode &&
-    (a.sshUsage?.fileTransport ?? SshFileTransport.sftp) ==
-        (b.sshUsage?.fileTransport ?? SshFileTransport.sftp);
-
-/// Captures the full enabled route graph (destinations, upstream hops,
-/// credentials, dial mode, and file transport) so in-place store edits that
-/// leave `Spi.routes` IDs unchanged still invalidate browsers and stale
-/// destination checks.
-String fileEndpointRouteDigest(Spi spi) {
-  final fileTransport = spi.sshUsage?.fileTransport.name ?? '';
-  final monDigest = SpiRouteQuery.hasEnabledKind(spi, NodeKind.monitor)
-      ? RouteDialService.monitorConfigDigest(spi)
-      : '';
-  final graph = RouteDialService.snapshotGraph(spi);
-  final buf = StringBuffer()
-    ..write(fileTransport)
-    ..write('#')
-    ..write(spi.dialMode?.name ?? '')
-    ..write('#')
-    ..write(monDigest);
-  for (final r in graph.routes) {
-    if (!r.enabled) continue;
-    final dest = graph.nodes[r.nodeId];
-    if (dest == null) {
-      buf.write('|r:${r.nodeId}:missing');
-      continue;
-    }
-    buf
-      ..write('|r:${r.nodeId}:')
-      ..write(
-        jsonEncode(
-          routeChainPayload(
-            dest,
-            nodesById: graph.nodes,
-            credentialsById: graph.credentials,
-            tailscaleAccountsById: graph.tailscaleAccounts,
-            pendingNodeVias: graph.pendingNodeVias,
-            pendingNodeCreds: graph.pendingNodeCreds,
-          ),
-        ),
-      );
-  }
-  return buf.toString();
 }
 
 /// Pure validation of whether [source] can be copied or moved to [destination]

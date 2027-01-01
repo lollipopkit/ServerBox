@@ -20,6 +20,7 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/store/setting.dart';
 import 'package:server_box/data/store/stores.dart';
+import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
 /// Increments the persisted open count for [pluginId] so the plugin picker
@@ -224,8 +225,24 @@ void _bindServerLifecycleToPlugins(Ref ref, ServerLifecycle lifecycle) {
         );
       }
     }),
+    lifecycle.onServerMetrics(({
+      required serverId,
+      required status,
+      required serverName,
+      required isLocal,
+    }) {
+      if (!ref.mounted) return;
+      publishCoreServerMetrics(
+        ref,
+        serverId,
+        status,
+        serverName: serverName,
+        isLocal: isLocal,
+      );
+    }),
     lifecycle.onServerFailed(({required serverId, required error}) {
       if (!ref.mounted) return;
+      publishCoreServerOffline(ref, serverId);
       unawaited(
         ref.read(pluginHookDispatcherProvider).onServerFailed(
           container: ref.container,
@@ -236,6 +253,9 @@ void _bindServerLifecycleToPlugins(Ref ref, ServerLifecycle lifecycle) {
     }),
     lifecycle.onServerClosed(({required serverId, required reason}) {
       if (!ref.mounted) return;
+      if (reason == ServerCloseReason.closed) {
+        publishCoreServerOffline(ref, serverId);
+      }
       unawaited(
         ref.read(pluginHookDispatcherProvider).onServerClosed(
           container: ref.container,
@@ -280,6 +300,21 @@ void installPluginBridges() {
     }
   });
   ServerLifecycle.registerBinder(_bindServerLifecycleToPlugins);
+  TerminalSession.onSessionOpened = (serverId) =>
+      tellPlugins(ffi.PluginHookEvent.sessionOpened(serverId: serverId));
+  TerminalSession.onSessionClosed = (serverId) =>
+      tellPlugins(ffi.PluginHookEvent.sessionClosed(serverId: serverId));
+  TerminalSession.onCommandFinished = ({
+    required serverId,
+    required exitCode,
+    required durationMs,
+  }) => tellPlugins(
+    ffi.PluginHookEvent.commandFinished(
+      serverId: serverId,
+      exitCode: exitCode,
+      durationMs: durationMs,
+    ),
+  );
 }
 
 /// Singleton [PluginService] exposed via Riverpod so tests can override it.

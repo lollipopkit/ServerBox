@@ -252,7 +252,7 @@ void main() {
           ascending: false,
         ),
       );
-      expect(Stores.setting.sshPageSortBy.fetch(), 'manual');
+      expect(Stores.setting.sshPageSortBy.fetch(), ServerPickerSortField.manual);
       expect(Stores.setting.sshPageSortAsc.fetch(), isTrue);
     });
 
@@ -282,7 +282,7 @@ void main() {
         ),
       );
       expect(notifications, greaterThanOrEqualTo(1));
-      expect(Stores.setting.filePageSortBy.fetch(), 'name');
+      expect(Stores.setting.filePageSortBy.fetch(), ServerPickerSortField.name);
       expect(Stores.setting.filePageSortAsc.fetch(), isFalse);
       expect(sshPref.read().field, ServerPickerSortField.manual);
       expect(rdPref.read().field, ServerPickerSortField.manual);
@@ -297,7 +297,10 @@ void main() {
 
       // Non-string values (e.g. unexpected sync payloads) normalize via fromObj.
       Stores.setting.set('filePageSortBy', 99, updateLastUpdateTsOnSet: false);
-      expect(Stores.setting.filePageSortBy.fetch(), 'manual');
+      expect(
+        Stores.setting.filePageSortBy.fetch(),
+        ServerPickerSortField.manual,
+      );
       expect(filePref.read().field, ServerPickerSortField.manual);
     });
   });

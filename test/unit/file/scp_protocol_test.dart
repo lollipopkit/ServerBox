@@ -512,6 +512,39 @@ void main() {
         ),
       );
     });
+
+    test('finish exit timeout preserves TimeoutException cause on ScpException', () async {
+      final remote = sink(neverExits: true);
+      await expectLater(
+        scpWrite(
+          remote,
+          '/tmp/x',
+          Stream.value(utf8.encode('x')),
+          size: 1,
+          timeout: const Duration(milliseconds: 50),
+        ),
+        throwsA(
+          isA<ScpException>().having(
+            (e) => e.cause,
+            'cause',
+            isA<TimeoutException>(),
+          ),
+        ),
+      );
+    });
+
+    test('stdout stream error preserves underlying cause on ScpException', () async {
+      final remote = _FakeScp();
+      final err = StateError('broken pipe');
+      scheduleMicrotask(() => remote._out.addError(err));
+
+      await expectLater(
+        scpWrite(remote, '/tmp/x', Stream.value(utf8.encode('x')), size: 1),
+        throwsA(
+          isA<ScpException>().having((e) => e.cause, 'cause', same(err)),
+        ),
+      );
+    });
   });
 
   group('close', () {

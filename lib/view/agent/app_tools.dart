@@ -215,6 +215,7 @@ final class SnippetTool extends ToolFunc {
 
   @override
   Future<LlmToolResult> run(Map<String, Object?> args, ToolCtx ctx) async {
+    requireUnlockedVault();
     switch (args['action']) {
       case 'list':
         final all = _all;
@@ -293,6 +294,7 @@ final class VirtReadTool extends ToolFunc {
 
   @override
   Future<LlmToolResult> run(Map<String, Object?> args, ToolCtx ctx) async {
+    requireUnlockedVault();
     final c = AppContainer.container;
     final hosts = c.read(virtHostsProvider).hosts;
     final servers = c.read(serversProvider).servers;
@@ -451,6 +453,7 @@ final class RemoteDesktopTool extends ToolFunc {
 
   @override
   Future<LlmToolResult> run(Map<String, Object?> args, ToolCtx ctx) async {
+    requireUnlockedVault();
     final c = AppContainer.container;
     switch (args['action']) {
       case 'list':

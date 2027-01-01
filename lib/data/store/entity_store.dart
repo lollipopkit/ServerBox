@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/foundation.dart' show protected;
 import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/store_tx.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -258,34 +259,6 @@ abstract class EntityStore<T extends Object> {
     }
   }
 
-  /// Whether writing an owned record of [expectedKind] under [id] for
-  /// [ownerServerId] would collide with an unrelated, shared, held, mismatched-
-  /// kind, or pending sync row in [table].
-  ///
-  /// Only valid for tables carrying `kind`, `owner_server_id`, and `held`
-  /// (`node` and `credential`).
-  bool hasOwnedRowCollision(
-    String id, {
-    required String ownerServerId,
-    required String expectedKind,
-  }) {
-    if (hasPendingRecord(id)) return true;
-    final row = db
-        .select(
-          'SELECT t.kind, t.owner_server_id, t.held, s.held AS server_held '
-          'FROM $table t '
-          'LEFT JOIN server s ON s.id = t.owner_server_id '
-          'WHERE t.id = ? LIMIT 1;',
-          [id],
-        )
-        .firstOrNull;
-    if (row == null) return false;
-    return row['owner_server_id'] != ownerServerId ||
-        (row['held'] as int? ?? 0) == 1 ||
-        (row['server_held'] as int? ?? 0) == 1 ||
-        row['kind'] != expectedKind;
-  }
-
   /// Deletes or marks `held` the row for [id] during a snapshot [merge]
   /// deletion.
   ///
@@ -305,10 +278,16 @@ abstract class EntityStore<T extends Object> {
     }
   }
 
+  /// Sibling stores whose caches and listeners must be dropped/invalidated
+  /// alongside this store whenever [put] commits.
+  @protected
+  Iterable<EntityStore<Object>?> get relatedStoresForPut => const [];
+
   /// Writes [item], as one transaction with its child rows.
   void put(T item) {
     try {
       runStoreTransaction(() {
+        onStoreRollback(_clearCache);
         write(item);
         writeLinks(item, strict: true);
         PendingRefs.clearPending(db, table, idOf(item));
@@ -320,9 +299,7 @@ abstract class EntityStore<T extends Object> {
       }
       rethrow;
     }
-    _clearCache();
-    onStoreRollback(_clearCache);
-    afterStoreCommit(invalidate);
+    finishWrite(related: relatedStoresForPut);
   }
 
   static const _uniqueViolation = 2067; // SQLITE_CONSTRAINT_UNIQUE
@@ -386,7 +363,7 @@ abstract class EntityStore<T extends Object> {
       PendingRefs.clearForRecord(db, table, id);
       synced.tombstone(id);
     });
-    if (notify) invalidate();
+    finishWrite(notify: notify);
   }
 
   /// Hook run synchronously inside [clear]'s transaction right after rows are
@@ -406,7 +383,7 @@ abstract class EntityStore<T extends Object> {
       PendingRefs.clearForTable(db, table);
       onClearedInTransaction();
     });
-    invalidate();
+    finishWrite();
     return true;
   }
 
@@ -570,11 +547,7 @@ abstract class EntityStore<T extends Object> {
       writeLinksBatch(written);
     });
     if (changed) {
-      _clearCache();
-      if (notify) {
-        if (!_changes.isClosed) _changes.add(null);
-        if (force && !_edits.isClosed) _edits.add(null);
-      }
+      finishWrite(notify: notify, fromSync: !force);
     }
     return changed;
   }
@@ -611,7 +584,7 @@ abstract class EntityStore<T extends Object> {
       // Once every row exists — see [writeLinks].
       writeLinksBatch(written);
     });
-    if (notify) invalidate(fromSync: fromSync);
+    finishWrite(notify: notify, fromSync: fromSync);
     return true;
   }
 
@@ -650,6 +623,38 @@ abstract class EntityStore<T extends Object> {
   /// restore. [invalidate] is for a writer, and telling every listener to
   /// re-read because one of them chose to would be a loop.
   void dropCache() => _clearCache();
+
+  /// Completes a mutating write: drops this store's cache (and each non-null
+  /// store in [related]), registers rollback cache drops in case an outer
+  /// transaction aborts, and schedules post-commit invalidation when [notify]
+  /// is true.
+  @protected
+  void finishWrite({
+    bool notify = true,
+    bool fromSync = false,
+    Iterable<EntityStore<Object>?> related = const [],
+  }) {
+    final stores = <EntityStore<Object>>[
+      for (final store in related) ?store,
+    ];
+    void dropAll() {
+      _clearCache();
+      for (final store in stores) {
+        store._clearCache();
+      }
+    }
+
+    dropAll();
+    onStoreRollback(dropAll);
+    if (notify) {
+      afterStoreCommit(() {
+        for (final store in stores) {
+          store.invalidate(fromSync: fromSync);
+        }
+        invalidate(fromSync: fromSync);
+      });
+    }
+  }
 
   void invalidate({bool fromSync = false}) {
     _clearCache();

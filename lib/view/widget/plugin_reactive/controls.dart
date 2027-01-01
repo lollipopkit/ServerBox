@@ -9,7 +9,6 @@ import 'package:server_box/data/provider/plugin/reactive_ui_store.dart';
 import 'package:server_box/view/widget/plugin_reactive/primitives.dart';
 import 'package:server_box/view/widget/plugin_reactive/scopes.dart';
 import 'package:server_box/view/widget/search_pill.dart';
-import 'package:server_box/view/widget/sort_menu_button.dart';
 
 final class BoundButton extends ConsumerWidget {
   final String sessionId;
@@ -280,30 +279,19 @@ final class BoundTabs extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final unique = dedupePluginUiOptions(node.options);
-    if (unique.isEmpty) return const SizedBox.shrink();
     final key = node.bind ?? node.id;
     final raw = ref.watch(pluginKeyProvider((sessionId, key))).value?.toString();
-    final selected = unique.any((o) => o.value == raw)
-        ? raw!
-        : (unique.any((o) => o.value == node.selected)
-              ? node.selected
-              : unique.first.value);
-    return LayoutBuilder(
-      builder: (_, cons) => SegmentedTabs<String>(
-        expand: cons.hasBoundedWidth,
-        segments: [
-          for (final o in unique)
-            SegmentedTab(value: o.value, label: o.label),
-        ],
-        selected: selected,
-        onSelected: (next) {
-          ref.read(pluginStoreProvider(sessionId).notifier).setLocal(key, next);
-          if (node.action case final act?) {
-            unawaited(dispatch(act));
-          }
-        },
-      ),
+    final unique = dedupePluginUiOptions(node.options);
+    final selected = unique.any((o) => o.value == raw) ? raw : node.selected;
+    return PluginUiTabsWidget(
+      options: unique,
+      selected: selected,
+      onSelected: (next) {
+        ref.read(pluginStoreProvider(sessionId).notifier).setLocal(key, next);
+        if (node.action case final act?) {
+          unawaited(dispatch(act));
+        }
+      },
     );
   }
 }
@@ -330,13 +318,11 @@ final class BoundSelect extends ConsumerWidget {
       (o) => o.value == (raw ?? node.value),
       orElse: () => unique.first,
     );
-    final labelByValue = {for (final o in unique) o.value: o.label};
     final inCard = PluginCardScope.isInsideCard(context);
-    final dropdown = InputDropdown<String>(
+    final dropdown = PluginUiSelectWidget(
       label: node.label ?? node.id,
       value: current.value,
-      items: [for (final o in unique) o.value],
-      itemText: (v) => labelByValue[v] ?? v,
+      options: unique,
       noWrap: inCard,
       onChanged: (picked) {
         if (!context.mounted || picked == current.value) return;
@@ -386,19 +372,11 @@ final class BoundSort extends ConsumerWidget {
         ? ref.watch(pluginKeyProvider((sessionId, descKey))).value
         : null;
     final descending = rawDesc is bool ? rawDesc : node.descending;
-    return SortMenuButton<String>(
+    return PluginUiSortWidget(
+      options: unique,
       value: current.value,
       descending: descending,
       showDirection: descKey != null,
-      options: [
-        for (final o in unique)
-          SortMenuOption<String>(
-            value: o.value,
-            label: o.label,
-            icon: o.icon != null ? resolvePluginUiIcon(o.icon!) : null,
-            defaultDescending: o.defaultDesc,
-          ),
-      ],
       onChanged: (nextField, nextDesc) {
         if (!context.mounted) return;
         final store = ref.read(pluginStoreProvider(sessionId).notifier);
@@ -429,57 +407,27 @@ final class BoundChipGroup extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final unique = dedupePluginUiOptions(node.options);
-    if (unique.isEmpty) return const SizedBox.shrink();
     final key = node.bind ?? node.id;
     final raw = ref.watch(pluginKeyProvider((sessionId, key))).value;
-    final selectedSet = <String>{
+    final selected = <String>[
       if (raw is List<Object?>)
         for (final v in raw) v.toString()
       else if (raw is String && raw.isNotEmpty)
         raw
       else
         ...node.selected,
-    };
-    final labelByValue = {for (final o in unique) o.value: o.label};
-    final items = [for (final o in unique) o.value];
-    final validSet = labelByValue.keys.toSet();
-    final selected = [
-      for (final s in selectedSet)
-        if (validSet.contains(s)) s,
     ];
-    final currentSingle = selected.isNotEmpty ? selected.first : null;
-    if (!node.multi) {
-      return Align(
-        alignment: AlignmentDirectional.centerStart,
-        widthFactor: 1.0,
-        child: EdgeFadeRow(
-          child: SegmentedTabs<String?>(
-            selected: currentSingle,
-            segments: [
-              for (final o in unique)
-                SegmentedTab<String?>(value: o.value, label: o.label),
-            ],
-            onSelected: (next) {
-              if (next == null || next == currentSingle) return;
-              ref
-                  .read(pluginStoreProvider(sessionId).notifier)
-                  .setLocal(key, next);
-              if (node.action case final act?) {
-                unawaited(dispatch(act));
-              }
-            },
-          ),
-        ),
-      );
-    }
-    return ChoiceWidget<String>(
-      multi: true,
-      clearable: true,
-      items: items,
+    return PluginUiChipGroupWidget(
+      options: node.options,
       selected: selected,
-      display: (v) => labelByValue[v] ?? v,
-      onChanged: (next) {
+      multi: node.multi,
+      onSingleSelected: (next) {
+        ref.read(pluginStoreProvider(sessionId).notifier).setLocal(key, next);
+        if (node.action case final act?) {
+          unawaited(dispatch(act));
+        }
+      },
+      onMultiChanged: (next) {
         ref.read(pluginStoreProvider(sessionId).notifier).setLocal(key, next);
         if (node.action case final act?) {
           unawaited(dispatch(act));

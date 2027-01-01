@@ -143,6 +143,12 @@ void main() {
     backend.close();
     expect(backend.isClosed, isTrue);
   });
+
+  test('execute rejects asynchronously with UnsupportedError', () async {
+    final backend = PveTermShellBackend(console);
+    final future = backend.execute('id', width: 80, height: 24);
+    await expectLater(future, throwsUnsupportedError);
+  });
 }
 
 Future<void> pumpUntil(bool Function() done) async {

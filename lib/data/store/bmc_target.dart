@@ -1,4 +1,3 @@
-import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/data/model/bmc/bmc_target.dart';
 import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/data/store/pending_ref.dart';
@@ -214,7 +213,8 @@ class BmcTargetStore extends EntityStore<BmcTarget> {
   /// Renames a tag across every BMC target carrying it, stamping affected rows.
   void renameTag(String from, String to) {
     if (from == to) return;
-    SqliteStore.transact(() {
+    runStoreTransaction(() {
+      onStoreRollback(dropCache);
       final owners = db
           .select('SELECT target_id FROM bmc_target_tag WHERE tag = ?;', [from])
           .map((r) => r['target_id'] as String)
@@ -228,12 +228,13 @@ class BmcTargetStore extends EntityStore<BmcTarget> {
         synced.stamp(id);
       }
     });
-    invalidate();
+    finishWrite();
   }
 
   /// Removes a tag from every BMC target carrying it, stamping affected rows.
   void removeTag(String tag) {
-    SqliteStore.transact(() {
+    runStoreTransaction(() {
+      onStoreRollback(dropCache);
       final owners = db
           .select('SELECT target_id FROM bmc_target_tag WHERE tag = ?;', [tag])
           .map((r) => r['target_id'] as String)
@@ -244,6 +245,6 @@ class BmcTargetStore extends EntityStore<BmcTarget> {
         synced.stamp(id);
       }
     });
-    invalidate();
+    finishWrite();
   }
 }

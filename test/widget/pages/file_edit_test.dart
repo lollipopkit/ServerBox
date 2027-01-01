@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/data/file/backend/local.dart';
 import 'package:server_box/data/file/file_preview.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -267,5 +269,88 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     expect(await cancelFuture, isFalse);
+  });
+
+  testWidgets('openLocalPreviewOrEditor notifies LocalFileBackend.onMutated for file and symlink target dirs and invokes onSaved', (
+    tester,
+  ) async {
+    final tmp = await tester.runAsync(
+      () => Directory.systemTemp.createTemp('sb-file-edit-test-'),
+    );
+    addTearDown(() async {
+      await tester.runAsync(() async {
+        if (tmp != null && await tmp.exists()) {
+          await tmp.delete(recursive: true);
+        }
+      });
+    });
+    final targetDir = Directory(p.join(tmp!.path, 'real'))..createSync();
+    final linkDir = Directory(p.join(tmp.path, 'links'))..createSync();
+    final targetFile = File(p.join(targetDir.path, 'conf.txt'))
+      ..writeAsStringSync('hello');
+    final linkFile = Link(p.join(linkDir.path, 'alias.txt'))
+      ..createSync(targetFile.path);
+    final resolvedTargetDir = p.dirname(
+      await tester.runAsync(() => File(linkFile.path).resolveSymbolicLinks()) ??
+          targetFile.path,
+    );
+
+    final mutated = <String>[];
+    final prevHook = LocalFileBackend.onMutated;
+    LocalFileBackend.onMutated = mutated.add;
+    addTearDown(() => LocalFileBackend.onMutated = prevHook);
+
+    var savedCount = 0;
+    late BuildContext ctx;
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: app_locale.appLocalizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (context) {
+            app_locale.l10n = AppLocalizations.of(context)!;
+            context.setLibL10n();
+            ctx = context;
+            return const Scaffold(body: SizedBox.shrink());
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+
+    unawaited(
+      openLocalPreviewOrEditor(
+        ctx,
+        nativePath: linkFile.path,
+        title: 'alias.txt',
+        forceEditor: true,
+        onSaved: () => savedCount++,
+      ),
+    );
+    // Allow real dart:io stat/head/resolveSymbolicLinks calls to complete.
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 30));
+      if (find.byType(EditorPage).evaluate().isNotEmpty) break;
+    }
+
+    final editor = tester.widget<EditorPage>(find.byType(EditorPage));
+    final onSave = editor.args?.onSave;
+    expect(onSave, isNotNull);
+    final saved = await onSave!(
+      EditorPageRet(EditorPageRetType.path, linkFile.path),
+    );
+    expect(saved, isTrue);
+
+    expect(savedCount, 1);
+    expect(mutated, contains(p.dirname(linkFile.path)));
+    expect(mutated, contains(resolvedTargetDir));
+
+    // Pop EditorPage cleanly before test teardown.
+    Navigator.of(ctx).pop();
+    await tester.pump(const Duration(milliseconds: 300));
   });
 }

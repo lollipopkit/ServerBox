@@ -5,14 +5,14 @@ import 'package:server_box/data/model/ai/agent_command.dart';
 import 'package:server_box/data/provider/ai/agent_target.dart';
 
 void main() {
-  group('AgentSshTarget.fromArguments', () {
+  group('AgentTarget.fromArguments', () {
     test('resolves ConfiguredServerTarget when server_id is provided', () {
       final proposal = AgentCommand.forTool(
         kind: AgentToolKind.shell,
         args: const {'server_id': 'srv-42', 'command': 'uptime'},
       );
 
-      final target = AgentSshTarget.fromArguments(proposal);
+      final target = AgentTarget.fromArguments(proposal);
       expect(target, isA<ConfiguredServerTarget>());
       expect((target as ConfiguredServerTarget).serverId, 'srv-42');
     });
@@ -23,7 +23,7 @@ void main() {
         args: const {'server_id': '  srv-trim  ', 'path': '/etc/hosts'},
       );
 
-      final target = AgentSshTarget.fromArguments(proposal);
+      final target = AgentTarget.fromArguments(proposal);
       expect(target, isA<ConfiguredServerTarget>());
       expect((target as ConfiguredServerTarget).serverId, 'srv-trim');
     });
@@ -34,7 +34,7 @@ void main() {
         args: const {'server_id': LocalDevice.id, 'command': 'uname -a'},
       );
 
-      final target = AgentSshTarget.fromArguments(proposal);
+      final target = AgentTarget.fromArguments(proposal);
       expect(target, isA<LocalTarget>());
     });
 
@@ -44,7 +44,7 @@ void main() {
         args: const {'session_id': 'sess-abc', 'command': 'ls'},
       );
 
-      final target = AgentSshTarget.fromArguments(proposal);
+      final target = AgentTarget.fromArguments(proposal);
       expect(target, isA<AdHocSessionTarget>());
       expect((target as AdHocSessionTarget).sessionId, 'sess-abc');
     });
@@ -60,7 +60,7 @@ void main() {
       );
 
       expect(
-        () => AgentSshTarget.fromArguments(proposal),
+        () => AgentTarget.fromArguments(proposal),
         throwsA(
           isA<LlmException>().having(
             (e) => e.message,
@@ -78,7 +78,7 @@ void main() {
       );
 
       expect(
-        () => AgentSshTarget.fromArguments(proposal),
+        () => AgentTarget.fromArguments(proposal),
         throwsA(isA<LlmException>()),
       );
     });
@@ -90,7 +90,7 @@ void main() {
       );
 
       expect(
-        () => AgentSshTarget.fromArguments(proposal),
+        () => AgentTarget.fromArguments(proposal),
         throwsA(isA<LlmException>()),
       );
     });
@@ -101,7 +101,7 @@ void main() {
         args: const {'server_id': 'srv-ok', 'session_id': '  ', 'command': 'id'},
       );
 
-      final target = AgentSshTarget.fromArguments(proposal);
+      final target = AgentTarget.fromArguments(proposal);
       expect(target, isA<ConfiguredServerTarget>());
       expect((target as ConfiguredServerTarget).serverId, 'srv-ok');
     });

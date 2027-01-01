@@ -59,12 +59,13 @@ void main() {
     expect(setting.virtualKeys(), [VirtualKey.tab, VirtualKey.ctrl]);
   });
 
-  test('and what it dropped is written back, so it is not read again', () {
+  test('reading filters unknown keys in memory without mutating storage or bumping ts', () {
     setting.sshVirtKeys.put([VirtualKey.esc.name, 'unknownKey']);
+    final beforeTs = setting.lastUpdateTs;
 
-    setting.virtualKeys();
-
-    expect(setting.sshVirtKeys.fetch(), [VirtualKey.esc.name]);
+    expect(setting.virtualKeys(), [VirtualKey.esc]);
+    expect(setting.sshVirtKeys.fetch(), [VirtualKey.esc.name, 'unknownKey']);
+    expect(setting.lastUpdateTs, beforeTs);
   });
 
   test('nothing readable at all falls back to the default, unsaved', () {
@@ -76,7 +77,7 @@ void main() {
     expect(setting.sshVirtKeys.fetch(), ['unknownA', 'unknownB']);
   });
 
-  test('a key named twice is drawn once', () {
+  test('a key named twice is drawn once without mutating stored order', () {
     // Two rows for one key in the settings page, and two buttons in the
     // terminal sharing one `ValueKey` and one modifier state. First
     // occurrence wins, so the arrangement is otherwise untouched — the same
@@ -86,12 +87,15 @@ void main() {
       VirtualKey.ctrl.name,
       VirtualKey.tab.name,
     ]);
+    final beforeTs = setting.lastUpdateTs;
 
     expect(setting.virtualKeys(), [VirtualKey.tab, VirtualKey.ctrl]);
     expect(setting.sshVirtKeys.fetch(), [
       VirtualKey.tab.name,
       VirtualKey.ctrl.name,
+      VirtualKey.tab.name,
     ]);
+    expect(setting.lastUpdateTs, beforeTs);
   });
 
   test('an order it can read entirely is not rewritten', () {

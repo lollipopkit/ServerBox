@@ -286,7 +286,7 @@ class MonitorShellBackend implements ShellBackend {
     String? newSessionName,
     String? onlyNodeId,
     void Function()? onGapTruncated,
-  }) {
+  }) async {
     final Map<String, dynamic> target;
     if (sessionId != null) {
       target = {
@@ -379,7 +379,7 @@ class MonitorShellBackend implements ShellBackend {
     required int width,
     required int height,
     Map<String, String>? environment,
-  }) {
+  }) async {
     throw UnsupportedError(
       'A monitor terminal has a single PTY and cannot run a second command',
     );

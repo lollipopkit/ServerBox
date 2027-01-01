@@ -39,7 +39,6 @@ import 'package:server_box/view/page/file/local.dart';
 import 'package:server_box/view/page/file/preview/file_preview_page.dart';
 import 'package:server_box/view/page/file/preview/large_file_viewer.dart';
 import 'package:server_box/view/page/file/server_file.dart';
-import 'package:server_box/view/page/file/sftp.dart';
 import 'package:server_box/view/page/file/transfer_list.dart';
 import 'package:server_box/view/page/monitor/settings/api_tokens.dart';
 import 'package:server_box/view/page/monitor/settings/lists.dart';
@@ -255,7 +254,6 @@ void main() {
     'ServerOrdersPage': (c) => ServerOrdersPage.route.go(c),
     'SettingsSectionPage': (c) =>
         SettingsSectionPage.route.go(c, SettingsSection.app),
-    'SftpPage': (c) => SftpPage.route.go(c, ServerFilePageArgs(spi: stored())),
     'PluginRunPage': (c) =>
         PluginRunPage.route.go(c, args: const PluginRunArgs('example.uptime')),
     'SnippetBatchRunPage': (c) => SnippetBatchRunPage.route.go(

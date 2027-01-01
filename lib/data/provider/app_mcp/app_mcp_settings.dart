@@ -119,11 +119,8 @@ Map<String, McpPreference> mcpPreferences(ProviderContainer container) {
         'type': 'string',
         'enum': [for (final f in ServerPickerSortField.values) f.name],
       },
-      (v) =>
-          v is String && ServerPickerSortField.values.any((f) => f.name == v)
-              ? v
-              : null,
-      encode: (v) => ServerPickerSortField.fromStored(v).name,
+      ServerPickerSortField.tryFromName,
+      encode: (f) => f.name,
     );
   }
 

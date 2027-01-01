@@ -6,6 +6,7 @@ import 'package:server_box/view/widget/plugin_glyph.dart';
 import 'package:server_box/view/widget/plugin_image.dart';
 import 'package:server_box/view/widget/plugin_reactive/scopes.dart';
 import 'package:server_box/view/widget/progress_line.dart';
+import 'package:server_box/view/widget/sort_menu_button.dart';
 import 'package:server_box/view/widget/surface_widgets.dart';
 
 export 'package:server_box/view/widget/plugin_glyph.dart'
@@ -619,6 +620,185 @@ final class PluginUiButtonWidget extends StatelessWidget {
     return FilledButton.tonal(
       onPressed: onPressed,
       child: Text(label),
+    );
+  }
+}
+
+/// Shared segmented-tabs control presentation used by both reactive and
+/// card-embedded plugin views.
+final class PluginUiTabsWidget extends StatelessWidget {
+  final List<PluginUiOption> options;
+  final String? selected;
+  final ValueChanged<String> onSelected;
+  final bool notifyUnchanged;
+
+  const PluginUiTabsWidget({
+    super.key,
+    required this.options,
+    required this.selected,
+    required this.onSelected,
+    this.notifyUnchanged = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final unique = dedupePluginUiOptions(options);
+    if (unique.isEmpty) return const SizedBox.shrink();
+    final effective = unique.any((o) => o.value == selected)
+        ? selected!
+        : unique.first.value;
+    return LayoutBuilder(
+      builder: (_, constraints) => SegmentedTabs<String>(
+        expand: constraints.hasBoundedWidth,
+        segments: [
+          for (final o in unique)
+            SegmentedTab(value: o.value, label: o.label),
+        ],
+        selected: effective,
+        onSelected: (next) {
+          if (!notifyUnchanged && next == effective) return;
+          onSelected(next);
+        },
+      ),
+    );
+  }
+}
+
+/// Shared dropdown select presentation used by both reactive and card-embedded
+/// plugin views.
+final class PluginUiSelectWidget extends StatelessWidget {
+  final String label;
+  final String? value;
+  final List<PluginUiOption> options;
+  final bool noWrap;
+  final ValueChanged<String>? onChanged;
+
+  const PluginUiSelectWidget({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.options,
+    this.noWrap = true,
+    this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final unique = dedupePluginUiOptions(options);
+    if (unique.isEmpty) return const SizedBox.shrink();
+    final labelByValue = {for (final o in unique) o.value: o.label};
+    final effective = labelByValue.containsKey(value)
+        ? value!
+        : unique.first.value;
+    return InputDropdown<String>(
+      label: label,
+      value: effective,
+      items: [for (final o in unique) o.value],
+      itemText: (v) => labelByValue[v] ?? v,
+      noWrap: noWrap,
+      onChanged: onChanged,
+    );
+  }
+}
+
+/// Shared sort-menu control presentation used by both reactive and
+/// card-embedded plugin views.
+final class PluginUiSortWidget extends StatelessWidget {
+  final List<PluginUiSortOption> options;
+  final String? value;
+  final bool descending;
+  final bool showDirection;
+  final void Function(String field, bool descending)? onChanged;
+
+  const PluginUiSortWidget({
+    super.key,
+    required this.options,
+    required this.value,
+    required this.descending,
+    required this.showDirection,
+    this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final unique = dedupePluginUiSortOptions(options);
+    if (unique.isEmpty) return const SizedBox.shrink();
+    final effective = unique.any((o) => o.value == value)
+        ? value!
+        : unique.first.value;
+    return SortMenuButton<String>(
+      value: effective,
+      descending: descending,
+      showDirection: showDirection,
+      options: [
+        for (final o in unique)
+          SortMenuOption<String>(
+            value: o.value,
+            label: o.label,
+            icon: o.icon != null ? resolvePluginUiIcon(o.icon!) : null,
+            defaultDescending: o.defaultDesc,
+          ),
+      ],
+      onChanged: onChanged,
+    );
+  }
+}
+
+/// Shared single/multi-select chip group presentation used by both reactive
+/// and card-embedded plugin views.
+final class PluginUiChipGroupWidget extends StatelessWidget {
+  final List<PluginUiOption> options;
+  final List<String> selected;
+  final bool multi;
+  final ValueChanged<String>? onSingleSelected;
+  final ValueChanged<List<String>>? onMultiChanged;
+
+  const PluginUiChipGroupWidget({
+    super.key,
+    required this.options,
+    required this.selected,
+    required this.multi,
+    this.onSingleSelected,
+    this.onMultiChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final unique = dedupePluginUiOptions(options);
+    if (unique.isEmpty) return const SizedBox.shrink();
+    final labelByValue = {for (final o in unique) o.value: o.label};
+    final validValues = labelByValue.keys.toSet();
+    final filtered = [
+      for (final s in selected)
+        if (validValues.contains(s)) s,
+    ];
+    if (!multi) {
+      final currentSingle = filtered.isNotEmpty ? filtered.first : null;
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        widthFactor: 1.0,
+        child: EdgeFadeRow(
+          child: SegmentedTabs<String?>(
+            selected: currentSingle,
+            segments: [
+              for (final o in unique)
+                SegmentedTab<String?>(value: o.value, label: o.label),
+            ],
+            onSelected: (next) {
+              if (next == null || next == currentSingle) return;
+              onSingleSelected?.call(next);
+            },
+          ),
+        ),
+      );
+    }
+    return ChoiceWidget<String>(
+      multi: true,
+      clearable: true,
+      items: [for (final o in unique) o.value],
+      selected: filtered,
+      display: (v) => labelByValue[v] ?? v,
+      onChanged: (next) => onMultiChanged?.call(next),
     );
   }
 }

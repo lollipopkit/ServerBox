@@ -1,6 +1,6 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' show LlmStores;
-import 'package:get_it/get_it.dart';
+import 'package:server_box/data/store/locator.dart';
 import 'package:server_box/data/store/secret.dart';
 import 'package:server_box/data/store/setting.dart';
 
@@ -8,25 +8,44 @@ import 'package:server_box/data/store/setting.dart';
 /// sync, and the sync roots' tables, whose rows [SyncedTable] stamps.
 abstract final class SyncedStores {
   static T _storeOrNew<T extends SqliteStore>(T Function() create) =>
-      GetIt.instance.isRegistered<T>() ? GetIt.instance<T>() : create();
+      getIt.isRegistered<T>() ? getIt<T>() : create();
+
+  static List<SqliteStore> _seedStores() => [
+    _storeOrNew(SettingStore.new),
+    LlmStores.llm,
+    LlmStores.tool,
+    LlmStores.memory,
+    LlmStores.credential,
+    LlmStores.mcpSecret,
+    _storeOrNew(SudoPasswordStore.new),
+    _storeOrNew(KeyPassphraseStore.new),
+    _storeOrNew(SyncRemoteStore.new),
+  ];
 
   /// The kv stores that sync, by name: the settings, the Agent's providers,
   /// tool switches and memory, and the secrets. Every other one stays on the
   /// device: `history` (what was typed and visited here) and the chats.
-  static Map<String, SqliteStore> get byName => <String, SqliteStore>{
-    for (final store in [
-      _storeOrNew(SettingStore.new),
-      LlmStores.llm,
-      LlmStores.tool,
-      LlmStores.memory,
-      LlmStores.credential,
-      LlmStores.mcpSecret,
-      _storeOrNew(SudoPasswordStore.new),
-      _storeOrNew(KeyPassphraseStore.new),
-      _storeOrNew(SyncRemoteStore.new),
-    ])
-      store.name: store,
-  };
+  static Map<String, SqliteStore> get byName {
+    if (!storesAreRegistered) {
+      throw StateError(
+        'SyncedStores requires Stores.register() before install/access.',
+      );
+    }
+    return <String, SqliteStore>{
+      for (final store in [
+        getIt<SettingStore>(),
+        LlmStores.llm,
+        LlmStores.tool,
+        LlmStores.memory,
+        LlmStores.credential,
+        LlmStores.mcpSecret,
+        getIt<SudoPasswordStore>(),
+        getIt<KeyPassphraseStore>(),
+        getIt<SyncRemoteStore>(),
+      ])
+        store.name: store,
+    };
+  }
 
   /// The sync roots' tables, by name: a migration seeds from them before any
   /// store is registered. `Stores.syncedTables` answers the same
@@ -64,7 +83,7 @@ abstract final class SyncedStores {
           (row['row_id'] as String, row['deleted_at'] as int),
       ]);
     }
-    for (final store in byName.values) {
+    for (final store in _seedStores()) {
       SyncRecorder.seedRecords(SyncRecorder.kvOf(store), [
         for (final MapEntry(:key, :value) in (store.lastUpdateTs ?? const <String, int>{}).entries) (key, value),
       ]);

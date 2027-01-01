@@ -110,9 +110,13 @@ final class SshScpChannel implements ScpChannel {
 /// which is what makes `classifyFileError` able to recognise a refusal and
 /// offer sudo, exactly as it does for an SFTP status code.
 final class ScpException implements Exception {
-  const ScpException(this.message);
+  const ScpException(this.message, {this.cause});
 
   final String message;
+
+  /// Typed underlying transport or timeout failure, when this error originated
+  /// from an exception rather than remote `scp` stderr text.
+  final Object? cause;
 
   @override
   String toString() => message;
@@ -372,7 +376,9 @@ final class _ScpSession {
             ));
     }
     final failure = _failure;
-    if (failure != null) throw ScpException('scp: $failure');
+    if (failure != null) {
+      throw ScpException('scp: $failure', cause: failure);
+    }
   }
 
   void _consumed(int count) {
@@ -552,8 +558,8 @@ final class _ScpSession {
     final int? code;
     try {
       code = await _channel.exitCode().timeout(bound);
-    } on TimeoutException {
-      throw ScpException('scp: the remote side never finished');
+    } on TimeoutException catch (e) {
+      throw ScpException('scp: the remote side never finished', cause: e);
     }
     if (code != null && code != 0) {
       final said = utf8.decode(_stderr.toBytes(), allowMalformed: true).trim();

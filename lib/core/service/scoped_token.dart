@@ -523,3 +523,160 @@ DirectMonitorEndpoint? verifiedMonitorEndpointFor(
   }
   return null;
 }
+
+/// Pre-delete Monitor endpoint snapshot captured before SQLite cascades owned
+/// nodes and credentials.
+typedef MonitorEndpointSnapshot = ({
+  List<DirectMonitorEndpoint> directEndpoints,
+  List<DirectMonitorEndpoint> allMonitorEndpoints,
+});
+
+/// Ref-counted pre-commit deletion guard shared by companion sync services
+/// (`WatchSync` and `WidgetSync`).
+///
+/// Captures a server's Monitor endpoints before SQLite cascades owned nodes
+/// and credentials, blocks concurrent mints/pushes while a deletion
+/// transaction is validated and committed, and records whether a push skipped
+/// the server so an aborted deletion can trigger a follow-up push.
+final class ServerDeletionGuard {
+  final _guards = <String, Set<Object>>{};
+  final _guardedDuringPush = <String>{};
+  final _snapshots = <String, MonitorEndpointSnapshot>{};
+
+  bool isGuarded(String serverId) => _guards.containsKey(serverId);
+
+  Set<String> get guardedServerIds => _guards.keys.toSet();
+
+  void markSkippedDuringPush(String serverId) =>
+      _guardedDuringPush.add(serverId);
+
+  bool clearSkippedDuringPush(String serverId) =>
+      _guardedDuringPush.remove(serverId);
+
+  MonitorEndpointSnapshot snapshotOrResolve(Spi spi) =>
+      _snapshots[spi.id] ??
+      (
+        directEndpoints: SpiRouteQuery.directMonitorEndpointsOf(spi),
+        allMonitorEndpoints: allMonitorEndpointsOf(spi),
+      );
+
+  void clearSnapshot(String serverId) => _snapshots.remove(serverId);
+
+  void clear() {
+    _guards.clear();
+    _guardedDuringPush.clear();
+    _snapshots.clear();
+  }
+
+  /// Acquires a ref-counted deletion guard for [spi] and returns an idempotent
+  /// release callback.
+  ///
+  /// When the last guard for `spi.id` is released, clears the pre-delete
+  /// snapshot unless [shouldRetainSnapshot] returns `true` (e.g. while an
+  /// in-flight post-commit revocation is still reading it), then invokes
+  /// [onAllReleased] with whether a push skipped this server while guarded.
+  void Function() begin(
+    Spi spi, {
+    required bool Function() isDisposed,
+    required void Function(bool skippedPush) onAllReleased,
+    bool Function()? shouldRetainSnapshot,
+  }) {
+    if (isDisposed()) return () {};
+    final id = spi.id;
+    final token = Object();
+    (_guards[id] ??= <Object>{}).add(token);
+    _snapshots.putIfAbsent(
+      id,
+      () => (
+        directEndpoints: SpiRouteQuery.directMonitorEndpointsOf(spi),
+        allMonitorEndpoints: allMonitorEndpointsOf(spi),
+      ),
+    );
+    var released = false;
+    return () {
+      if (released || isDisposed()) return;
+      released = true;
+      final guards = _guards[id];
+      if (guards != null) {
+        guards.remove(token);
+        if (guards.isEmpty) _guards.remove(id);
+      }
+      if (_guards.containsKey(id)) return;
+      if (!(shouldRetainSnapshot?.call() ?? false)) {
+        _snapshots.remove(id);
+      }
+      final skippedPush = _guardedDuringPush.remove(id);
+      onAllReleased(skippedPush);
+    };
+  }
+}
+
+/// Coalesces bursts of `Stores.server`, `Stores.node`, and `Stores.credential`
+/// mutations into a single debounced callback.
+///
+/// Tracks the bound store instances so repeated [start] calls cleanly rebind
+/// after `getIt.reset()` in tests or store re-initialization.
+final class MonitorStoreDebouncer {
+  MonitorStoreDebouncer({
+    required this._onTrigger,
+    this._delay = const Duration(milliseconds: 500),
+  });
+
+  final void Function() _onTrigger;
+  final Duration _delay;
+
+  StreamSubscription<void>? _serverSub;
+  StreamSubscription<void>? _nodeSub;
+  StreamSubscription<void>? _credSub;
+  Object? _boundServerStore;
+  Object? _boundNodeStore;
+  Object? _boundCredStore;
+  Timer? _timer;
+  var _disposed = false;
+
+  void start() {
+    if (_disposed || !Stores.isReady) return;
+    final serverStore = Stores.server;
+    final nodeStore = Stores.node;
+    final credStore = Stores.credential;
+    if (!identical(_boundServerStore, serverStore)) {
+      unawaited(_serverSub?.cancel());
+      _boundServerStore = serverStore;
+      _serverSub = serverStore.watch().listen((_) => schedule());
+    }
+    if (!identical(_boundNodeStore, nodeStore)) {
+      unawaited(_nodeSub?.cancel());
+      _boundNodeStore = nodeStore;
+      _nodeSub = nodeStore.watch().listen((_) => schedule());
+    }
+    if (!identical(_boundCredStore, credStore)) {
+      unawaited(_credSub?.cancel());
+      _boundCredStore = credStore;
+      _credSub = credStore.watch().listen((_) => schedule());
+    }
+  }
+
+  void schedule() {
+    if (_disposed) return;
+    _timer?.cancel();
+    _timer = Timer(_delay, () {
+      _timer = null;
+      if (!_disposed) _onTrigger();
+    });
+  }
+
+  void dispose() {
+    _disposed = true;
+    _timer?.cancel();
+    _timer = null;
+    unawaited(_serverSub?.cancel());
+    _serverSub = null;
+    _boundServerStore = null;
+    unawaited(_nodeSub?.cancel());
+    _nodeSub = null;
+    _boundNodeStore = null;
+    unawaited(_credSub?.cancel());
+    _credSub = null;
+    _boundCredStore = null;
+  }
+}

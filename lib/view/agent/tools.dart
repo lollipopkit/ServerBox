@@ -371,6 +371,7 @@ final class TerminalRunTool extends ToolFunc {
 
   @override
   Future<LlmToolResult> run(Map<String, Object?> args, ToolCtx ctx) async {
+    tool_helpers.requireUnlockedVault();
     final host = TerminalHosts.forChat(ctx.chatId);
     if (host == null) {
       throw const LlmException(
@@ -430,6 +431,7 @@ final class TerminalScreenTool extends ToolFunc {
 
   @override
   Future<LlmToolResult> run(Map<String, Object?> args, ToolCtx ctx) async {
+    tool_helpers.requireUnlockedVault();
     final host = TerminalHosts.forChat(ctx.chatId);
     if (host == null) {
       throw const LlmException(

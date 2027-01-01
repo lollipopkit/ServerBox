@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/data/file/file_transport_coordinator.dart';
 import 'package:server_box/data/file/transfer.dart';
 import 'package:server_box/data/file/transfer_refs.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
@@ -32,8 +33,6 @@ export 'package:server_box/view/page/file/send_to_rules.dart'
     show
         canTransferEntry,
         canTransferTo,
-        fileEndpointRouteDigest,
-        sameFileEndpoint,
         sameFileSystem,
         serverFileRef,
         serverFilesUseAgent;
@@ -232,7 +231,7 @@ Future<_Destination?> _askDestination(
     final before = _serverOf(ref, place);
     final beforeDigest = before == null
         ? null
-        : fileEndpointRouteDigest(before);
+        : computeFileEndpointRouteDigest(before);
     final picked = await _pickDir(context, ref, place);
     if (picked == null || !context.mounted) return null;
     final after = _serverOf(ref, place);
@@ -241,8 +240,8 @@ Future<_Destination?> _askDestination(
       Toast.error(libL10n.fail);
       return null;
     }
-    if (sameFileEndpoint(before, after) &&
-        beforeDigest == fileEndpointRouteDigest(after)) {
+    if (isSameFileEndpoint(before, after) &&
+        beforeDigest == computeFileEndpointRouteDigest(after)) {
       return _last = _Destination(
         place,
         picked.dir,

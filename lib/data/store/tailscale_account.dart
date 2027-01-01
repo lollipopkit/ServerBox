@@ -9,11 +9,11 @@ import 'package:sqlite3/sqlite3.dart';
 /// `tailscale_account`.
 class TailscaleAccountStore extends EntityStore<TailscaleAccount> {
   TailscaleAccountStore({
-    this._onNodesChanged,
+    this._nodes,
     this._onServersChanged,
   });
 
-  final void Function()? _onNodesChanged;
+  final EntityStore<Object>? Function()? _nodes;
   final void Function()? _onServersChanged;
 
   @override
@@ -144,7 +144,10 @@ class TailscaleAccountStore extends EntityStore<TailscaleAccount> {
         .map((r) => r['id'] as String)
         .toList();
 
+    final nodes = _nodes?.call();
     runStoreTransaction(() {
+      onStoreRollback(dropCache);
+      if (nodes != null) onStoreRollback(nodes.dropCache);
       final at = SyncClock.now();
       final nodeSync = SyncedTable('node');
       for (final nid in tsNodeIds) {
@@ -164,9 +167,10 @@ class TailscaleAccountStore extends EntityStore<TailscaleAccount> {
       synced.tombstone(id, at: at);
     });
 
-    _onNodesChanged?.call();
-    _onServersChanged?.call();
-    if (notify) invalidate();
+    finishWrite(notify: notify, related: [nodes]);
+    if (notify) {
+      afterStoreCommit(() => _onServersChanged?.call());
+    }
   }
 
   /// Distinct non-held server ids that reach any route traversing a

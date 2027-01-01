@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
 import 'package:server_box/core/local/files.dart';
 import 'package:server_box/data/file/backend/local.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
@@ -185,15 +184,6 @@ class _LocalFilePageState extends ConsumerState<LocalFilePage> {
     final resolved = await resolveRegularFile(_backend, entry, fullPath);
     if (resolved == null || !mounted) return;
     final native = LocalFileBackend.nativePath(fullPath);
-    String? resolvedNative;
-    if (entry.kind == FileKind.link) {
-      try {
-        resolvedNative = LocalFileBackend.nativePath(
-          await _backend.resolvePath(fullPath),
-        );
-      } catch (_) {}
-      if (!mounted) return;
-    }
 
     await openLocalPreviewOrEditor(
       context,
@@ -201,26 +191,7 @@ class _LocalFilePageState extends ConsumerState<LocalFilePage> {
       title: entry.name,
       modified: resolved.modified,
       forceEditor: forceEditor,
-      openEditor: (ctx) => EditorPage.route.go(
-        ctx,
-        args: fileEditorArgs(
-          path: native,
-          title: entry.name,
-          onSave: (_) {
-            Toast.show(libL10n.saved);
-            final parentDir = p.dirname(native);
-            LocalFileBackend.onMutated?.call(parentDir);
-            if (resolvedNative != null) {
-              final targetDir = p.dirname(resolvedNative);
-              if (targetDir != parentDir) {
-                LocalFileBackend.onMutated?.call(targetDir);
-              }
-            }
-            handle.refresh();
-            return true;
-          },
-        ),
-      ),
+      onSaved: handle.refresh,
     );
   }
 }

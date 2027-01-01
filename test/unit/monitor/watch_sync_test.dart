@@ -526,8 +526,8 @@ void main() {
         final sync = WatchSync.forTest(
           readContext: () async => null,
           writeContext: (_) async {},
-          issueToken: (_, _) async => tok('unexpected'),
-          revokeToken: (_, _) {
+          issueEndpointToken: (_, _, _) async => tok('unexpected'),
+          revokeEndpointToken: (_, _, _, _) {
             attempts++;
             if (attempts == 1) return first.future;
             if (attempts == 4) lastAttempt.complete();
@@ -605,7 +605,7 @@ void main() {
         final sync = WatchSync.forTest(
           readContext: () async => null,
           writeContext: (_) async {},
-          issueToken: (_, _) async => tok('unexpected'),
+          issueEndpointToken: (_, _, _) async => tok('unexpected'),
           revokeEndpointToken: (spi, _, clientId, _) async {
             if (!reachable.contains(spi.id)) throw StateError('unreachable');
             if (clientId == WatchSync.watchClientId(spi.id, RouteIds.monitorNode(spi.id))) revoked.add(spi.id);
@@ -725,8 +725,8 @@ void main() {
         now: () => currentTime,
         readContext: () async => null,
         writeContext: (_) async {},
-        issueToken: (_, _) async => tok('unexpected'),
-        revokeToken: (_, _) async {
+        issueEndpointToken: (_, _, _) async => tok('unexpected'),
+        revokeEndpointToken: (_, _, _, _) async {
           attempts++;
           throw StateError('monitor unreachable');
         },
@@ -755,12 +755,12 @@ void main() {
         now: () => now,
         readContext: () async => null,
         writeContext: (payload) async => writes.add(payload),
-        issueToken: (_, endpoint) async {
+        issueEndpointToken: (_, ep, _) async {
           issueCalls++;
           if (issueCalls > 1) throw StateError('unexpected second mint');
-          return ScopedToken(token: 'no-expiry', endpoint: endpoint);
+          return ScopedToken(token: 'no-expiry', endpoint: ep.endpoint);
         },
-        revokeToken: (_, _) async {},
+        revokeEndpointToken: (_, _, _, _) async {},
       );
       addTearDown(sync.dispose);
 
@@ -845,16 +845,16 @@ void main() {
               deliveredNewA.complete(payload);
             }
           },
-          issueToken: (spi, endpoint) async {
+          issueEndpointToken: (spi, ep, _) async {
             events.add('issue:${spi.id}');
             if (spi.id == 'a') issuedForA++;
             return ScopedToken(
               token: 'tok-${spi.id}-new',
-              endpoint: endpoint,
+              endpoint: ep.endpoint,
               expiresAt: futureExpiry,
             );
           },
-          revokeToken: (spi, endpoint) async {
+          revokeEndpointToken: (spi, _, _, _) async {
             events.add('revoke-start:${spi.id}');
             if (spi.id == 'a') {
               if (!revokeAStarted.isCompleted) revokeAStarted.complete();
@@ -959,15 +959,15 @@ void main() {
               postRevokeWrite.complete(payload);
             }
           },
-          issueToken: (spi, endpoint) async {
+          issueEndpointToken: (spi, ep, _) async {
             if (spi.id == 'a') issuedForA++;
             return ScopedToken(
               token: 'tok-a-unexpected',
-              endpoint: endpoint,
+              endpoint: ep.endpoint,
               expiresAt: futureExpiry,
             );
           },
-          revokeToken: (spi, endpoint) async {
+          revokeEndpointToken: (spi, _, _, _) async {
             if (!revokeAStarted.isCompleted) revokeAStarted.complete();
             await releaseRevokeA.future;
             revoked = true;
@@ -1024,18 +1024,18 @@ void main() {
               deliveredBoth.complete(payload);
             }
           },
-          issueToken: (spi, endpoint) async {
+          issueEndpointToken: (spi, ep, _) async {
             if (spi.id == 'a') {
               if (!issueAStarted.isCompleted) issueAStarted.complete();
               await releaseIssueA.future;
             }
             return ScopedToken(
               token: 'tok-${spi.id}-new',
-              endpoint: endpoint,
+              endpoint: ep.endpoint,
               expiresAt: futureExpiry,
             );
           },
-          revokeToken: (_, _) async {},
+          revokeEndpointToken: (_, _, _, _) async {},
         );
         addTearDown(sync.dispose);
 
@@ -1096,17 +1096,17 @@ void main() {
               deliveredA.complete(payload);
             }
           },
-          issueToken: (spi, endpoint) async {
+          issueEndpointToken: (spi, ep, _) async {
             issueCalls++;
             if (!issueStarted.isCompleted) issueStarted.complete(spi.id);
             await releaseIssueA.future;
             return ScopedToken(
               token: 'tok-a-$issueCalls',
-              endpoint: endpoint,
+              endpoint: ep.endpoint,
               expiresAt: futureExpiry,
             );
           },
-          revokeToken: (_, _) async {},
+          revokeEndpointToken: (_, _, _, _) async {},
         );
         addTearDown(sync.dispose);
 
@@ -1199,11 +1199,11 @@ void main() {
         now: () => now,
         readContext: () async => null,
         writeContext: (_) async {},
-        issueToken: (spi, endpoint) async {
+        issueEndpointToken: (spi, ep, _) async {
           if (spi.id == 'a') return Completer<ScopedToken>().future;
-          return tok('tok-b', endpoint: endpoint);
+          return tok('tok-b', endpoint: ep.endpoint);
         },
-        revokeToken: (_, _) async {},
+        revokeEndpointToken: (_, _, _, _) async {},
         mintWait: const Duration(milliseconds: 50),
       );
       addTearDown(sync.dispose);
@@ -1262,8 +1262,9 @@ void main() {
         now: () => now,
         readContext: () async => null,
         writeContext: (_) async {},
-        issueToken: (_, endpoint) async => tok('new', endpoint: endpoint),
-        revokeToken: (_, _) async => revoked.complete(),
+        issueEndpointToken: (_, ep, _) async =>
+            tok('new', endpoint: ep.endpoint),
+        revokeEndpointToken: (_, _, _, _) async => revoked.complete(),
       );
       addTearDown(sync.dispose);
 

@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/tailscale/engine.dart';
 import 'package:server_box/data/file/transfer.dart';
 import 'package:server_box/data/file/transfer_refs.dart';
 import 'package:server_box/data/file/transfer_worker.dart';
@@ -21,19 +22,19 @@ import '../../helpers/test_db.dart';
 void _silentReadyEntryPoint(SendPort mainSendPort) {
   final port = ReceivePort();
   mainSendPort.send(port.sendPort);
-  port.listen((dynamic _) {});
+  port.listen((Object? _) {});
 }
 
 void _neverReadyEntryPoint(SendPort mainSendPort) {
   // Keeps the isolate alive without sending its command port.
   final port = ReceivePort();
-  port.listen((dynamic _) {});
+  port.listen((Object? _) {});
 }
 
 void _throwingEntryPoint(SendPort mainSendPort) {
   final port = ReceivePort();
   mainSendPort.send(port.sendPort);
-  port.listen((dynamic _) {
+  port.listen((Object? _) {
     throw StateError('boom in transfer worker');
   });
 }
@@ -41,7 +42,7 @@ void _throwingEntryPoint(SendPort mainSendPort) {
 void _prematureExitEntryPoint(SendPort mainSendPort) {
   final port = ReceivePort();
   mainSendPort.send(port.sendPort);
-  port.listen((dynamic _) {
+  port.listen((Object? _) {
     port.close();
   });
 }
@@ -49,7 +50,7 @@ void _prematureExitEntryPoint(SendPort mainSendPort) {
 void _finishingEntryPoint(SendPort mainSendPort) {
   final port = ReceivePort();
   mainSendPort.send(port.sendPort);
-  port.listen((dynamic _) {
+  port.listen((Object? _) {
     mainSendPort.send(const TransferStageEvent(FileTransferStage.preparing));
     mainSendPort.send(const TransferSpentTimeEvent(Duration(milliseconds: 5)));
     mainSendPort.send(const TransferStageEvent(FileTransferStage.finished));
@@ -60,8 +61,21 @@ void _finishingEntryPoint(SendPort mainSendPort) {
 void _unknownEventEntryPoint(SendPort mainSendPort) {
   final port = ReceivePort();
   mainSendPort.send(port.sendPort);
-  port.listen((dynamic _) {
+  port.listen((Object? _) {
     unawaited(isolateMessageHandler('not-a-transfer-event', mainSendPort));
+  });
+}
+
+void _tailscaleLifecycleEntryPoint(SendPort mainSendPort) {
+  final port = ReceivePort();
+  mainSendPort.send(port.sendPort);
+  port.listen((Object? msg) {
+    if (msg is TransferStartJob) {
+      mainSendPort.send(const TailscaleConnOpened(101));
+      mainSendPort.send(const TailscaleConnClosed(101));
+      mainSendPort.send(const TransferStageEvent(FileTransferStage.finished));
+      port.close();
+    }
   });
 }
 
@@ -558,7 +572,9 @@ void main() {
       final replies = ReceivePort();
       addTearDown(replies.close);
       await isolateMessageHandler(
-        FileTransfer(from: sftpRef, to: localRef, replace: false),
+        TransferStartJob(
+          FileTransfer(from: sftpRef, to: localRef, replace: false),
+        ),
         replies.sendPort,
       );
       final first = await replies.first.timeout(const Duration(seconds: 5));
@@ -572,6 +588,35 @@ void main() {
       );
     },
   );
+
+  test('worker handles typed TailscaleConnOpened and TailscaleConnClosed lifecycle events', () async {
+    final done = Completer<void>();
+    final events = <TransferEvent>[];
+    final worker = FileTransferWorker(
+      job: FileTransfer(
+        from: const LocalFileRef('/tmp/a'),
+        to: const LocalFileRef('/tmp/b'),
+      ),
+      onAside: (_) => true,
+      onNotify: (event) {
+        events.add(event);
+        if (event is TransferStageEvent &&
+            event.stage == FileTransferStage.finished &&
+            !done.isCompleted) {
+          done.complete();
+        }
+      },
+      entryPoint: _tailscaleLifecycleEntryPoint,
+    );
+    addTearDown(worker.dispose);
+
+    await worker.init();
+    await done.future.timeout(const Duration(seconds: 5));
+    expect(
+      events,
+      contains(const TransferStageEvent(FileTransferStage.finished)),
+    );
+  });
 
   group('closeTransferClient', () {
     test('uses disconnect() on a graceful close of an open client', () async {

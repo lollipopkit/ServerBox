@@ -164,4 +164,11 @@ void main() {
     );
     expect(row.single['deleted_at'], later);
   });
+
+  test('SyncedStores.install requires Stores.register() while seed works pre-registration', () async {
+    await getIt.reset();
+    expect(() => SyncedStores.byName, throwsStateError);
+    expect(() => SyncedStores.install(), throwsStateError);
+    expect(() => SyncedStores.seed(), returnsNormally);
+  });
 }

@@ -4,6 +4,7 @@ import 'package:fl_lib/fl_lib.dart' show Paths;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 import 'package:server_box/core/plugin/plugin_objection.dart';
+import 'package:server_box/core/plugin/plugin_permissions.dart';
 import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 
@@ -67,7 +68,7 @@ Future<List<ffi.PluginObjection>> pluginObjections(
         if (p.enabled &&
             p.revoked == null &&
             p.tripped == null &&
-            p.approvedPermissions.contains('guard') &&
+            p.approvedPermissions.contains(PluginPermissions.guard) &&
             service.isServerAllowed(p.id, serverId) &&
             p.guards != null &&
             p.guards!.actions.contains(kind))
@@ -123,7 +124,7 @@ List<ffi.PluginObjection> _fallbackOnLoadFailure(
           if (p.enabled &&
               p.revoked == null &&
               p.tripped == null &&
-              p.approvedPermissions.contains('guard') &&
+              p.approvedPermissions.contains(PluginPermissions.guard) &&
               service.isServerAllowed(p.id, serverId) &&
               p.guards != null &&
               p.guards!.actions.contains(kind) &&

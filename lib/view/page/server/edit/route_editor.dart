@@ -213,7 +213,7 @@ class RouteEditorSection extends ConsumerWidget {
         node != null &&
         node.isOwned &&
         node is! LocalNode &&
-        _isOwnedClosureSyncedWithStore(
+        isOwnedRouteClosureSyncedWithStore(
           node.id,
           allNodes: allNodes,
           allCreds: allCreds,
@@ -291,7 +291,12 @@ class RouteEditorSection extends ConsumerWidget {
                   ContextMenuAction(
                     icon: Icons.ios_share,
                     text: l10n.routePromoteToShared,
-                    onTap: () => _promoteNode(context, ref, node.id),
+                    onTap: () => promoteRouteNodeWithSheet(
+                      context,
+                      ref,
+                      node.id,
+                      onPromoted: onPromoted,
+                    ),
                   ),
                 ContextMenuAction(
                   icon: Icons.delete_outline,
@@ -416,26 +421,6 @@ class RouteEditorSection extends ConsumerWidget {
       onChanged(updated);
     }
   }
-
-  bool _isOwnedClosureSyncedWithStore(
-    String startNodeId, {
-    required Map<String, Node> allNodes,
-    required Map<String, rc.Credential> allCreds,
-    required Map<String, Node> storeNodes,
-    required Map<String, rc.Credential> storeCreds,
-  }) => isOwnedRouteClosureSyncedWithStore(
-    startNodeId,
-    allNodes: allNodes,
-    allCreds: allCreds,
-    storeNodes: storeNodes,
-    storeCreds: storeCreds,
-  );
-
-  Future<void> _promoteNode(
-    BuildContext context,
-    WidgetRef ref,
-    String nodeId,
-  ) => promoteRouteNodeWithSheet(context, ref, nodeId, onPromoted: onPromoted);
 
   Future<void> _openFullCanvas(BuildContext context, WidgetRef ref) async {
     await Navigator.of(context).push<void>(

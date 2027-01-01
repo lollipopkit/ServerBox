@@ -80,11 +80,6 @@ class SftpPage extends ConsumerStatefulWidget {
 
   @override
   ConsumerState<SftpPage> createState() => _SftpPageState();
-
-  static const route = AppRouteArg<String, ServerFilePageArgs>(
-    page: SftpPage.new,
-    path: '/sftp',
-  );
 }
 
 class _SftpPageState extends ConsumerState<SftpPage>

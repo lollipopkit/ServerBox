@@ -651,7 +651,7 @@ void main() {
   });
 
   testWidgets(
-    'PluginUiView renders native primitives, syncs unfocused values, and drops removed inputs',
+    'PluginUiView renders stateless primitives, keeps values payload shape, and safely skips unsupported reactive/form nodes',
     (tester) async {
       String? firedId;
       Map<String, Object?>? firedPayload;
@@ -684,12 +684,6 @@ void main() {
               ),
               PluginUiKvRow(label: 'Host', value: 'node-1', monospace: true),
               PluginUiInput(id: 'cmd', label: 'Command', value: 'who'),
-              PluginUiInput(
-                id: 'secret',
-                label: 'Token',
-                value: 's3cr3t',
-                obscure: true,
-              ),
               PluginUiButton(id: 'run', label: 'Run', primary: true),
             ],
           ),
@@ -698,28 +692,67 @@ void main() {
 
       await tester.pumpWidget(wrap(tree1));
       await tester.pump();
+      expect(find.text('12.5%'), findsOneWidget);
+      expect(find.text('node-1'), findsOneWidget);
+      expect(find.byType(Input), findsNothing);
       await tester.tap(find.text('Run'));
       await tester.pump();
 
       expect(firedId, 'run');
-      expect((firedPayload?['values'] as Map?)?['cmd'], 'who');
-      expect((firedPayload?['values'] as Map?)?['secret'], 's3cr3t');
+      expect(firedPayload, equals({'values': const <String, Object?>{}}));
+      expect(tester.takeException(), isNull);
+    },
+  );
 
-      // Remove `secret` and update `cmd` to verify controller cleanup & sync.
-      const tree2 = PluginUiColumn(
+  testWidgets(
+    'PluginUiView checks live busy state after confirm sheet rebuilds parent',
+    (tester) async {
+      final calls = <String>[];
+      const tree = PluginUiColumn(
         children: [
-          PluginUiInput(id: 'cmd', label: 'Command', value: 'uname -a'),
-          PluginUiButton(id: 'run', label: 'Run', icon: 'play'),
+          PluginUiButton(
+            id: 'restart',
+            label: 'Restart',
+            action: PluginUiActionRemote(
+              action: 'restart',
+              confirm: PluginUiConfirmSpec(
+                title: 'Confirm restart',
+                message: 'Restart service?',
+                confirmLabel: 'Proceed',
+              ),
+            ),
+          ),
         ],
       );
-      await tester.pumpWidget(wrap(tree2));
-      await tester.pump();
-      await tester.tap(find.text('Run'));
+
+      Widget wrap({required bool busy}) => MaterialApp(
+        localizationsDelegates: appLocalizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: PluginUiView(
+            root: tree,
+            busy: busy,
+            onAction: (id, _) => calls.add(id),
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(wrap(busy: false));
       await tester.pump();
 
-      final values = firedPayload?['values'] as Map?;
-      expect(values?['cmd'], 'uname -a');
-      expect(values?.containsKey('secret'), isFalse);
+      await tester.tap(find.text('Restart'));
+      await tester.pumpAndSettle();
+      expect(find.text('Proceed'), findsOneWidget);
+
+      // Parent rebuilds PluginUiView with busy: true while confirm sheet is open.
+      await tester.pumpWidget(wrap(busy: true));
+      await tester.pump();
+
+      await tester.tap(find.text('Proceed'));
+      await tester.pumpAndSettle();
+
+      expect(calls, isEmpty);
+      expect(tester.takeException(), isNull);
     },
   );
 
@@ -4876,7 +4909,15 @@ void main() {
             PluginUiRow(
               spacing: 8,
               children: [
-                PluginUiInput(id: 'q', label: 'Filter', value: ''),
+                PluginUiSelect(
+                  id: 'q',
+                  label: 'Filter',
+                  value: 'all',
+                  options: [
+                    PluginUiOption(value: 'all', label: 'All'),
+                    PluginUiOption(value: 'active', label: 'Active'),
+                  ],
+                ),
                 PluginUiButton(id: 'go', label: 'Apply', primary: true),
                 PluginUiButton(
                   id: 'drop',
@@ -4956,12 +4997,12 @@ void main() {
           );
           expect(justifyRow.mainAxisAlignment, MainAxisAlignment.spaceBetween);
 
-          // Row expands PluginUiInput beside PluginUiButton in both.
-          final inputExpanded = find.ancestor(
-            of: find.byType(Input),
+          // Row expands PluginUiSelect beside PluginUiButton in both.
+          final selectExpanded = find.ancestor(
+            of: find.byType(InputDropdown<String>),
             matching: find.byType(Expanded),
           );
-          expect(inputExpanded, findsOneWidget);
+          expect(selectExpanded, findsOneWidget);
 
           // ListTile shows chevron when actionable without trailingText and
           // renders trailingText with UIs.text12Grey in both.
@@ -5002,8 +5043,18 @@ void main() {
           columns: 2,
           spacing: 8,
           children: [
-            PluginUiInput(id: 'host', label: 'Host', value: ''),
-            PluginUiInput(id: 'port', label: 'Port', value: ''),
+            PluginUiSelect(
+              id: 'host',
+              label: 'Host',
+              value: 'a',
+              options: [PluginUiOption(value: 'a', label: 'A')],
+            ),
+            PluginUiSelect(
+              id: 'port',
+              label: 'Port',
+              value: '22',
+              options: [PluginUiOption(value: '22', label: '22')],
+            ),
           ],
         );
 
@@ -5044,11 +5095,12 @@ void main() {
             find.descendant(of: gridFinder, matching: find.byType(Wrap)),
             findsNothing,
           );
-          final rows = tester
-              .widgetList<Row>(
-                find.descendant(of: gridFinder, matching: find.byType(Row)),
-              )
-              .toList();
+          final gridColumn = tester.widget<Column>(
+            find
+                .descendant(of: gridFinder, matching: find.byType(Column))
+                .first,
+          );
+          final rows = gridColumn.children.whereType<Row>().toList();
           if (expectedRows == 0) {
             expect(rows, isEmpty);
           } else {

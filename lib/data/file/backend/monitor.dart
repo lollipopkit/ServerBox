@@ -347,7 +347,7 @@ class MonitorFileBackend extends FileBackend {
   static const _agentStagingMark = '.sbm-part-';
 
   @override
-  Future<void> chmod(String path, int mode) {
+  Future<void> chmod(String path, int mode) async {
     if (!_permissions) {
       throw UnsupportedError('This Monitor does not expose file permissions');
     }

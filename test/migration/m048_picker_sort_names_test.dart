@@ -45,8 +45,11 @@ void main() {
 
     expect(Stores.setting.get<Object>('sshPageSortBy'), 'added');
     expect(Stores.setting.get<Object>('remoteDesktopSortBy'), 'name');
-    expect(Stores.setting.sshPageSortBy.fetch(), 'added');
-    expect(Stores.setting.remoteDesktopSortBy.fetch(), 'name');
+    expect(Stores.setting.sshPageSortBy.fetch(), ServerPickerSortField.added);
+    expect(
+      Stores.setting.remoteDesktopSortBy.fetch(),
+      ServerPickerSortField.name,
+    );
     expect(Stores.setting.lastUpdateTs, beforeTs);
   });
 
@@ -115,8 +118,11 @@ void main() {
       // Both picker sort settings written as ints by v47 are converted to enum names.
       expect(Stores.setting.get<Object>('sshPageSortBy'), 'added');
       expect(Stores.setting.get<Object>('remoteDesktopSortBy'), 'name');
-      expect(Stores.setting.sshPageSortBy.fetch(), 'added');
-      expect(Stores.setting.remoteDesktopSortBy.fetch(), 'name');
+      expect(Stores.setting.sshPageSortBy.fetch(), ServerPickerSortField.added);
+      expect(
+        Stores.setting.remoteDesktopSortBy.fetch(),
+        ServerPickerSortField.name,
+      );
       expect(
         ServerPickerSortPref(
           sortBy: Stores.setting.sshPageSortBy,

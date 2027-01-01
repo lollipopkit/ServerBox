@@ -49,7 +49,25 @@ final _keyboardInteractiveResponses = <int, Completer<List<String>?>>{};
 
 final _hostKeyResponses = <int, Completer<bool>>{};
 
-class TransferKeyboardInteractivePrompt {
+/// Sealed protocol for messages sent from the transfer worker isolate back to
+/// the main isolate.
+sealed class TransferWorkerMessage {
+  const TransferWorkerMessage();
+}
+
+/// Sealed protocol for messages sent from the main isolate to the transfer
+/// worker isolate.
+sealed class TransferHostMessage {
+  const TransferHostMessage();
+}
+
+final class TransferStartJob extends TransferHostMessage {
+  final FileTransfer job;
+
+  const TransferStartJob(this.job);
+}
+
+final class TransferKeyboardInteractivePrompt extends TransferWorkerMessage {
   final int id;
   final Spi spi;
   final SSHUserInfoRequest request;
@@ -69,7 +87,7 @@ class TransferKeyboardInteractivePrompt {
   });
 }
 
-class TransferKeyboardInteractiveResponse {
+final class TransferKeyboardInteractiveResponse extends TransferHostMessage {
   final int id;
   final List<String>? responses;
 
@@ -79,7 +97,7 @@ class TransferKeyboardInteractiveResponse {
   });
 }
 
-class TransferHostKeyPrompt {
+final class TransferHostKeyPrompt extends TransferWorkerMessage {
   final int id;
   final HostKeyPromptInfo info;
 
@@ -88,13 +106,13 @@ class TransferHostKeyPrompt {
 
 /// The dial that asked prompt `id` ([TransferHostKeyPrompt],
 /// [TransferKeyboardInteractivePrompt]) was cancelled.
-class TransferPromptWithdrawn {
+final class TransferPromptWithdrawn extends TransferWorkerMessage {
   final int id;
 
   const TransferPromptWithdrawn(this.id);
 }
 
-class TransferHostKeyResponse {
+final class TransferHostKeyResponse extends TransferHostMessage {
   final int id;
   final bool accepted;
 
@@ -103,7 +121,7 @@ class TransferHostKeyResponse {
 
 /// Typed notifications delivered from a transfer execution (worker isolate or
 /// inline copy) to [FileTransferStatus.onNotify].
-sealed class TransferEvent {
+sealed class TransferEvent extends TransferWorkerMessage {
   const TransferEvent();
 }
 
@@ -178,7 +196,7 @@ final class TransferLeftOut extends TransferEvent {
 /// way back is recorded first and a cancellation can still refuse; empty once
 /// the tree is back or gone. [id] is set on the question, which
 /// [TransferAsideAnswer] answers.
-class TransferAside {
+final class TransferAside extends TransferWorkerMessage {
   const TransferAside(this.aside, this.target, {this.id});
 
   final String aside;
@@ -186,7 +204,7 @@ class TransferAside {
   final int? id;
 }
 
-class TransferAsideAnswer {
+final class TransferAsideAnswer extends TransferHostMessage {
   const TransferAsideAnswer({required this.id, required this.proceed});
 
   final int id;
@@ -212,7 +230,7 @@ Future<bool> _askAside(SendPort mainSendPort, String aside, String target) async
   }
 }
 
-class TransferHostKeyAccepted {
+final class TransferHostKeyAccepted extends TransferWorkerMessage {
   final String storageKey;
 
   /// OpenSSH-style, `SHA256:<base64-without-padding>` — the same string
@@ -476,17 +494,18 @@ class FileTransferWorker {
     _exitPort = exitPort;
     _ready = ready;
 
-    receivePort.listen((dynamic data) {
-      if (data case ('tailscaleConnOpened', final int connId)) {
-        if (_disposed) {
-          TailscaleNativeBindings.tryLoad()?.connClose(connId);
-        } else {
-          _tailscaleConnIds.add(connId);
+    receivePort.listen((Object? data) {
+      if (data is TailscaleConnLifecycleEvent) {
+        switch (data) {
+          case TailscaleConnOpened(:final connId):
+            if (_disposed) {
+              TailscaleNativeBindings.tryLoad()?.connClose(connId);
+            } else {
+              _tailscaleConnIds.add(connId);
+            }
+          case TailscaleConnClosed(:final connId):
+            _tailscaleConnIds.remove(connId);
         }
-        return;
-      }
-      if (data case ('tailscaleConnClosed', final int connId)) {
-        _tailscaleConnIds.remove(connId);
         return;
       }
       if (_disposed) return;
@@ -500,7 +519,7 @@ class FileTransferWorker {
       unawaited(mainMessageHandler(data, sendPort));
     });
 
-    errorPort.listen((dynamic message) {
+    errorPort.listen((Object? message) {
       if (_disposed) return;
       final TransferWorkerException error;
       StackTrace? stackTrace;
@@ -518,7 +537,7 @@ class FileTransferWorker {
       onNotify(TransferFailedEvent(error));
     });
 
-    exitPort.listen((dynamic _) {
+    exitPort.listen((Object? _) {
       final wasDisposed = _disposed;
       _isolate = null;
       if (wasDisposed) {
@@ -568,7 +587,7 @@ class FileTransferWorker {
 
     final isolateSendPort = await ready.future;
     if (_disposed || isolateSendPort == null) return;
-    isolateSendPort.send(job);
+    isolateSendPort.send(TransferStartJob(job));
   }
 
   /// Questions from the worker still open, by prompt id.
@@ -576,9 +595,20 @@ class FileTransferWorker {
 
   /// Handles prompts and notifications sent by the worker isolate.
   Future<void> mainMessageHandler(
-    dynamic data,
+    Object? data,
     SendPort isolateSendPort,
   ) async {
+    if (data is! TransferWorkerMessage) {
+      if (data != null) {
+        _terminalNotified = true;
+        onNotify(
+          TransferFailedEvent(
+            TransferWorkerException('unexpected worker message: $data'),
+          ),
+        );
+      }
+      return;
+    }
     switch (data) {
       case TransferPromptWithdrawn(:final id):
         _promptCancels.remove(id)?.cancel();
@@ -660,15 +690,6 @@ class FileTransferWorker {
         }
         onNotify(event);
         return;
-      default:
-        if (data != null) {
-          _terminalNotified = true;
-          onNotify(
-            TransferFailedEvent(
-              TransferWorkerException('unexpected worker message: $data'),
-            ),
-          );
-        }
     }
   }
 }
@@ -687,7 +708,7 @@ void _transferIsolateMain(SendPort mainSendPort) {
   NativeTailscaleEngine.connLifecyclePort = mainSendPort;
   final workerReceivePort = ReceivePort();
   mainSendPort.send(workerReceivePort.sendPort);
-  workerReceivePort.listen((dynamic data) {
+  workerReceivePort.listen((Object? data) {
     unawaited(
       isolateMessageHandler(data, mainSendPort, onJobDone: workerReceivePort.close),
     );
@@ -696,12 +717,15 @@ void _transferIsolateMain(SendPort mainSendPort) {
 
 /// Runs transfer jobs received from the main isolate.
 Future<void> isolateMessageHandler(
-  dynamic data,
+  Object? data,
   SendPort mainSendPort, {
   void Function()? onJobDone,
 }) async {
+  if (data is! TransferHostMessage) {
+    throw TransferWorkerException('unknown event: $data');
+  }
   switch (data) {
-    case final FileTransfer job:
+    case TransferStartJob(:final job):
       try {
         // AES-GCM in pointycastle runs at 1.9 MiB/s (lollipopkit/dartssh2#19),
         // and a transfer is this isolate's whole job.
@@ -747,8 +771,6 @@ Future<void> isolateMessageHandler(
       if (completer != null && !completer.isCompleted) {
         completer.complete(response.accepted);
       }
-    default:
-      throw TransferWorkerException('unknown event: $data');
   }
 }
 

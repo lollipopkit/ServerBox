@@ -6,6 +6,8 @@ import 'package:dio/dio.dart';
 import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/tailscale/errors.dart';
+import 'package:server_box/data/file/backend/scp_protocol.dart'
+    show ScpException;
 import 'package:server_box/data/model/app/error.dart';
 
 /// What a failed file operation actually means.
@@ -100,6 +102,10 @@ FileIssue classifyFileError(Object? error) => switch (error) {
     _ => FileIssue.unknown,
   },
   DioException() => FileIssue.unknown,
+  ScpException(:final cause?) =>
+    classifyFileError(cause) == FileIssue.timeout
+        ? FileIssue.timeout
+        : FileIssue.unknown,
   _ => _classifyText('$error'),
 };
 

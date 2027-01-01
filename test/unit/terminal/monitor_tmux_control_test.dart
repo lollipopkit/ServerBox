@@ -686,4 +686,21 @@ void main() {
     RouteDialService.onNetworkChanged();
     await expectLater(backend.ping(), throwsA(anything));
   });
+
+  test('openTmuxControl and execute reject asynchronously rather than throwing synchronously', () async {
+    final spi = seedMonitorServer(
+      id: 'srv-async-err',
+      name: 'async-err',
+      url: 'http://127.0.0.1:${server.port}',
+      allowInsecure: true,
+    );
+    final backend = MonitorShellBackend.forServer(spi, supportsTmux: true);
+    addTearDown(backend.close);
+
+    final badTmux = backend.openTmuxControl(width: 80, height: 24);
+    await expectLater(badTmux, throwsArgumentError);
+
+    final badExec = backend.execute('id', width: 80, height: 24);
+    await expectLater(badExec, throwsUnsupportedError);
+  });
 }

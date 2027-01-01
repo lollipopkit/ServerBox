@@ -105,7 +105,7 @@ void main() {
     );
   });
 
-  group('AgentSshTarget.fromArguments', () {
+  group('AgentTarget.fromArguments', () {
     AgentCommand shell(Map<String, Object?> arguments) => AgentCommand(
       id: 'call-1',
       command: 'uptime',
@@ -114,7 +114,7 @@ void main() {
     );
 
     test('a named server resolves to that server', () {
-      final target = AgentSshTarget.fromArguments(
+      final target = AgentTarget.fromArguments(
         shell({'server_id': 'server-a', 'command': 'uptime'}),
       );
 
@@ -124,7 +124,7 @@ void main() {
 
     test('a call that names no machine is refused', () {
       expect(
-        () => AgentSshTarget.fromArguments(shell({'command': 'uptime'})),
+        () => AgentTarget.fromArguments(shell({'command': 'uptime'})),
         throwsA(isA<LlmException>()),
       );
     });
@@ -133,7 +133,7 @@ void main() {
       // The model filling the field with whitespace to satisfy the schema must
       // not read as "the server called ' '".
       expect(
-        () => AgentSshTarget.fromArguments(
+        () => AgentTarget.fromArguments(
           shell({'server_id': '   ', 'command': 'uptime'}),
         ),
         throwsA(isA<LlmException>()),
@@ -151,7 +151,7 @@ void main() {
     );
 
     test('a session id resolves to an ad-hoc connection', () {
-      final target = AgentSshTarget.fromArguments(
+      final target = AgentTarget.fromArguments(
         shell({'session_id': 'sess-1', 'command': 'uptime'}),
       );
 
@@ -162,7 +162,7 @@ void main() {
     test('naming both machines is refused rather than resolved', () {
       // Picking one would run the command somewhere nobody chose.
       expect(
-        () => AgentSshTarget.fromArguments(
+        () => AgentTarget.fromArguments(
           shell({
             'server_id': 'server-a',
             'session_id': 'sess-1',
@@ -176,7 +176,7 @@ void main() {
     test('an explicit null session id still names the server', () {
       // Older stored calls and non-conforming providers may still send JSON
       // null. Treat it like the empty placeholder instead of crashing.
-      final target = AgentSshTarget.fromArguments(
+      final target = AgentTarget.fromArguments(
         shell({
           'server_id': 'server-a',
           'session_id': null,
@@ -188,7 +188,7 @@ void main() {
     });
 
     test('an explicit null server id still names the ad-hoc session', () {
-      final target = AgentSshTarget.fromArguments(
+      final target = AgentTarget.fromArguments(
         shell({'server_id': null, 'session_id': 'sess-1', 'command': 'uptime'}),
       );
 
@@ -197,7 +197,7 @@ void main() {
 
     test('two explicit null identifiers still name no machine', () {
       expect(
-        () => AgentSshTarget.fromArguments(
+        () => AgentTarget.fromArguments(
           shell({'server_id': null, 'session_id': null, 'command': 'uptime'}),
         ),
         throwsA(isA<LlmException>()),
@@ -476,7 +476,7 @@ void main() {
     );
 
     test('the reserved id names this machine, not a server', () {
-      final target = AgentSshTarget.fromArguments(
+      final target = AgentTarget.fromArguments(
         shell({
           'server_id': LocalDevice.id,
           'command': 'uname -a',

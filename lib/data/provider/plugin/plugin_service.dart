@@ -11,7 +11,6 @@ import 'package:flutter/foundation.dart' show ValueNotifier, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 import 'package:server_box/core/local/device.dart';
-import 'package:server_box/core/monitor/http.dart';
 import 'package:server_box/core/plugin/plugin_backup.dart';
 import 'package:server_box/core/plugin/plugin_bundled.dart';
 import 'package:server_box/core/plugin/plugin_catalog.dart';
@@ -114,7 +113,7 @@ final class PluginService implements PluginDownloadClient {
           isLocalOffered ??
           () => getIt.isRegistered<SettingStore>() && LocalDevice.isOffered,
       deniedPluginsFor: _deniedPluginsFor,
-      residentScopeFor: _residentScopeFor,
+      residentScopeFor: targetIdentityFor,
       syncMetricRevision: _syncMetricRevision,
       log: _log,
     );
@@ -1147,7 +1146,7 @@ final class PluginService implements PluginDownloadClient {
         kind: kind,
         method: method,
         argsJson: jsonEncode(args),
-        scope: _residentScopeFor(container, serverId),
+        scope: targetIdentityFor(container, serverId),
         targetId: serverId,
         locale: resolveHostLocale(locale),
       ),
@@ -1189,7 +1188,7 @@ final class PluginService implements PluginDownloadClient {
         jsonEncode(args),
         cancel,
         hostCall,
-        scope: _residentScopeFor(container, effectiveServerId),
+        scope: targetIdentityFor(container, effectiveServerId),
         targetId: effectiveServerId,
         locale: resolveHostLocale(locale),
       ),
@@ -1241,7 +1240,7 @@ final class PluginService implements PluginDownloadClient {
         arguments,
         cancel,
         hostCall,
-        scope: _residentScopeFor(container, serverId),
+        scope: targetIdentityFor(container, serverId),
         serverId: serverId,
         locale: resolveHostLocale(locale),
         expectedGeneration: expectedGeneration,
@@ -1283,6 +1282,7 @@ final class PluginService implements PluginDownloadClient {
     )
     call,
     PluginSudoPrompt? sudoPrompt,
+    PluginJobLineCallback? onJobLine,
     PluginCancelHandle? cancel,
     bool unattended = false,
   }) async {
@@ -1301,7 +1301,13 @@ final class PluginService implements PluginDownloadClient {
       );
       throw err;
     }
+    if (cancel?.isCancelled ?? false) {
+      throw const ffi.PluginBridgeError.cancelled();
+    }
     if (!_initialized) await init();
+    if (cancel?.isCancelled ?? false) {
+      throw const ffi.PluginBridgeError.cancelled();
+    }
     final startTargetIdentity = targetIdentityFor(container, serverId);
     final sw = Stopwatch()..start();
     final hostCalls = <String, int>{};
@@ -1314,6 +1320,7 @@ final class PluginService implements PluginDownloadClient {
           serverId: serverId,
           call: hostCall,
           sudoPrompt: unattended ? null : sudoPrompt,
+          onJobLine: onJobLine,
           cancel: cancel,
           hostCallCounts: hostCalls,
           expectedTargetIdentity: startTargetIdentity,
@@ -1399,11 +1406,6 @@ final class PluginService implements PluginDownloadClient {
     }
     return targetIdentityForState(state, serverId);
   }
-
-  static String? _residentScopeFor(
-    ProviderContainer container,
-    String? serverId,
-  ) => targetIdentityFor(container, serverId);
 
   /// Releases idle resident Wasmtime Stores older than [maxAge] (or all idle
   /// Stores when `maxAge == Duration.zero`) to reclaim memory on backgrounding
@@ -1913,76 +1915,27 @@ final class PluginService implements PluginDownloadClient {
     PluginJobLineCallback? onLine,
   }) {
     final cancel = _ffi.createCancelHandle();
-    final future = () async {
-      if (cancel.isCancelled) {
-        throw const ffi.PluginBridgeError.cancelled();
-      }
-      if (serverId != null &&
-          serverId.isNotEmpty &&
-          !isServerAllowed(pluginId, serverId)) {
-        final err = ffi.PluginBridgeError.permissionDenied(
-          permission: 'server:$serverId',
-        );
-        diagnostics.recordCall(
+    final future = _recorded(
+      container: container,
+      pluginId: pluginId,
+      serverId: serverId,
+      entryPoint: 'job.$method',
+      sudoPrompt: sudoPrompt,
+      onJobLine: onLine,
+      cancel: cancel,
+      call: (hostCall) => _ffi.invokeCancellable(
+        ffi.PluginInvokeRequest(
           pluginId: pluginId,
-          serverId: serverId,
-          entryPoint: 'job.$method',
-          durationMs: 0,
-          errorKind: err.runtimeType.toString(),
-        );
-        throw err;
-      }
-      await init();
-      if (cancel.isCancelled) {
-        throw const ffi.PluginBridgeError.cancelled();
-      }
-      final startTargetIdentity = targetIdentityFor(container, serverId);
-      final sw = Stopwatch()..start();
-      final hostCalls = <String, int>{};
-      String? errorKind;
-      try {
-        return await _ffi.invokeCancellable(
-          ffi.PluginInvokeRequest(
-            pluginId: pluginId,
-            kind: ffi.PluginExportKind.job,
-            method: method,
-            argsJson: jsonEncode(args),
-            targetId: serverId,
-            locale: resolveHostLocale(locale),
-          ),
-          cancel,
-          (call) => handleHostCall(
-            container: container,
-            pluginId: pluginId,
-            serverId: serverId,
-            call: call,
-            sudoPrompt: sudoPrompt,
-            onJobLine: onLine,
-            cancel: cancel,
-            hostCallCounts: hostCalls,
-            expectedTargetIdentity: startTargetIdentity,
-          ),
-        );
-      } on ffi.PluginBridgeError catch (e) {
-        errorKind = e.runtimeType.toString();
-        _emitDevLog(pluginId, 'error', 'job.$method: $e');
-        rethrow;
-      } catch (e) {
-        errorKind = e.runtimeType.toString();
-        rethrow;
-      } finally {
-        sw.stop();
-        diagnostics.recordCall(
-          pluginId: pluginId,
-          serverId: serverId,
-          entryPoint: 'job.$method',
-          durationMs: sw.elapsedMilliseconds,
-          errorKind: errorKind,
-          hostCalls: hostCalls,
-        );
-        _syncMetricRevision(container, serverId);
-      }
-    }();
+          kind: ffi.PluginExportKind.job,
+          method: method,
+          argsJson: jsonEncode(args),
+          targetId: serverId,
+          locale: resolveHostLocale(locale),
+        ),
+        cancel,
+        hostCall,
+      ),
+    );
     return (cancel: cancel, result: future);
   }
 
@@ -2010,33 +1963,4 @@ final class PluginService implements PluginDownloadClient {
     expectedTargetIdentity: expectedTargetIdentity,
     unattended: unattended,
   );
-
-  /// Maps Monitor's `/api/v1/apps/{id}/schedules*` HTTP response into the
-  /// corresponding [`ffi.PluginHostReply`], preserving structured error codes.
-  static ffi.PluginHostReply mapMonitorScheduleReply(
-    MonitorPluginScheduleResponse resp, {
-    bool unitReply = false,
-  }) => PluginCapabilityBridge.mapMonitorScheduleReply(
-    resp,
-    unitReply: unitReply,
-  );
-
-  /// Delegates to [PluginCapabilityBridge.resolveExecIdentityForRoot].
-  @visibleForTesting
-  static Future<({bool isRoot, String? user})> resolveExecIdentityForRoot(
-    CommandExec exec, {
-    Spi? spi,
-    Future<void>? cancel,
-    Duration? probeTimeout,
-  }) => PluginCapabilityBridge.resolveExecIdentityForRoot(
-    exec,
-    spi: spi,
-    cancel: cancel,
-    probeTimeout: probeTimeout,
-  );
-
-  /// Delegates to [PluginCapabilityBridge.argvCommand].
-  @visibleForTesting
-  static String argvCommand(List<String> argv) =>
-      PluginCapabilityBridge.argvCommand(argv);
 }

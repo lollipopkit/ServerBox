@@ -640,6 +640,23 @@ void main() {
       }
     });
   });
+
+  test('chmod rejects asynchronously with UnsupportedError when permissions are disabled', () async {
+    final fx = monitorServerFixture(
+      id: 'srv-noperm',
+      name: 'srv',
+      url: 'http://127.0.0.1:1',
+      pwd: 'password',
+    );
+    final backend = MonitorFileBackend.forServer(
+      fx.spi,
+      graph: fx.graph,
+      permissions: false,
+    );
+    addTearDown(backend.close);
+    final future = backend.chmod('/srv/file', 0x1a4);
+    await expectLater(future, throwsUnsupportedError);
+  });
 }
 
 Future<HttpServer> _serve(

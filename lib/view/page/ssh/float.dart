@@ -216,7 +216,7 @@ extension _Utils on _FloatTerminalState {
       bypassMosh: widget.session.bypassMosh,
       agentCapabilities: server?.agentCapabilities,
     );
-    return Stores.setting.virtualKeys(persistRepairs: false)
+    return Stores.setting.virtualKeys()
         .where((key) => !disabled.contains(key.name))
         .where(
           (key) => key.worksOn(

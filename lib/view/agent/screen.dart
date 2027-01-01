@@ -152,7 +152,6 @@ abstract final class AgentScreen {
     '/process': 'the processes',
     '/services': 'the systemd services',
     '/files/transfers': 'the transfer list',
-    '/sftp': 'the files',
     '/files/server': 'the files',
   };
 

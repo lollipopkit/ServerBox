@@ -118,9 +118,7 @@ class ServersNotifier extends _$ServersNotifier {
     _tellPluginsServersChanged(added: addedIds, removed: removedIds);
     state = newState;
     if (force) {
-      try {
-        ref.read(serverLifecycleProvider).notifyDependenciesInvalidated();
-      } catch (_) {}
+      ref.read(serverLifecycleProvider).notifyDependenciesInvalidated();
     }
     if (refreshConnections) {
       await ref.read(serverLifecycleProvider).requestRefresh();
@@ -978,13 +976,9 @@ class ServersNotifier extends _$ServersNotifier {
         old.id != newSpi.id ||
         old.dialMode != newSpi.dialMode ||
         !listEquals(old.routes, newSpi.routes)) {
-      try {
-        ref
-            .read(serverLifecycleProvider)
-            .notifyServerRouteChanged(old.id, clearFocus: old.id != newSpi.id);
-      } catch (e, s) {
-        Loggers.app.warning('Clear plugin metrics for server ${old.id}', e, s);
-      }
+      ref
+          .read(serverLifecycleProvider)
+          .notifyServerRouteChanged(old.id, clearFocus: old.id != newSpi.id);
       TryLimiter.reset(newSpi.id);
       if (!newManualDisconnected.contains(newSpi.id) &&
           !_awaitsCommandApproval(newSpi)) {
@@ -992,11 +986,9 @@ class ServersNotifier extends _$ServersNotifier {
       }
     }
     for (final sid in indirectIds) {
-      try {
-        ref
-            .read(serverLifecycleProvider)
-            .notifyDependenciesInvalidated(serverId: sid);
-      } catch (_) {}
+      ref
+          .read(serverLifecycleProvider)
+          .notifyDependenciesInvalidated(serverId: sid);
       final dep = newServers[sid];
       if (dep != null &&
           !newManualDisconnected.contains(sid) &&
@@ -1183,11 +1175,7 @@ class ServersNotifier extends _$ServersNotifier {
       } catch (e, s) {
         Loggers.app.warning('Clear auxiliary data for server $id', e, s);
       }
-      try {
-        lifecycle.notifyServerDeleted(id);
-      } catch (e, s) {
-        Loggers.app.warning('Notify server deleted hooks for server $id', e, s);
-      }
+      lifecycle.notifyServerDeleted(id);
       try {
         Stores.setting.serverOrder.put(newOrder());
       } catch (e, s) {

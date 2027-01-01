@@ -28,7 +28,6 @@ import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/monitor/monitor_access.dart';
 import 'package:server_box/data/model/server/monitor/monitor_capabilities.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/data/provider/plugin/plugins.dart';
 import 'package:server_box/data/store/local_vault_service.dart';
 import 'package:server_box/data/terminal/monitor_terminal.dart';
 import 'package:server_box/data/terminal/redrawing_shell.dart';
@@ -42,7 +41,6 @@ import 'package:server_box/data/terminal/terminal_title.dart';
 import 'package:server_box/data/terminal/tmux/terminal_tmux_state.dart';
 import 'package:server_box/data/terminal/tmux/tmux_control_shell_session.dart';
 import 'package:server_box/data/terminal/tmux/tmux_ids.dart';
-import 'package:server_box/src/rust/api/plugin.dart' as ffi_plugin;
 import 'package:xterm_plus/core.dart';
 import 'package:xterm_plus/ui.dart' show TerminalPredictionOverlay;
 
@@ -189,6 +187,17 @@ class TerminalSession {
   /// Whether plugins hear of it: a console is a machine's, not a shell.
   bool get _isShell => source is! ConsoleSource;
 
+  /// Optional lifecycle hooks registered by higher-level bridges (such as
+  /// plugins) so `TerminalSession` stays acyclic with feature providers.
+  static void Function(String? serverId)? onSessionOpened;
+  static void Function(String? serverId)? onSessionClosed;
+  static void Function({
+    required String? serverId,
+    required int? exitCode,
+    required int durationMs,
+  })?
+  onCommandFinished;
+
   /// The server a plugin knows this terminal's shell by; null for an unnamed
   /// local shell (`LocalSource`). Configured local servers keep `spi.id` so
   /// per-server plugin scopes and server lifecycle events match.
@@ -209,12 +218,10 @@ class TerminalSession {
           rawCode != null && rawCode >= -0x80000000 && rawCode <= 0x7fffffff
           ? rawCode
           : null;
-      tellPlugins(
-        ffi_plugin.PluginHookEvent.commandFinished(
-          serverId: _pluginServerId,
-          exitCode: exitCode,
-          durationMs: end.ran.inMilliseconds.clamp(0, 0xffffffff),
-        ),
+      onCommandFinished?.call(
+        serverId: _pluginServerId,
+        exitCode: exitCode,
+        durationMs: end.ran.inMilliseconds.clamp(0, 0xffffffff),
       );
     }
   }
@@ -1064,9 +1071,7 @@ class TerminalSession {
     if (_disposed) return;
     if (_isShell && !_told) {
       _told = true;
-      tellPlugins(
-        ffi_plugin.PluginHookEvent.sessionOpened(serverId: _pluginServerId),
-      );
+      onSessionOpened?.call(_pluginServerId);
     }
     // The new shell starts on a clear main screen, in the terminal's default
     // colors and modes: the last one's, a tmux pane's included, are not its.
@@ -1610,9 +1615,7 @@ class TerminalSession {
     moshLinkStatus.dispose();
     unawaited(tmux.disposeClient());
     if (wasTold) {
-      tellPlugins(
-        ffi_plugin.PluginHookEvent.sessionClosed(serverId: _pluginServerId),
-      );
+      onSessionClosed?.call(_pluginServerId);
     }
   }
 

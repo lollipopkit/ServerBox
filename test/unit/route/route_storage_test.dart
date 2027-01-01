@@ -20,6 +20,7 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/store/sync_records.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import '../../helpers/route_fixture.dart';
 import '../../helpers/test_db.dart';
 
 void main() {
@@ -1365,6 +1366,157 @@ void main() {
     );
     expect(Stores.node.fetch().any((n) => n.id == incoming.id), isFalse);
     expect(Stores.node.fetchOneRaw(incoming.id), isNull);
+  });
+
+  test('EntityStore finishWrite drops caches on notify: false, fires single ServerStore.put notify, and defers outer tx mutations', () async {
+    // 1. ServerStore.put emits a single notification per commit.
+    var serverNotifies = 0;
+    final srvSub = Stores.server.watch().listen((_) => serverNotifies++);
+    addTearDown(srvSub.cancel);
+    final srv = seedSshServer(id: 'srv-single-put', name: 'SinglePut', host: '10.0.0.9');
+    await Future<void>.delayed(Duration.zero);
+    serverNotifies = 0;
+    Stores.server.put(srv.copyWith(name: 'SinglePut2'));
+    await Future<void>.delayed(Duration.zero);
+    expect(serverNotifies, 1);
+
+    // 2. Outer transaction rollback for ServerStore.deleteById & replaceAllLegacy.
+    serverNotifies = 0;
+    expect(
+      () => runStoreTransaction(() {
+        Stores.server.deleteById('srv-single-put');
+        expect(Stores.server.fetchOneRaw('srv-single-put'), isNull);
+        throw StateError('rollback server delete');
+      }),
+      throwsStateError,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(serverNotifies, 0);
+    expect(Stores.server.fetchOneRaw('srv-single-put'), isNotNull);
+
+    expect(
+      () => runStoreTransaction(() {
+        Stores.server.replaceAllLegacy(const []);
+        expect(Stores.server.fetch(), isEmpty);
+        throw StateError('rollback replaceAllLegacy');
+      }),
+      throwsStateError,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(serverNotifies, 0);
+    expect(Stores.server.fetchOneRaw('srv-single-put'), isNotNull);
+
+    // Clean up server so NodeStore.replaceAll/clear have no FK references.
+    Stores.server.deleteById('srv-single-put', notify: false);
+    expect(Stores.server.fetchOneRaw('srv-single-put'), isNull);
+
+    // 3. deleteById / replaceAll with notify: false still drop caches immediately.
+    const n1 = ProxyNode(
+      id: 'p-nf-1',
+      name: 'Nf1',
+      type: ProxyType.socks5,
+      host: '127.0.0.1',
+      port: 1090,
+    );
+    const n2 = ProxyNode(
+      id: 'p-nf-2',
+      name: 'Nf2',
+      type: ProxyType.socks5,
+      host: '127.0.0.1',
+      port: 1091,
+    );
+    Stores.node.put(n1);
+    expect(Stores.node.fetch().any((n) => n.id == 'p-nf-1'), isTrue);
+    var nodeNotifies = 0;
+    final nodeSub = Stores.node.watch().listen((_) => nodeNotifies++);
+    addTearDown(nodeSub.cancel);
+    await Future<void>.delayed(Duration.zero);
+    nodeNotifies = 0;
+
+    Stores.node.deleteById('p-nf-1', notify: false);
+    await Future<void>.delayed(Duration.zero);
+    expect(nodeNotifies, 0);
+    expect(Stores.node.fetch().any((n) => n.id == 'p-nf-1'), isFalse);
+
+    Stores.node.replaceAll([n2], notify: false);
+    await Future<void>.delayed(Duration.zero);
+    expect(nodeNotifies, 0);
+    expect(Stores.node.fetch().map((n) => n.id), contains('p-nf-2'));
+
+    // 4. Outer transaction rollback suppresses notifications and drops dirty caches
+    // for deleteById, clear, and replaceAll.
+    expect(
+      () => runStoreTransaction(() {
+        Stores.node.deleteById('p-nf-2');
+        expect(Stores.node.fetch().any((n) => n.id == 'p-nf-2'), isFalse);
+        throw StateError('rollback delete');
+      }),
+      throwsStateError,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(nodeNotifies, 0);
+    expect(Stores.node.fetch().any((n) => n.id == 'p-nf-2'), isTrue);
+
+    expect(
+      () => runStoreTransaction(() {
+        Stores.node.replaceAll(const []);
+        expect(Stores.node.fetch(), isEmpty);
+        throw StateError('rollback replaceAll');
+      }),
+      throwsStateError,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(nodeNotifies, 0);
+    expect(Stores.node.fetch().any((n) => n.id == 'p-nf-2'), isTrue);
+
+    await expectLater(
+      () async => runStoreTransaction(() {
+        // ignore: discarded_futures
+        Stores.node.clear();
+        expect(Stores.node.fetch(), isEmpty);
+        throw StateError('rollback clear');
+      }),
+      throwsStateError,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(nodeNotifies, 0);
+    expect(Stores.node.fetch().any((n) => n.id == 'p-nf-2'), isTrue);
+
+    // 5. TailscaleAccountStore.deleteById(notify: false) drops NodeStore cache
+    // without emitting notifications, and rolls back cleanly inside an outer tx.
+    const tsAcc = TailscaleAccount(
+      id: 'ts-acc-nf',
+      name: 'TS NF',
+      authMode: TailscaleAuthMode.authKey,
+      authKey: 'tskey-auth-nf',
+    );
+    const tsNode = TailscaleNode(
+      id: 'ts-node-nf',
+      name: 'TS Node NF',
+      accountId: 'ts-acc-nf',
+    );
+    Stores.tailscaleAccount.put(tsAcc);
+    Stores.node.put(tsNode);
+    expect(Stores.node.fetchOne('ts-node-nf'), isNotNull);
+    await Future<void>.delayed(Duration.zero);
+    nodeNotifies = 0;
+
+    expect(
+      () => runStoreTransaction(() {
+        Stores.tailscaleAccount.deleteById('ts-acc-nf');
+        expect(Stores.node.fetchOne('ts-node-nf'), isNull);
+        throw StateError('rollback ts account delete');
+      }),
+      throwsStateError,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(nodeNotifies, 0);
+    expect(Stores.node.fetchOne('ts-node-nf'), isNotNull);
+
+    Stores.tailscaleAccount.deleteById('ts-acc-nf', notify: false);
+    await Future<void>.delayed(Duration.zero);
+    expect(nodeNotifies, 0);
+    expect(Stores.node.fetchOne('ts-node-nf'), isNull);
   });
 
   group('polymorphic NodeStore.merge teardown and shared node_cleanup helpers', () {

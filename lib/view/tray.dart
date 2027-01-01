@@ -67,7 +67,7 @@ class TrayService with WidgetsBindingObserver {
   ValueListenable<String>? _localeListenable;
   ValueListenable<int>? _themeModeListenable;
   ValueListenable<bool>? _keepRunningListenable;
-  ValueListenable<String>? _dockIconModeListenable;
+  ValueListenable<DockIconMode>? _dockIconModeListenable;
   Window? _window;
   ListenerId? _windowListenerId;
   var _quitting = false;
@@ -173,7 +173,9 @@ class TrayService with WidgetsBindingObserver {
 
   void _syncDockIconMode() {
     if (!isMacOS) return;
-    unawaited(_invoke('setDockIconMode', Stores.setting.dockIconMode.fetch()));
+    unawaited(
+      _invoke('setDockIconMode', Stores.setting.dockIconMode.fetch().name),
+    );
   }
 
   void _resubscribe(ServersState state) {

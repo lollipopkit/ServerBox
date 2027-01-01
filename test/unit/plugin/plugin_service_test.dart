@@ -25,6 +25,7 @@ import 'package:server_box/core/plugin/plugin_web_preview.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/tailscale/errors.dart';
 import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/utils/privileged_exec.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/plugin/ui_node.dart';
@@ -91,6 +92,14 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     PluginCancelHandle cancel,
     FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall,
   )? onInvokeCancellable;
+  Future<ffi.PluginCommandAnswer> Function(
+    String id,
+    String command,
+    String arguments,
+    String? serverId,
+    BigInt? expectedGeneration,
+    String? expectedWasmDigest,
+  )? onRunAgentCommand;
 
   @override
   Future<void> init(String rootDir) async => initCalls++;
@@ -313,7 +322,20 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
     String? locale,
     BigInt? expectedGeneration,
     String? expectedWasmDigest,
-  }) async => const ffi.PluginCommandAnswer.done();
+  }) async {
+    final cb = onRunAgentCommand;
+    if (cb != null) {
+      return cb(
+        id,
+        command,
+        arguments,
+        serverId,
+        expectedGeneration,
+        expectedWasmDigest,
+      );
+    }
+    return const ffi.PluginCommandAnswer.done();
+  }
 
   @override
   Future<List<ffi.PluginSetting>> settings(
@@ -413,7 +435,7 @@ final class _FakeFfiAdapter implements PluginFfiAdapter {
 
 void main() {
   test('argvCommand runs under every sh, dash included', () async {
-    final command = PluginService.argvCommand(['printf', '%s|', "it's", r'$HOME', '-x']);
+    final command = PluginCapabilityBridge.argvCommand(['printf', '%s|', "it's", r'$HOME', '-x']);
     final shells = ['/bin/sh', if (File('/bin/dash').existsSync()) '/bin/dash'];
     for (final shell in shells) {
       final res = await Process.run(shell, ['-c', command]);
@@ -505,6 +527,35 @@ void main() {
       final reopened = PluginStore(tmp, maxStoreBytes: 64 * 1024, now: () => clock);
       expect(await reopened.get('lk.big', 'default', 'k'), big);
     });
+
+    test(
+      'zero/tight readTimeout/writeTimeout throws TimeoutException with no unhandled async errors',
+      () async {
+        final tightStore = PluginStore(
+          tmp,
+          maxStoreBytes: 64 * 1024,
+          now: () => clock,
+          readTimeout: Duration.zero,
+          writeTimeout: Duration.zero,
+        );
+        final unhandled = <Object>[];
+        await runZonedGuarded(
+          () async {
+            await expectLater(
+              tightStore.set('lk.timeout', 'default', 'k', bytes('v')),
+              throwsA(isA<TimeoutException>()),
+            );
+            await expectLater(
+              tightStore.get('lk.timeout', 'default', 'k'),
+              throwsA(isA<TimeoutException>()),
+            );
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          },
+          (error, _) => unhandled.add(error),
+        );
+        expect(unhandled, isEmpty);
+      },
+    );
 
     test('persists, serializes concurrent writes, and cleans up', () async {
       await Future.wait([
@@ -1206,81 +1257,150 @@ void main() {
   });
 
   group('PluginAgentTools', () {
-    test('builds valid tool names, filters disabled plugins, and maps effect by permissions', () {
-      ffi.PluginInfo makeInfo(
-        String id, {
-        required bool enabled,
-        required List<String> approved,
-      }) => ffi.PluginInfo(
-        id: id,
-        version: '1.0.0',
-        title: id,
-        description: null,
-        glyph: 'code',
-        tone: 'teal',
-        permissions: approved,
-        execAllow: const [],
-        httpAllow: const [],
-        os: const [],
-        approvedPermissions: approved,
-        pendingPermissions: const [],
-        signer: null,
-        wasmDigest: 'd',
-        generation: BigInt.one,
-        enabled: enabled,
-        isDev: false,
-        hasNativeUi: false,
-        hasServerCard: false,
-        hasProbes: false,
-        hasHooks: false,
-        subscribedHooks: const [],
-        hasWebUi: false,
-        hasSettings: false,
-        commands: const [],
-        hasDependencies: false,
-        methods: const [
-          ffi.PluginMethodInfo(
-            kind: ffi.PluginExportKind.api,
-            name: 'status',
-            params: [],
-          ),
-          ffi.PluginMethodInfo(
-            kind: ffi.PluginExportKind.ui,
-            name: 'spec',
-            params: [],
-          ),
-        ],
-        sourcePath: '/tmp/p',
-      );
+    ffi.PluginCommand makeAgentCmd(
+      String id, {
+      required String toolName,
+      bool destructive = false,
+      List<ffi.PluginCommandContext> contexts = const [
+        ffi.PluginCommandContext.global,
+        ffi.PluginCommandContext.server,
+      ],
+    }) => ffi.PluginCommand(
+      id: id,
+      title: id,
+      description: null,
+      icon: null,
+      contexts: contexts,
+      destructive: destructive,
+      args: const [],
+      tool: ffi.PluginCommandTool(
+        name: toolName,
+        description: 'Run $id',
+        schema: '{"type":"object","properties":{}}',
+      ),
+    );
 
-      final tools = PluginAgentTools.buildForPlugins([
-        makeInfo('example.readonly', enabled: true, approved: const ['status']),
-        makeInfo('example.exec', enabled: true, approved: const ['process']),
-        makeInfo('example.off', enabled: false, approved: const ['status']),
-      ]);
-
-      expect(tools, hasLength(2));
-      expect(tools[0].name, 'plugin_example__readonly__status');
-      expect(tools[0].effect(const {}), LlmEffect.change);
-      expect(tools[1].name, 'plugin_example__exec__status');
-      expect(tools[1].effect(const {}), LlmEffect.danger);
-
-      // Distinct publisher/name splits must never collide.
-      expect(
-        PluginAgentTools.makeToolName('pub_a.b', 'run'),
-        isNot(PluginAgentTools.makeToolName('pub.a_b', 'run')),
-      );
-
-      final longName = PluginAgentTools.makeToolName(
-        'very_long_publisher_name.very_long_plugin_identifier',
-        'extremely_long_exported_method_name',
-      );
-      expect(longName.length, lessThanOrEqualTo(64));
-      expect(RegExp(r'^[a-zA-Z0-9_-]{1,64}$').hasMatch(longName), isTrue);
-    });
+    ffi.PluginInfo makeInfo(
+      String id, {
+      required bool enabled,
+      required List<String> approved,
+      List<String> pending = const [],
+      List<ffi.PluginCommand> commands = const [],
+      String wasmDigest = 'digest-1',
+      BigInt? generation,
+    }) => ffi.PluginInfo(
+      id: id,
+      version: '1.0.0',
+      title: id,
+      description: null,
+      glyph: 'code',
+      tone: 'teal',
+      permissions: [...approved, ...pending],
+      execAllow: const [],
+      httpAllow: const [],
+      os: const [],
+      approvedPermissions: approved,
+      pendingPermissions: pending,
+      signer: null,
+      wasmDigest: wasmDigest,
+      generation: generation ?? BigInt.one,
+      enabled: enabled,
+      isDev: false,
+      hasNativeUi: false,
+      hasServerCard: false,
+      hasProbes: false,
+      hasHooks: false,
+      subscribedHooks: const [],
+      hasWebUi: false,
+      hasSettings: false,
+      commands: commands,
+      hasDependencies: false,
+      methods: const [
+        ffi.PluginMethodInfo(
+          kind: ffi.PluginExportKind.api,
+          name: 'status',
+          params: [],
+        ),
+      ],
+      sourcePath: '/tmp/p',
+    );
 
     test(
-      'rejects #local and configured local Spi up front when LocalDevice is not offered',
+      'exposes only opt-in agent commands and escalates effect for high-risk/destructive/pending plugins',
+      () async {
+        await openTestDb();
+        addTearDown(closeTestDb);
+
+        final tmp = await Directory.systemTemp.createTemp(
+          'sbm_plugin_agent_optin_test_',
+        );
+        addTearDown(() async {
+          if (await tmp.exists()) await tmp.delete(recursive: true);
+        });
+
+        final svc = PluginService(ffiAdapter: _FakeFfiAdapter());
+        await svc.init(rootDir: tmp);
+        addTearDown(svc.dispose);
+
+        final readonlyCmd = makeAgentCmd('check', toolName: 'readonly_check');
+        final execCmd = makeAgentCmd('run', toolName: 'exec_run');
+        final destructiveCmd = makeAgentCmd(
+          'purge',
+          toolName: 'purge_all',
+          destructive: true,
+        );
+        final hiddenCmd = makeAgentCmd('hidden', toolName: 'not_opted_in');
+
+        svc.setAgentCommands('example.readonly', {'check', 'purge'});
+        svc.setAgentCommands('example.exec', {'run'});
+        svc.setAgentCommands('example.off', {'check'});
+        svc.setAgentCommands('example.pending', {'check'});
+
+        final state = PluginsState(
+          plugins: [
+            makeInfo(
+              'example.readonly',
+              enabled: true,
+              approved: const ['status'],
+              commands: [readonlyCmd, destructiveCmd, hiddenCmd],
+            ),
+            makeInfo(
+              'example.exec',
+              enabled: true,
+              approved: const ['process'],
+              commands: [execCmd],
+            ),
+            makeInfo(
+              'example.off',
+              enabled: false,
+              approved: const ['status'],
+              commands: [readonlyCmd],
+            ),
+            makeInfo(
+              'example.pending',
+              enabled: true,
+              approved: const ['status'],
+              pending: const ['network'],
+              commands: [readonlyCmd],
+            ),
+          ],
+        );
+
+        final offered = state.agentCommands(svc);
+        expect(
+          [for (final o in offered) o.command.tool!.name],
+          ['readonly_check', 'purge_all', 'exec_run'],
+        );
+
+        final tools = [for (final o in offered) PluginCommandAgentTool(o)];
+        expect(tools[0].effect(const {}), LlmEffect.change);
+        expect(tools[1].effect(const {}), LlmEffect.danger);
+        expect(tools[2].effect(const {}), LlmEffect.danger);
+      },
+    );
+
+    test(
+      'enforces local gating, digest/generation live checks, and forwards pinned metadata',
       () async {
         await openTestDb();
         addTearDown(closeTestDb);
@@ -1303,16 +1423,27 @@ void main() {
         Stores.setting.agentLocalExec.put(false);
         expect(LocalDevice.isOffered, isFalse);
 
-        final invokedTargets = <String?>[];
+        final calls = <({String? serverId, BigInt? gen, String? digest})>[];
         final fake = _FakeFfiAdapter()
-          ..onInvoke = (req, hostCall) async {
-            invokedTargets.add(req.targetId);
-            return '{"ok":true}';
-          };
+          ..onRunAgentCommand =
+              (id, command, arguments, serverId, gen, digest) async {
+                calls.add((serverId: serverId, gen: gen, digest: digest));
+                return const ffi.PluginCommandAnswer.done(text: '{"ok":true}');
+              };
         final svc = PluginService(ffiAdapter: fake);
         await svc.init(rootDir: tmp);
         addTearDown(svc.dispose);
+        svc.setAgentCommands('example.demo', {'check'});
 
+        final cmd = makeAgentCmd('check', toolName: 'demo_check');
+        final plugin = makeInfo(
+          'example.demo',
+          enabled: true,
+          approved: const ['status'],
+          commands: [cmd],
+          wasmDigest: 'digest-v1',
+          generation: BigInt.from(2),
+        );
         final container = ProviderContainer(
           overrides: [
             pluginServiceProvider.overrideWithValue(svc),
@@ -1327,47 +1458,11 @@ void main() {
         addTearDown(container.dispose);
         addTearDown(AppContainer.bind(container));
 
-        final plugin = ffi.PluginInfo(
-          id: 'example.demo',
-          version: '1.0.0',
-          title: 'Demo',
-          description: null,
-          glyph: 'code',
-          tone: 'teal',
-          permissions: const ['status'],
-          execAllow: const [],
-          httpAllow: const [],
-          os: const [],
-          approvedPermissions: const ['status'],
-          pendingPermissions: const [],
-          signer: null,
-          wasmDigest: 'd',
-          generation: BigInt.one,
-          enabled: true,
-          isDev: false,
-          hasNativeUi: false,
-          hasServerCard: false,
-          hasProbes: false,
-          hasHooks: false,
-          subscribedHooks: const [],
-          hasWebUi: false,
-          hasSettings: false,
-          commands: const [],
-          hasDependencies: false,
-          methods: const [
-            ffi.PluginMethodInfo(
-              kind: ffi.PluginExportKind.api,
-              name: 'status',
-              params: [],
-            ),
-          ],
-          sourcePath: '/tmp/p',
-        );
-        final tool = PluginAgentTools.buildForPlugins([plugin]).single;
+        final tool = PluginCommandAgentTool((plugin: plugin, command: cmd));
         final ctx = ToolCtx('chat-1', LlmCancelToken());
 
         // Both #local (even whitespace-padded) and a configured LocalNode server
-        // must be rejected before PluginService.invoke runs.
+        // must be rejected before PluginService.runAgentCommand runs.
         await expectLater(
           tool.run(const {'server_id': LocalDevice.id}, ctx),
           throwsA(isA<LlmException>()),
@@ -1380,20 +1475,26 @@ void main() {
           tool.run(const {'server_id': 'srv-local'}, ctx),
           throwsA(isA<LlmException>()),
         );
-        expect(invokedTargets, isEmpty);
+        expect(calls, isEmpty);
 
-        // Remote servers and unscoped calls remain allowed.
+        // Remote servers and unscoped calls forward generation + digest pins.
         await tool.run(const {'server_id': 'srv-remote'}, ctx);
         await tool.run(const {}, ctx);
-        expect(invokedTargets, ['srv-remote', null]);
+        expect(calls, [
+          (serverId: 'srv-remote', gen: BigInt.from(2), digest: 'digest-v1'),
+          (serverId: null, gen: BigInt.from(2), digest: 'digest-v1'),
+        ]);
 
         // Once local execution is offered, both local targets reach the plugin.
         Stores.setting.agentLocalExec.put(true);
         if (LocalDevice.isOffered) {
-          invokedTargets.clear();
+          calls.clear();
           await tool.run(const {'server_id': LocalDevice.id}, ctx);
           await tool.run(const {'server_id': 'srv-local'}, ctx);
-          expect(invokedTargets, [LocalDevice.id, 'srv-local']);
+          expect(calls.map((c) => c.serverId).toList(), [
+            LocalDevice.id,
+            'srv-local',
+          ]);
         }
       },
     );
@@ -2696,21 +2797,30 @@ void main() {
       );
       expect(deniedScope, isA<ffi.PluginHostReply_PermissionDenied>());
 
-      // Legacy snake_case listTile fields remain supported alongside camelCase.
-      final legacyTile = PluginUiNode.fromMap({
+      // Canonical camelCase listTile fields decode cleanly; dead snake_case
+      // keys are no longer accepted.
+      final canonicalTile = PluginUiNode.fromMap({
         'type': 'listTile',
         'title': 'Manage',
-        'leading_icon': 'settings',
-        'leading_image': 'asset://icon.png',
-        'trailing_text': 'v1',
-        'action_id': 'manage',
+        'leadingIcon': 'settings',
+        'leadingImage': 'asset://icon.png',
+        'trailingText': 'v1',
+        'actionId': 'manage',
       });
-      expect(legacyTile, isA<PluginUiListTile>());
-      final tile = legacyTile as PluginUiListTile;
+      expect(canonicalTile, isA<PluginUiListTile>());
+      final tile = canonicalTile as PluginUiListTile;
       expect(tile.leadingIcon, 'settings');
       expect(tile.leadingImage, 'asset://icon.png');
       expect(tile.trailingText, 'v1');
       expect(tile.actionId, 'manage');
+      final legacyTile = PluginUiNode.fromMap({
+        'type': 'listTile',
+        'title': 'Legacy',
+        'leading_icon': 'settings',
+        'action_id': 'manage',
+      }) as PluginUiListTile;
+      expect(legacyTile.leadingIcon, isNull);
+      expect(legacyTile.actionId, isNull);
 
       // Verify probe scheduling forwards excludedPlugins and records per-plugin timing.
       final probeFake = _ProbeTestFfiAdapter();
@@ -2855,7 +2965,7 @@ void main() {
     );
 
     test('mapMonitorScheduleReply translates Monitor HTTP statuses accurately', () {
-      final okList = PluginService.mapMonitorScheduleReply(
+      final okList = PluginCapabilityBridge.mapMonitorScheduleReply(
         const MonitorPluginScheduleResponse(
           statusCode: 200,
           schedules: [
@@ -2876,14 +2986,14 @@ void main() {
         hasLength(1),
       );
 
-      final okRun = PluginService.mapMonitorScheduleReply(
+      final okRun = PluginCapabilityBridge.mapMonitorScheduleReply(
         const MonitorPluginScheduleResponse(statusCode: 202),
         unitReply: true,
       );
       expect(okRun, isA<ffi.PluginHostReply_Unit>());
 
       expect(
-        PluginService.mapMonitorScheduleReply(
+        PluginCapabilityBridge.mapMonitorScheduleReply(
           const MonitorPluginScheduleResponse(
             statusCode: 400,
             error: 'invalidArgument',
@@ -2898,7 +3008,7 @@ void main() {
       );
 
       expect(
-        PluginService.mapMonitorScheduleReply(
+        PluginCapabilityBridge.mapMonitorScheduleReply(
           const MonitorPluginScheduleResponse(
             statusCode: 403,
             error: 'permissionDenied',
@@ -2913,7 +3023,7 @@ void main() {
       );
 
       expect(
-        PluginService.mapMonitorScheduleReply(
+        PluginCapabilityBridge.mapMonitorScheduleReply(
           const MonitorPluginScheduleResponse(statusCode: 404),
         ),
         isA<ffi.PluginHostReply_Unimplemented>().having(
@@ -2924,7 +3034,7 @@ void main() {
       );
 
       expect(
-        PluginService.mapMonitorScheduleReply(
+        PluginCapabilityBridge.mapMonitorScheduleReply(
           const MonitorPluginScheduleResponse(
             statusCode: 409,
             error: 'failedPrecondition',
@@ -2939,7 +3049,7 @@ void main() {
       );
 
       expect(
-        PluginService.mapMonitorScheduleReply(
+        PluginCapabilityBridge.mapMonitorScheduleReply(
           const MonitorPluginScheduleResponse(
             statusCode: 503,
             error: 'unavailable',
@@ -2954,14 +3064,14 @@ void main() {
       );
 
       expect(
-        PluginService.mapMonitorScheduleReply(
+        PluginCapabilityBridge.mapMonitorScheduleReply(
           const MonitorPluginScheduleResponse(statusCode: 499),
         ),
         isA<ffi.PluginHostReply_Cancelled>(),
       );
 
       expect(
-        PluginService.mapMonitorScheduleReply(
+        PluginCapabilityBridge.mapMonitorScheduleReply(
           const MonitorPluginScheduleResponse(
             statusCode: 504,
             error: 'deadlineExceeded',
@@ -3225,23 +3335,23 @@ void main() {
       );
     });
 
-    test('resolveExecIdentityForRoot probes live POSIX identity, caches success, and recovers after failure', () async {
+    test('PrivilegedExec.resolveIdentity probes live POSIX identity, caches success, and recovers after failure', () async {
       final nonRootExec = _FakeIdentityExec([
         const ExecResult(exitCode: 0, stdout: '1002\nsbm\n', stderr: ''),
       ]);
-      final id1 = await PluginService.resolveExecIdentityForRoot(nonRootExec);
+      final id1 = await PrivilegedExec.resolveIdentity(nonRootExec);
       expect(nonRootExec.lastEntry, 'sh');
       expect(id1.isRoot, isFalse);
       expect(id1.user, 'sbm');
       // Second call reuses the cached identity for the same exec instance.
-      final id2 = await PluginService.resolveExecIdentityForRoot(nonRootExec);
+      final id2 = await PrivilegedExec.resolveIdentity(nonRootExec);
       expect(id2, equals(id1));
       expect(nonRootExec.calls, 1);
 
       final rootExec = _FakeIdentityExec([
         const ExecResult(exitCode: 0, stdout: '0\nroot\n', stderr: ''),
       ]);
-      final rootId = await PluginService.resolveExecIdentityForRoot(rootExec);
+      final rootId = await PrivilegedExec.resolveIdentity(rootExec);
       expect(rootId.isRoot, isTrue);
       expect(rootId.user, 'root');
 
@@ -3250,10 +3360,10 @@ void main() {
         const ExecResult(exitCode: 1, stdout: '', stderr: 'temporary error'),
         const ExecResult(exitCode: 0, stdout: '1000\nlk\n', stderr: ''),
       ]);
-      final failed = await PluginService.resolveExecIdentityForRoot(flakyExec);
+      final failed = await PrivilegedExec.resolveIdentity(flakyExec);
       expect(failed.isRoot, isFalse);
       expect(failed.user, isNull);
-      final recovered = await PluginService.resolveExecIdentityForRoot(
+      final recovered = await PrivilegedExec.resolveIdentity(
         flakyExec,
       );
       expect(recovered.isRoot, isFalse);
@@ -3265,7 +3375,7 @@ void main() {
       final uidOnlyRoot = _FakeIdentityExec([
         const ExecResult(exitCode: 0, stdout: '0\n', stderr: ''),
       ]);
-      final uidOnlyRes = await PluginService.resolveExecIdentityForRoot(
+      final uidOnlyRes = await PrivilegedExec.resolveIdentity(
         uidOnlyRoot,
       );
       expect(uidOnlyRes.isRoot, isTrue);
@@ -3274,7 +3384,7 @@ void main() {
       final unsafeUserExec = _FakeIdentityExec([
         const ExecResult(exitCode: 0, stdout: '1002\n-bad user\n', stderr: ''),
       ]);
-      final unsafeRes = await PluginService.resolveExecIdentityForRoot(
+      final unsafeRes = await PrivilegedExec.resolveIdentity(
         unsafeUserExec,
       );
       expect(unsafeRes.isRoot, isFalse);
@@ -3282,7 +3392,7 @@ void main() {
 
       // Probe timeout cancels the underlying command and does not poison cache.
       final hangingExec = _HangingIdentityExec();
-      final timedOut = await PluginService.resolveExecIdentityForRoot(
+      final timedOut = await PrivilegedExec.resolveIdentity(
         hangingExec,
         probeTimeout: const Duration(milliseconds: 30),
       );
@@ -3294,11 +3404,11 @@ void main() {
       // Cancelling one caller does not abort the shared probe for a concurrent caller.
       final slowExec = _DeferredIdentityExec();
       final caller1Cancel = Completer<void>();
-      final f1 = PluginService.resolveExecIdentityForRoot(
+      final f1 = PrivilegedExec.resolveIdentity(
         slowExec,
         cancel: caller1Cancel.future,
       );
-      final f2 = PluginService.resolveExecIdentityForRoot(slowExec);
+      final f2 = PrivilegedExec.resolveIdentity(slowExec);
       caller1Cancel.complete();
       final r1 = await f1;
       expect(r1.user, isNull);

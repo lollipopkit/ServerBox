@@ -1,3 +1,4 @@
+import 'package:fl_lib/fl_lib.dart' show LocalVault;
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/local/device.dart';
@@ -32,6 +33,14 @@ String _serverName(Map<String, Spi>? servers, String id) {
   if (name == null) return id;
   final shared = servers!.values.where((spi) => spi.name == name).length > 1;
   return shared ? '$name ($id)' : name;
+}
+
+/// Throws [LlmException] when the app vault is locked so Agent tools cannot
+/// read or mutate protected state while locked.
+void requireUnlockedVault() {
+  if (LocalVault.isLocked) {
+    throw const LlmException('ServerBox is locked.');
+  }
 }
 
 /// Ends the call when the user stops the reply, not when [run] does: a

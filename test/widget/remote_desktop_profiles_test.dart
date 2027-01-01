@@ -20,6 +20,7 @@ import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/core/utils/app_auth.dart';
 import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/server/remote_desktop.dart';
+import 'package:server_box/data/model/server/server_picker_sort.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
 import 'package:server_box/data/provider/remote_desktop.dart';
@@ -594,7 +595,10 @@ void main() {
     await tester.tap(find.text('${libL10n.sortByName} (Z-A)'));
     await tester.pumpAndSettle();
 
-    expect(Stores.setting.remoteDesktopSortBy.fetch(), 'name');
+    expect(
+      Stores.setting.remoteDesktopSortBy.fetch(),
+      ServerPickerSortField.name,
+    );
     expect(Stores.setting.remoteDesktopSortAsc.fetch(), isFalse);
     expect(find.text('PROD'), findsOneWidget);
     expect(find.text('Alpha'), findsOneWidget);

@@ -37,6 +37,7 @@ import 'package:server_box/data/model/server/system.dart';
 import 'package:server_box/data/provider/ai/adhoc_ssh.dart';
 import 'package:server_box/data/provider/ai/agent_shell.dart';
 import 'package:server_box/data/provider/ai/agent_target.dart';
+import 'package:server_box/data/provider/ai/tool_helpers.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/connections.dart';
@@ -279,20 +280,23 @@ class GlobalAgentToolService {
   Future<AgentToolExecutionResult> execute(
     AgentCommand proposal, {
     Future<void>? cancel,
-  }) => switch (proposal.kind) {
-    AgentToolKind.shell => runShell(proposal, cancel: cancel),
-    AgentToolKind.readFile => readFile(proposal),
-    AgentToolKind.writeFile => writeFile(proposal),
-    AgentToolKind.sshConnect => sshConnect(proposal),
-    AgentToolKind.sshDisconnect => Future.sync(() => sshDisconnect(proposal)),
-    AgentToolKind.serverbox => runServerBox(proposal),
-    null => Future.error(
-      UnsupportedError('Unsupported Agent tool: ${proposal.toolName}'),
-    ),
-  };
+  }) async {
+    requireUnlockedVault();
+    return switch (proposal.kind) {
+      AgentToolKind.shell => await runShell(proposal, cancel: cancel),
+      AgentToolKind.readFile => await readFile(proposal),
+      AgentToolKind.writeFile => await writeFile(proposal),
+      AgentToolKind.sshConnect => await sshConnect(proposal),
+      AgentToolKind.sshDisconnect => sshDisconnect(proposal),
+      AgentToolKind.serverbox => await runServerBox(proposal),
+      null => throw UnsupportedError(
+        'Unsupported Agent tool: ${proposal.toolName}',
+      ),
+    };
+  }
 
   /// Opens the shell a tool call is about.
-  Future<AgentShellHandle> _resolve(AgentSshTarget target) async {
+  Future<AgentShellHandle> _resolve(AgentTarget target) async {
     return switch (target) {
       ConfiguredServerTarget(:final serverId) => await _connectedServer(
         serverId,
@@ -460,5 +464,5 @@ class GlobalAgentToolService {
   /// The one line every tool that runs something starts with, so that where
   /// the connection comes from is decided in exactly one place.
   Future<AgentShellHandle> _shellFor(AgentCommand proposal) =>
-      _resolve(AgentSshTarget.fromArguments(proposal));
+      _resolve(AgentTarget.fromArguments(proposal));
 }

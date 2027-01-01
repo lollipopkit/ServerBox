@@ -16,6 +16,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_lib/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:server_box/data/model/app/tray.dart';
 import 'package:server_box/data/store/setting.dart';
 
 import '../../helpers/test_db.dart';
@@ -237,6 +238,26 @@ void main() {
       store.set('appIconStyle', 'wired');
 
       expect(store.appIconStyle.fetch(), IconStyle.classic);
+    });
+  });
+
+  group('dockIconMode', () {
+    test('round-trips enum values as names and falls back to show on invalid values', () async {
+      expect(store.dockIconMode.fetch(), DockIconMode.show);
+
+      await store.dockIconMode.set(DockIconMode.hideWhenClosed);
+      expect(jsonDecode(_rawValue('setting_test', 'dockIconMode')!), 'hideWhenClosed');
+      expect(store.dockIconMode.fetch(), DockIconMode.hideWhenClosed);
+
+      store.dockIconMode.put(DockIconMode.hide);
+      expect(jsonDecode(_rawValue('setting_test', 'dockIconMode')!), 'hide');
+      expect(store.dockIconMode.fetch(), DockIconMode.hide);
+
+      store.set('dockIconMode', 'unknownMode');
+      expect(store.dockIconMode.fetch(), DockIconMode.show);
+
+      store.set('dockIconMode', 42);
+      expect(store.dockIconMode.fetch(), DockIconMode.show);
     });
   });
 

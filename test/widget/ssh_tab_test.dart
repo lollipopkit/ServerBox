@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/data/model/server/server_picker_sort.dart';
 import 'package:server_box/data/provider/ai/agent_scope.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
 import 'package:server_box/data/provider/app/terminal_shell.dart';
@@ -141,7 +142,7 @@ void main() {
       double yOf(String name) => tester.getTopLeft(find.text(name).first).dy;
 
       // Default order follows `serverOrder` (Sequence): Zulu -> Mike -> Alpha.
-      expect(Stores.setting.sshPageSortBy.fetch(), 'manual');
+      expect(Stores.setting.sshPageSortBy.fetch(), ServerPickerSortField.manual);
       expect(yOf('Zulu'), lessThan(yOf('Mike')));
       expect(yOf('Mike'), lessThan(yOf('Alpha')));
 
@@ -167,7 +168,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 60));
       }
 
-      expect(Stores.setting.sshPageSortBy.fetch(), 'name');
+      expect(Stores.setting.sshPageSortBy.fetch(), ServerPickerSortField.name);
       expect(Stores.setting.sshPageSortAsc.fetch(), isTrue);
       expect(yOf('Alpha'), lessThan(yOf('Mike')));
       expect(yOf('Mike'), lessThan(yOf('Zulu')));
@@ -179,7 +180,7 @@ void main() {
       expect(yOf('Mike'), lessThan(yOf('Zulu')));
 
       // External store update (e.g. sync restore / MCP) updates the list live.
-      Stores.setting.sshPageSortBy.put('manual');
+      Stores.setting.sshPageSortBy.put(ServerPickerSortField.manual);
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 60));
       }

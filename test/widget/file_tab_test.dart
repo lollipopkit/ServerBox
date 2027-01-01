@@ -10,6 +10,7 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/file/transfer.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
+import 'package:server_box/data/model/server/server_picker_sort.dart';
 import 'package:server_box/data/provider/file_transfer.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -148,7 +149,10 @@ void main() {
       double yOf(String name) => tester.getTopLeft(find.text(name).first).dy;
 
       // Default order follows `serverOrder` (Sequence): Device -> Zulu -> Mike -> Alpha.
-      expect(Stores.setting.filePageSortBy.fetch(), 'manual');
+      expect(
+        Stores.setting.filePageSortBy.fetch(),
+        ServerPickerSortField.manual,
+      );
       expect(sortButtonIcon(tester), Icons.format_list_numbered);
       expect(yOf(libL10n.device), lessThan(yOf('Zulu')));
       expect(yOf('Zulu'), lessThan(yOf('Mike')));
@@ -178,9 +182,9 @@ void main() {
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 60));
       }
-      expect(Stores.setting.filePageSortBy.fetch(), 'name');
+      expect(Stores.setting.filePageSortBy.fetch(), ServerPickerSortField.name);
       expect(Stores.setting.filePageSortAsc.fetch(), isTrue);
-      expect(Stores.setting.sshPageSortBy.fetch(), 'manual');
+      expect(Stores.setting.sshPageSortBy.fetch(), ServerPickerSortField.manual);
       expect(sortButtonIcon(tester), Icons.sort_by_alpha);
       expect(yOf(libL10n.device), lessThan(yOf('Alpha')));
       expect(yOf('Alpha'), lessThan(yOf('Mike')));
@@ -196,7 +200,7 @@ void main() {
 
       // External store update (e.g. sync restore / MCP) updates the list and icon live.
       // Join times: Alpha(1000) < Zulu(2000) < Mike(3000) -> desc: Mike, Zulu, Alpha.
-      Stores.setting.filePageSortBy.put('added');
+      Stores.setting.filePageSortBy.put(ServerPickerSortField.added);
       Stores.setting.filePageSortAsc.put(false);
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 60));
@@ -206,7 +210,7 @@ void main() {
       expect(yOf('Zulu'), lessThan(yOf('Alpha')));
 
       // Switching back to manual restores `serverOrder` and icon.
-      Stores.setting.filePageSortBy.put('manual');
+      Stores.setting.filePageSortBy.put(ServerPickerSortField.manual);
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 60));
       }
@@ -318,7 +322,7 @@ void main() {
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 60));
       }
-      Stores.setting.filePageSortBy.put('added');
+      Stores.setting.filePageSortBy.put(ServerPickerSortField.added);
       Stores.setting.filePageSortAsc.put(false);
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 60));

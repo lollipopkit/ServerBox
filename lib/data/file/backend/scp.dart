@@ -31,9 +31,16 @@ import 'package:server_box/src/rust/api/files.dart' as files;
 /// Every operation opens its own channel or shell session and closes it when
 /// done; [close] ends any tracked channels, sessions and active spools, and
 /// rejects subsequent file I/O calls ([list], [stat], [read], [write], [mkdir],
-/// [delete], [rename], [chmod]), escalated ones included.
+/// [remove], [rename], [chmod]), escalated ones included.
 class ScpFileBackend extends FileBackend {
-  ScpFileBackend(this._client, {this.escalation, this.timeout});
+  ScpFileBackend(this._client, {this.escalation, this.timeout})
+    : _state = _ScpLifecycleState();
+
+  ScpFileBackend._(
+    this._client,
+    this._state, {
+    this.timeout,
+  }) : escalation = null;
 
   final SSHClient _client;
 
@@ -41,10 +48,14 @@ class ScpFileBackend extends FileBackend {
   /// which is right for a transfer running in an isolate with nobody to ask.
   final SftpEscalation? escalation;
 
+  /// Shared close/channel/session/spool tracking across this backend and any
+  /// [withoutEscalation] view derived from it.
+  final _ScpLifecycleState _state;
+
   /// [escalation], refusing once [close] has been called: its commands run
   /// outside the channels and sessions [close] ends.
   late final SftpEscalation? _escalation = switch (escalation) {
-    final e? => _WhileOpen(e, () => _closed),
+    final e? => _WhileOpen(e, () => _state.closed),
     null => null,
   };
 
@@ -59,61 +70,24 @@ class ScpFileBackend extends FileBackend {
   /// verbatim between the two backends; see `transfer_timeout.dart`.
   Duration? get _streamTimeout => transferStreamTimeout(timeout);
 
-  /// The `scp` channels this backend has open right now.
-  ///
-  /// Held so [close] can end them. Every operation opens a channel of its own
-  /// and closes it, which is why this class holds none in the ordinary case —
-  /// but a caller that gives up on a `write` (the Agent's `write_file` bounds
-  /// itself with `.timeout`) abandons the future, not the transfer: the remote
-  /// `scp -t` goes on writing its staging file with nobody left to rename or
-  /// remove it. `close` is the one thing such a caller does next, so it is what
-  /// has to mean "stop".
-  final _open = <ScpChannel>{};
-
-  /// Whether [close] has been called. Once it has, this backend opens nothing
-  /// more.
-  ///
-  /// Registering a channel is not enough on its own: opening one is itself an
-  /// `await`, and a `close` that landed during it found [_open] empty and left
-  /// the channel that arrived afterwards running with nobody holding it. That
-  /// is the exact case `close` exists for — a caller that bounded a `write`
-  /// with `.timeout` and gave up — so it is the one that must not slip through.
-  var _closed = false;
-
-  /// The shell sessions this backend has running right now.
-  ///
-  /// Held for the same reason [_open] is, and it was the half that was
-  /// missing. A `write` is a channel *and* a handful of commands — the mode
-  /// carried onto the staged copy, the rename that puts it in place — and
-  /// `close` reached none of them: by then [_open] is empty, since the data
-  /// channel closed when the bytes were across. So a caller that gave up on a
-  /// `write` left an `mv` running that went on to replace the destination
-  /// after it had been told the transfer failed.
-  final _sessions = <SSHSession>{};
-
-  /// How to stop the unsized writes spooling their input right now.
-  ///
-  /// Spooling runs before any channel exists, so neither set above holds it,
-  /// and a producer that stalls would otherwise keep its subscription and the
-  /// spool directory alive past [close].
-  final _spooling = <void Function()>{};
-
   /// The channel [open] makes, registered so [close] can end it.
   ///
   /// [open] is a closure rather than a future already in flight, so that a
   /// backend already closed starts nothing: `client.execute` is what runs
   /// `scp` on the far side, and passing the future in meant the remote process
   /// had begun — for `scp -t`, with a staging file to show for it — before
-  /// anything here got to look at [_closed]. Checked again afterwards, since
-  /// `close` can also land while the channel is being opened.
+  /// anything here got to look at [_ScpLifecycleState.closed]. Checked again
+  /// afterwards, since `close` can also land while the channel is being opened.
   Future<ScpChannel> _opened(Future<ScpChannel> Function() open) async {
-    if (_closed) throw const ScpShellException('The connection was closed');
+    if (_state.closed) {
+      throw const ScpShellException('The connection was closed');
+    }
     final channel = await open();
-    if (_closed) {
+    if (_state.closed) {
       channel.close();
       throw const ScpShellException('The connection was closed');
     }
-    _open.add(channel);
+    _state.open.add(channel);
     return channel;
   }
 
@@ -125,7 +99,7 @@ class ScpFileBackend extends FileBackend {
     try {
       return await run(channel);
     } finally {
-      _open.remove(channel);
+      _state.open.remove(channel);
     }
   }
 
@@ -214,8 +188,9 @@ class ScpFileBackend extends FileBackend {
   );
 
   @override
-  FileBackend withoutEscalation() =>
-      escalation == null ? this : ScpFileBackend(_client, timeout: timeout);
+  FileBackend withoutEscalation() => escalation == null
+      ? this
+      : ScpFileBackend._(_client, _state, timeout: timeout);
 
   @override
   Future<void> mkdir(String path) => runWithEscalation(
@@ -282,7 +257,7 @@ class ScpFileBackend extends FileBackend {
     try {
       yield* scpRead(channel, path, offset: offset, timeout: _streamTimeout);
     } finally {
-      _open.remove(channel);
+      _state.open.remove(channel);
     }
   }
 
@@ -397,12 +372,12 @@ class ScpFileBackend extends FileBackend {
           }
         }
 
-        if (_closed) cancel();
-        _spooling.add(cancel);
+        if (_state.closed) cancel();
+        _state.spooling.add(cancel);
         try {
           await sink.addStream(forward.stream);
         } finally {
-          _spooling.remove(cancel);
+          _state.spooling.remove(cancel);
           unawaited(sub.cancel());
         }
         await sink.close();
@@ -443,27 +418,27 @@ class ScpFileBackend extends FileBackend {
   /// the same thing by closing its channel.
   @override
   Future<void> close() async {
-    _closed = true;
-    for (final cancel in _spooling.toList()) {
+    _state.closed = true;
+    for (final cancel in _state.spooling.toList()) {
       cancel();
     }
-    _spooling.clear();
-    for (final channel in _open.toList()) {
+    _state.spooling.clear();
+    for (final channel in _state.open.toList()) {
       try {
         channel.close();
       } catch (e, s) {
         Loggers.app.warning('Failed to close an scp channel', e, s);
       }
     }
-    _open.clear();
-    for (final session in _sessions.toList()) {
+    _state.open.clear();
+    for (final session in _state.sessions.toList()) {
       try {
         session.close();
       } catch (e, s) {
         Loggers.app.warning('Failed to close an scp shell session', e, s);
       }
     }
-    _sessions.clear();
+    _state.sessions.clear();
   }
 
   /// Runs [command] and answers what it printed, or throws what it said.
@@ -499,13 +474,15 @@ class ScpFileBackend extends FileBackend {
     // connection the caller has finished with is not this class's decision —
     // and one that closes while the channel is opening must not leave it
     // running either.
-    if (_closed) throw const ScpShellException('The connection was closed');
+    if (_state.closed) {
+      throw const ScpShellException('The connection was closed');
+    }
     final session = await _client.execute(command);
-    if (_closed) {
+    if (_state.closed) {
       session.close();
       throw const ScpShellException('The connection was closed');
     }
-    _sessions.add(session);
+    _state.sessions.add(session);
     try {
       final out = BytesBuilder(copy: false);
       final err = BytesBuilder(copy: false);
@@ -533,10 +510,17 @@ class ScpFileBackend extends FileBackend {
         utf8.decode(err.takeBytes(), allowMalformed: true),
       );
     } finally {
-      _sessions.remove(session);
+      _state.sessions.remove(session);
       session.close();
     }
   }
+}
+
+final class _ScpLifecycleState {
+  var closed = false;
+  final open = <ScpChannel>{};
+  final sessions = <SSHSession>{};
+  final spooling = <void Function()>{};
 }
 
 /// What a command run for [ScpFileBackend] reported.

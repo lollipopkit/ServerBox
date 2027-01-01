@@ -45,7 +45,6 @@ const checkedPushedPageRoutes = <String>{
   'ServerListOrderPage',
   'ServerOrdersPage',
   'SettingsSectionPage',
-  'SftpPage',
   'PluginRunPage',
   'SnippetBatchRunPage',
   'SnippetEditPage',

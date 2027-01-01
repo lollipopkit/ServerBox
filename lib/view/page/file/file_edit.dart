@@ -5,7 +5,9 @@ import 'dart:typed_data';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/data/file/backend/local.dart';
 import 'package:server_box/data/file/chunked_file_reader.dart';
 import 'package:server_box/data/file/file_preview.dart';
 import 'package:server_box/data/model/file/file_backend.dart';
@@ -111,6 +113,7 @@ Future<void> openLocalPreviewOrEditor(
   DateTime? modified,
   bool forceEditor = false,
   Future<void> Function(BuildContext context)? openEditor,
+  VoidCallback? onSaved,
 }) async {
   final stat = await File(nativePath).stat();
   if (!context.mounted) return;
@@ -162,6 +165,14 @@ Future<void> openLocalPreviewOrEditor(
       await openEditor(ctx);
       return;
     }
+    String? resolvedNative;
+    if (await FileSystemEntity.type(nativePath, followLinks: false) ==
+        FileSystemEntityType.link) {
+      try {
+        resolvedNative = await File(nativePath).resolveSymbolicLinks();
+      } catch (_) {}
+    }
+    if (!ctx.mounted) return;
     await EditorPage.route.go(
       ctx,
       args: fileEditorArgs(
@@ -169,6 +180,15 @@ Future<void> openLocalPreviewOrEditor(
         title: title,
         onSave: (_) {
           Toast.show(libL10n.saved);
+          final parentDir = p.dirname(nativePath);
+          LocalFileBackend.onMutated?.call(parentDir);
+          if (resolvedNative != null) {
+            final targetDir = p.dirname(resolvedNative);
+            if (targetDir != parentDir) {
+              LocalFileBackend.onMutated?.call(targetDir);
+            }
+          }
+          onSaved?.call();
           return true;
         },
       ),

@@ -344,18 +344,7 @@ class _LocalServerFilePage extends StatelessWidget {
       title: entry.name,
       modified: resolved.modified,
       forceEditor: forceEditor,
-      openEditor: (ctx) => EditorPage.route.go(
-        ctx,
-        args: fileEditorArgs(
-          path: native,
-          title: entry.name,
-          onSave: (_) {
-            Toast.show(libL10n.saved);
-            handle.refresh();
-            return true;
-          },
-        ),
-      ),
+      onSaved: handle.refresh,
     );
   }
 }

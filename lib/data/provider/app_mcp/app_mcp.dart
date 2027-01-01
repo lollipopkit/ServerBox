@@ -395,6 +395,13 @@ Future<void> _handle(
         }
       }
     }
+    // Re-check lock state after body read and plugin warm-up to close TOCTOU.
+    if (LocalVault.isLocked) {
+      return await answer(
+        423,
+        jsonEncode({'error': 'ServerBox vault is locked'}),
+      );
+    }
     // Read after the body so edits and revocations take effect before dispatch.
     final response = await ffi.appMcpServe(
       request: ffi.AppMcpRequest(
@@ -698,6 +705,9 @@ Future<ffi.AppMcpRan> _run(
   Map<String, Spi> servers,
   ffi.AppMcpRun run,
 ) async {
+  if (LocalVault.isLocked) {
+    return _failed(ffi.AppMcpFailure.unavailable);
+  }
   final host = switch (run) {
     ffi.AppMcpRun_Command(:final host) || ffi.AppMcpRun_Script(:final host) =>
       host,
@@ -732,6 +742,9 @@ Future<ffi.AppMcpRan> _run(
     final exec = run is ffi.AppMcpRun_Script
         ? await notifier.ensureUnattendedScriptExec()
         : await notifier.ensureUnattendedExec();
+    if (LocalVault.isLocked) {
+      return _failed(ffi.AppMcpFailure.unavailable);
+    }
     // Again once connected: the server may have been edited or removed
     // while the connection was made.
     if (!unchanged() || !notifier.isExecCurrent(exec, spi)) {
@@ -861,6 +874,7 @@ Future<String?> _settings(
   String name,
   String arguments,
 ) async {
+  if (LocalVault.isLocked) return null;
   try {
     final args = jsonDecode(arguments);
     if (args is! Map) return null;

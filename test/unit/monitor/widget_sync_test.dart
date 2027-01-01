@@ -136,12 +136,12 @@ void main() {
     final revoked = <(String, String)>[];
     final published = <Map<String, dynamic>>[];
     final sync = WidgetSync.forTest(
-      issueToken: (spi, _) {
+      issueEndpointToken: (spi, _, _) {
         issued.add(spi.id);
         if (issued.length == 2) mintStarted.complete();
         return mint.future;
       },
-      revokeToken: (spi, ep) async => revoked.add((spi.id, ep.url)),
+      revokeEndpointToken: (spi, ep, _) async => revoked.add((spi.id, ep.url)),
       writePayload: (json) async =>
           published.add(jsonDecode(json) as Map<String, dynamic>),
     );
@@ -293,18 +293,18 @@ void main() {
     final releaseB = Completer<void>();
     final published = <Map<String, dynamic>>[];
     final sync = WidgetSync.forTest(
-      issueToken: (spi, endpoint) async {
+      issueEndpointToken: (spi, ep, _) async {
         if (spi.id == 'b') {
           bStarted.complete();
           await releaseB.future;
         }
         return ScopedToken(
           token: 'tok-${spi.id}',
-          endpoint: endpoint,
+          endpoint: ep.endpoint,
           expiresAt: 1800000000,
         );
       },
-      revokeToken: (_, _) async {},
+      revokeEndpointToken: (_, _, _) async {},
       writePayload: (json) async =>
           published.add(jsonDecode(json) as Map<String, dynamic>),
     );

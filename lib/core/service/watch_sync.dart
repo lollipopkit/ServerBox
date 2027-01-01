@@ -6,6 +6,8 @@ import 'package:server_box/core/diag.dart';
 import 'package:server_box/core/route/node_dialers.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/service/scoped_token.dart';
+import 'package:server_box/core/service/watch_sync_codec.dart';
+import 'package:server_box/core/service/watch_sync_legacy.dart';
 import 'package:server_box/core/utils/coalesced.dart';
 import 'package:server_box/data/model/server/monitor/agent_endpoint.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -31,8 +33,6 @@ final class WatchSync {
       _readContext = null,
       _writeContext = null,
       _createWatchConnectivity = null,
-      _issueToken = null,
-      _revokeToken = null,
       _issueEndpointToken = null,
       _revokeEndpointToken = null,
       _checkToken = null,
@@ -47,8 +47,6 @@ final class WatchSync {
     this._readContext,
     this._writeContext,
     this._createWatchConnectivity,
-    this._issueToken,
-    this._revokeToken,
     this._issueEndpointToken,
     this._revokeEndpointToken,
     this._checkToken,
@@ -64,8 +62,6 @@ final class WatchSync {
   final Future<Map<String, dynamic>?> Function()? _readContext;
   final Future<void> Function(Map<String, dynamic> payload)? _writeContext;
   final WatchConnectivity Function()? _createWatchConnectivity;
-  final Future<ScopedToken> Function(Spi spi, String endpoint)? _issueToken;
-  final Future<void> Function(Spi spi, String? endpoint)? _revokeToken;
   final Future<ScopedToken> Function(
     Spi spi,
     DirectMonitorEndpoint endpoint,
@@ -79,18 +75,14 @@ final class WatchSync {
     String? endpointOverride,
   )?
   _revokeEndpointToken;
-  final Future<bool?> Function(DirectMonitorEndpoint endpoint, String token)? _checkToken;
+  final Future<bool?> Function(DirectMonitorEndpoint endpoint, String token)?
+  _checkToken;
   final DateTime Function() _now;
   final Duration _revokeRetryDelay;
   final Duration _revokeCredentialTtl;
   final Duration _mintWait;
 
   bool get _isEnabled => _enabled ?? isIOS;
-
-  /// Bumped when the payload shape changes in a way an older watch app cannot
-  /// read. The watch ignores keys it does not know, so additive changes (such
-  /// as the `endpoints` list) do not need it.
-  static const _payloadVersion = 3;
 
   /// Coalesces the burst of store events one server/node edit produces.
   static const _pushDebounce = Duration(milliseconds: 500);
@@ -105,11 +97,6 @@ final class WatchSync {
   /// fresh watch does not start from an empty list.
   static const _defaultMintWait = Duration(seconds: 5);
 
-  /// Non-secret metadata persisted in `sync_state` recording unrevoked legacy
-  /// `watch:$serverId` issuers across app restarts until DELETE succeeds or
-  /// the token expires.
-  static const _pendingLegacyMetaKey = 'local:watch_pending_legacy_revokes';
-
   /// The slots whose agent may hold a token of this phone's, in `sync_state`:
   /// from its issue until its revoke. Absent with an older build, which kept no
   /// account of them.
@@ -123,64 +110,62 @@ final class WatchSync {
   StreamSubscription<Map<String, dynamic>>? _activationSub;
   StreamSubscription<Map<String, dynamic>>? _messageSub;
   StreamSubscription<Map<String, dynamic>>? _contextSub;
-  StreamSubscription<dynamic>? _serverStoreSub;
-  StreamSubscription<dynamic>? _nodeStoreSub;
-  StreamSubscription<dynamic>? _credStoreSub;
-  Timer? _pushDebouncer;
+  late final _storeDebouncer = MonitorStoreDebouncer(
+    onTrigger: () => unawaited(push()),
+    delay: _pushDebounce,
+  );
   late final _pushes = Coalesced(_pushOnce);
 
   /// Per-`(serverId, nodeId)` token state machines.
   final Map<ScopedEndpointSlotKey, _EndpointTokenSlot> _slots = {};
 
-  /// Ref-counted pre-commit deletion guards blocking concurrent mints and
-  /// pushes while a server deletion transaction is validated and committed.
-  final _deletionGuards = <String, Set<Object>>{};
+  /// Shared ref-counted pre-commit deletion guard & endpoint snapshot holder.
+  final _deletionGuard = ServerDeletionGuard();
 
-  /// Servers whose push skipped them while guarded by [beginServerDeletion],
-  /// so an aborted deletion re-pushes them.
-  final _guardedDuringPush = <String>{};
+  bool _isDeleting(String serverId) => _deletionGuard.isGuarded(serverId);
 
-  /// Pre-delete Monitor endpoint snapshots captured before SQLite cascades
-  /// owned nodes and credentials.
-  final _deletionSnapshots =
-      <
-        String,
-        ({
-          List<DirectMonitorEndpoint> directEndpoints,
-          List<DirectMonitorEndpoint> allMonitorEndpoints,
-        })
-      >{};
-
-  bool _isDeleting(String serverId) => _deletionGuards.containsKey(serverId);
-
-  /// Legacy `watch:$serverId` revocations deferred until the watch confirms
-  /// Keychain storage of the replacement per-node token (via `ackContext`), and
-  /// kept active through bounded retries until DELETE succeeds.
-  final Map<ScopedEndpointSlotKey, _PendingLegacyCleanup>
-  _pendingLegacyCleanups = {};
-
-  /// Legacy `watch:$serverId` tokens observed in prior delivered watch context
-  /// or restored from persisted `sync_state` metadata (retained until DELETE
-  /// succeeds or known expiry).
-  final Map<String, ScopedToken> _priorLegacyTokens = {};
-
-  /// Server IDs whose legacy `watch:$serverId` token has been confirmed
-  /// revoked by a successful DELETE in this run.
-  final Set<String> _handledLegacyServers = {};
-
-  /// Most recent watch-confirmed `ackContext` timestamps by `(serverId, nodeId)`
-  /// slot key, so an ACK arriving while a context write is still returning is
-  /// never dropped and server IDs containing `:` cannot collide.
-  final Map<ScopedEndpointSlotKey, int> _ackedEndpointStamps = {};
+  late final _legacy = WatchLegacyCoordinator(
+    isDisposed: () => _disposed,
+    isContextSeeded: () => _contextSeeded,
+    isDeleting: _isDeleting,
+    hasSlotPendingLegacyRevoke: _hasSlotPendingLegacyRevoke,
+    slotNeedsLegacyUpgrade: (key) => _slots[key]?.needsLegacyUpgrade == true,
+    now: _now,
+    revokeRetryDelay: _revokeRetryDelay,
+    revokeCredentialTtl: _revokeCredentialTtl,
+    maxRevokeRetries: _maxRevokeRetries,
+    lookupServer: _lookupServer,
+    readExistingTokens: _existingTokens,
+    revokeEndpoint: _revokeEndpoint,
+    queueSlotRevoke:
+        (
+          spi,
+          ep, {
+          required clientId,
+          required endpointOverride,
+          reusePending = false,
+        }) {
+          final slot = _slot((spi.id, ep.nodeId));
+          if (_isDeleting(spi.id)) slot.deleting = true;
+          _queueRevoke(
+            slot,
+            spi,
+            ep,
+            clientId: clientId,
+            endpointOverride: endpointOverride,
+            reusePending: reusePending,
+          );
+          _reconcileSlot(slot);
+        },
+    legacyClientId: legacyWatchClientId,
+  );
 
   /// Whether `_seedFromContext()` has completed a full context read and seeded
-  /// reusable per-node tokens. Kept separate from `_priorLegacyDiscovered` so
-  /// an early endpoint edit never skips full seeding of unrelated nodes.
+  /// reusable per-node tokens. Kept separate from `_legacy.priorLegacyDiscovered`
+  /// so an early endpoint edit never skips full seeding of unrelated nodes.
   var _contextSeeded = false;
-  var _priorLegacyDiscovered = false;
-  var _persistedLegacyLoaded = false;
 
-  bool _hasActiveLegacyRevokeFor(String serverId) {
+  bool _hasSlotPendingLegacyRevoke(String serverId) {
     final legacyId = legacyWatchClientId(serverId);
     for (final entry in _slots.entries) {
       if (entry.key.$1 == serverId &&
@@ -188,7 +173,7 @@ final class WatchSync {
         return true;
       }
     }
-    return _pendingLegacyCleanups.keys.any((k) => k.$1 == serverId);
+    return false;
   }
 
   /// Lazily seeded once from the existing watch application context.
@@ -244,8 +229,8 @@ final class WatchSync {
     if (_writeContext case final writeContext?) {
       final payload = await buildPayload();
       if (_disposed || !Stores.isReady) return;
-      if (!_persistPendingLegacyBeforeWrite(payload)) return;
-      _markDeliveredLegacyCleanups(payload);
+      if (!_legacy.persistPendingBeforeWrite(payload)) return;
+      _legacy.markDeliveredCleanups(payload);
       await writeContext(payload);
       return;
     }
@@ -277,8 +262,8 @@ final class WatchSync {
 
     final payload = await buildPayload();
     if (_disposed || !Stores.isReady) return;
-    if (!_persistPendingLegacyBeforeWrite(payload)) return;
-    _markDeliveredLegacyCleanups(payload);
+    if (!_legacy.persistPendingBeforeWrite(payload)) return;
+    _legacy.markDeliveredCleanups(payload);
 
     Diag.crumb(SbDiag.sync, 'watch push');
     try {
@@ -352,7 +337,7 @@ final class WatchSync {
     final tokens = <ScopedEndpointSlotKey, ScopedToken>{};
     for (final id in selectedIds) {
       if (_isDeleting(id)) {
-        _guardedDuringPush.add(id);
+        _deletionGuard.markSkippedDuringPush(id);
         continue;
       }
       final spi = _lookupServer(id);
@@ -391,93 +376,8 @@ final class WatchSync {
     });
   }
 
-  static final _legacyJournal =
-      PendingLegacyJournal<String, _PersistedWatchLegacy>(
-        storageKey: _pendingLegacyMetaKey,
-        decodeEntry: (serverId, val) {
-          final ep = val['endpoint'];
-          if (ep is! String || ep.isEmpty) return null;
-          final exp = val['expiresAt'];
-          final repNode = val['replacementNodeId'];
-          final delStamp = val['deliveredStamp'];
-          return (
-            key: serverId,
-            value: (
-              endpoint: normalizeAgentEndpoint(ep),
-              expiresAt: exp is num ? exp.toInt() : 0,
-              replacementNodeId: repNode is String && repNode.isNotEmpty
-                  ? repNode
-                  : null,
-              deliveredStamp: delStamp is num ? delStamp.toInt() : null,
-            ),
-          );
-        },
-        encodeEntry: (serverId, value) => MapEntry(serverId, {
-          'endpoint': value.endpoint,
-          'expiresAt': value.expiresAt,
-          'replacementNodeId': ?value.replacementNodeId,
-          'deliveredStamp': ?value.deliveredStamp,
-        }),
-      );
-
-  void _ensurePersistedLegacyLoaded() {
-    if (_persistedLegacyLoaded || !Stores.isReady) return;
-    final persisted = _readPersistedPendingLegacy();
-    if (persisted == null) return;
-    _persistedLegacyLoaded = true;
-    final nowSec = _now().millisecondsSinceEpoch ~/ 1000;
-    var pruned = false;
-    final kept = <String, _PersistedWatchLegacy>{};
-    for (final entry in persisted.entries) {
-      final serverExists = Stores.server.fetchOneRaw(entry.key) != null;
-      if (_handledLegacyServers.contains(entry.key) ||
-          (!serverExists && !_isDeleting(entry.key)) ||
-          (entry.value.expiresAt > 0 && nowSec >= entry.value.expiresAt)) {
-        pruned = true;
-        continue;
-      }
-      kept[entry.key] = entry.value;
-      _priorLegacyTokens.putIfAbsent(
-        entry.key,
-        () => ScopedToken.held(
-          endpoint: entry.value.endpoint,
-          expiresAt: entry.value.expiresAt,
-          legacySlot: true,
-        ),
-      );
-    }
-    if (pruned) _writePersistedPendingLegacy(kept);
-  }
-
-  Map<String, _PersistedWatchLegacy>? _readPersistedPendingLegacy() =>
-      _legacyJournal.read();
-
-  bool _writePersistedPendingLegacy(
-    Map<String, _PersistedWatchLegacy> entries,
-  ) => _legacyJournal.write(entries);
-
-  bool _upsertPersistedPendingLegacy(
-    String serverId,
-    String endpoint,
-    int expiresAt, {
-    String? replacementNodeId,
-    int? deliveredStamp,
-  }) => _legacyJournal.upsert(
-    serverId,
-    (prev) => (
-      endpoint: normalizeAgentEndpoint(endpoint),
-      expiresAt: expiresAt,
-      replacementNodeId: replacementNodeId ?? prev?.replacementNodeId,
-      deliveredStamp: deliveredStamp ?? prev?.deliveredStamp,
-    ),
-  );
-
-  void _removePersistedPendingLegacy(String serverId) {
-    _legacyJournal.remove(serverId);
-  }
-
   Future<void> _seedFromContext() async {
-    _ensurePersistedLegacyLoaded();
+    _legacy.ensurePersistedLoaded();
     final existing = await _existingTokens();
     if (_disposed || !Stores.isReady) return;
     if (existing == null) {
@@ -486,22 +386,9 @@ final class WatchSync {
     }
     final (:endpoints, :legacy) = existing;
     _contextSeeded = true;
-    _priorLegacyDiscovered = true;
+    _legacy.priorLegacyDiscovered = true;
     _discoveryRetry.reset();
-    final activeLegacy = <String, ScopedToken>{
-      for (final entry in legacy.entries)
-        if (!_handledLegacyServers.contains(entry.key) &&
-            !_hasActiveLegacyRevokeFor(entry.key))
-          entry.key: entry.value,
-    };
-    for (final entry in activeLegacy.entries) {
-      _priorLegacyTokens.putIfAbsent(entry.key, () => entry.value);
-      _upsertPersistedPendingLegacy(
-        entry.key,
-        entry.value.endpoint,
-        entry.value.expiresAt,
-      );
-    }
+    final activeLegacy = _legacy.recordDiscoveredLegacy(legacy);
     if (endpoints.isEmpty && activeLegacy.isEmpty) return;
 
     final selectedIds = syncedServerIds();
@@ -517,7 +404,7 @@ final class WatchSync {
       legacyExisting: activeLegacy,
       now: _now(),
       invalidatedSlots: invalidatedSlots,
-      invalidatedServerIds: _deletionGuards.keys.toSet(),
+      invalidatedServerIds: _deletionGuard.guardedServerIds,
       due: true,
     );
     for (final entry in reusable.entries) {
@@ -559,7 +446,7 @@ final class WatchSync {
       final eps = SpiRouteQuery.directMonitorEndpointsOf(spi);
       if (!selectedSet.contains(serverId)) {
         if (excludedSet.contains(serverId)) {
-          _queuePriorLegacyRevoke(spi, eps, entry.value);
+          _legacy.queuePriorLegacyRevoke(spi, eps, entry.value);
         }
         continue;
       }
@@ -586,14 +473,15 @@ final class WatchSync {
     if (_disposed) return;
     final slotKey = (spi.id, endpoint.nodeId);
     final slot = _slot(slotKey);
-    final pendingLegacy = _pendingLegacyCleanups[slotKey];
+    final pendingLegacy = _legacy.pendingCleanupAt(slotKey);
     final activeLegacyOnly =
         slot.needsLegacyUpgrade && slot.activeToken?.legacySlot == true;
     final slotLegacyMatches = slot.legacyEndpointToRevoke == endpoint.endpoint;
     final pendingLegacyMatches =
-        pendingLegacy != null && pendingLegacy.legacyEndpoint == endpoint.endpoint;
+        pendingLegacy != null &&
+        pendingLegacy.legacyEndpoint == endpoint.endpoint;
     if (pendingLegacyMatches) {
-      _pendingLegacyCleanups.remove(slotKey)?.cancelTimer();
+      _legacy.takePendingCleanup(slotKey);
     }
 
     if (activeLegacyOnly && slotLegacyMatches) {
@@ -625,8 +513,8 @@ final class WatchSync {
         endpointOverride: endpoint.endpoint,
       );
     } else {
-      _ensurePersistedLegacyLoaded();
-      if (_priorLegacyTokens[spi.id]?.endpoint == endpoint.endpoint) {
+      _legacy.ensurePersistedLoaded();
+      if (_legacy.priorTokenFor(spi.id)?.endpoint == endpoint.endpoint) {
         _queueRevoke(
           slot,
           spi,
@@ -634,47 +522,57 @@ final class WatchSync {
           clientId: legacyWatchClientId(spi.id),
           endpointOverride: endpoint.endpoint,
         );
-      } else if (!_priorLegacyDiscovered) {
+      } else if (!_legacy.priorLegacyDiscovered) {
         // Context has not been read successfully yet: inspect prior context to
         // check if this edited endpoint is the legacy `watch:$serverId` issuer,
         // revoking only on exact endpoint match so unrelated nodes stay intact.
-        unawaited(_revokeLegacyEndpointFromPriorContext(spi, endpoint));
+        unawaited(_legacy.revokeLegacyEndpointFromPriorContext(spi, endpoint));
       }
     }
     _reconcileSlot(slot);
   }
 
-  Future<void> _revokeLegacyEndpointFromPriorContext(
-    Spi spi,
-    DirectMonitorEndpoint endpoint,
-  ) async {
-    _ensurePersistedLegacyLoaded();
-    final existing = await _existingTokens();
-    if (_disposed || existing == null) return;
-    final (endpoints: _, :legacy) = existing;
-    _priorLegacyDiscovered = true;
-    for (final entry in legacy.entries) {
-      if (_handledLegacyServers.contains(entry.key)) continue;
-      _priorLegacyTokens.putIfAbsent(entry.key, () => entry.value);
-      _upsertPersistedPendingLegacy(
-        entry.key,
-        entry.value.endpoint,
-        entry.value.expiresAt,
+  /// Drains one endpoint slot (plus any deferred post-ACK legacy cleanup on
+  /// that slot), returning whether a legacy `watch:$serverId` revoke was
+  /// queued.
+  bool _revokeSlotEntry({
+    required _EndpointTokenSlot slot,
+    required Spi spi,
+    required DirectMonitorEndpoint? primaryEndpoint,
+    required String? primaryEndpointOverride,
+  }) {
+    final pendingLegacy = _legacy.takePendingCleanup(slot.key);
+    if (primaryEndpoint == null && pendingLegacy == null) return false;
+    final needsLegacyUpgrade = slot.needsLegacyUpgrade;
+    var queuedLegacy = false;
+    if (primaryEndpoint != null) {
+      final clientId = needsLegacyUpgrade
+          ? legacyWatchClientId(spi.id)
+          : watchClientId(spi.id, slot.nodeId);
+      final endpointOverride = needsLegacyUpgrade
+          ? (slot.legacyEndpointToRevoke ?? primaryEndpointOverride)
+          : primaryEndpointOverride;
+      if (needsLegacyUpgrade) queuedLegacy = true;
+      _queueRevoke(
+        slot,
+        spi,
+        primaryEndpoint,
+        clientId: clientId,
+        endpointOverride: endpointOverride,
       );
     }
-    final priorLegacy = _priorLegacyTokens[spi.id];
-    if (priorLegacy == null || priorLegacy.endpoint != endpoint.endpoint) {
-      return;
+    if (pendingLegacy != null && !needsLegacyUpgrade) {
+      queuedLegacy = true;
+      _queueRevoke(
+        slot,
+        spi,
+        pendingLegacy.endpoint,
+        clientId: legacyWatchClientId(spi.id),
+        endpointOverride: pendingLegacy.legacyEndpoint,
+      );
     }
-    final slot = _slot((spi.id, endpoint.nodeId));
-    _queueRevoke(
-      slot,
-      spi,
-      endpoint,
-      clientId: legacyWatchClientId(spi.id),
-      endpointOverride: priorLegacy.endpoint,
-    );
     _reconcileSlot(slot);
+    return queuedLegacy;
   }
 
   void _scheduleRevokeAll(
@@ -690,38 +588,16 @@ final class WatchSync {
     var queuedLegacyRevoke = false;
     for (final ep in endpoints) {
       handledNodeIds.add(ep.nodeId);
-      final slotKey = (spi.id, ep.nodeId);
-      final slot = _slot(slotKey);
-      final pendingLegacy = _pendingLegacyCleanups.remove(slotKey);
-      pendingLegacy?.cancelTimer();
+      final slot = _slot((spi.id, ep.nodeId));
       final activeEp = useActiveEndpoint ? slot.activeToken?.endpoint : null;
-      final clientId = slot.needsLegacyUpgrade
-          ? legacyWatchClientId(spi.id)
-          : watchClientId(spi.id, ep.nodeId);
-      final endpointOverride = slot.needsLegacyUpgrade
-          ? (slot.legacyEndpointToRevoke ?? activeEp)
-          : activeEp;
-      if (slot.needsLegacyUpgrade) {
+      if (_revokeSlotEntry(
+        slot: slot,
+        spi: spi,
+        primaryEndpoint: ep,
+        primaryEndpointOverride: activeEp,
+      )) {
         queuedLegacyRevoke = true;
       }
-      _queueRevoke(
-        slot,
-        spi,
-        ep,
-        clientId: clientId,
-        endpointOverride: endpointOverride,
-      );
-      if (pendingLegacy != null && !slot.needsLegacyUpgrade) {
-        queuedLegacyRevoke = true;
-        _queueRevoke(
-          slot,
-          spi,
-          pendingLegacy.endpoint,
-          clientId: legacyWatchClientId(spi.id),
-          endpointOverride: pendingLegacy.legacyEndpoint,
-        );
-      }
-      _reconcileSlot(slot);
     }
     // Also drain any pre-existing slot for this server whose node was already
     // removed from routes.
@@ -730,62 +606,44 @@ final class WatchSync {
         continue;
       }
       final slot = entry.value;
-      final pendingLegacy = _pendingLegacyCleanups.remove(entry.key);
-      pendingLegacy?.cancelTimer();
       final activeTok = slot.activeToken;
-      if (activeTok == null && pendingLegacy == null) continue;
-      if (activeTok != null) {
-        final fallbackEp =
-            slot.activeEndpoint ??
-            preDeleteAllEndpoints
-                ?.where((e) => e.nodeId == slot.nodeId)
-                .firstOrNull ??
-            lookupStoredMonitorEndpoint(slot.nodeId, activeTok.endpoint) ??
-            DirectMonitorEndpoint(
-              nodeId: slot.nodeId,
-              url: activeTok.endpoint,
-            );
-        final clientId = slot.needsLegacyUpgrade
-            ? legacyWatchClientId(spi.id)
-            : watchClientId(spi.id, slot.nodeId);
-        if (slot.needsLegacyUpgrade) queuedLegacyRevoke = true;
-        _queueRevoke(
-          slot,
-          spi,
-          fallbackEp,
-          clientId: clientId,
-          endpointOverride: activeTok.endpoint,
-        );
-      }
-      if (pendingLegacy != null && !slot.needsLegacyUpgrade) {
+      final fallbackEp = activeTok == null
+          ? null
+          : (slot.activeEndpoint ??
+                preDeleteAllEndpoints
+                    ?.where((e) => e.nodeId == slot.nodeId)
+                    .firstOrNull ??
+                lookupStoredMonitorEndpoint(slot.nodeId, activeTok.endpoint) ??
+                DirectMonitorEndpoint(
+                  nodeId: slot.nodeId,
+                  url: activeTok.endpoint,
+                ));
+      if (_revokeSlotEntry(
+        slot: slot,
+        spi: spi,
+        primaryEndpoint: fallbackEp,
+        primaryEndpointOverride: activeTok?.endpoint,
+      )) {
         queuedLegacyRevoke = true;
-        _queueRevoke(
-          slot,
-          spi,
-          pendingLegacy.endpoint,
-          clientId: legacyWatchClientId(spi.id),
-          endpointOverride: pendingLegacy.legacyEndpoint,
-        );
       }
-      _reconcileSlot(slot);
     }
     if (!queuedLegacyRevoke) {
-      _ensurePersistedLegacyLoaded();
-      final priorLegacy = _priorLegacyTokens[spi.id];
+      _legacy.ensurePersistedLoaded();
+      final priorLegacy = _legacy.priorTokenFor(spi.id);
       if (priorLegacy != null) {
-        _queuePriorLegacyRevoke(
+        _legacy.queuePriorLegacyRevoke(
           spi,
           endpoints,
           priorLegacy,
           preDeleteSnapshot: preDeleteAllEndpoints,
         );
-      } else if (!_priorLegacyDiscovered) {
+      } else if (!_legacy.priorLegacyDiscovered) {
         // Context has not been read successfully yet (e.g. server excluded
         // immediately after upgrade or after a transient read failure): read
         // prior context independently of reuse eligibility so any legacy
         // `watch:$serverId` token is still discovered and revoked.
         unawaited(
-          _revokeLegacyFromPriorContext(
+          _legacy.revokeLegacyFromPriorContext(
             spi,
             endpoints,
             preDeleteSnapshot: preDeleteAllEndpoints,
@@ -793,68 +651,6 @@ final class WatchSync {
         );
       }
     }
-  }
-
-  void _queuePriorLegacyRevoke(
-    Spi spi,
-    List<DirectMonitorEndpoint> endpoints,
-    ScopedToken legacyToken, {
-    List<DirectMonitorEndpoint>? preDeleteSnapshot,
-  }) {
-    final target = verifiedMonitorEndpointFor(
-      spi,
-      legacyToken.endpoint,
-      preferredEndpoints: endpoints,
-      preDeleteSnapshot: preDeleteSnapshot,
-    );
-    if (target == null) {
-      Loggers.app.info(
-        'Skipping legacy watch revoke for ${spi.id}: no matching credential '
-        'for ${legacyToken.endpoint}',
-      );
-      return;
-    }
-    final slot = _slot((spi.id, target.nodeId));
-    if (_isDeleting(spi.id)) slot.deleting = true;
-    _queueRevoke(
-      slot,
-      spi,
-      target,
-      clientId: legacyWatchClientId(spi.id),
-      endpointOverride: legacyToken.endpoint,
-      reusePending: true,
-    );
-    _reconcileSlot(slot);
-  }
-
-  Future<void> _revokeLegacyFromPriorContext(
-    Spi spi,
-    List<DirectMonitorEndpoint> fallbackEndpoints, {
-    List<DirectMonitorEndpoint>? preDeleteSnapshot,
-  }) async {
-    _ensurePersistedLegacyLoaded();
-    final existing = await _existingTokens();
-    if (_disposed || existing == null) return;
-    final (endpoints: _, :legacy) = existing;
-    _priorLegacyDiscovered = true;
-    for (final entry in legacy.entries) {
-      if (_handledLegacyServers.contains(entry.key)) continue;
-      _priorLegacyTokens.putIfAbsent(entry.key, () => entry.value);
-      _upsertPersistedPendingLegacy(
-        entry.key,
-        entry.value.endpoint,
-        entry.value.expiresAt,
-      );
-    }
-    final priorLegacy = _priorLegacyTokens[spi.id];
-    if (priorLegacy == null) return;
-    final current = SpiRouteQuery.directMonitorEndpointsOf(spi);
-    _queuePriorLegacyRevoke(
-      spi,
-      current.isNotEmpty ? current : fallbackEndpoints,
-      priorLegacy,
-      preDeleteSnapshot: preDeleteSnapshot,
-    );
   }
 
   /// Revokes all old direct endpoints of [spi] after a server edit is saved.
@@ -1021,7 +817,7 @@ final class WatchSync {
           _isDeleting(slot.serverId) ||
           !_paired) {
         if (_isDeleting(slot.serverId)) {
-          _guardedDuringPush.add(slot.serverId);
+          _deletionGuard.markSkippedDuringPush(slot.serverId);
         }
         _queueRevoke(
           slot,
@@ -1065,11 +861,7 @@ final class WatchSync {
       // Defer revoking the pre-#2107 `watch:$serverId` token until the watch
       // acknowledges persisting this replacement per-node token in Keychain.
       if (upgradingLegacy && legacyEndpointToRevoke != null) {
-        final slotKey = (spi.id, ep.nodeId);
-        final priorExp = _priorLegacyTokens[spi.id]?.expiresAt ?? 0;
-        _upsertPersistedPendingLegacy(spi.id, legacyEndpointToRevoke, priorExp);
-        _pendingLegacyCleanups.remove(slotKey)?.cancelTimer();
-        _pendingLegacyCleanups[slotKey] = _PendingLegacyCleanup(
+        _legacy.registerPostUpgradeCleanup(
           spi: spi,
           endpoint: ep,
           legacyEndpoint: legacyEndpointToRevoke,
@@ -1081,314 +873,11 @@ final class WatchSync {
     }
   }
 
-  /// Persists a durable issuer record in `sync_state` for every unrevoked,
-  /// unexpired legacy token omitted or replaced by [payload] (along with any
-  /// replacement node/revision delivered in [payload]). Returns false if full
-  /// watch context seeding has not yet succeeded or if SQLite persistence
-  /// fails, deferring context overwrite while the context is still the only
-  /// record of existing tokens.
-  bool _persistPendingLegacyBeforeWrite(Map<String, dynamic> payload) {
-    if (!_contextSeeded) return false;
-    if (_priorLegacyTokens.isEmpty && _pendingLegacyCleanups.isEmpty) {
-      return true;
-    }
-    final stamp = switch (payload['ts']) {
-      final num v => v.toInt(),
-      _ => 0,
-    };
-    final nowSec = _now().millisecondsSinceEpoch ~/ 1000;
-    final delivered = _extractDeliveredReplacementTokens(payload);
-    final preservedLegacyEndpoints = _extractCarriedLegacyEndpoints(payload);
-
-    final deliveredByServer =
-        <String, (ScopedEndpointSlotKey, _PendingLegacyCleanup)>{};
-    for (final entry in _pendingLegacyCleanups.entries) {
-      final key = entry.key;
-      final pending = entry.value;
-      if (delivered[key] != pending.replacementToken) continue;
-      deliveredByServer[key.$1] = (key, pending);
-      final serverId = key.$1;
-      final priorExp = _priorLegacyTokens[serverId]?.expiresAt ?? 0;
-      final ok = _upsertPersistedPendingLegacy(
-        serverId,
-        pending.legacyEndpoint,
-        priorExp,
-        replacementNodeId: key.$2,
-        deliveredStamp: pending.deliveredStamp ?? stamp,
-      );
-      if (!ok) return false;
-    }
-
-    for (final entry in _priorLegacyTokens.entries) {
-      final serverId = entry.key;
-      final legacyTok = entry.value;
-      if (_handledLegacyServers.contains(serverId)) continue;
-      if (legacyTok.expiresAt > 0 && nowSec >= legacyTok.expiresAt) continue;
-      if (deliveredByServer.containsKey(serverId)) continue;
-      final carried = preservedLegacyEndpoints[serverId];
-      if (carried != null && carried.contains(legacyTok.endpoint)) continue;
-      final ok = _upsertPersistedPendingLegacy(
-        serverId,
-        legacyTok.endpoint,
-        legacyTok.expiresAt,
-      );
-      if (!ok) return false;
-    }
-    return true;
-  }
-
-  static Map<String, Set<String>> _extractCarriedLegacyEndpoints(
-    Map<String, dynamic> payload,
-  ) {
-    final servers = payload['servers'];
-    if (servers is! List) return const {};
-    final carried = <String, Set<String>>{};
-    for (final entry in servers.whereType<Map<Object?, Object?>>()) {
-      final serverId = entry['id'];
-      final eps = entry['endpoints'];
-      if (serverId is! String || eps is! List) continue;
-      for (final ep in eps.whereType<Map<Object?, Object?>>()) {
-        if (ep['legacy'] != true) continue;
-        final token = ep['token'];
-        final addr = ep['addr'];
-        if (token is String && token.isNotEmpty && addr is String) {
-          final norm = normalizeAgentEndpoint(addr);
-          if (norm.isNotEmpty) {
-            (carried[serverId] ??= <String>{}).add(norm);
-          }
-        }
-      }
-    }
-    return carried;
-  }
-
-  static Map<ScopedEndpointSlotKey, String> _extractDeliveredReplacementTokens(
-    Map<String, dynamic> payload,
-  ) {
-    final servers = payload['servers'];
-    if (servers is! List) return const {};
-    final delivered = <ScopedEndpointSlotKey, String>{};
-    for (final entry in servers.whereType<Map<Object?, Object?>>()) {
-      final serverId = entry['id'];
-      final eps = entry['endpoints'];
-      if (serverId is! String || eps is! List) continue;
-      for (final ep in eps.whereType<Map<Object?, Object?>>()) {
-        final nodeId = ep['nodeId'];
-        final token = ep['token'];
-        if (nodeId is String && token is String && ep['legacy'] != true) {
-          delivered[(serverId, nodeId)] = token;
-        }
-      }
-    }
-    return delivered;
-  }
-
-  void _markDeliveredLegacyCleanups(Map<String, dynamic> payload) {
-    if (_pendingLegacyCleanups.isEmpty) return;
-    final stamp = switch (payload['ts']) {
-      final num v => v.toInt(),
-      _ => 0,
-    };
-    final delivered = _extractDeliveredReplacementTokens(payload);
-    for (final entry in List.of(_pendingLegacyCleanups.entries)) {
-      final key = entry.key;
-      final pending = entry.value;
-      if (delivered[key] == pending.replacementToken) {
-        pending.deliveredStamp ??= stamp;
-        final ackStamp = _ackedEndpointStamps[key];
-        final stampMatches =
-            ackStamp != null &&
-            (pending.deliveredStamp! <= 0 ||
-                ackStamp >= pending.deliveredStamp!);
-        if (stampMatches &&
-            !pending.inFlight &&
-            pending.retryTimer == null) {
-          unawaited(_runLegacyCleanup(key, pending));
-        }
-      }
-    }
-  }
-
   /// Processes a watch-side `ackContext` confirming which structured
-  /// `(serverId, nodeId)` endpoints (each carrying its own `ts`, or falling
-  /// back to the top-level `ts`) the watch Keychain persisted, then starts
+  /// `(serverId, nodeId)` endpoints the watch Keychain persisted, then starts
   /// legacy `watch:$serverId` revocation for those confirmed servers.
-  ///
-  /// Returns false when recovery could not read the SQLite journal so the
-  /// watch keeps the ACK pending and retryable.
   @visibleForTesting
-  bool handleWatchAck(Map<String, dynamic> ack) {
-    if (_disposed || !Stores.isReady || ack['action'] != 'ackContext') {
-      return false;
-    }
-    _ensurePersistedLegacyLoaded();
-    final ackStamp = switch (ack['ts']) {
-      final num v => v.toInt(),
-      _ => 0,
-    };
-    final rawEndpoints = ack['storedEndpoints'];
-    if (rawEndpoints is! List) return false;
-    final storedEndpoints = <ScopedEndpointSlotKey, int>{};
-    for (final raw in rawEndpoints) {
-      if (raw is! Map<Object?, Object?>) continue;
-      final serverId = raw['serverId'];
-      final nodeId = raw['nodeId'];
-      if (serverId is String &&
-          serverId.isNotEmpty &&
-          nodeId is String &&
-          nodeId.isNotEmpty) {
-        final epStamp = switch (raw['ts']) {
-          final num v => v.toInt(),
-          _ => ackStamp,
-        };
-        final slotKey = (serverId, nodeId);
-        final prev = storedEndpoints[slotKey];
-        if (prev == null || epStamp > prev) {
-          storedEndpoints[slotKey] = epStamp;
-        }
-      }
-    }
-    if (storedEndpoints.isEmpty) return false;
-    for (final entry in storedEndpoints.entries) {
-      final prev = _ackedEndpointStamps[entry.key];
-      if (prev == null || entry.value > prev) {
-        _ackedEndpointStamps[entry.key] = entry.value;
-      }
-    }
-
-    final startedServers = <String>{};
-    for (final entry in List.of(_pendingLegacyCleanups.entries)) {
-      final key = entry.key;
-      final pending = entry.value;
-      final deliveredStamp = pending.deliveredStamp;
-      if (deliveredStamp == null) continue;
-      final epAckStamp = storedEndpoints[key];
-      if (epAckStamp == null) continue;
-      if (deliveredStamp > 0 && epAckStamp < deliveredStamp) continue;
-      startedServers.add(key.$1);
-      if (pending.inFlight || pending.retryTimer != null) continue;
-      unawaited(_runLegacyCleanup(key, pending));
-    }
-
-    // Also flush persisted legacy revocations surviving a phone restart ONLY
-    // when the replayed ACK matches the exact persisted replacement delivery
-    // node ID and revision for that legacy issuer (never an older ACK from a
-    // different agent previously bound to the same node ID).
-    final persisted = _readPersistedPendingLegacy();
-    if (persisted == null) return false;
-    for (final entry in persisted.entries) {
-      final serverId = entry.key;
-      final record = entry.value;
-      if (startedServers.contains(serverId) ||
-          _handledLegacyServers.contains(serverId)) {
-        continue;
-      }
-      final repNodeId = record.replacementNodeId;
-      final deliveredStamp = record.deliveredStamp;
-      final epAckStamp = repNodeId == null
-          ? null
-          : storedEndpoints[(serverId, repNodeId)];
-      if (repNodeId == null ||
-          deliveredStamp == null ||
-          epAckStamp == null ||
-          (deliveredStamp > 0 && epAckStamp < deliveredStamp)) {
-        continue;
-      }
-      if (_slots[(serverId, repNodeId)]?.needsLegacyUpgrade == true) continue;
-      final spi = _lookupServer(serverId);
-      if (spi == null) continue;
-      final eps = SpiRouteQuery.directMonitorEndpointsOf(spi);
-      final repEp = eps.where((e) => e.nodeId == repNodeId).firstOrNull;
-      if (repEp == null) continue;
-      final sameAgent = repEp.withLegacyPeer.any(
-        (e) => e.endpoint == record.endpoint,
-      );
-      if (!sameAgent) continue;
-      final credEp = verifiedMonitorEndpointFor(
-        spi,
-        record.endpoint,
-        preferredEndpoints: eps,
-      );
-      if (credEp == null) continue;
-      final slotKey = (serverId, repNodeId);
-      if (_pendingLegacyCleanups.containsKey(slotKey)) continue;
-      final cleanup = _PendingLegacyCleanup(
-        spi: spi,
-        endpoint: credEp,
-        legacyEndpoint: record.endpoint,
-        replacementToken: '',
-      )..deliveredStamp = deliveredStamp;
-      _pendingLegacyCleanups[slotKey] = cleanup;
-      unawaited(_runLegacyCleanup(slotKey, cleanup));
-    }
-    return true;
-  }
-
-  /// Runs bounded retries for post-upgrade legacy `watch:$serverId` revocation
-  /// without clearing the working replacement token. Keeps the legacy issuer
-  /// persisted in `sync_state` and [_priorLegacyTokens] if DELETE fails so a
-  /// later exclusion, deletion, or restart still revokes the old credential.
-  Future<void> _runLegacyCleanup(
-    ScopedEndpointSlotKey key,
-    _PendingLegacyCleanup pending,
-  ) async {
-    if (_disposed || !identical(_pendingLegacyCleanups[key], pending)) return;
-    pending.inFlight = true;
-    pending.deadline ??= _now().add(_revokeCredentialTtl);
-    var succeeded = false;
-    try {
-      await _revokeEndpoint(
-        pending.spi,
-        pending.endpoint,
-        clientId: legacyWatchClientId(pending.spi.id),
-        endpointOverride: pending.legacyEndpoint,
-      );
-      succeeded = true;
-    } catch (e, s) {
-      Loggers.app.info(
-        'Legacy watch token cleanup for ${pending.spi.id} failed',
-        e,
-        s,
-      );
-    }
-    pending.inFlight = false;
-    if (_disposed || !identical(_pendingLegacyCleanups[key], pending)) return;
-    if (succeeded) {
-      _pendingLegacyCleanups.remove(key);
-      _priorLegacyTokens.remove(key.$1);
-      _removePersistedPendingLegacy(key.$1);
-      _handledLegacyServers.add(key.$1);
-      return;
-    }
-    final now = _now();
-    final deadline = pending.deadline!;
-    if (pending.attempts < _maxRevokeRetries && now.isBefore(deadline)) {
-      pending.attempts++;
-      final remaining = deadline.difference(now);
-      final delay = _revokeRetryDelay < remaining
-          ? _revokeRetryDelay
-          : remaining;
-      pending.retryTimer = Timer(delay, () {
-        pending.retryTimer = null;
-        unawaited(_runLegacyCleanup(key, pending));
-      });
-      return;
-    }
-    // Exhausted background retries: release the pre-edit `Spi` snapshot, but
-    // keep the legacy endpoint persisted (and NOT marked handled) so a later
-    // exclusion, deletion, or restart still revokes `watch:$serverId`.
-    _pendingLegacyCleanups.remove(key);
-    final priorExp = _priorLegacyTokens[key.$1]?.expiresAt ?? 0;
-    _priorLegacyTokens.putIfAbsent(
-      key.$1,
-      () => ScopedToken.held(
-        endpoint: pending.legacyEndpoint,
-        expiresAt: priorExp,
-        legacySlot: true,
-      ),
-    );
-    _upsertPersistedPendingLegacy(key.$1, pending.legacyEndpoint, priorExp);
-  }
+  bool handleWatchAck(Map<String, dynamic> ack) => _legacy.handleWatchAck(ack);
 
   Future<bool> _stepRevoke(_EndpointTokenSlot slot) async {
     final request = slot.pendingRevokes.first;
@@ -1421,13 +910,12 @@ final class WatchSync {
       return false;
     }
 
-    if (succeeded && request.clientId == watchClientId(slot.serverId, slot.nodeId)) {
+    if (succeeded &&
+        request.clientId == watchClientId(slot.serverId, slot.nodeId)) {
       _noteIssued(slot.key, false);
     }
     if (succeeded && request.clientId == legacyWatchClientId(slot.serverId)) {
-      _priorLegacyTokens.remove(slot.serverId);
-      _removePersistedPendingLegacy(slot.serverId);
-      _handledLegacyServers.add(slot.serverId);
+      _legacy.markHandled(slot.serverId);
     }
 
     final now = _now();
@@ -1460,9 +948,6 @@ final class WatchSync {
     try {
       if (_issueEndpointToken case final issue?) {
         return await issue(spi, ep, clientId);
-      }
-      if (_issueToken case final issueToken?) {
-        return await issueToken(spi, ep.endpoint);
       }
       final issued = await withDirectMonitor(
         ep.withLegacyPeer,
@@ -1521,64 +1006,19 @@ final class WatchSync {
     })?
   >
   _existingTokens() async {
-    final endpoints = <ScopedEndpointSlotKey, ScopedToken>{};
-    final legacy = <String, ScopedToken>{};
     try {
       // No watch context source configured (e.g. pure in-memory unit tests):
       // treat as an empty discovery rather than a read failure.
       if (_readContext == null && _wc == null) {
-        return (endpoints: endpoints, legacy: legacy);
+        return (
+          endpoints: <ScopedEndpointSlotKey, ScopedToken>{},
+          legacy: <String, ScopedToken>{},
+        );
       }
       final raw = _readContext != null
           ? await _readContext()
           : await _wc?.applicationContext;
-      final servers = raw?['servers'];
-      if (servers is! List) return (endpoints: endpoints, legacy: legacy);
-      for (final entry in servers.whereType<Map<Object?, Object?>>()) {
-        final id = entry['id'];
-        if (id is! String || id.isEmpty) continue;
-        final eps = entry['endpoints'];
-        if (eps is List && eps.isNotEmpty) {
-          for (final ep in eps.whereType<Map<Object?, Object?>>()) {
-            final nodeId = ep['nodeId'];
-            final addr = ep['addr'];
-            final token = ep['token'];
-            if (nodeId is String &&
-                nodeId.isNotEmpty &&
-                addr is String &&
-                token is String) {
-              final parsed = ScopedToken(
-                token: token,
-                endpoint: normalizeAgentEndpoint(addr),
-                expiresAt: switch (ep['expiresAt']) {
-                  final num v => v.toInt(),
-                  _ => 0,
-                },
-                legacySlot: ep['legacy'] == true,
-              );
-              if (parsed.legacySlot) {
-                legacy[id] = parsed;
-              } else {
-                endpoints[(id, nodeId)] = parsed;
-              }
-            }
-          }
-          continue;
-        }
-        // Legacy pre-#2107 single-endpoint entry (`watch:$serverId`).
-        if (entry['addr'] is String && entry['token'] is String) {
-          legacy[id] = ScopedToken(
-            token: entry['token'] as String,
-            endpoint: normalizeAgentEndpoint(entry['addr'] as String),
-            expiresAt: switch (entry['expiresAt']) {
-              final num v => v.toInt(),
-              _ => 0,
-            },
-            legacySlot: true,
-          );
-        }
-      }
-      return (endpoints: endpoints, legacy: legacy);
+      return parseWatchContextTokens(raw);
     } catch (e, s) {
       Loggers.app.info('Could not reuse the current watch token context', e, s);
       return null;
@@ -1626,49 +1066,34 @@ final class WatchSync {
     // owned nodes/credentials, while `push()` stays gated by `_isEnabled`.
     if (_disposed) return () {};
     final id = spi.id;
-    final guardToken = Object();
-    (_deletionGuards[id] ??= <Object>{}).add(guardToken);
-    _deletionSnapshots.putIfAbsent(
-      id,
-      () => (
-        directEndpoints: SpiRouteQuery.directMonitorEndpointsOf(spi),
-        allMonitorEndpoints: allMonitorEndpointsOf(spi),
-      ),
+    final release = _deletionGuard.begin(
+      spi,
+      isDisposed: () => _disposed,
+      onAllReleased: (skippedPush) {
+        final hasStores = Stores.isReady;
+        final deleted = hasStores && Stores.server.fetchOneRaw(id) == null;
+        if (deleted) {
+          final excluded = Stores.setting.watchExcludedServerIds.fetch();
+          if (excluded.contains(id)) {
+            Stores.setting.watchExcludedServerIds.put(
+              excluded.where((excludedId) => excludedId != id).toList(),
+            );
+          }
+        }
+        for (final entry in List.of(_slots.entries)) {
+          if (entry.key.$1 != id) continue;
+          entry.value.deleting = false;
+          _reconcileSlot(entry.value);
+        }
+        if (hasStores && !deleted && skippedPush) {
+          unawaited(push());
+        }
+      },
     );
     for (final entry in _slots.entries) {
       if (entry.key.$1 == id) entry.value.deleting = true;
     }
-    var released = false;
-    return () {
-      if (released || _disposed) return;
-      released = true;
-      final guards = _deletionGuards[id];
-      if (guards != null) {
-        guards.remove(guardToken);
-        if (guards.isEmpty) _deletionGuards.remove(id);
-      }
-      if (_isDeleting(id)) return;
-      _deletionSnapshots.remove(id);
-      final hasStores = Stores.isReady;
-      final deleted = hasStores && Stores.server.fetchOneRaw(id) == null;
-      if (deleted) {
-        final excluded = Stores.setting.watchExcludedServerIds.fetch();
-        if (excluded.contains(id)) {
-          Stores.setting.watchExcludedServerIds.put(
-            excluded.where((excludedId) => excludedId != id).toList(),
-          );
-        }
-      }
-      for (final entry in List.of(_slots.entries)) {
-        if (entry.key.$1 != id) continue;
-        entry.value.deleting = false;
-        _reconcileSlot(entry.value);
-      }
-      final skippedPush = _guardedDuringPush.remove(id);
-      if (hasStores && !deleted && skippedPush) {
-        unawaited(push());
-      }
-    };
+    return release;
   }
 
   /// Hands every direct Monitor credential of [spi] back after deletion commits.
@@ -1676,12 +1101,10 @@ final class WatchSync {
     if (_disposed) return;
     final id = spi.id;
     final guarded = _isDeleting(id);
-    _guardedDuringPush.remove(id);
-    final snapshot = _deletionSnapshots[id];
-    final directEndpoints =
-        snapshot?.directEndpoints ?? SpiRouteQuery.directMonitorEndpointsOf(spi);
-    final allEndpoints =
-        snapshot?.allMonitorEndpoints ?? allMonitorEndpointsOf(spi);
+    _deletionGuard.clearSkippedDuringPush(id);
+    final snapshot = _deletionGuard.snapshotOrResolve(spi);
+    final directEndpoints = snapshot.directEndpoints;
+    final allEndpoints = snapshot.allMonitorEndpoints;
     if (guarded) {
       for (final ep in directEndpoints) {
         _slot((id, ep.nodeId)).deleting = true;
@@ -1707,23 +1130,29 @@ final class WatchSync {
         // Not known, so each once: what is revoked is noted.
         {
           for (final spi in servers)
-            for (final ep in SpiRouteQuery.directMonitorEndpointsOf(spi)) _issuedName((spi.id, ep.nodeId)),
+            for (final ep in SpiRouteQuery.directMonitorEndpointsOf(spi))
+              _issuedName((spi.id, ep.nodeId)),
         };
     _writeIssued(issued);
-    final legacy = _readPersistedPendingLegacy();
+    final legacy = _legacy.readPersisted();
     for (final spi in servers) {
       final slots = {
-        for (final ep in SpiRouteQuery.directMonitorEndpointsOf(spi)) (spi.id, ep.nodeId),
+        for (final ep in SpiRouteQuery.directMonitorEndpointsOf(spi))
+          (spi.id, ep.nodeId),
         for (final key in _slots.keys)
           if (key.$1 == spi.id) key,
       };
-      if (slots.any((key) => _slots[key]?.activeToken != null || issued.contains(_issuedName(key))) ||
+      if (slots.any(
+            (key) =>
+                _slots[key]?.activeToken != null ||
+                issued.contains(_issuedName(key)),
+          ) ||
           (legacy?.containsKey(spi.id) ?? false)) {
         _scheduleRevokeAll(spi);
-      } else if (!_priorLegacyDiscovered) {
+      } else if (!_legacy.priorLegacyDiscovered) {
         final endpoints = SpiRouteQuery.directMonitorEndpointsOf(spi);
         if (endpoints.isNotEmpty) {
-          unawaited(_revokeLegacyFromPriorContext(spi, endpoints));
+          unawaited(_legacy.revokeLegacyFromPriorContext(spi, endpoints));
         }
       }
     }
@@ -1761,7 +1190,9 @@ final class WatchSync {
     final names = _readIssued();
     // Not kept yet: [_revokeSelectedServers] starts it, with every slot.
     if (names == null) return;
-    if (issued ? names.add(_issuedName(key)) : names.remove(_issuedName(key))) _writeIssued(names);
+    if (issued ? names.add(_issuedName(key)) : names.remove(_issuedName(key))) {
+      _writeIssued(names);
+    }
   }
 
   Future<void> _revokeEndpoint(
@@ -1782,10 +1213,6 @@ final class WatchSync {
     }
     if (_revokeEndpointToken case final revoke?) {
       await revoke(spi, ep, clientId, endpointOverride);
-      return;
-    }
-    if (_revokeToken case final revokeToken?) {
-      await revokeToken(spi, endpointOverride ?? ep.endpoint);
       return;
     }
     try {
@@ -1819,59 +1246,13 @@ final class WatchSync {
     Map<String, ScopedToken> tokens = const {},
     Map<ScopedEndpointSlotKey, ScopedToken>? endpointTokens,
     required int stamp,
-  }) {
-    final servers = <Map<String, dynamic>>[];
-    for (final id in selectedIds) {
-      final spi = lookup(id);
-      if (spi == null) continue;
-      final directEndpoints = SpiRouteQuery.directMonitorEndpointsOf(spi);
-      if (directEndpoints.isEmpty) continue;
-
-      final ready = <(DirectMonitorEndpoint, ScopedToken)>[];
-      for (var i = 0; i < directEndpoints.length; i++) {
-        final ep = directEndpoints[i];
-        final tok = endpointTokens != null
-            ? endpointTokens[(id, ep.nodeId)]
-            : (i == 0 ? tokens[id] : null);
-        if (tok == null || tok.isEmpty) continue;
-        ready.add((ep, tok));
-      }
-      if (ready.isEmpty) continue;
-
-      final (firstEp, firstTok) = ready.first;
-      // Publishing either member of a legacy primary/fallback pair keeps the
-      // other address of that same agent.
-      final legacyFallbackUrl = firstEp.legacyPeer?.url;
-      servers.add({
-        'id': spi.id,
-        'name': spi.name,
-        'addr': firstEp.url,
-        'fallbackAddr': ?legacyFallbackUrl,
-        'token': firstTok.token,
-        'expiresAt': firstTok.expiresAt,
-        'certSha256': ?firstEp.certSha256,
-        'allowInsecure': firstEp.allowInsecure,
-        'endpoints': [
-          for (final (ep, tok) in ready)
-            {
-              'nodeId': ep.nodeId,
-              'addr': ep.url,
-              'token': tok.token,
-              'expiresAt': tok.expiresAt,
-              'certSha256': ?ep.certSha256,
-              'allowInsecure': ep.allowInsecure,
-              if (tok.legacySlot) 'legacy': true,
-            },
-        ],
-      });
-    }
-
-    return {
-      'v': _payloadVersion,
-      'ts': stamp,
-      'servers': servers,
-    };
-  }
+  }) => buildWatchPayload(
+    selectedIds: selectedIds,
+    lookup: lookup,
+    tokens: tokens,
+    endpointTokens: endpointTokens,
+    stamp: stamp,
+  );
 
   /// How long the word of an agent about a token is taken for.
   static const _checkAgain = Duration(minutes: 1);
@@ -1884,8 +1265,11 @@ final class WatchSync {
     final now = _now();
     await Future.wait([
       for (final slot in List.of(_slots.values))
-        if ((slot.activeToken, slot.activeEndpoint) case (final token?, final endpoint?)
-            when !token.legacySlot && now.difference(_checkedAt[slot.key] ?? DateTime(0)) >= _checkAgain)
+        if ((slot.activeToken, slot.activeEndpoint)
+            case (final token?, final endpoint?)
+            when !token.legacySlot &&
+                now.difference(_checkedAt[slot.key] ?? DateTime(0)) >=
+                    _checkAgain)
           _checkSlot(slot, token, endpoint, now),
     ]);
   }
@@ -1910,7 +1294,12 @@ final class WatchSync {
       Loggers.app.info('Watch token of ${slot.serverId} not checked: $e');
       return;
     }
-    if (_disposed || taken != false || !identical(slot.activeToken, token) || slot.running != null) return;
+    if (_disposed ||
+        taken != false ||
+        !identical(slot.activeToken, token) ||
+        slot.running != null) {
+      return;
+    }
     // Another is issued, and pushed once it is there.
     slot.clearActive();
     slot.phase = _SlotPhase.idle;
@@ -1945,8 +1334,8 @@ final class WatchSync {
     final payload = await buildPayload(waitForMints: _mintWait);
     if (_disposed || !Stores.isReady) return const {};
     unawaited(_checkHandedOver());
-    if (!_persistPendingLegacyBeforeWrite(payload)) return const {};
-    _markDeliveredLegacyCleanups(payload);
+    if (!_legacy.persistPendingBeforeWrite(payload)) return const {};
+    _legacy.markDeliveredCleanups(payload);
     if (_writeContext case final writeContext?) {
       unawaited(
         writeContext(payload).then(
@@ -2022,37 +1411,19 @@ final class WatchSync {
     _activationSub = wc.activationStream.listen((event) {
       if (event['isActivated'] == true) unawaited(push());
     });
-    if (Stores.isReady) {
-      _serverStoreSub = Stores.server.watch().listen((_) => _schedulePush());
-      _nodeStoreSub = Stores.node.watch().listen((_) => _schedulePush());
-      _credStoreSub = Stores.credential.watch().listen((_) => _schedulePush());
-    }
-  }
-
-  void _schedulePush() {
-    _pushDebouncer?.cancel();
-    _pushDebouncer = Timer(_pushDebounce, () => unawaited(push()));
+    _storeDebouncer.start();
   }
 
   void dispose() {
     _disposed = true;
-    _pushDebouncer?.cancel();
-    _pushDebouncer = null;
+    _storeDebouncer.dispose();
     _pushes.cancelPending();
     for (final slot in _slots.values) {
       slot.dispose();
     }
     _slots.clear();
-    _deletionGuards.clear();
-    _guardedDuringPush.clear();
-    _deletionSnapshots.clear();
-    _priorLegacyTokens.clear();
-    _handledLegacyServers.clear();
-    _ackedEndpointStamps.clear();
-    for (final pending in _pendingLegacyCleanups.values) {
-      pending.cancelTimer();
-    }
-    _pendingLegacyCleanups.clear();
+    _deletionGuard.clear();
+    _legacy.dispose();
     _discoveryRetry.cancel();
     _contextSeed = null;
     unawaited(_activationSub?.cancel());
@@ -2061,12 +1432,6 @@ final class WatchSync {
     _messageSub = null;
     unawaited(_contextSub?.cancel());
     _contextSub = null;
-    unawaited(_serverStoreSub?.cancel());
-    _serverStoreSub = null;
-    unawaited(_nodeStoreSub?.cancel());
-    _nodeStoreSub = null;
-    unawaited(_credStoreSub?.cancel());
-    _credStoreSub = null;
     _wc?.dispose();
     _wc = null;
     _ready = null;
@@ -2074,37 +1439,6 @@ final class WatchSync {
 }
 
 enum _SlotPhase { idle, minting, active, revoking }
-
-typedef _PersistedWatchLegacy = ({
-  String endpoint,
-  int expiresAt,
-  String? replacementNodeId,
-  int? deliveredStamp,
-});
-
-final class _PendingLegacyCleanup {
-  _PendingLegacyCleanup({
-    required this.spi,
-    required this.endpoint,
-    required this.legacyEndpoint,
-    required this.replacementToken,
-  });
-
-  final Spi spi;
-  final DirectMonitorEndpoint endpoint;
-  final String legacyEndpoint;
-  final String replacementToken;
-  int? deliveredStamp;
-  int attempts = 0;
-  DateTime? deadline;
-  bool inFlight = false;
-  Timer? retryTimer;
-
-  void cancelTimer() {
-    retryTimer?.cancel();
-    retryTimer = null;
-  }
-}
 
 final class _PendingRevoke {
   _PendingRevoke({

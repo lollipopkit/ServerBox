@@ -302,7 +302,8 @@ final class PluginStore {
       }
     }
 
-    if (deadline != null && !DateTime.now().isBefore(deadline)) {
+    final remaining = deadline?.difference(DateTime.now());
+    if (remaining != null && remaining <= Duration.zero) {
       throw TimeoutException('Plugin store operation timed out in queue', timeout);
     }
 
@@ -332,12 +333,9 @@ final class PluginStore {
         }
       }),
     );
-    if (timeout == null) return completer.future;
-    final remaining = deadline!.difference(DateTime.now());
-    if (remaining <= Duration.zero) {
-      throw TimeoutException('Plugin store operation timed out', timeout);
-    }
-    return completer.future.timeout(remaining);
+    return remaining == null
+        ? completer.future
+        : completer.future.timeout(remaining);
   }
 
   Map<String, Map<String, _StoredValue>> _putCache(

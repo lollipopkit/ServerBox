@@ -868,5 +868,81 @@ void main() {
       expect(channels.pushes, isEmpty);
       expect(channels.pushTypes, ['webhook']);
     });
+
+    test('takesWatchToken maps status codes, disposed state, network errors, and NodeDialFailure', () async {
+      var statusCode = 200;
+      final watchServer = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(() => watchServer.close(force: true));
+      watchServer.listen((req) async {
+        await req.drain<void>();
+        req.response
+          ..statusCode = statusCode
+          ..headers.contentType = ContentType.json
+          ..write(jsonEncode({'ok': statusCode == 200}));
+        await req.response.close();
+      });
+
+      final c = MonitorHttpClient(
+        monitorNodeAt('http://127.0.0.1:${watchServer.port}'),
+        pwd: 'pw',
+      );
+      addTearDown(c.dispose);
+
+      expect(await c.takesWatchToken('tok-ok'), isTrue);
+      statusCode = 401;
+      expect(await c.takesWatchToken('tok-revoked'), isFalse);
+      statusCode = 503;
+      expect(await c.takesWatchToken('tok-other'), isNull);
+
+      c.dispose();
+      await expectLater(
+        c.takesWatchToken('tok-disposed'),
+        throwsA(
+          isA<MonitorHttpErr>().having(
+            (e) => e.type,
+            'type',
+            MonitorHttpErrType.cancelled,
+          ),
+        ),
+      );
+
+      // Network failure (closed port) maps to MonitorHttpErr(net), never DioException.
+      final dead = MonitorHttpClient(
+        monitorNodeAt('http://127.0.0.1:1'),
+        pwd: 'pw',
+      );
+      addTearDown(dead.dispose);
+      await expectLater(
+        dead.takesWatchToken('tok-net'),
+        throwsA(
+          isA<MonitorHttpErr>().having(
+            (e) => e.type,
+            'type',
+            MonitorHttpErrType.net,
+          ),
+        ),
+      );
+
+      // Route dial error via transportOpener rethrows NodeDialFailure directly.
+      final dialErr = NodeDialFailure(
+        nodeId: 'hop-1',
+        failureClass: DialFailureClass.unreachable,
+        error: const SocketException('hop down'),
+        stackTrace: StackTrace.current,
+      );
+      final routed = MonitorHttpClient(
+        monitorNodeAt('http://127.0.0.1:${watchServer.port}'),
+        pwd: 'pw',
+        transportOpener: (uri, timeout, cancel) async => throw dialErr,
+      );
+      addTearDown(routed.dispose);
+      await expectLater(
+        routed.takesWatchToken('tok-dial'),
+        throwsA(same(dialErr)),
+      );
+    });
   });
 }

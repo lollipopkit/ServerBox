@@ -115,7 +115,9 @@ class CredentialStore extends EntityStore<Credential> {
     required String ownerServerId,
     required CredentialKind kind,
   }) => hasOwnedRowCollision(
-    id,
+    db,
+    table: table,
+    id: id,
     ownerServerId: ownerServerId,
     expectedKind: kind.name,
   );
@@ -336,6 +338,7 @@ class CredentialStore extends EntityStore<Credential> {
       }
     }
     runStoreTransaction(() {
+      onStoreRollback(dropCache);
       final at = SyncClock.now();
       if (HeldRows.isReferenced(db, table, id)) {
         HeldRows.markHeld(db, table, id);
@@ -345,13 +348,14 @@ class CredentialStore extends EntityStore<Credential> {
       PendingRefs.clearForRecord(db, table, id);
       synced.tombstone(id, at: at);
     });
-    if (notify) invalidate();
+    finishWrite(notify: notify);
   }
 
   /// Promotes an owned credential to a shared one in place, keeping its [id].
   Credential promoteToShared(String credId, {String? name}) {
     late Credential promoted;
     runStoreTransaction(() {
+      onStoreRollback(dropCache);
       final cred = fetchOneRaw(credId);
       if (cred == null) {
         throw StateError('Credential not found: $credId');
@@ -370,7 +374,7 @@ class CredentialStore extends EntityStore<Credential> {
       writeLinks(promoted, strict: true);
       synced.stamp(credId);
     });
-    invalidate();
+    finishWrite();
     return promoted;
   }
 

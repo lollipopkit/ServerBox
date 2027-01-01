@@ -17,6 +17,10 @@ enum ServerPickerSortField {
   /// non-directional.
   bool get directional => this != manual;
 
+  static ServerPickerSortField? tryFromName(Object? raw) => raw is String
+      ? values.firstWhereOrNull((field) => field.name == raw)
+      : null;
+
   static ServerPickerSortField fromStored(Object? stored) => switch (stored) {
     final String raw =>
       values.firstWhereOrNull((field) => field.name == raw) ?? manual,

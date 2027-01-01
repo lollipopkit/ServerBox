@@ -890,18 +890,29 @@ class MonitorHttpClient extends MonitorHttpTransport
   /// Whether the agent still takes [token], one of [issueWatchToken]'s: asked
   /// with it alone, no sign-in. Null when the answer does not say.
   Future<bool?> takesWatchToken(String token) async {
-    final resp = await _session().get<dynamic>(
-      '/api/v1/status',
-      options: Options(
-        headers: {'Authorization': 'Bearer $token'},
-        validateStatus: (_) => true,
-      ),
-    );
-    return switch (resp.statusCode) {
-      200 => true,
-      401 => false,
-      _ => null,
-    };
+    if (_disposed) {
+      throw const MonitorHttpErr(type: MonitorHttpErrType.cancelled);
+    }
+    try {
+      final resp = await _session().get<dynamic>(
+        '/api/v1/status',
+        options: Options(
+          headers: {'Authorization': 'Bearer $token'},
+          validateStatus: (_) => true,
+        ),
+      );
+      return switch (resp.statusCode) {
+        200 => true,
+        401 => false,
+        _ => null,
+      };
+    } on DioException catch (e) {
+      if (_disposed) {
+        throw const MonitorHttpErr(type: MonitorHttpErrType.cancelled);
+      }
+      _rethrowRouteDialError(e);
+      throw _toMonitorHttpErr(e);
+    }
   }
 
   /// Runs one command on the agent's machine and collects what it printed.

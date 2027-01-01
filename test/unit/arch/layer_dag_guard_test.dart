@@ -369,6 +369,7 @@ void main() {
       () {
         const guardedFiles = <String>{
           'lib/data/provider/server/all.dart',
+          'lib/data/provider/server/single.dart',
           'lib/data/provider/server/tailscale_account.dart',
         };
         bool isDownstreamFeatureImport(String dst) {

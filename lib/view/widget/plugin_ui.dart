@@ -6,7 +6,6 @@ import 'package:server_box/data/model/plugin/ui_node.dart';
 import 'package:server_box/view/widget/plugin_charts.dart';
 import 'package:server_box/view/widget/plugin_image.dart';
 import 'package:server_box/view/widget/plugin_reactive/primitives.dart';
-import 'package:server_box/view/widget/sort_menu_button.dart';
 import 'package:server_box/view/widget/surface_widgets.dart';
 
 export 'package:server_box/view/widget/plugin_reactive/primitives.dart'
@@ -23,30 +22,13 @@ export 'package:server_box/view/widget/plugin_reactive/primitives.dart'
 typedef PluginUiActionCallback =
     void Function(String actionId, Map<String, Object?> payload);
 
-final class _InputBinding {
-  final TextEditingController controller;
-  final FocusNode focusNode;
-  String lastPluginValue;
-
-  _InputBinding(String initial)
-    : controller = TextEditingController(text: initial),
-      focusNode = FocusNode(),
-      lastPluginValue = initial;
-
-  void dispose() {
-    controller.clear();
-    controller.dispose();
-    focusNode.dispose();
-  }
-}
-
 /// Compact static renderer for validated [PluginUiNode] trees embedded inside
 /// server detail cards.
 ///
 /// Avoids nested [CardX] shells, uses tabular numeric typography matching
 /// native detail cards, keeps text non-selectable so parent card taps pass
 /// through, and shares layout primitives with `plugin_reactive/`.
-class PluginUiView extends StatefulWidget {
+class PluginUiView extends StatelessWidget {
   final PluginUiNode root;
   final PluginUiActionCallback? onAction;
   final bool busy;
@@ -74,98 +56,35 @@ class PluginUiView extends StatefulWidget {
     this.httpAllow = const [],
   });
 
-  @override
-  State<PluginUiView> createState() => _PluginUiViewState();
-}
-
-class _PluginUiViewState extends State<PluginUiView> {
-  final Map<String, _InputBinding> _inputs = {};
-
-  @override
-  void initState() {
-    super.initState();
-    _syncInputBindings(widget.root);
-  }
-
-  @override
-  void didUpdateWidget(covariant PluginUiView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.root, widget.root)) {
-      _syncInputBindings(widget.root);
-    }
-  }
-
-  @override
-  void dispose() {
-    for (final b in _inputs.values) {
-      b.dispose();
-    }
-    _inputs.clear();
-    super.dispose();
-  }
-
-  void _collectInputs(PluginUiNode node, Map<String, String> out) {
-    switch (node) {
-      case PluginUiInput(:final id, :final value):
-        out[id] = value;
-      case PluginUiColumn(:final children) ||
-          PluginUiRow(:final children) ||
-          PluginUiGrid(:final children) ||
-          PluginUiCard(:final children) ||
-          PluginUiSettingsGroup(:final children) ||
-          PluginUiExpand(:final children):
-        for (final c in children) {
-          _collectInputs(c, out);
-        }
-      default:
-        break;
-    }
-  }
-
-  /// Synchronizes controllers outside `build()`, disposes removed fields so
-  /// sensitive values never linger, and updates unfocused fields when the
-  /// plugin provides a new value.
-  void _syncInputBindings(PluginUiNode root) {
-    final current = <String, String>{};
-    _collectInputs(root, current);
-
-    final staleIds = [
-      for (final id in _inputs.keys)
-        if (!current.containsKey(id)) id,
-    ];
-    for (final id in staleIds) {
-      _inputs.remove(id)?.dispose();
-    }
-
-    for (final entry in current.entries) {
-      final existing = _inputs[entry.key];
-      if (existing == null) {
-        _inputs[entry.key] = _InputBinding(entry.value);
-      } else if (existing.lastPluginValue != entry.value) {
-        existing.lastPluginValue = entry.value;
-        if (!existing.focusNode.hasFocus &&
-            existing.controller.text != entry.value) {
-          existing.controller.text = entry.value;
-        }
-      }
-    }
-  }
-
-  Map<String, Object?> _formSnapshot() => {
-    for (final entry in _inputs.entries) entry.key: entry.value.controller.text,
-  };
-
   void _emit(String id, [Map<String, Object?> extra = const {}]) {
-    if (widget.busy) return;
-    widget.onAction?.call(id, {'values': _formSnapshot(), ...extra});
+    if (busy) return;
+    onAction?.call(id, {'values': const <String, Object?>{}, ...extra});
+  }
+
+  /// Dispatches through the currently mounted [PluginUiView] so async sheet
+  /// and menu callbacks observe the latest [busy] and [onAction] values after
+  /// parent rebuilds.
+  static void _emitLive(
+    BuildContext context,
+    String id, [
+    Map<String, Object?> extra = const {},
+  ]) {
+    if (!context.mounted) return;
+    final current = switch (context.widget) {
+      final PluginUiView view => view,
+      _ => context.findAncestorWidgetOfExactType<PluginUiView>(),
+    };
+    if (current == null || current.busy) return;
+    current._emit(id, extra);
   }
 
   Future<void> _emitWithConfirm(
+    BuildContext context,
     String id,
     Map<String, Object?> extra,
     PluginUiConfirmSpec? confirm,
   ) async {
-    if (widget.busy) return;
+    if (busy) return;
     if (confirm != null) {
       final ok = await context.showSheet<bool>(
         title: confirm.title,
@@ -185,13 +104,13 @@ class _PluginUiViewState extends State<PluginUiView> {
               ]
             : (confirm.destructive ? Btnx.cancelRedOk : Btnx.cancelOk),
       );
-      if (ok != true || !mounted || widget.busy) return;
+      if (ok != true) return;
     }
-    _emit(id, extra);
+    _emitLive(context, id, extra);
   }
 
   @override
-  Widget build(BuildContext context) => _buildNode(context, widget.root);
+  Widget build(BuildContext context) => _buildNode(context, root);
 
   Widget _buildNode(BuildContext context, PluginUiNode node) => switch (node) {
     PluginUiColumn(:final spacing, :final children) => PluginUiColumnLayout(
@@ -225,7 +144,7 @@ class _PluginUiViewState extends State<PluginUiView> {
         compact: true,
         children: [for (final c in children) _buildNode(context, c)],
       ),
-    final PluginUiListTile tile => _buildListTile(tile),
+    final PluginUiListTile tile => _buildListTile(context, tile),
     final PluginUiKvRow kv => _buildKvRow(kv),
     final PluginUiStat stat => _buildStat(context, stat),
     PluginUiBadge(:final text, :final icon, :final tone) => Align(
@@ -263,27 +182,28 @@ class _PluginUiViewState extends State<PluginUiView> {
       value: value,
       label: label,
     ),
-    final PluginUiButton btn => _buildButton(btn),
-    final PluginUiInput input => _buildInput(input),
+    final PluginUiButton btn => _buildButton(context, btn),
     PluginUiSwitch(:final id, :final label, :final subtitle, :final value) =>
       ListTile(
         title: Text(label),
         subtitle: subtitle == null ? null : Text(subtitle),
         trailing: SwitchX(
           value: value,
-          onChanged: widget.busy ? null : (next) => _emit(id, {'value': next}),
+          onChanged: busy
+              ? null
+              : (next) => _emitLive(context, id, {'value': next}),
         ),
-        onTap: widget.busy ? null : () => _emit(id, {'value': !value}),
+        onTap: busy ? null : () => _emitLive(context, id, {'value': !value}),
       ),
     PluginUiTable(:final columns, :final rows) => PluginUiTableWidget(
       columns: columns,
       rows: rows,
       compact: true,
     ),
-    final PluginUiTabs tabs => _buildTabs(tabs),
-    final PluginUiSelect select => _buildSelect(select),
-    final PluginUiSort sort => _buildSort(sort),
-    final PluginUiChipGroup chips => _buildChipGroup(chips),
+    final PluginUiTabs tabs => _buildTabs(context, tabs),
+    final PluginUiSelect select => _buildSelect(context, select),
+    final PluginUiSort sort => _buildSort(context, sort),
+    final PluginUiChipGroup chips => _buildChipGroup(context, chips),
     PluginUiSectionHeader(:final label) => SectionHeader(label: label),
     PluginUiBanner(
       :final icon,
@@ -312,17 +232,17 @@ class _PluginUiViewState extends State<PluginUiView> {
       ),
     final PluginUiSparkline n => PluginSparklineWidget(
       node: n,
-      serverId: widget.serverId,
+      serverId: serverId,
       compact: true,
     ),
     final PluginUiTimeSeriesChart n => PluginTimeSeriesChartWidget(
       node: n,
-      serverId: widget.serverId,
+      serverId: serverId,
       compact: true,
     ),
     final PluginUiHeatGrid n => PluginHeatGridWidget(
       node: n,
-      serverId: widget.serverId,
+      serverId: serverId,
       compact: true,
     ),
     PluginUiImage(
@@ -335,10 +255,10 @@ class _PluginUiViewState extends State<PluginUiView> {
     ) =>
       PluginImageWidget(
         src: src,
-        pluginId: widget.pluginId,
-        pluginGeneration: widget.pluginGeneration,
-        allowNetwork: widget.allowNetwork,
-        httpAllow: widget.httpAllow,
+        pluginId: pluginId,
+        pluginGeneration: pluginGeneration,
+        allowNetwork: allowNetwork,
+        httpAllow: httpAllow,
         alt: alt,
         width: width,
         height: height,
@@ -350,15 +270,21 @@ class _PluginUiViewState extends State<PluginUiView> {
       thickness: Hairline.thickness,
       color: Hairline.color(context),
     ),
+    PluginUiHidden() => const SizedBox.shrink(),
+    PluginUiInput() ||
     PluginUiItemList() ||
     PluginUiSearchBar() ||
     PluginUiDataTable() ||
-    PluginUiCond() ||
-    PluginUiHidden() => const SizedBox.shrink(),
+    PluginUiCond() => () {
+      Loggers.app.warning(
+        'PluginUiView skipped unsupported node ${node.runtimeType}',
+      );
+      return const SizedBox.shrink();
+    }(),
     final PluginUiEmpty empty => _buildEmpty(context, empty),
   };
 
-  Widget _buildListTile(PluginUiListTile node) {
+  Widget _buildListTile(BuildContext context, PluginUiListTile node) {
     final remote = node.action is PluginUiActionRemote
         ? node.action as PluginUiActionRemote
         : null;
@@ -371,14 +297,14 @@ class _PluginUiViewState extends State<PluginUiView> {
       leadingImage: node.leadingImage,
       trailingText: node.trailingText,
       showChevron: actionId != null,
-      pluginId: widget.pluginId,
-      pluginGeneration: widget.pluginGeneration,
-      allowNetwork: widget.allowNetwork,
-      httpAllow: widget.httpAllow,
+      pluginId: pluginId,
+      pluginGeneration: pluginGeneration,
+      allowNetwork: allowNetwork,
+      httpAllow: httpAllow,
       onTap: actionId == null
           ? null
           : () => unawaited(
-              _emitWithConfirm(actionId, actionArgs, remote?.confirm),
+              _emitWithConfirm(context, actionId, actionArgs, remote?.confirm),
             ),
     );
   }
@@ -458,7 +384,7 @@ class _PluginUiViewState extends State<PluginUiView> {
     ),
   );
 
-  Widget _buildButton(PluginUiButton node) {
+  Widget _buildButton(BuildContext context, PluginUiButton node) {
     final remote = node.action is PluginUiActionRemote
         ? node.action as PluginUiActionRemote
         : null;
@@ -469,152 +395,64 @@ class _PluginUiViewState extends State<PluginUiView> {
       icon: node.icon,
       primary: node.primary,
       destructive: node.destructive,
-      onPressed: (node.disabled || widget.busy)
+      onPressed: (node.disabled || busy)
           ? null
           : () => unawaited(
-              _emitWithConfirm(actionId, actionArgs, remote?.confirm),
+              _emitWithConfirm(context, actionId, actionArgs, remote?.confirm),
             ),
     );
   }
 
-  Widget _buildInput(PluginUiInput node) {
-    final binding = _inputs.putIfAbsent(
-      node.id,
-      () => _InputBinding(node.value),
-    );
-    return Input(
-      controller: binding.controller,
-      node: binding.focusNode,
-      label: node.label,
-      hint: node.placeholder,
-      obscureText: node.obscure,
-      noWrap: true,
-      onSubmitted: (v) => _emit(node.id, {'value': v}),
-    );
-  }
+  Widget _buildTabs(BuildContext context, PluginUiTabs node) => IgnorePointer(
+    ignoring: busy,
+    child: PluginUiTabsWidget(
+      options: node.options,
+      selected: node.selected,
+      notifyUnchanged: false,
+      onSelected: (next) => _emitLive(context, node.id, {'value': next}),
+    ),
+  );
 
-  Widget _buildTabs(PluginUiTabs node) {
-    final unique = dedupePluginUiOptions(node.options);
-    if (unique.isEmpty) return const SizedBox.shrink();
-    final effective = unique.any((o) => o.value == node.selected)
-        ? node.selected
-        : unique.first.value;
-    return IgnorePointer(
-      ignoring: widget.busy,
-      child: LayoutBuilder(
-        builder: (_, constraints) => SegmentedTabs<String>(
-          expand: constraints.hasBoundedWidth,
-          segments: [
-            for (final opt in unique)
-              SegmentedTab(value: opt.value, label: opt.label),
-          ],
-          selected: effective,
-          onSelected: (next) {
-            if (next != effective) _emit(node.id, {'value': next});
-          },
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSelect(PluginUiSelect node) {
-    final unique = dedupePluginUiOptions(node.options);
-    if (unique.isEmpty) return const SizedBox.shrink();
-    final labelByValue = {for (final o in unique) o.value: o.label};
-    final effective = labelByValue.containsKey(node.value)
-        ? node.value
-        : unique.first.value;
-    return InputDropdown<String>(
-      label: node.label ?? node.id,
-      value: effective,
-      items: [for (final o in unique) o.value],
-      itemText: (v) => labelByValue[v] ?? v,
-      noWrap: true,
-      onChanged: widget.busy
-          ? null
-          : (picked) {
-              if (!mounted) return;
-              if (picked != node.value) _emit(node.id, {'value': picked});
-            },
-    );
-  }
-
-  Widget _buildSort(PluginUiSort node) {
-    final unique = dedupePluginUiSortOptions(node.options);
-    if (unique.isEmpty) return const SizedBox.shrink();
-    return SortMenuButton<String>(
-      value: node.value ?? unique.first.value,
-      descending: node.descending,
-      showDirection: node.descBind != null,
-      options: [
-        for (final o in unique)
-          SortMenuOption<String>(
-            value: o.value,
-            label: o.label,
-            icon: o.icon != null ? resolvePluginUiIcon(o.icon!) : null,
-            defaultDescending: o.defaultDesc,
-          ),
-      ],
-      onChanged: widget.busy
-          ? null
-          : (nextField, nextDesc) {
-              if (!mounted) return;
-              _emit(node.id, {'value': nextField, 'descending': nextDesc});
-            },
-    );
-  }
-
-  Widget _buildChipGroup(PluginUiChipGroup node) {
-    final unique = dedupePluginUiOptions(node.options);
-    if (unique.isEmpty) return const SizedBox.shrink();
-    final labelByValue = {for (final o in unique) o.value: o.label};
-    final validValues = labelByValue.keys.toSet();
-    final filtered = [
-      for (final s in node.selected)
-        if (validValues.contains(s)) s,
-    ];
-    final current = node.multi
-        ? filtered
-        : (filtered.isNotEmpty ? [filtered.first] : const <String>[]);
-    final Widget choice;
-    if (!node.multi) {
-      final selectedValue = current.isNotEmpty ? current.first : null;
-      choice = Align(
-        alignment: AlignmentDirectional.centerStart,
-        widthFactor: 1.0,
-        child: EdgeFadeRow(
-          child: SegmentedTabs<String?>(
-            selected: selectedValue,
-            segments: [
-              for (final o in unique)
-                SegmentedTab<String?>(value: o.value, label: o.label),
-            ],
-            onSelected: (next) {
-              if (widget.busy ||
-                  !mounted ||
-                  next == null ||
-                  next == selectedValue) {
-                return;
-              }
-              _emit(node.id, {'value': next});
-            },
-          ),
-        ),
+  Widget _buildSelect(BuildContext context, PluginUiSelect node) =>
+      PluginUiSelectWidget(
+        label: node.label ?? node.id,
+        value: node.value,
+        options: node.options,
+        noWrap: true,
+        onChanged: busy
+            ? null
+            : (picked) {
+                if (picked != node.value) {
+                  _emitLive(context, node.id, {'value': picked});
+                }
+              },
       );
-    } else {
-      choice = ChoiceWidget<String>(
-        multi: true,
-        clearable: true,
-        items: [for (final o in unique) o.value],
-        selected: current,
-        display: (v) => labelByValue[v] ?? v,
-        onChanged: (next) {
-          if (widget.busy || !mounted) return;
-          _emit(node.id, {'selected': next});
-        },
+
+  Widget _buildSort(BuildContext context, PluginUiSort node) =>
+      PluginUiSortWidget(
+        options: node.options,
+        value: node.value,
+        descending: node.descending,
+        showDirection: node.descBind != null,
+        onChanged: busy
+            ? null
+            : (nextField, nextDesc) {
+                _emitLive(context, node.id, {
+                  'value': nextField,
+                  'descending': nextDesc,
+                });
+              },
       );
-    }
-    return widget.busy
+
+  Widget _buildChipGroup(BuildContext context, PluginUiChipGroup node) {
+    final choice = PluginUiChipGroupWidget(
+      options: node.options,
+      selected: node.selected,
+      multi: node.multi,
+      onSingleSelected: (next) => _emitLive(context, node.id, {'value': next}),
+      onMultiChanged: (next) => _emitLive(context, node.id, {'selected': next}),
+    );
+    return busy
         ? ExcludeSemantics(
             child: Focus(
               canRequestFocus: false,

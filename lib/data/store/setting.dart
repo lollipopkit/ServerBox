@@ -99,9 +99,11 @@ class SettingStore extends SqliteStore with ThemeSettings {
   late final startMinimized = propertyDefault('startMinimized', false);
 
   /// When the macOS app stays in the Dock and app switcher.
-  late final dockIconMode = propertyDefault(
+  late final dockIconMode = propertyDefault<DockIconMode>(
     'dockIconMode',
-    DockIconMode.show.name,
+    DockIconMode.show,
+    fromObj: DockIconMode.fromName,
+    toObj: (v) => v?.name,
   );
 
   /// Which readings each row of the tray menu carries, by [TrayMetric.name].
@@ -282,23 +284,16 @@ class SettingStore extends SqliteStore with ThemeSettings {
     fromObj: _virtKeyNames,
   );
 
-  /// [sshVirtKeys] as keys: [VirtualKeyX.fromNames], the default when nothing
-  /// in it is drawable.
+  /// [sshVirtKeys] as keys: [VirtualKeyX.fromNames], falling back to
+  /// [VirtualKeyX.defaultOrder] when nothing in it is drawable.
   ///
-  /// Only what was dropped is written back, and only when something was: the
-  /// unknown key is then gone for good, which is the price of not carrying a
-  /// name nothing can render. An empty result is a stored value that says
-  /// nothing at all, and falls back to the default without being saved over.
-  /// [persistRepairs] off reads without writing, for a caller that only wants
-  /// to know what is stored.
-  List<VirtualKey> virtualKeys({bool persistRepairs = true}) {
+  /// Strictly read-only: unknown names from newer builds and duplicate entries
+  /// are filtered in memory without mutating SQLite or bumping sync stamps.
+  List<VirtualKey> virtualKeys() {
     try {
       final names = sshVirtKeys.fetch();
       final keys = VirtualKeyX.fromNames(names);
       if (keys.isEmpty) return VirtualKeyX.defaultOrder;
-      if (persistRepairs && keys.length != names.length) {
-        sshVirtKeys.put(keys.map((e) => e.name).toList());
-      }
       return keys;
     } catch (e, s) {
       Loggers.app.warning('Failed to load sshVirtKeys', e, s);
@@ -1262,12 +1257,14 @@ class SettingStore extends SqliteStore with ThemeSettings {
   /// other, and the two are not the same risk.
   late final linuxBetaWarned = propertyDefault('linuxBetaWarned', false);
 
-  SqlitePropDefault<String> _pickerSortBy(String key) => propertyDefault<String>(
-    key,
-    ServerPickerSortField.manual.name,
-    // TODO(migration): remove once no device syncs legacy int indices.
-    fromObj: (obj) => ServerPickerSortField.fromStored(obj).name,
-  );
+  SqlitePropDefault<ServerPickerSortField> _pickerSortBy(String key) =>
+      propertyDefault<ServerPickerSortField>(
+        key,
+        ServerPickerSortField.manual,
+        // TODO(migration): remove once no device syncs legacy int indices.
+        fromObj: ServerPickerSortField.fromStored,
+        toObj: (v) => v?.name,
+      );
 
   late final sshPageSortBy = _pickerSortBy('sshPageSortBy');
   late final sshPageSortAsc = propertyDefault('sshPageSortAsc', true);

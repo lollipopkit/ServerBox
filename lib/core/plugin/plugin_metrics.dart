@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:intl/intl.dart';
 import 'package:server_box/core/extension/context/locale.dart';
@@ -10,6 +9,9 @@ import 'package:server_box/data/model/server/system.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/src/rust/api/plugin.dart' as ffi;
 import 'package:server_box/src/rust/frb_generated.dart' show RustLib;
+
+export 'package:server_box/data/model/server/server.dart'
+    show resolveCanonicalServerOs;
 
 const _kMaxLabelBytes = 64;
 const _kMaxTextBytes = 256;
@@ -157,36 +159,6 @@ String? knownServerOs(ServerStatus status, {bool isLocal = false}) {
     return null;
   }
   return resolveCanonicalServerOs(status, isLocal: isLocal);
-}
-
-String resolveCanonicalServerOs(ServerStatus status, {bool isLocal = false}) {
-  if (isLocal) {
-    return switch (Platform.operatingSystem) {
-      'macos' => 'macos',
-      'linux' => 'linux',
-      'windows' => 'windows',
-      'freebsd' => 'freebsd',
-      final other => other,
-    };
-  }
-  return switch (status.system) {
-    SystemType.linux => 'linux',
-    SystemType.windows => 'windows',
-    SystemType.bsd => () {
-      final sys = (status.more[StatusCmdType.sys] ?? '').toLowerCase();
-      final kernel = (status.kernel ?? '').toLowerCase();
-      if (sys.contains('darwin') ||
-          sys.contains('macos') ||
-          sys.contains('mac os') ||
-          kernel.contains('darwin')) {
-        return 'macos';
-      }
-      if (sys.contains('freebsd') || kernel.contains('freebsd')) {
-        return 'freebsd';
-      }
-      return 'bsd';
-    }(),
-  };
 }
 
 /// Converts a [ServerStatus] snapshot into normalized `core.*` metric samples

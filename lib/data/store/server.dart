@@ -352,6 +352,11 @@ class ServerStore extends EntityStore<Spi> {
   }) {
     try {
       runStoreTransaction(() {
+        onStoreRollback(dropCache);
+        onStoreRollback(() {
+          _nodes?.dropCache();
+          _credentials?.dropCache();
+        });
         if (old != null) {
           _requireStored(old);
           _requireStoredOwned(
@@ -380,11 +385,10 @@ class ServerStore extends EntityStore<Spi> {
       }
       rethrow;
     }
-    if (!insideTransaction) {
-      _credentials?.invalidate();
-      _nodes?.invalidate();
-      invalidate();
-    }
+    finishWrite(
+      notify: !insideTransaction,
+      related: [_credentials, _nodes],
+    );
   }
 
   void _writeWithOwnedInTx(
@@ -549,19 +553,10 @@ class ServerStore extends EntityStore<Spi> {
   }
 
   @override
-  void put(Spi item) {
-    super.put(item);
-    _nodes?.dropCache();
-    _credentials?.dropCache();
-    onStoreRollback(() {
-      _nodes?.dropCache();
-      _credentials?.dropCache();
-    });
-    afterStoreCommit(() {
-      _nodes?.invalidate();
-      _credentials?.invalidate();
-    });
-  }
+  Iterable<EntityStore<Object>?> get relatedStoresForPut => [
+    _nodes,
+    _credentials,
+  ];
 
   /// Persists a pre-v53 [LegacySpiData] record by lifting its connection fields
   /// into owned/shared route objects and `server_route` entries.
@@ -573,6 +568,11 @@ class ServerStore extends EntityStore<Spi> {
   void saveLegacy(LegacySpiData data, {bool strict = true}) {
     try {
       runStoreTransaction(() {
+        onStoreRollback(dropCache);
+        onStoreRollback(() {
+          _nodes?.dropCache();
+          _credentials?.dropCache();
+        });
         final at = SyncClock.now();
         _writeServerRowAndChildren(data.base);
         _applyLegacyLiftData(data, strict: strict, at: at);
@@ -584,9 +584,7 @@ class ServerStore extends EntityStore<Spi> {
       }
       rethrow;
     }
-    _nodes?.invalidate();
-    _credentials?.invalidate();
-    invalidate();
+    finishWrite(related: [_nodes, _credentials]);
   }
 
   /// Replaces all servers with lifted pre-v53 [items] (used by v1 backup
@@ -600,10 +598,14 @@ class ServerStore extends EntityStore<Spi> {
     Map<String, String>? outIdMap,
     List<String>? outFinalIds,
   }) {
-    try {
-      runStoreTransaction(() {
-        final at = SyncClock.now();
-        final priorCreatedAt = <String, int>{
+    runStoreTransaction(() {
+      onStoreRollback(dropCache);
+      onStoreRollback(() {
+        _nodes?.dropCache();
+        _credentials?.dropCache();
+      });
+      final at = SyncClock.now();
+      final priorCreatedAt = <String, int>{
           for (final row in db.select(
             'SELECT id, created_at FROM server WHERE created_at IS NOT NULL;',
           ))
@@ -692,18 +694,11 @@ class ServerStore extends EntityStore<Spi> {
           _applyLegacyLiftData(item, strict: false, at: at);
         }
       });
-    } catch (_) {
-      dropCache();
-      rethrow;
-    } finally {
-      _nodes?.dropCache();
-      _credentials?.dropCache();
-    }
-    if (notify) {
-      _nodes?.invalidate(fromSync: fromSync);
-      _credentials?.invalidate(fromSync: fromSync);
-      invalidate(fromSync: fromSync);
-    }
+    finishWrite(
+      notify: notify,
+      fromSync: fromSync,
+      related: [_nodes, _credentials],
+    );
     return true;
   }
 
@@ -730,6 +725,11 @@ class ServerStore extends EntityStore<Spi> {
 
     var changed = false;
     runStoreTransaction(() {
+      onStoreRollback(dropCache);
+      onStoreRollback(() {
+        _nodes?.dropCache();
+        _credentials?.dropCache();
+      });
       final pendingLegacy = <(LegacySpiData data, int? at)>[];
       final writtenRoutes = <Spi>[];
       for (final id in {...records, ...current.keys}) {
@@ -850,14 +850,11 @@ class ServerStore extends EntityStore<Spi> {
       }
     });
     if (changed) {
-      dropCache();
-      _nodes?.dropCache();
-      _credentials?.dropCache();
-      if (notify) {
-        _nodes?.invalidate(fromSync: !force);
-        _credentials?.invalidate(fromSync: !force);
-        invalidate(fromSync: !force);
-      }
+      finishWrite(
+        notify: notify,
+        fromSync: !force,
+        related: [_nodes, _credentials],
+      );
     }
     return changed;
   }
@@ -1421,6 +1418,7 @@ class ServerStore extends EntityStore<Spi> {
   void renameTag(String from, String to) {
     if (from == to) return;
     runStoreTransaction(() {
+      onStoreRollback(dropCache);
       final owners = db
           .select('SELECT server_id FROM server_tag WHERE tag = ?;', [from])
           .map((r) => r['server_id'] as String)
@@ -1434,11 +1432,12 @@ class ServerStore extends EntityStore<Spi> {
         synced.stamp(id);
       }
     });
-    invalidate();
+    finishWrite();
   }
 
   void removeTag(String tag) {
     runStoreTransaction(() {
+      onStoreRollback(dropCache);
       final owners = db
           .select('SELECT server_id FROM server_tag WHERE tag = ?;', [tag])
           .map((r) => r['server_id'] as String)
@@ -1449,7 +1448,7 @@ class ServerStore extends EntityStore<Spi> {
         synced.stamp(id);
       }
     });
-    invalidate();
+    finishWrite();
   }
 
   // ---- Delete impact & transitive closure deletion (#2107 Semantics) ----
@@ -1552,6 +1551,11 @@ class ServerStore extends EntityStore<Spi> {
     final monitorNodesAfterTx = <String, String?>{};
 
     runStoreTransaction(() {
+      onStoreRollback(dropCache);
+      onStoreRollback(() {
+        _nodes?.dropCache();
+        _credentials?.dropCache();
+      });
       dependents = ServerDependents.of(db, id);
       hadPve = _hasPve(id);
 
@@ -1695,21 +1699,27 @@ class ServerStore extends EntityStore<Spi> {
     });
     _scheduleDropMonitorDevices(monitorNodesAfterTx);
     _scheduleForgetHostKeys(sshNodeIdsToForget);
-    ConnectionStatsStore.invalidateCache();
-    StoreHooks.removeDialTraceServer?.call(id);
-    if (!notify) {
-      _serverDist?.dropCache();
-      return affectedServerIds;
-    }
-    _nodes?.invalidate();
-    _credentials?.invalidate();
-    invalidate();
-    _serverDist?.invalidate();
-    if (dependents.portForwards.isNotEmpty) _portForwards?.invalidate();
-    if (dependents.remoteDesktops.isNotEmpty) _remoteDesktops?.invalidate();
-    if (dependents.snippets.isNotEmpty) _snippets?.invalidate();
-    if (hadPve) _pve?.invalidate();
-    if (dependents.bmcTargets.isNotEmpty) _bmcTargets?.invalidate();
+    finishWrite(
+      notify: notify,
+      related: [
+        _nodes,
+        _credentials,
+        if (dependents.portForwards.isNotEmpty) _portForwards,
+        if (dependents.remoteDesktops.isNotEmpty) _remoteDesktops,
+        if (dependents.snippets.isNotEmpty) _snippets,
+        if (dependents.bmcTargets.isNotEmpty) _bmcTargets,
+      ],
+    );
+    _serverDist?.dropCache();
+    onStoreRollback(() => _serverDist?.dropCache());
+    afterStoreCommit(() {
+      ConnectionStatsStore.invalidateCache();
+      StoreHooks.removeDialTraceServer?.call(id);
+      if (notify) {
+        _serverDist?.invalidate();
+        if (hadPve) _pve?.invalidate();
+      }
+    });
     return affectedServerIds;
   }
 
@@ -1811,6 +1821,15 @@ class ServerStore extends EntityStore<Spi> {
 
     try {
       runStoreTransaction(() {
+        onStoreRollback(dropCache);
+        onStoreRollback(() {
+          _nodes?.dropCache();
+          _credentials?.dropCache();
+          if (portForwardIds.isNotEmpty) _portForwards?.dropCache();
+          if (remoteDesktopIds.isNotEmpty) _remoteDesktops?.dropCache();
+          if (snippetIds.isNotEmpty) _snippets?.dropCache();
+          if (bmcTargetIds.isNotEmpty) _bmcTargets?.dropCache();
+        });
         _requireStored(old);
         _requireStoredOwned(
           old.id,
@@ -1955,18 +1974,6 @@ class ServerStore extends EntityStore<Spi> {
         PendingRefs.clearForServer(db, old.id);
         synced.tombstone(old.id, at: at);
         synced.stamp(replacement.id, at: at);
-        if (insideTransaction) {
-          afterStoreCommit(() {
-            ConnectionStatsStore.invalidateCache();
-            StoreHooks.removeDialTraceServer?.call(old.id);
-            _serverDist?.invalidate();
-            if (portForwardIds.isNotEmpty) _portForwards?.invalidate();
-            if (remoteDesktopIds.isNotEmpty) _remoteDesktops?.invalidate();
-            if (snippetIds.isNotEmpty) _snippets?.invalidate();
-            if (hadPve) _pve?.invalidate();
-            if (bmcTargetIds.isNotEmpty) _bmcTargets?.invalidate();
-          });
-        }
       });
     } on SqliteException catch (e) {
       if (e.extendedResultCode == 2067) {
@@ -1975,19 +1982,31 @@ class ServerStore extends EntityStore<Spi> {
       rethrow;
     }
 
-    if (!insideTransaction) {
-      _nodes?.invalidate();
-      _credentials?.invalidate();
+    finishWrite(
+      notify: !insideTransaction,
+      related: [
+        _nodes,
+        _credentials,
+        if (portForwardIds.isNotEmpty) _portForwards,
+        if (remoteDesktopIds.isNotEmpty) _remoteDesktops,
+        if (snippetIds.isNotEmpty) _snippets,
+        if (bmcTargetIds.isNotEmpty) _bmcTargets,
+      ],
+    );
+    _serverDist?.dropCache();
+    onStoreRollback(() => _serverDist?.dropCache());
+    afterStoreCommit(() {
       ConnectionStatsStore.invalidateCache();
       StoreHooks.removeDialTraceServer?.call(old.id);
-      invalidate();
       _serverDist?.invalidate();
-      if (portForwardIds.isNotEmpty) _portForwards?.invalidate();
-      if (remoteDesktopIds.isNotEmpty) _remoteDesktops?.invalidate();
-      if (snippetIds.isNotEmpty) _snippets?.invalidate();
       if (hadPve) _pve?.invalidate();
-      if (bmcTargetIds.isNotEmpty) _bmcTargets?.invalidate();
-    }
+      if (insideTransaction) {
+        if (portForwardIds.isNotEmpty) _portForwards?.invalidate();
+        if (remoteDesktopIds.isNotEmpty) _remoteDesktops?.invalidate();
+        if (snippetIds.isNotEmpty) _snippets?.invalidate();
+        if (bmcTargetIds.isNotEmpty) _bmcTargets?.invalidate();
+      }
+    });
   }
 
   void _rescopeTerminalChats(String from, String to) {

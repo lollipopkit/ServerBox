@@ -179,8 +179,7 @@ List<SettingsGroup> buildDesktopSettingsGroups(
       if (isMacOS)
         SettingsRow(
           l10n.dockIcon,
-          () => setting.dockIconMode.listenable().listenVal((raw) {
-            final current = DockIconMode.fromName(raw);
+          () => setting.dockIconMode.listenable().listenVal((current) {
             return responsiveSettingTile(
               leading: Icon(
                 current == DockIconMode.show
@@ -192,7 +191,7 @@ List<SettingsGroup> buildDesktopSettingsGroups(
               control: SegmentedTabs<DockIconMode>(
                 trackColor: Theme.of(context).colorScheme.surfaceContainerHigh,
                 selected: current,
-                onSelected: (mode) => setting.dockIconMode.set(mode.name),
+                onSelected: (mode) => setting.dockIconMode.put(mode),
                 segments: [
                   SegmentedTab(
                     value: DockIconMode.show,

@@ -130,7 +130,7 @@ final class PluginCapabilityBridge {
         return const ffi.PluginHostReply.unit();
 
       case ffi.PluginHostCall_StoreGet(:final bucket, :final key):
-        try {
+        return _runStoreCall(pluginId, 'get', () async {
           final val = await _getStore().get(
             pluginId,
             bucket,
@@ -138,14 +138,7 @@ final class PluginCapabilityBridge {
             scope: serverId,
           );
           return ffi.PluginHostReply.optionalBytes(value: val);
-        } on PluginInvalidArgumentException catch (e) {
-          return ffi.PluginHostReply.invalidArgument(detail: e.toString());
-        } on TimeoutException {
-          return const ffi.PluginHostReply.deadlineExceeded();
-        } catch (e, s) {
-          _log.warning('Plugin store get failed for $pluginId: $e', e, s);
-          return ffi.PluginHostReply.internal(detail: e.toString());
-        }
+        });
 
       case ffi.PluginHostCall_StoreSet(
         :final bucket,
@@ -153,7 +146,7 @@ final class PluginCapabilityBridge {
         :final value,
         :final ttlSecs,
       ):
-        try {
+        return _runStoreCall(pluginId, 'set', () async {
           await _getStore().set(
             pluginId,
             bucket,
@@ -163,55 +156,26 @@ final class PluginCapabilityBridge {
             scope: serverId,
           );
           return const ffi.PluginHostReply.unit();
-        } on PluginStorageFullException {
-          return const ffi.PluginHostReply.resourceExhausted(
-            detail: 'storageFull',
-          );
-        } on PluginInvalidArgumentException catch (e) {
-          return ffi.PluginHostReply.invalidArgument(detail: e.toString());
-        } on TimeoutException {
-          return const ffi.PluginHostReply.deadlineExceeded();
-        } catch (e, s) {
-          _log.warning('Plugin store set failed for $pluginId: $e', e, s);
-          return ffi.PluginHostReply.internal(detail: e.toString());
-        }
+        });
 
       case ffi.PluginHostCall_StoreDelete(:final bucket, :final key):
-        try {
+        return _runStoreCall(pluginId, 'delete', () async {
           await _getStore().delete(pluginId, bucket, key, scope: serverId);
           return const ffi.PluginHostReply.unit();
-        } on PluginInvalidArgumentException catch (e) {
-          return ffi.PluginHostReply.invalidArgument(detail: e.toString());
-        } on TimeoutException {
-          return const ffi.PluginHostReply.deadlineExceeded();
-        } catch (e, s) {
-          _log.warning('Plugin store delete failed for $pluginId: $e', e, s);
-          return ffi.PluginHostReply.internal(detail: e.toString());
-        }
+        });
 
       case ffi.PluginHostCall_StoreClearBucket(:final bucket):
-        try {
+        return _runStoreCall(pluginId, 'clearBucket', () async {
           final removed = await _getStore().clearBucket(
             pluginId,
             bucket,
             scope: serverId,
           );
           return ffi.PluginHostReply.count(value: BigInt.from(removed));
-        } on PluginInvalidArgumentException catch (e) {
-          return ffi.PluginHostReply.invalidArgument(detail: e.toString());
-        } on TimeoutException {
-          return const ffi.PluginHostReply.deadlineExceeded();
-        } catch (e, s) {
-          _log.warning(
-            'Plugin store clearBucket failed for $pluginId: $e',
-            e,
-            s,
-          );
-          return ffi.PluginHostReply.internal(detail: e.toString());
-        }
+        });
 
       case ffi.PluginHostCall_StoreList(:final bucket, :final prefix, :final limit):
-        try {
+        return _runStoreCall(pluginId, 'list', () async {
           final entries = await _getStore().listEntries(
             pluginId,
             bucket,
@@ -232,30 +196,16 @@ final class PluginCapabilityBridge {
                 ),
             ],
           );
-        } on PluginInvalidArgumentException catch (e) {
-          return ffi.PluginHostReply.invalidArgument(detail: e.toString());
-        } on TimeoutException {
-          return const ffi.PluginHostReply.deadlineExceeded();
-        } catch (e, s) {
-          _log.warning('Plugin store list failed for $pluginId: $e', e, s);
-          return ffi.PluginHostReply.internal(detail: e.toString());
-        }
+        });
 
       case ffi.PluginHostCall_StoreUsage():
-        try {
+        return _runStoreCall(pluginId, 'usage', () async {
           final u = await _getStore().usage(pluginId, scope: serverId);
           return ffi.PluginHostReply.storeUsage(
             usedBytes: BigInt.from(u.usedBytes < 0 ? 0 : u.usedBytes),
             maxBytes: BigInt.from(u.maxBytes < 0 ? 0 : u.maxBytes),
           );
-        } on PluginInvalidArgumentException catch (e) {
-          return ffi.PluginHostReply.invalidArgument(detail: e.toString());
-        } on TimeoutException {
-          return const ffi.PluginHostReply.deadlineExceeded();
-        } catch (e, s) {
-          _log.warning('Plugin store usage failed for $pluginId: $e', e, s);
-          return ffi.PluginHostReply.internal(detail: e.toString());
-        }
+        });
 
       case ffi.PluginHostCall_SettingGet(:final key, :final secret):
         final Object? value;
@@ -630,34 +580,30 @@ final class PluginCapabilityBridge {
     );
   }
 
+  Future<ffi.PluginHostReply> _runStoreCall(
+    String pluginId,
+    String op,
+    Future<ffi.PluginHostReply> Function() fn,
+  ) async {
+    try {
+      return await fn();
+    } on PluginStorageFullException {
+      return const ffi.PluginHostReply.resourceExhausted(
+        detail: 'storageFull',
+      );
+    } on PluginInvalidArgumentException catch (e) {
+      return ffi.PluginHostReply.invalidArgument(detail: e.toString());
+    } on TimeoutException {
+      return const ffi.PluginHostReply.deadlineExceeded();
+    } catch (e, s) {
+      _log.warning('Plugin store $op failed for $pluginId: $e', e, s);
+      return ffi.PluginHostReply.internal(detail: e.toString());
+    }
+  }
+
   /// Resolves the target [CommandExec] and optional server metadata shared by
   /// `handleExec`, `_handleJobRun`, and `handleExecRoot`.
-  /// Delegates to [PrivilegedExec.resolveIdentity] so plugin, container, and
-  /// power flows share the same live OS identity probe and cache.
-  static Future<({bool isRoot, String? user})> resolveExecIdentityForRoot(
-    CommandExec exec, {
-    Spi? spi,
-    Future<void>? cancel,
-    Duration? probeTimeout,
-  }) => PrivilegedExec.resolveIdentity(
-    exec,
-    spi: spi,
-    cancel: cancel,
-    probeTimeout: probeTimeout,
-  );
-
-  Future<
-    ({
-      CommandExec? exec,
-      Spi? spi,
-      ServerNotifier? notifier,
-      bool isRoot,
-      String? user,
-      String? label,
-      ffi.PluginHostReply? error,
-    })
-  >
-  _resolveExecTarget(
+  Future<_ExecTargetResult> _resolveExecTarget(
     ProviderContainer container,
     String? serverId, {
     String? pluginId,
@@ -665,131 +611,64 @@ final class PluginCapabilityBridge {
     bool forRoot = false,
   }) async {
     if (cancel?.isCancelled ?? false) {
-      return (
-        exec: null,
-        spi: null,
-        notifier: null,
-        isRoot: false,
-        user: null,
-        label: null,
-        error: const ffi.PluginHostReply.cancelled(),
-      );
+      return const _ExecTargetError(ffi.PluginHostReply.cancelled());
     }
     if (serverId == null || serverId.isEmpty) {
-      return (
-        exec: null,
-        spi: null,
-        notifier: null,
-        isRoot: false,
-        user: null,
-        label: null,
-        error: const ffi.PluginHostReply.unavailable(
-          detail: 'No target server selected',
-        ),
+      return const _ExecTargetError(
+        ffi.PluginHostReply.unavailable(detail: 'No target server selected'),
       );
     }
     if (pluginId != null && !_isServerAllowed(pluginId, serverId)) {
-      return (
-        exec: null,
-        spi: null,
-        notifier: null,
-        isRoot: false,
-        user: null,
-        label: null,
-        error: ffi.PluginHostReply.permissionDenied(
+      return _ExecTargetError(
+        ffi.PluginHostReply.permissionDenied(
           detail: 'Plugin $pluginId is not permitted on server $serverId',
         ),
       );
     }
     if (serverId == LocalDevice.id) {
       if (forRoot && Platform.isIOS) {
-        return (
-          exec: null,
-          spi: null,
-          notifier: null,
-          isRoot: false,
-          user: null,
-          label: null,
-          error: const ffi.PluginHostReply.unavailable(
+        return const _ExecTargetError(
+          ffi.PluginHostReply.unavailable(
             detail: 'Root execution is not available on iOS local device',
           ),
         );
       }
       final local = LocalExec.forThisDevice();
       if (local == null || !LocalDevice.isOffered) {
-        return (
-          exec: null,
-          spi: null,
-          notifier: null,
-          isRoot: false,
-          user: null,
-          label: null,
-          error: const ffi.PluginHostReply.unavailable(
+        return const _ExecTargetError(
+          ffi.PluginHostReply.unavailable(
             detail: 'Local device shell unavailable',
           ),
         );
       }
       if (forRoot) {
-        final identity = await resolveExecIdentityForRoot(
+        final identity = await PrivilegedExec.resolveIdentity(
           local,
           cancel: cancel?.onCancel,
         );
         if (cancel?.isCancelled ?? false) {
-          return (
-            exec: null,
-            spi: null,
-            notifier: null,
-            isRoot: false,
-            user: null,
-            label: null,
-            error: const ffi.PluginHostReply.cancelled(),
-          );
+          return const _ExecTargetError(ffi.PluginHostReply.cancelled());
         }
-        return (
+        return _ExecTargetReady(
           exec: local,
-          spi: null,
-          notifier: null,
           isRoot: identity.isRoot,
           user: identity.user,
           label: identity.user ?? Platform.localHostname,
-          error: null,
         );
       }
-      return (
-        exec: local,
-        spi: null,
-        notifier: null,
-        isRoot: false,
-        user: null,
-        label: null,
-        error: null,
-      );
+      return _ExecTargetReady(exec: local);
     }
 
     final servers = container.read(serversProvider).servers;
     final spi = servers[serverId];
     if (spi == null) {
-      return (
-        exec: null,
-        spi: null,
-        notifier: null,
-        isRoot: false,
-        user: null,
-        label: null,
-        error: ffi.PluginHostReply.unavailable(
-          detail: 'Server not found: $serverId',
-        ),
+      return _ExecTargetError(
+        ffi.PluginHostReply.unavailable(detail: 'Server not found: $serverId'),
       );
     }
     if (SpiRouteQuery.isLocalServer(spi) && !LocalDevice.isOffered) {
-      return (
-        exec: null,
-        spi: null,
-        notifier: null,
-        isRoot: false,
-        user: null,
-        label: null,
-        error: const ffi.PluginHostReply.unavailable(
+      return const _ExecTargetError(
+        ffi.PluginHostReply.unavailable(
           detail: 'Local server execution disabled',
         ),
       );
@@ -797,91 +676,48 @@ final class PluginCapabilityBridge {
     final notifier = container.read(serverProvider(spi.id).notifier);
     final exec = await notifier.ensureUnattendedExec();
     if (cancel?.isCancelled ?? false) {
-      return (
-        exec: null,
-        spi: null,
-        notifier: null,
-        isRoot: false,
-        user: null,
-        label: null,
-        error: const ffi.PluginHostReply.cancelled(),
-      );
+      return const _ExecTargetError(ffi.PluginHostReply.cancelled());
     }
     if (pluginId != null && !_isServerAllowed(pluginId, serverId)) {
-      return (
-        exec: null,
-        spi: null,
-        notifier: null,
-        isRoot: false,
-        user: null,
-        label: null,
-        error: ffi.PluginHostReply.permissionDenied(
+      return _ExecTargetError(
+        ffi.PluginHostReply.permissionDenied(
           detail: 'Plugin $pluginId is not permitted on server $serverId',
         ),
       );
     }
     if (!notifier.isExecCurrent(exec, spi)) {
-      return (
-        exec: null,
-        spi: null,
-        notifier: null,
-        isRoot: false,
-        user: null,
-        label: null,
-        error: const ffi.PluginHostReply.unavailable(
+      return const _ExecTargetError(
+        ffi.PluginHostReply.unavailable(
           detail: 'Server configuration changed while connecting',
         ),
       );
     }
     if (forRoot) {
-      final identity = await resolveExecIdentityForRoot(
+      final identity = await PrivilegedExec.resolveIdentity(
         exec,
         spi: spi,
         cancel: cancel?.onCancel,
       );
       if (cancel?.isCancelled ?? false) {
-        return (
-          exec: null,
-          spi: null,
-          notifier: null,
-          isRoot: false,
-          user: null,
-          label: null,
-          error: const ffi.PluginHostReply.cancelled(),
-        );
+        return const _ExecTargetError(ffi.PluginHostReply.cancelled());
       }
       if (!notifier.isExecCurrent(exec, spi)) {
-        return (
-          exec: null,
-          spi: null,
-          notifier: null,
-          isRoot: false,
-          user: null,
-          label: null,
-          error: const ffi.PluginHostReply.unavailable(
+        return const _ExecTargetError(
+          ffi.PluginHostReply.unavailable(
             detail: 'Server configuration changed while connecting',
           ),
         );
       }
-      return (
+      return _ExecTargetReady(
         exec: exec,
         spi: spi,
         notifier: notifier,
         isRoot: identity.isRoot,
         user: identity.user,
         label: identity.user ?? spi.name,
-        error: null,
       );
     }
-    return (
-      exec: exec,
-      spi: spi,
-      notifier: notifier,
-      isRoot: false,
-      user: null,
-      label: null,
-      error: null,
-    );
+    return _ExecTargetReady(exec: exec, spi: spi, notifier: notifier);
   }
 
   static ffi.PluginHostReply _mapMonitorHttpErr(MonitorHttpErr e) {
@@ -1001,6 +837,85 @@ final class PluginCapabilityBridge {
     );
   }
 
+  Future<ffi.PluginHostReply> _withExecAudit({
+    required ProviderContainer container,
+    required String? serverId,
+    required String? pluginId,
+    required String auditKind,
+    required String command,
+    required String logLabel,
+    required PluginCancelHandle? cancel,
+    required String? expectedTargetIdentity,
+    bool forRoot = false,
+    required Future<ffi.PluginHostReply> Function(
+      _ExecTargetReady target,
+      bool Function() targetIdentityChanged,
+    )
+    run,
+  }) async {
+    bool targetIdentityChanged() =>
+        expectedTargetIdentity != null &&
+        _targetIdentityFor(container, serverId) != expectedTargetIdentity;
+    final sw = Stopwatch()..start();
+    int? exitCode;
+    String? errorKind;
+    ffi.PluginHostReply capture(ffi.PluginHostReply reply) {
+      switch (reply) {
+        case ffi.PluginHostReply_Exec(:final status):
+        case ffi.PluginHostReply_ExitCode(:final status):
+          exitCode = status;
+        default:
+          errorKind = reply.runtimeType.toString();
+      }
+      return reply;
+    }
+
+    try {
+      if (targetIdentityChanged()) {
+        return capture(
+          const ffi.PluginHostReply.failedPrecondition(
+            detail: targetChangedPreconditionDetail,
+          ),
+        );
+      }
+      final target = await _resolveExecTarget(
+        container,
+        serverId,
+        pluginId: pluginId,
+        cancel: cancel,
+        forRoot: forRoot,
+      );
+      switch (target) {
+        case _ExecTargetError(:final reply):
+          return capture(reply);
+        case _ExecTargetReady():
+          if (targetIdentityChanged()) {
+            return capture(
+              const ffi.PluginHostReply.failedPrecondition(
+                detail: targetChangedPreconditionDetail,
+              ),
+            );
+          }
+          return capture(await run(target, targetIdentityChanged));
+      }
+    } catch (e, s) {
+      return capture(mapExecException(e, s, _log, logLabel));
+    } finally {
+      sw.stop();
+      if (pluginId != null && serverId != null) {
+        _diagnostics.recordExec(
+          pluginId: pluginId,
+          serverId: serverId,
+          kind: auditKind,
+          command: command,
+          durationMs: sw.elapsedMilliseconds,
+          exitCode: exitCode,
+          errorKind: errorKind,
+        );
+      }
+    }
+  }
+
   Future<ffi.PluginHostReply> handleExec(
     ProviderContainer container,
     String? serverId,
@@ -1022,67 +937,29 @@ final class PluginCapabilityBridge {
         );
       }
     }
-    bool targetIdentityChanged() =>
-        expectedTargetIdentity != null &&
-        _targetIdentityFor(container, serverId) != expectedTargetIdentity;
-    final sw = Stopwatch()..start();
-    int? exitCode;
-    String? errorKind;
-    try {
-      if (targetIdentityChanged()) {
-        const reply = ffi.PluginHostReply.failedPrecondition(
-          detail: targetChangedPreconditionDetail,
+    return _withExecAudit(
+      container: container,
+      serverId: serverId,
+      pluginId: pluginId,
+      auditKind: auditKind,
+      command: script,
+      logLabel: 'exec($pluginId)',
+      cancel: cancel,
+      expectedTargetIdentity: expectedTargetIdentity,
+      run: (target, _) async {
+        final res = await runPosixSh(
+          target.exec,
+          script,
+          stdinText: stdinText,
+          cancel: cancel?.onCancel,
         );
-        errorKind = reply.runtimeType.toString();
-        return reply;
-      }
-      final target = await _resolveExecTarget(
-        container,
-        serverId,
-        pluginId: pluginId,
-        cancel: cancel,
-      );
-      if (target.error case final err?) {
-        errorKind = err.runtimeType.toString();
-        return err;
-      }
-      if (targetIdentityChanged()) {
-        const reply = ffi.PluginHostReply.failedPrecondition(
-          detail: targetChangedPreconditionDetail,
+        return ffi.PluginHostReply.exec(
+          status: res.exitCode ?? -1,
+          stdout: boundedUtf8(res.stdout),
+          stderr: boundedUtf8(res.stderr),
         );
-        errorKind = reply.runtimeType.toString();
-        return reply;
-      }
-      final res = await runPosixSh(
-        target.exec!,
-        script,
-        stdinText: stdinText,
-        cancel: cancel?.onCancel,
-      );
-      exitCode = res.exitCode ?? -1;
-      return ffi.PluginHostReply.exec(
-        status: exitCode,
-        stdout: boundedUtf8(res.stdout),
-        stderr: boundedUtf8(res.stderr),
-      );
-    } catch (e, s) {
-      final mapped = mapExecException(e, s, _log, 'exec($pluginId)');
-      errorKind = mapped.runtimeType.toString();
-      return mapped;
-    } finally {
-      sw.stop();
-      if (pluginId != null && serverId != null) {
-        _diagnostics.recordExec(
-          pluginId: pluginId,
-          serverId: serverId,
-          kind: auditKind,
-          command: script,
-          durationMs: sw.elapsedMilliseconds,
-          exitCode: exitCode,
-          errorKind: errorKind,
-        );
-      }
-    }
+      },
+    );
   }
 
   Future<ffi.PluginHostReply> _handleJobRun(
@@ -1093,44 +970,23 @@ final class PluginCapabilityBridge {
     PluginJobLineCallback? onJobLine,
     PluginCancelHandle? cancel,
     String? expectedTargetIdentity,
-  }) async {
-    bool targetIdentityChanged() =>
-        expectedTargetIdentity != null &&
-        _targetIdentityFor(container, serverId) != expectedTargetIdentity;
-    final sw = Stopwatch()..start();
-    int? exitCode;
-    String? errorKind;
-    try {
-      if (targetIdentityChanged()) {
-        const reply = ffi.PluginHostReply.failedPrecondition(
-          detail: targetChangedPreconditionDetail,
-        );
-        errorKind = reply.runtimeType.toString();
-        return reply;
-      }
-      final target = await _resolveExecTarget(
-        container,
-        serverId,
-        pluginId: pluginId,
-        cancel: cancel,
-      );
-      if (target.error case final err?) {
-        errorKind = err.runtimeType.toString();
-        return err;
-      }
-      if (targetIdentityChanged()) {
-        const reply = ffi.PluginHostReply.failedPrecondition(
-          detail: targetChangedPreconditionDetail,
-        );
-        errorKind = reply.runtimeType.toString();
-        return reply;
-      }
-      final exec = target.exec!;
+  }) => _withExecAudit(
+    container: container,
+    serverId: serverId,
+    pluginId: pluginId,
+    auditKind: 'job',
+    command: script,
+    logLabel: 'jobRun($pluginId)',
+    cancel: cancel,
+    expectedTargetIdentity: expectedTargetIdentity,
+    run: (target, _) async {
+      final exec = target.exec;
       onJobLine?.call('# $script');
       final outEmitter =
           onJobLine != null ? PluginStreamLineEmitter(onJobLine) : null;
       final errEmitter =
           onJobLine != null ? PluginStreamLineEmitter(onJobLine) : null;
+      final int? exitCode;
       if (!(Platform.isIOS && exec is LocalExec)) {
         // As the account: nothing more to become.
         exitCode = await PrivilegedExec.streamVerified(
@@ -1154,25 +1010,8 @@ final class PluginCapabilityBridge {
       outEmitter?.flush();
       errEmitter?.flush();
       return ffi.PluginHostReply.exitCode(status: exitCode ?? -1);
-    } catch (e, s) {
-      final mapped = mapExecException(e, s, _log, 'jobRun($pluginId)');
-      errorKind = mapped.runtimeType.toString();
-      return mapped;
-    } finally {
-      sw.stop();
-      if (pluginId != null && serverId != null) {
-        _diagnostics.recordExec(
-          pluginId: pluginId,
-          serverId: serverId,
-          kind: 'job',
-          command: script,
-          durationMs: sw.elapsedMilliseconds,
-          exitCode: exitCode,
-          errorKind: errorKind,
-        );
-      }
-    }
-  }
+    },
+  );
 
   /// Executes [script] as root via [PrivilegedExec].
   ///
@@ -1204,311 +1043,301 @@ final class PluginCapabilityBridge {
         );
       }
     }
-    final sw = Stopwatch()..start();
-    int? auditExitCode;
-    String? auditErrorKind;
-    ffi.PluginHostReply recordAndReturn(ffi.PluginHostReply reply) {
-      switch (reply) {
-        case ffi.PluginHostReply_Exec(:final status):
-        case ffi.PluginHostReply_ExitCode(:final status):
-          auditExitCode = status;
-        default:
-          auditErrorKind = reply.runtimeType.toString();
-      }
-      return reply;
-    }
-
-    bool targetIdentityChanged() =>
-        expectedTargetIdentity != null &&
-        _targetIdentityFor(container, serverId) != expectedTargetIdentity;
-
-    try {
-      if (targetIdentityChanged()) {
-        return recordAndReturn(
-          const ffi.PluginHostReply.failedPrecondition(
-            detail: targetChangedPreconditionDetail,
-          ),
-        );
-      }
-      final target = await _resolveExecTarget(
-        container,
-        serverId,
-        pluginId: pluginId,
-        cancel: cancel,
-        forRoot: true,
-      );
-      if (target.error case final err?) return recordAndReturn(err);
-      if (targetIdentityChanged()) {
-        return recordAndReturn(
-          const ffi.PluginHostReply.failedPrecondition(
-            detail: targetChangedPreconditionDetail,
-          ),
-        );
-      }
-      final exec = target.exec!;
-      final spi = target.spi;
-      final serverNotifier = target.notifier;
-      final isRoot = target.isRoot;
-      final user = target.user;
-      final label = target.label;
-      final resolvedServerId = serverId!;
-
-      final outEmitter =
-          onJobLine != null ? PluginStreamLineEmitter(onJobLine) : null;
-      final errEmitter =
-          onJobLine != null ? PluginStreamLineEmitter(onJobLine) : null;
-
-      ffi.PluginHostReply buildReply(ExecResult res) {
-        outEmitter?.flush();
-        errEmitter?.flush();
-        if (exitCodeOnly) {
-          return recordAndReturn(
-            ffi.PluginHostReply.exitCode(status: res.exitCode ?? -1),
+    return _withExecAudit(
+      container: container,
+      serverId: serverId,
+      pluginId: pluginId,
+      auditKind: exitCodeOnly ? 'job_root' : 'root',
+      command: script,
+      logLabel: 'execRoot($pluginId)',
+      cancel: cancel,
+      expectedTargetIdentity: expectedTargetIdentity,
+      forRoot: true,
+      run: (target, targetIdentityChanged) async {
+        if (target.isRoot) {
+          return _runVerifiedRoot(
+            exec: target.exec,
+            script: script,
+            isRoot: true,
+            stdinText: stdinText,
+            exitCodeOnly: exitCodeOnly,
+            emitCommandHeader: emitCommandHeader,
+            onJobLine: onJobLine,
+            cancel: cancel,
           );
         }
-        return recordAndReturn(
-          ffi.PluginHostReply.exec(
-            status: res.exitCode ?? -1,
-            stdout: boundedUtf8(res.stdout),
-            stderr: boundedUtf8(res.stderr),
+
+        final resolvedServerId = serverId!;
+        final auth = await _acquireSudoAuth(
+          target: target,
+          serverId: resolvedServerId,
+          pluginId: pluginId,
+          sudoPrompt: sudoPrompt,
+          cancel: cancel,
+          targetIdentityChanged: targetIdentityChanged,
+        );
+        switch (auth) {
+          case _SudoAuthError(:final reply):
+            return reply;
+          case _SudoAuthReady(:final password):
+            // Run the actual plugin script exactly once with the verified auth.
+            if (targetIdentityChanged()) {
+              return const ffi.PluginHostReply.failedPrecondition(
+                detail: targetChangedPreconditionDetail,
+              );
+            }
+            if (pluginId != null &&
+                !_isServerAllowed(pluginId, resolvedServerId)) {
+              return ffi.PluginHostReply.permissionDenied(
+                detail:
+                    'Plugin $pluginId is not permitted on server $resolvedServerId',
+              );
+            }
+            return _runVerifiedRoot(
+              exec: target.exec,
+              script: script,
+              isRoot: false,
+              password: password,
+              stdinText: stdinText,
+              exitCodeOnly: exitCodeOnly,
+              emitCommandHeader: emitCommandHeader,
+              onJobLine: onJobLine,
+              cancel: cancel,
+            );
+        }
+      },
+    );
+  }
+
+  Future<_SudoAuthResult> _acquireSudoAuth({
+    required _ExecTargetReady target,
+    required String serverId,
+    required String? pluginId,
+    required PluginSudoPrompt? sudoPrompt,
+    required PluginCancelHandle? cancel,
+    required bool Function() targetIdentityChanged,
+  }) async {
+    final exec = target.exec;
+    final spi = target.spi;
+    final serverNotifier = target.notifier;
+    final user = target.user;
+    final label = target.label;
+
+    // 1. Verify passwordless or cached sudo with a single side-effect-free `true` probe.
+    final probeNoPwd = await PrivilegedExec.runVerified(
+      exec,
+      'true',
+      isRoot: false,
+      cancel: cancel?.onCancel,
+    );
+    if (cancel?.isCancelled ?? false) {
+      return const _SudoAuthError(ffi.PluginHostReply.cancelled());
+    }
+    if (probeNoPwd.succeeded) {
+      return const _SudoAuthReady(null);
+    }
+
+    // Non-interactive callers only try session-typed passwords (forgotten on
+    // first refusal) so background polls cannot lock accounts with stale saved pwds.
+    final candidate = sudoPrompt != null
+        ? SudoPassword.known(serverId)
+        : SudoPassword.typed(serverId);
+    if (candidate != null) {
+      final probeKnown = await PrivilegedExec.runVerified(
+        exec,
+        'true',
+        isRoot: false,
+        password: candidate,
+        cancel: cancel?.onCancel,
+      );
+      if (cancel?.isCancelled ?? false) {
+        return const _SudoAuthError(ffi.PluginHostReply.cancelled());
+      }
+      if (probeKnown.succeeded) {
+        return _SudoAuthReady(candidate);
+      }
+      SudoPassword.forget(serverId);
+      if (!probeKnown.sudoRejected) {
+        final detail = probeKnown.stderr.trim();
+        return _SudoAuthError(
+          ffi.PluginHostReply.permissionDenied(
+            detail: detail.isEmpty ? l10n.pluginSudoUnavailable : detail,
           ),
         );
       }
+    }
 
-      if (isRoot) {
-        if (exitCodeOnly) {
-          if (emitCommandHeader) onJobLine?.call('# $script');
-          final code = await PrivilegedExec.streamVerified(
+    if (sudoPrompt != null) {
+      if (targetIdentityChanged()) {
+        return const _SudoAuthError(
+          ffi.PluginHostReply.failedPrecondition(
+            detail: targetChangedPreconditionDetail,
+          ),
+        );
+      }
+      final typed = await sudoPrompt(serverId, label);
+      if (cancel?.isCancelled ?? false) {
+        return const _SudoAuthError(ffi.PluginHostReply.cancelled());
+      }
+      if (typed == null || typed.isEmpty) {
+        return const _SudoAuthError(ffi.PluginHostReply.cancelled());
+      }
+      if (targetIdentityChanged()) {
+        return const _SudoAuthError(
+          ffi.PluginHostReply.failedPrecondition(
+            detail: targetChangedPreconditionDetail,
+          ),
+        );
+      }
+      if (pluginId != null && !_isServerAllowed(pluginId, serverId)) {
+        return _SudoAuthError(
+          ffi.PluginHostReply.permissionDenied(
+            detail: 'Plugin $pluginId is not permitted on server $serverId',
+          ),
+        );
+      }
+      // Re-verify exec is still current after awaiting user input.
+      if (spi != null &&
+          serverNotifier != null &&
+          !serverNotifier.isExecCurrent(exec, spi)) {
+        return const _SudoAuthError(
+          ffi.PluginHostReply.unavailable(
+            detail: 'Server configuration changed while prompting for sudo',
+          ),
+        );
+      }
+      final probeTyped = await PrivilegedExec.runVerified(
+        exec,
+        'true',
+        isRoot: false,
+        password: typed,
+        cancel: cancel?.onCancel,
+      );
+      if (cancel?.isCancelled ?? false) {
+        return const _SudoAuthError(ffi.PluginHostReply.cancelled());
+      }
+      if (probeTyped.succeeded) {
+        return _SudoAuthReady(typed);
+      }
+      SudoPassword.forget(serverId);
+      if (!probeTyped.sudoRejected) {
+        final detail = probeTyped.stderr.trim();
+        return _SudoAuthError(
+          ffi.PluginHostReply.permissionDenied(
+            detail: detail.isEmpty ? l10n.pluginSudoUnavailable : detail,
+          ),
+        );
+      }
+    }
+
+    final authDetail = (user != null && user.isNotEmpty)
+        ? l10n.pluginSudoAuthFailedFor(user)
+        : l10n.pluginSudoAuthFailed;
+    return _SudoAuthError(
+      ffi.PluginHostReply.permissionDenied(detail: authDetail),
+    );
+  }
+
+  Future<ffi.PluginHostReply> _runVerifiedRoot({
+    required CommandExec exec,
+    required String script,
+    required bool isRoot,
+    String? password,
+    String? stdinText,
+    required bool exitCodeOnly,
+    required bool emitCommandHeader,
+    PluginJobLineCallback? onJobLine,
+    PluginCancelHandle? cancel,
+  }) async {
+    final outEmitter =
+        onJobLine != null ? PluginStreamLineEmitter(onJobLine) : null;
+    final errEmitter =
+        onJobLine != null ? PluginStreamLineEmitter(onJobLine) : null;
+    if (exitCodeOnly) {
+      if (emitCommandHeader) onJobLine?.call('# $script');
+      final code = await PrivilegedExec.streamVerified(
+        exec,
+        script,
+        isRoot: isRoot,
+        password: password,
+        onStdout: outEmitter?.add,
+        onStderr: errEmitter?.add,
+        cancel: cancel?.onCancel,
+      );
+      outEmitter?.flush();
+      errEmitter?.flush();
+      return ffi.PluginHostReply.exitCode(status: code ?? -1);
+    }
+    final res = stdinText != null
+        ? await PrivilegedExec.runVerifiedWithStdin(
             exec,
             script,
-            isRoot: true,
+            isRoot: isRoot,
+            stdinText: stdinText,
+            password: password,
+            onStdout: outEmitter?.add,
+            onStderr: errEmitter?.add,
+            cancel: cancel?.onCancel,
+          )
+        : await PrivilegedExec.runVerified(
+            exec,
+            script,
+            isRoot: isRoot,
+            password: password,
             onStdout: outEmitter?.add,
             onStderr: errEmitter?.add,
             cancel: cancel?.onCancel,
           );
-          outEmitter?.flush();
-          errEmitter?.flush();
-          return recordAndReturn(
-            ffi.PluginHostReply.exitCode(status: code ?? -1),
-          );
-        }
-        final res = stdinText != null
-            ? await PrivilegedExec.runVerifiedWithStdin(
-                exec,
-                script,
-                isRoot: true,
-                stdinText: stdinText,
-                onStdout: outEmitter?.add,
-                onStderr: errEmitter?.add,
-                cancel: cancel?.onCancel,
-              )
-            : await PrivilegedExec.runVerified(
-                exec,
-                script,
-                isRoot: true,
-                onStdout: outEmitter?.add,
-                onStderr: errEmitter?.add,
-                cancel: cancel?.onCancel,
-              );
-        return buildReply(res);
-      }
-
-      // 1. Verify passwordless or cached sudo with a single side-effect-free `true` probe.
-      String? verifiedPassword;
-      var authed = false;
-      final probeNoPwd = await PrivilegedExec.runVerified(
-        exec,
-        'true',
-        isRoot: false,
-        cancel: cancel?.onCancel,
-      );
-      if (cancel?.isCancelled ?? false) {
-        return recordAndReturn(const ffi.PluginHostReply.cancelled());
-      }
-      if (probeNoPwd.succeeded) {
-        authed = true;
-      }
-
-      if (!authed) {
-        // Non-interactive callers only try session-typed passwords (forgotten on
-        // first refusal) so background polls cannot lock accounts with stale saved pwds.
-        final candidate = sudoPrompt != null
-            ? SudoPassword.known(resolvedServerId)
-            : SudoPassword.typed(resolvedServerId);
-        if (candidate != null) {
-          final probeKnown = await PrivilegedExec.runVerified(
-            exec,
-            'true',
-            isRoot: false,
-            password: candidate,
-            cancel: cancel?.onCancel,
-          );
-          if (cancel?.isCancelled ?? false) {
-            return recordAndReturn(const ffi.PluginHostReply.cancelled());
-          }
-          if (probeKnown.succeeded) {
-            verifiedPassword = candidate;
-            authed = true;
-          } else {
-            SudoPassword.forget(resolvedServerId);
-            if (!probeKnown.sudoRejected) {
-              final detail = probeKnown.stderr.trim();
-              return recordAndReturn(
-                ffi.PluginHostReply.permissionDenied(
-                  detail: detail.isEmpty ? l10n.pluginSudoUnavailable : detail,
-                ),
-              );
-            }
-          }
-        }
-      }
-
-      if (!authed && sudoPrompt != null) {
-        if (targetIdentityChanged()) {
-          return recordAndReturn(
-            const ffi.PluginHostReply.failedPrecondition(
-              detail: targetChangedPreconditionDetail,
-            ),
-          );
-        }
-        final typed = await sudoPrompt(resolvedServerId, label);
-        if (cancel?.isCancelled ?? false) {
-          return recordAndReturn(const ffi.PluginHostReply.cancelled());
-        }
-        if (typed == null || typed.isEmpty) {
-          return recordAndReturn(const ffi.PluginHostReply.cancelled());
-        }
-        if (targetIdentityChanged()) {
-          return recordAndReturn(
-            const ffi.PluginHostReply.failedPrecondition(
-              detail: targetChangedPreconditionDetail,
-            ),
-          );
-        }
-        if (pluginId != null && !_isServerAllowed(pluginId, resolvedServerId)) {
-          return recordAndReturn(
-            ffi.PluginHostReply.permissionDenied(
-              detail:
-                  'Plugin $pluginId is not permitted on server $resolvedServerId',
-            ),
-          );
-        }
-        // Re-verify exec is still current after awaiting user input.
-        if (spi != null &&
-            serverNotifier != null &&
-            !serverNotifier.isExecCurrent(exec, spi)) {
-          return recordAndReturn(
-            const ffi.PluginHostReply.unavailable(
-              detail: 'Server configuration changed while prompting for sudo',
-            ),
-          );
-        }
-        final probeTyped = await PrivilegedExec.runVerified(
-          exec,
-          'true',
-          isRoot: false,
-          password: typed,
-          cancel: cancel?.onCancel,
-        );
-        if (cancel?.isCancelled ?? false) {
-          return recordAndReturn(const ffi.PluginHostReply.cancelled());
-        }
-        if (probeTyped.succeeded) {
-          verifiedPassword = typed;
-          authed = true;
-        } else {
-          SudoPassword.forget(resolvedServerId);
-          if (!probeTyped.sudoRejected) {
-            final detail = probeTyped.stderr.trim();
-            return recordAndReturn(
-              ffi.PluginHostReply.permissionDenied(
-                detail: detail.isEmpty ? l10n.pluginSudoUnavailable : detail,
-              ),
-            );
-          }
-        }
-      }
-
-      if (!authed) {
-        final authDetail = (user != null && user.isNotEmpty)
-            ? l10n.pluginSudoAuthFailedFor(user)
-            : l10n.pluginSudoAuthFailed;
-        return recordAndReturn(
-          ffi.PluginHostReply.permissionDenied(detail: authDetail),
-        );
-      }
-
-      // 2. Run the actual plugin script exactly once with the verified auth.
-      if (targetIdentityChanged()) {
-        return recordAndReturn(
-          const ffi.PluginHostReply.failedPrecondition(
-            detail: targetChangedPreconditionDetail,
-          ),
-        );
-      }
-      if (pluginId != null && !_isServerAllowed(pluginId, resolvedServerId)) {
-        return recordAndReturn(
-          ffi.PluginHostReply.permissionDenied(
-            detail:
-                'Plugin $pluginId is not permitted on server $resolvedServerId',
-          ),
-        );
-      }
-      if (exitCodeOnly) {
-        if (emitCommandHeader) onJobLine?.call('# $script');
-        final code = await PrivilegedExec.streamVerified(
-          exec,
-          script,
-          isRoot: false,
-          password: verifiedPassword,
-          onStdout: outEmitter?.add,
-          onStderr: errEmitter?.add,
-          cancel: cancel?.onCancel,
-        );
-        outEmitter?.flush();
-        errEmitter?.flush();
-        return recordAndReturn(
-          ffi.PluginHostReply.exitCode(status: code ?? -1),
-        );
-      }
-      final res = stdinText != null
-          ? await PrivilegedExec.runVerifiedWithStdin(
-              exec,
-              script,
-              isRoot: false,
-              stdinText: stdinText,
-              password: verifiedPassword,
-              onStdout: outEmitter?.add,
-              onStderr: errEmitter?.add,
-              cancel: cancel?.onCancel,
-            )
-          : await PrivilegedExec.runVerified(
-              exec,
-              script,
-              isRoot: false,
-              password: verifiedPassword,
-              onStdout: outEmitter?.add,
-              onStderr: errEmitter?.add,
-              cancel: cancel?.onCancel,
-            );
-      return buildReply(res);
-    } catch (e, s) {
-      return recordAndReturn(
-        mapExecException(e, s, _log, 'execRoot($pluginId)'),
-      );
-    } finally {
-      sw.stop();
-      if (pluginId != null && serverId != null) {
-        _diagnostics.recordExec(
-          pluginId: pluginId,
-          serverId: serverId,
-          kind: exitCodeOnly ? 'job_root' : 'root',
-          command: script,
-          durationMs: sw.elapsedMilliseconds,
-          exitCode: auditExitCode,
-          errorKind: auditErrorKind,
-        );
-      }
-    }
+    outEmitter?.flush();
+    errEmitter?.flush();
+    return ffi.PluginHostReply.exec(
+      status: res.exitCode ?? -1,
+      stdout: boundedUtf8(res.stdout),
+      stderr: boundedUtf8(res.stderr),
+    );
   }
+}
+
+sealed class _ExecTargetResult {
+  const _ExecTargetResult();
+}
+
+final class _ExecTargetReady extends _ExecTargetResult {
+  final CommandExec exec;
+  final Spi? spi;
+  final ServerNotifier? notifier;
+  final bool isRoot;
+  final String? user;
+  final String? label;
+
+  const _ExecTargetReady({
+    required this.exec,
+    this.spi,
+    this.notifier,
+    this.isRoot = false,
+    this.user,
+    this.label,
+  });
+}
+
+final class _ExecTargetError extends _ExecTargetResult {
+  final ffi.PluginHostReply reply;
+
+  const _ExecTargetError(this.reply);
+}
+
+sealed class _SudoAuthResult {
+  const _SudoAuthResult();
+}
+
+final class _SudoAuthReady extends _SudoAuthResult {
+  final String? password;
+
+  const _SudoAuthReady(this.password);
+}
+
+final class _SudoAuthError extends _SudoAuthResult {
+  final ffi.PluginHostReply reply;
+
+  const _SudoAuthError(this.reply);
 }

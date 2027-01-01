@@ -512,11 +512,9 @@ final class RealPluginFfiAdapter implements PluginFfiAdapter {
   PluginCancelHandle createCancelHandle() =>
       _FfiPluginCancelHandle(ffi.pluginCancelToken());
 
-  @override
-  Future<String> invokeCancellable(
-    ffi.PluginInvokeRequest req,
+  Future<T> _withFfiCancel<T>(
     PluginCancelHandle cancel,
-    FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall,
+    Future<T> Function(ffi.PluginCancelToken token) run,
   ) async {
     final _FfiPluginCancelHandle ffiCancel;
     final bool ownsHandle;
@@ -536,16 +534,26 @@ final class RealPluginFfiAdapter implements PluginFfiAdapter {
       throw const ffi.PluginBridgeError.cancelled();
     }
     try {
-      return await ffi.pluginInvokeCancellable(
-        req: req,
-        cancel: ffiCancel.token,
-        hostCall: hostCall,
-      );
+      return await run(ffiCancel.token);
     } finally {
       ffiCancel.releaseFromFfi();
       if (ownsHandle) ffiCancel.dispose();
     }
   }
+
+  @override
+  Future<String> invokeCancellable(
+    ffi.PluginInvokeRequest req,
+    PluginCancelHandle cancel,
+    FutureOr<ffi.PluginHostReply> Function(ffi.PluginHostCall) hostCall,
+  ) => _withFfiCancel(
+    cancel,
+    (token) => ffi.pluginInvokeCancellable(
+      req: req,
+      cancel: token,
+      hostCall: hostCall,
+    ),
+  );
 
   @override
   Future<List<String>> dispatchHook(
@@ -612,41 +620,20 @@ final class RealPluginFfiAdapter implements PluginFfiAdapter {
     String? scope,
     String? targetId,
     String? locale,
-  }) async {
-    final _FfiPluginCancelHandle ffiCancel;
-    final bool ownsHandle;
-    if (cancel is _FfiPluginCancelHandle) {
-      ffiCancel = cancel;
-      ownsHandle = false;
-    } else {
-      if (cancel.isCancelled) {
-        throw const ffi.PluginBridgeError.cancelled();
-      }
-      ffiCancel = _FfiPluginCancelHandle(ffi.pluginCancelToken());
-      ownsHandle = true;
-      unawaited(cancel.onCancel.then((_) => ffiCancel.cancel()));
-    }
-    if (!ffiCancel.acquireForFfi()) {
-      if (ownsHandle) ffiCancel.dispose();
-      throw const ffi.PluginBridgeError.cancelled();
-    }
-    try {
-      return await ffi.pluginRunCommand(
-        id: id,
-        command: command,
-        target: target,
-        args: args,
-        scope: scope,
-        targetId: targetId,
-        locale: locale,
-        cancel: ffiCancel.token,
-        hostCall: hostCall,
-      );
-    } finally {
-      ffiCancel.releaseFromFfi();
-      if (ownsHandle) ffiCancel.dispose();
-    }
-  }
+  }) => _withFfiCancel(
+    cancel,
+    (token) => ffi.pluginRunCommand(
+      id: id,
+      command: command,
+      target: target,
+      args: args,
+      scope: scope,
+      targetId: targetId,
+      locale: locale,
+      cancel: token,
+      hostCall: hostCall,
+    ),
+  );
 
   @override
   Future<List<ffi.PluginSettingProblem>> checkCommand(
@@ -680,42 +667,21 @@ final class RealPluginFfiAdapter implements PluginFfiAdapter {
     String? locale,
     BigInt? expectedGeneration,
     String? expectedWasmDigest,
-  }) async {
-    final _FfiPluginCancelHandle ffiCancel;
-    final bool ownsHandle;
-    if (cancel is _FfiPluginCancelHandle) {
-      ffiCancel = cancel;
-      ownsHandle = false;
-    } else {
-      if (cancel.isCancelled) {
-        throw const ffi.PluginBridgeError.cancelled();
-      }
-      ffiCancel = _FfiPluginCancelHandle(ffi.pluginCancelToken());
-      ownsHandle = true;
-      unawaited(cancel.onCancel.then((_) => ffiCancel.cancel()));
-    }
-    if (!ffiCancel.acquireForFfi()) {
-      if (ownsHandle) ffiCancel.dispose();
-      throw const ffi.PluginBridgeError.cancelled();
-    }
-    try {
-      return await ffi.pluginRunAgentCommand(
-        id: id,
-        command: command,
-        arguments: arguments,
-        scope: scope,
-        serverId: serverId,
-        locale: locale,
-        expectedGeneration: expectedGeneration,
-        expectedWasmDigest: expectedWasmDigest,
-        cancel: ffiCancel.token,
-        hostCall: hostCall,
-      );
-    } finally {
-      ffiCancel.releaseFromFfi();
-      if (ownsHandle) ffiCancel.dispose();
-    }
-  }
+  }) => _withFfiCancel(
+    cancel,
+    (token) => ffi.pluginRunAgentCommand(
+      id: id,
+      command: command,
+      arguments: arguments,
+      scope: scope,
+      serverId: serverId,
+      locale: locale,
+      expectedGeneration: expectedGeneration,
+      expectedWasmDigest: expectedWasmDigest,
+      cancel: token,
+      hostCall: hostCall,
+    ),
+  );
 
   @override
   Future<List<ffi.PluginSetting>> settings(

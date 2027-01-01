@@ -105,7 +105,7 @@ class PveTermShellBackend implements ShellBackend {
     required int width,
     required int height,
     Map<String, String>? environment,
-  }) {
+  }) async {
     throw UnsupportedError('A termproxy console cannot run a command');
   }
 

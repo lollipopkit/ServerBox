@@ -1864,6 +1864,58 @@ void main() {
       await lifecycle.requestRefresh();
       expect(seen, ['h2:true']);
     });
+
+    test('synchronous broadcasts isolate throwing listeners so remaining listeners still run', () {
+      final lifecycle = ServerLifecycle();
+      final seen = <String>[];
+
+      lifecycle.onTopologyChanged(() => throw StateError('boom-topology'));
+      lifecycle.onTopologyChanged(() => seen.add('topology'));
+
+      lifecycle.onServerRouteChanged((_, {required clearFocus}) {
+        throw StateError('boom-route');
+      });
+      lifecycle.onServerRouteChanged((id, {required clearFocus}) {
+        seen.add('route:$id:$clearFocus');
+      });
+
+      lifecycle.onServerMetrics(({
+        required serverId,
+        required status,
+        required serverName,
+        required isLocal,
+      }) {
+        throw StateError('boom-metrics');
+      });
+      lifecycle.onServerMetrics(({
+        required serverId,
+        required status,
+        required serverName,
+        required isLocal,
+      }) {
+        seen.add('metrics:$serverId:$serverName:$isLocal');
+      });
+
+      lifecycle.onDependenciesInvalidated((_) => throw StateError('boom-deps'));
+      lifecycle.onDependenciesInvalidated((id) => seen.add('deps:${id ?? '*'}'));
+
+      lifecycle.notifyTopologyChanged();
+      lifecycle.notifyServerRouteChanged('srv-1', clearFocus: true);
+      lifecycle.notifyServerMetrics(
+        serverId: 'srv-1',
+        status: InitStatus.status,
+        serverName: 'Box',
+        isLocal: false,
+      );
+      lifecycle.notifyDependenciesInvalidated(serverId: 'srv-1');
+
+      expect(seen, [
+        'topology',
+        'route:srv-1:true',
+        'metrics:srv-1:Box:false',
+        'deps:srv-1',
+      ]);
+    });
   });
 
   group('failover hardening regressions', () {

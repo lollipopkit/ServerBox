@@ -120,7 +120,9 @@ class NodeStore extends EntityStore<Node> {
     required String ownerServerId,
     required NodeKind kind,
   }) => hasOwnedRowCollision(
-    id,
+    db,
+    table: table,
+    id: id,
     ownerServerId: ownerServerId,
     expectedKind: kind.name,
   );
@@ -364,6 +366,7 @@ class NodeStore extends EntityStore<Node> {
   }) {
     try {
       runStoreTransaction(() {
+        onStoreRollback(dropCache);
         write(item);
         writeLinks(
           item,
@@ -379,7 +382,7 @@ class NodeStore extends EntityStore<Node> {
       }
       rethrow;
     }
-    invalidate();
+    finishWrite();
   }
 
   @override
@@ -574,9 +577,10 @@ class NodeStore extends EntityStore<Node> {
     }
     late TailscaleNode created;
     runStoreTransaction(() {
+      onStoreRollback(dropCache);
       created = ensureTailscaleNodeInTx(accountId, accountName: accountName);
     });
-    invalidate();
+    finishWrite();
     return created;
   }
 
@@ -739,6 +743,8 @@ class NodeStore extends EntityStore<Node> {
     late Node promotedRoot;
     var credsChanged = false;
     runStoreTransaction(() {
+      onStoreRollback(dropCache);
+      onStoreRollback(() => _credentials?.dropCache());
       final at = SyncClock.now();
       final credSync = SyncedTable('credential');
       final visited = <String>{};
@@ -821,9 +827,8 @@ class NodeStore extends EntityStore<Node> {
 
       promoteNode(nodeId);
     });
-    invalidate();
-    if (credsChanged) _credentials?.invalidate();
-    _onServerChanged?.call();
+    finishWrite(related: [if (credsChanged) _credentials]);
+    afterStoreCommit(() => _onServerChanged?.call());
     return promotedRoot;
   }
 
@@ -866,6 +871,7 @@ class NodeStore extends EntityStore<Node> {
       }
     }
     runStoreTransaction(() {
+      onStoreRollback(dropCache);
       final at = SyncClock.now();
       if (HeldRows.isReferenced(db, table, id)) {
         HeldRows.markHeld(db, table, id);
@@ -883,7 +889,7 @@ class NodeStore extends EntityStore<Node> {
             .scheduleAfterCommit();
       }
     });
-    if (notify) invalidate();
+    finishWrite(notify: notify);
   }
 
   @override

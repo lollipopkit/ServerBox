@@ -14,7 +14,7 @@ enum DockIconMode {
   /// Always stay out of the Dock (`.accessory` activation policy).
   hide;
 
-  static DockIconMode fromName(String? raw) => switch (raw) {
+  static DockIconMode fromName(Object? raw) => switch (raw) {
     'hideWhenClosed' => hideWhenClosed,
     'hide' => hide,
     _ => show,

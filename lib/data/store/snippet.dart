@@ -1,4 +1,3 @@
-import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/data/store/pending_ref.dart';
@@ -136,7 +135,8 @@ class SnippetStore extends EntityStore<Snippet> {
   /// The parents are stamped so the change is one the sync can see.
   void renameTag(String from, String to) {
     if (from == to) return;
-    SqliteStore.transact(() {
+    runStoreTransaction(() {
+      onStoreRollback(dropCache);
       final owners = db
           .select('SELECT snippet_id FROM snippet_tag WHERE tag = ?;', [from])
           .map((r) => r['snippet_id'] as String)
@@ -152,12 +152,13 @@ class SnippetStore extends EntityStore<Snippet> {
         synced.stamp(id);
       }
     });
-    invalidate();
+    finishWrite();
   }
 
   /// Removes a tag from every snippet carrying it, stamping affected rows.
   void removeTag(String tag) {
-    SqliteStore.transact(() {
+    runStoreTransaction(() {
+      onStoreRollback(dropCache);
       final owners = db
           .select('SELECT snippet_id FROM snippet_tag WHERE tag = ?;', [tag])
           .map((r) => r['snippet_id'] as String)
@@ -168,6 +169,6 @@ class SnippetStore extends EntityStore<Snippet> {
         synced.stamp(id);
       }
     });
-    invalidate();
+    finishWrite();
   }
 }

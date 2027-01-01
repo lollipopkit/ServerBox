@@ -30,7 +30,7 @@ final class ServerPickerSortPref {
     sortAsc: Stores.setting.remoteDesktopSortAsc,
   );
 
-  final SqlitePropDefault<String> sortBy;
+  final SqlitePropDefault<ServerPickerSortField> sortBy;
   final SqlitePropDefault<bool> sortAsc;
 
   /// Merged listenable notified whenever either stored property changes (from
@@ -39,7 +39,7 @@ final class ServerPickerSortPref {
       Listenable.merge([sortBy.listenable(), sortAsc.listenable()]);
 
   ServerPickerSortOrder read() {
-    final field = ServerPickerSortField.fromStored(sortBy.fetch());
+    final field = sortBy.fetch();
     return ServerPickerSortOrder(
       field,
       ascending: field.directional ? sortAsc.fetch() : true,
@@ -47,7 +47,7 @@ final class ServerPickerSortPref {
   }
 
   void write(ServerPickerSortOrder order) {
-    sortBy.put(order.field.name);
+    sortBy.put(order.field);
     sortAsc.put(order.field.directional ? order.ascending : true);
   }
 

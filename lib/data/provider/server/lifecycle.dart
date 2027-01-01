@@ -1,6 +1,7 @@
 import 'package:fl_lib/fl_lib.dart' hide Provider;
 import 'package:flutter/foundation.dart' show VoidCallback, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
@@ -35,6 +36,12 @@ typedef ServerRefreshedHook = void Function({
   required ServerTransport transport,
   String? targetOs,
   CommandExec? sshExec,
+});
+typedef ServerMetricsHook = void Function({
+  required String serverId,
+  required ServerStatus status,
+  required String serverName,
+  required bool isLocal,
 });
 typedef ServerFailedHook = void Function({
   required String serverId,
@@ -104,6 +111,7 @@ final class ServerLifecycle {
   final List<ServerRouteChangedHook> _onServerRouteChanged = [];
   final List<ServerDeletedHook> _onServerDeleted = [];
   final List<ServerRefreshedHook> _onServerRefreshed = [];
+  final List<ServerMetricsHook> _onServerMetrics = [];
   final List<ServerFailedHook> _onServerFailed = [];
   final List<ServerClosedHook> _onServerClosed = [];
   final List<ServerDepsInvalidatedHook> _onDependenciesInvalidated = [];
@@ -194,6 +202,11 @@ final class ServerLifecycle {
     return () => _onServerRefreshed.remove(listener);
   }
 
+  void Function() onServerMetrics(ServerMetricsHook listener) {
+    _onServerMetrics.add(listener);
+    return () => _onServerMetrics.remove(listener);
+  }
+
   void Function() onServerFailed(ServerFailedHook listener) {
     _onServerFailed.add(listener);
     return () => _onServerFailed.remove(listener);
@@ -232,26 +245,42 @@ final class ServerLifecycle {
     }
   }
 
+  void _notifyAll<T>(
+    List<T> listeners,
+    String label,
+    void Function(T listener) invoke,
+  ) {
+    for (final listener in List<T>.of(listeners)) {
+      try {
+        invoke(listener);
+      } catch (e, s) {
+        Loggers.app.warning('ServerLifecycle.$label listener failed', e, s);
+      }
+    }
+  }
+
   /// Notifies mounted route topology providers to reload their snapshots.
   void notifyTopologyChanged() {
-    for (final listener in List<VoidCallback>.of(_onTopologyChanged)) {
-      listener();
-    }
+    _notifyAll(
+      _onTopologyChanged,
+      'notifyTopologyChanged',
+      (listener) => listener(),
+    );
   }
 
   /// Notifies BMC target providers to reload after a linked server mutation.
   void notifyBmcChanged() {
-    for (final listener in List<VoidCallback>.of(_onBmcChanged)) {
-      listener();
-    }
+    _notifyAll(_onBmcChanged, 'notifyBmcChanged', (listener) => listener());
   }
 
   /// Notifies synchronous subscribers (such as workspaces) that a server id
   /// was renamed from [oldId] to [newId].
   void notifyServerRenamed(String oldId, String newId) {
-    for (final listener in List<ServerRenamedSyncHook>.of(_onServerRenamed)) {
-      listener(oldId, newId);
-    }
+    _notifyAll(
+      _onServerRenamed,
+      'notifyServerRenamed($oldId -> $newId)',
+      (listener) => listener(oldId, newId),
+    );
   }
 
   /// Runs asynchronous best-effort auxiliary data cleanup hooks for deleted
@@ -285,11 +314,11 @@ final class ServerLifecycle {
     List<String> removed = const [],
   }) {
     if (added.isEmpty && removed.isEmpty) return;
-    for (final listener in List<ServerInventoryChangedHook>.of(
+    _notifyAll(
       _onServersChanged,
-    )) {
-      listener(added: added, removed: removed);
-    }
+      'notifyServersChanged',
+      (listener) => listener(added: added, removed: removed),
+    );
   }
 
   /// Invokes all server-data rename hooks synchronously up to their first
@@ -305,22 +334,20 @@ final class ServerLifecycle {
 
   /// Notifies subscribers that [serverId]'s route/topology or identity changed.
   void notifyServerRouteChanged(String serverId, {required bool clearFocus}) {
-    for (final listener in List<ServerRouteChangedHook>.of(
+    _notifyAll(
       _onServerRouteChanged,
-    )) {
-      listener(serverId, clearFocus: clearFocus);
-    }
+      'notifyServerRouteChanged($serverId)',
+      (listener) => listener(serverId, clearFocus: clearFocus),
+    );
   }
 
   /// Notifies subscribers that [serverId] is being permanently deleted.
   void notifyServerDeleted(String serverId) {
-    for (final listener in List<ServerDeletedHook>.of(_onServerDeleted)) {
-      try {
-        listener(serverId);
-      } catch (e, s) {
-        Loggers.app.warning('Run server deleted listener for $serverId', e, s);
-      }
-    }
+    _notifyAll(
+      _onServerDeleted,
+      'notifyServerDeleted($serverId)',
+      (listener) => listener(serverId),
+    );
   }
 
   /// Notifies subscribers that [serverId] completed a status refresh.
@@ -331,22 +358,45 @@ final class ServerLifecycle {
     String? targetOs,
     CommandExec? sshExec,
   }) {
-    for (final listener in List<ServerRefreshedHook>.of(_onServerRefreshed)) {
-      listener(
+    _notifyAll(
+      _onServerRefreshed,
+      'notifyServerRefreshed($serverId)',
+      (listener) => listener(
         serverId: serverId,
         justConnected: justConnected,
         transport: transport,
         targetOs: targetOs,
         sshExec: sshExec,
-      );
-    }
+      ),
+    );
+  }
+
+  /// Notifies subscribers with updated core metrics for [serverId].
+  void notifyServerMetrics({
+    required String serverId,
+    required ServerStatus status,
+    required String serverName,
+    required bool isLocal,
+  }) {
+    _notifyAll(
+      _onServerMetrics,
+      'notifyServerMetrics($serverId)',
+      (listener) => listener(
+        serverId: serverId,
+        status: status,
+        serverName: serverName,
+        isLocal: isLocal,
+      ),
+    );
   }
 
   /// Notifies subscribers that [serverId] entered a failed state.
   void notifyServerFailed({required String serverId, required Err? error}) {
-    for (final listener in List<ServerFailedHook>.of(_onServerFailed)) {
-      listener(serverId: serverId, error: error);
-    }
+    _notifyAll(
+      _onServerFailed,
+      'notifyServerFailed($serverId)',
+      (listener) => listener(serverId: serverId, error: error),
+    );
   }
 
   /// Notifies subscribers that [serverId]'s connection was closed locally.
@@ -354,19 +404,21 @@ final class ServerLifecycle {
     required String serverId,
     required ServerCloseReason reason,
   }) {
-    for (final listener in List<ServerClosedHook>.of(_onServerClosed)) {
-      listener(serverId: serverId, reason: reason);
-    }
+    _notifyAll(
+      _onServerClosed,
+      'notifyServerClosed($serverId)',
+      (listener) => listener(serverId: serverId, reason: reason),
+    );
   }
 
   /// Notifies subscribers to drop cached dependency probe reports (for
   /// [serverId], or all servers when [serverId] is `null`).
   void notifyDependenciesInvalidated({String? serverId}) {
-    for (final listener in List<ServerDepsInvalidatedHook>.of(
+    _notifyAll(
       _onDependenciesInvalidated,
-    )) {
-      listener(serverId);
-    }
+      'notifyDependenciesInvalidated(${serverId ?? '*'})',
+      (listener) => listener(serverId),
+    );
   }
 
   /// [approveCommands] is whether a refresh of [spi], which may ask what else
@@ -403,6 +455,7 @@ final class ServerLifecycle {
     _onServerRouteChanged.clear();
     _onServerDeleted.clear();
     _onServerRefreshed.clear();
+    _onServerMetrics.clear();
     _onServerFailed.clear();
     _onServerClosed.clear();
     _onDependenciesInvalidated.clear();
