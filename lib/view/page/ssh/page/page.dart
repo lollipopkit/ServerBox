@@ -1346,12 +1346,11 @@ class SSHPageState extends ConsumerState<SSHPage>
           text: l10n.reconnect,
           icon: const Icon(Icons.refresh),
         ),
-      if (widget.args.source.supportsAgent)
-        Btn.icon(
-          onTap: openAgent,
-          text: l10n.askAi,
-          icon: const Icon(Icons.auto_awesome),
-        ),
+      Btn.icon(
+        onTap: openAgent,
+        text: l10n.askAi,
+        icon: const Icon(Icons.auto_awesome),
+      ),
       if (reader)
         Btn.icon(
           onTap: openTextView,

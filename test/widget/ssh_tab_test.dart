@@ -1466,7 +1466,7 @@ void main() {
     );
 
     testWidgets(
-      'selection toolbar and AppBar Ask AI open agent sheet on server and local/rootfs terminals and are omitted on console',
+      'selection toolbar and AppBar Ask AI open agent sheet across server, local, rootfs, and console terminals',
       (tester) async {
         Stores.setting.sshTermHelpShown.put(true);
         Llm.running.value = true;
@@ -1613,20 +1613,13 @@ void main() {
           const LocalSource(rootfs: true, profileId: 'alpine'),
         );
         await verifyAgentSupported(const LocalSource());
-
-        // ConsoleSource omits Ask AI in both AppBar and selection toolbar.
-        await pumpTerminal(
+        await verifyAgentSupported(
           ConsoleSource(
-            id: 'virt-console:srv:100',
+            id: '${ConsoleSource.idPrefix}srv:100',
             label: 'vm-100',
             connect: () => throw UnimplementedError(),
           ),
         );
-        expect(find.byIcon(Icons.auto_awesome), findsNothing);
-        await selectWordAndShowToolbar();
-        expect(find.text(l10n.askAi), findsNothing);
-        expect(tester.takeException(), isNull);
-        await closeAll(tester);
       },
     );
   });

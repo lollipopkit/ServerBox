@@ -81,5 +81,11 @@ void main() {
       );
       expect(LocalSource.labelOfId('some-server-id'), isNull);
     });
+
+    test('recognizes console source ids', () {
+      expect(ConsoleSource.isConsoleId('${ConsoleSource.idPrefix}srv:100'), isTrue);
+      expect(ConsoleSource.isConsoleId(LocalDevice.id), isFalse);
+      expect(ConsoleSource.isConsoleId('some-server-id'), isFalse);
+    });
   });
 }

@@ -6,7 +6,6 @@ extension _SshAgentPanel on SSHPageState {
     CustomTextEditState state,
     List<ContextMenuButtonItem> defaultItems,
   ) {
-    if (!widget.args.source.supportsAgent) return defaultItems;
     final selection = _selectedTerminalText;
     if (selection.isEmpty) return defaultItems;
 
@@ -36,7 +35,6 @@ extension _SshAgentPanel on SSHPageState {
   /// held the controller could reach one this page has already disposed.
   void _attachAgentHost() {
     final source = widget.args.source;
-    if (!source.supportsAgent) return;
     final host = _agentHost = TerminalHost(
       serverName: source.label,
       run: _runAiCommand,
@@ -58,7 +56,6 @@ extension _SshAgentPanel on SSHPageState {
   Future<void> _showAgentPanel({String? selection}) async {
     if (!mounted) return;
     final source = widget.args.source;
-    if (!source.supportsAgent) return;
     // The width this page has, not the window's. On anything but a phone the
     // navigation rail takes its share out of the window before a tab sees any
     // of it, and every other split in the app — both `AdaptivePanes`
@@ -249,6 +246,13 @@ extension _SshAgentPanel on SSHPageState {
           );
         }
         exec = localExec;
+      } else if (widget.args.source is ConsoleSource) {
+        throw const SSHErr(
+          type: SSHErrType.connect,
+          message:
+              'Direct command execution is not available for a guest console; '
+              'insert the command into the terminal instead.',
+        );
       } else {
         throw const SSHErr(
           type: SSHErrType.connect,

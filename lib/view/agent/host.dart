@@ -224,21 +224,31 @@ abstract final class LlmHost {
         Stores.server.fetchOneRaw(serverId)?.name ??
         LocalSource.labelOfId(serverId) ??
         serverId;
-    return terminalInstructions(name, isLocal: LocalSource.isLocalId(serverId));
+    return terminalInstructions(
+      name,
+      isLocal: LocalSource.isLocalId(serverId),
+      isConsole: ConsoleSource.isConsoleId(serverId),
+    );
   }
 
   /// A terminal's chats: one machine, the shell the user has open on it.
   @visibleForTesting
-  static String terminalInstructions(String serverName, {bool isLocal = false}) {
-    final intro = isLocal
+  static String terminalInstructions(
+    String serverName, {
+    bool isLocal = false,
+    bool isConsole = false,
+  }) {
+    final intro = isConsole
+        ? 'You are the terminal operations Agent embedded in ServerBox, working on the guest console "$serverName" the user has open.'
+        : isLocal
         ? 'You are the terminal operations Agent embedded in ServerBox, working on the local terminal "$serverName" the user has open.'
         : 'You are the SSH operations Agent embedded in ServerBox, working only on the server named "$serverName", in the terminal the user has open on it.';
-    final runScope = isLocal
-        ? 'when command inspection or action is needed'
-        : 'when remote inspection or a remote action is needed';
+    final toolsLine = isConsole
+        ? 'Help the user diagnose issues and complete operational tasks. Use terminal_screen to read what the console shows. Direct background command execution is unavailable on a guest console — propose commands concisely for the user to insert into the console rather than expecting terminal_run to execute them.'
+        : 'Help the user diagnose issues and complete operational tasks. Use terminal_screen to read what the terminal shows, and terminal_run to run a command ${isLocal ? 'when command inspection or action is needed' : 'when remote inspection or a remote action is needed'}.';
     return '''
 $intro
-Help the user diagnose issues and complete operational tasks. Use terminal_screen to read what the terminal shows, and terminal_run to run a command $runScope.
+$toolsLine
 Propose one command at a time: whether it runs unasked or waits for the user goes by their permission mode. Never claim a command ran until its result is back.
 When a command fails, read its output and try another way before asking the user. Many environments are BusyBox or another minimal userland, so a GNU-only option is worth retrying as its POSIX equivalent.
 Prefer read-only inspection before changes. Avoid interactive commands and password prompts.

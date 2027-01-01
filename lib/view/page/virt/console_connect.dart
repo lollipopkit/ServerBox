@@ -90,7 +90,7 @@ abstract final class VirtConsoleConnect {
     if (kind == VirtHostKind.pve) {
       return SshPageArgs(
         source: ConsoleSource(
-          id: 'virt-console:$serverId:${guest.id}',
+          id: '${ConsoleSource.idPrefix}$serverId:${guest.id}',
           label: guest.name,
           connect: () => pveTerminal(
             container,

@@ -254,6 +254,7 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
     if (id == null) return null;
     return Stores.server.fetchOneRaw(id)?.name ??
         LocalSource.labelOfId(id) ??
+        TerminalHosts.of(id)?.serverName ??
         context.l10n.agentSshTerminal;
   }
 
@@ -900,7 +901,9 @@ class _AgentHistoryPanelState extends ConsumerState<AgentHistoryPanel> {
       final id = AgentScope.terminalServerOf(chat);
       if (id == null || !seenIds.add(id)) continue;
       final knownName =
-          Stores.server.fetchOneRaw(id)?.name ?? LocalSource.labelOfId(id);
+          Stores.server.fetchOneRaw(id)?.name ??
+          LocalSource.labelOfId(id) ??
+          TerminalHosts.of(id)?.serverName;
       if (knownName != null) {
         servers.add((id: id, name: knownName));
       } else {

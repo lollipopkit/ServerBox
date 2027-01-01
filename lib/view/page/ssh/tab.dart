@@ -1361,7 +1361,7 @@ extension _Actions on _SSHTabPageState {
     required bool textView,
   }) {
     return [
-      if (current.data.source.supportsAgent) _agentAction,
+      _agentAction,
       if (wide) _snippetAction,
       if (textView) _textViewAction,
       _floatAction,
