@@ -10,14 +10,15 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:server_box/core/route/connection.dart';
 import 'package:server_box/core/route/failures.dart';
-import 'package:server_box/core/route/prompt_queue.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
+import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/auth.dart';
 import 'package:server_box/core/ssh/host_keys.dart';
 import 'package:server_box/core/ssh/native_crypto.dart';
 import 'package:server_box/core/tailscale/bindings.dart';
 import 'package:server_box/core/tailscale/engine.dart';
 import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/prompt_queue.dart';
 import 'package:server_box/data/file/backend/local.dart';
 import 'package:server_box/data/file/backend/monitor.dart';
 import 'package:server_box/data/file/backend/sftp.dart';
@@ -624,6 +625,8 @@ class FileTransferWorker {
               FutureOr<List<String>?> ask() => KeyboardInteractiveAuth.handle(
                 prompt.spi,
                 prompt.request,
+                fallbackPassword:
+                    SpiRouteQuery.primarySshCredentialOf(prompt.spi)?.pwd,
                 timeout: timeout,
                 cancel: cancel,
               );

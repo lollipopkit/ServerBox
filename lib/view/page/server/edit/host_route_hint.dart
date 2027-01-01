@@ -1,8 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:server_box/core/route/route_advice.dart';
 import 'package:server_box/core/tailscale/tailcat_addr.dart';
 import 'package:server_box/data/model/route/node.dart';
+
+export 'package:server_box/core/route/route_advice.dart'
+    show parseMonitorCandidateUri;
 
 /// Special route/hop kind inferred from a Simple-mode host or URL input.
 enum SimpleHostHintKind { tailscale, cloudflare, tailcat }
@@ -265,29 +269,6 @@ String? normalizeCloudflareProbeHost(String raw) {
   }
   if (host.isEmpty || !ProxyNode.isValidHost(host)) return null;
   return host;
-}
-
-/// Parses a Monitor HTTP/HTTPS URL candidate, assuming `https://` when no
-/// scheme is present yet so half-typed Tailscale addresses still get detected.
-Uri? parseMonitorCandidateUri(String raw) {
-  final trimmed = raw.trim();
-  if (trimmed.isEmpty || _whitespaceRe.hasMatch(trimmed)) return null;
-
-  final String candidate;
-  if (trimmed.contains('://')) {
-    candidate = trimmed;
-  } else if (InternetAddress.tryParse(trimmed)?.type ==
-      InternetAddressType.IPv6) {
-    candidate = 'https://[$trimmed]';
-  } else {
-    candidate = 'https://$trimmed';
-  }
-
-  final uri = Uri.tryParse(candidate);
-  if (uri == null || uri.host.isEmpty) return null;
-  final scheme = uri.scheme.toLowerCase();
-  if (scheme != 'http' && scheme != 'https') return null;
-  return uri;
 }
 
 /// Detects whether Simple-mode SSH host input [raw] indicates a Tailcat,

@@ -6,6 +6,7 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/server/single.dart';
@@ -45,17 +46,19 @@ void main() {
     );
     Stores.server.saveWithOwned(
       spi,
-      credentials: const [
-        route.MonitorCredential(id: credId, ownerServerId: serverId),
-      ],
-      nodes: [
-        MonitorNode(
-          id: nodeId,
-          ownerServerId: serverId,
-          url: Uri.parse('https://h:3770'),
-          credentialId: credId,
-        ),
-      ],
+      commit: OwnedRouteCommit(
+        credentials: const [
+          route.MonitorCredential(id: credId, ownerServerId: serverId),
+        ],
+        nodes: [
+          MonitorNode(
+            id: nodeId,
+            ownerServerId: serverId,
+            url: Uri.parse('https://h:3770'),
+            credentialId: credId,
+          ),
+        ],
+      ),
     );
     return Stores.server.fetchOneRaw(serverId)!;
   }

@@ -1,6 +1,5 @@
 import 'package:dartssh2/dartssh2.dart';
 import 'package:fl_lib/fl_lib.dart';
-import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/system.dart';
@@ -14,8 +13,12 @@ import 'package:server_box/src/rust/api/parser.dart' as ffi;
 class SystemDetector {
   /// The configured system type, or the one the probes tell: `uname` first,
   /// then Windows' `ver`. Linux when neither says.
-  static Future<SystemType> detect(SSHClient client, Spi spi) async {
-    final addr = SpiRouteQuery.displayAddrOf(spi);
+  static Future<SystemType> detect(
+    SSHClient client,
+    Spi spi, {
+    String? displayAddr,
+  }) async {
+    final addr = displayAddr ?? spi.name;
     final configured = spi.customSystemType;
     if (configured != null) {
       Loggers.app.fine('Using custom system type ${configured.name} for $addr');

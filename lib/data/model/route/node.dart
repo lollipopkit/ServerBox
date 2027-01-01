@@ -115,6 +115,15 @@ sealed class Node {
 
   Node withId(String id);
 
+  Node withVia(String? via);
+
+  Node withRemappedVia(Map<String, String> remap) {
+    final current = via;
+    if (current == null) return this;
+    final mapped = remap[current];
+    return mapped == null ? this : withVia(mapped);
+  }
+
   Map<String, dynamic> toJson();
 
   static Node fromJson(Map<String, dynamic> json) {
@@ -229,6 +238,9 @@ final class SshNode extends Node {
 
   @override
   SshNode withId(String id) => copyWith(id: id);
+
+  @override
+  SshNode withVia(String? via) => copyWith(via: () => via);
 
   factory SshNode.fromJson(Map<String, dynamic> json) => SshNode(
     id: json['id'] as String,
@@ -356,6 +368,9 @@ final class MonitorNode extends Node {
   @override
   MonitorNode withId(String id) => copyWith(id: id);
 
+  @override
+  MonitorNode withVia(String? via) => copyWith(via: () => via);
+
   factory MonitorNode.fromJson(Map<String, dynamic> json) => MonitorNode(
     id: json['id'] as String,
     name: json['name'] as String?,
@@ -466,6 +481,9 @@ final class ProxyNode extends Node {
 
   @override
   ProxyNode withId(String id) => copyWith(id: id);
+
+  @override
+  ProxyNode withVia(String? via) => copyWith(via: () => via);
 
   factory ProxyNode.fromJson(Map<String, dynamic> json) => ProxyNode(
     id: json['id'] as String,
@@ -610,6 +628,9 @@ final class TailscaleNode extends Node {
   @override
   TailscaleNode withId(String id) => copyWith(id: id);
 
+  @override
+  TailscaleNode withVia(String? via) => this;
+
   factory TailscaleNode.fromJson(Map<String, dynamic> json) => TailscaleNode(
     id: json['id'] as String,
     name: json['name'] as String?,
@@ -693,6 +714,9 @@ final class TailcatNode extends Node {
   @override
   TailcatNode withId(String id) => copyWith(id: id);
 
+  @override
+  TailcatNode withVia(String? via) => this;
+
   factory TailcatNode.fromJson(Map<String, dynamic> json) => TailcatNode(
     id: json['id'] as String,
     name: json['name'] as String?,
@@ -767,6 +791,9 @@ final class CommandNode extends Node {
 
   @override
   CommandNode withId(String id) => copyWith(id: id);
+
+  @override
+  CommandNode withVia(String? via) => this;
 
   factory CommandNode.fromJson(Map<String, dynamic> json) => CommandNode(
     id: json['id'] as String,
@@ -893,6 +920,9 @@ final class CloudflareNode extends Node {
   @override
   CloudflareNode withId(String id) => copyWith(id: id);
 
+  @override
+  CloudflareNode withVia(String? via) => this;
+
   factory CloudflareNode.fromJson(Map<String, dynamic> json) => CloudflareNode(
     id: json['id'] as String,
     name: json['name'] as String?,
@@ -963,6 +993,9 @@ final class LocalNode extends Node {
 
   @override
   LocalNode withId(String id) => copyWith(id: id);
+
+  @override
+  LocalNode withVia(String? via) => this;
 
   factory LocalNode.fromJson(Map<String, dynamic> json) => LocalNode(
     id: json['id'] as String,

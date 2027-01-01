@@ -7,6 +7,8 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/diag.dart';
+import 'package:server_box/core/monitor/detached_run.dart'
+    show MonitorClientRunner;
 import 'package:server_box/core/monitor/http.dart';
 import 'package:server_box/core/route/connection.dart';
 import 'package:server_box/core/route/dial_trace.dart';
@@ -74,7 +76,7 @@ final class RouteMonitorLease {
 /// Reuses the live pooled lease across calls, automatically invalidates it on
 /// transport errors (so the next call fails over to another Monitor route),
 /// and re-acquires transparently after network changes or invalidations.
-final class RouteMonitorHolder {
+final class RouteMonitorHolder implements MonitorClientRunner {
   RouteMonitorHolder(this._acquire);
 
   final Future<RouteMonitorLease> Function(DialCancel cancel) _acquire;
@@ -92,6 +94,9 @@ final class RouteMonitorHolder {
     final held = _lease;
     return (!_released && held != null && held.isAlive) ? held : null;
   }
+
+  @override
+  String? get currentNodeId => currentLease?.route.nodeId;
 
   /// Acquires (or reuses) a live [RouteMonitorLease], sharing one in-flight
   /// acquisition across concurrent callers.
@@ -165,8 +170,18 @@ final class RouteMonitorHolder {
     }
   }
 
+  @override
+  Future<T> runOnClient<T>(
+    Future<T> Function(MonitorHttpClient client) action, {
+    void Function(String nodeId)? onNodeId,
+  }) => run(
+    action,
+    onLease: onNodeId == null ? null : (lease) => onNodeId(lease.route.nodeId),
+  );
+
   /// Lets go of the lease held now, keeping this holder usable: the next
   /// [current] acquires afresh.
+  @override
   void dropLease() {
     _generation++;
     _openCancel?.cancel();
@@ -176,6 +191,7 @@ final class RouteMonitorHolder {
     _lease = null;
   }
 
+  @override
   void release() {
     _released = true;
     _openCancel?.cancel();
@@ -775,18 +791,13 @@ abstract final class RouteDialService {
         final hostKeys = graph != null
             ? Map<String, String>.of(graph.knownHostFingerprints)
             : loadKnownHostFingerprints();
-        final allKeys = graph == null && Stores.isRegistered
-            ? {for (final k in Stores.key.fetch()) k.id: k}
-            : const <String, PrivateKeyInfo>{};
         final dialSnapshot =
             graph ??
-            planner.snapshot(
+            _buildDialSnapshot(
+              planner,
               effectiveSpi,
-              privateKeysById: allKeys,
               knownHostFingerprints: hostKeys,
-              approvedProxyCommands: ProxyCommandTrust.loadAll(),
-              serverNamesById: serverNames,
-              cloudflareTokenOf: _lookupCloudflareToken,
+              serverNames: serverNames,
             );
         final context = _buildContext(
           spi: effectiveSpi,
@@ -1051,16 +1062,11 @@ abstract final class RouteDialService {
     final dialEpoch = pool.epoch;
     final cancel = DialCancel();
     final hostKeys = loadKnownHostFingerprints();
-    final allKeys = Stores.isRegistered
-        ? {for (final k in Stores.key.fetch()) k.id: k}
-        : const <String, PrivateKeyInfo>{};
-    final dialSnapshot = planner.snapshot(
+    final dialSnapshot = _buildDialSnapshot(
+      planner,
       effectiveSpi,
-      privateKeysById: allKeys,
       knownHostFingerprints: hostKeys,
-      approvedProxyCommands: ProxyCommandTrust.loadAll(),
-      serverNamesById: serverNames,
-      cloudflareTokenOf: _lookupCloudflareToken,
+      serverNames: serverNames,
     );
     final MonitorConnection conn;
     try {
@@ -1546,6 +1552,25 @@ abstract final class RouteDialService {
     return built.client;
   }
 
+  static RouteGraph _buildDialSnapshot(
+    RoutePlanner planner,
+    Spi effectiveSpi, {
+    required Map<String, String> knownHostFingerprints,
+    required Map<String, String> serverNames,
+  }) {
+    final allKeys = Stores.isRegistered
+        ? {for (final k in Stores.key.fetch()) k.id: k}
+        : const <String, PrivateKeyInfo>{};
+    return planner.snapshot(
+      effectiveSpi,
+      privateKeysById: allKeys,
+      knownHostFingerprints: knownHostFingerprints,
+      approvedProxyCommands: ProxyCommandTrust.loadAll(),
+      serverNamesById: serverNames,
+      cloudflareTokenOf: _lookupCloudflareToken,
+    );
+  }
+
   /// Builds a self-contained, isolate-safe [RouteGraph] snapshot for [spi]
   /// from the live route stores (#2107).
   static RouteGraph snapshotGraph(
@@ -1558,17 +1583,12 @@ abstract final class RouteDialService {
           spi,
           tailscaleAccountsById: tailscaleAccountsById,
         );
-    final allKeys = Stores.isRegistered
-        ? {for (final k in Stores.key.fetch()) k.id: k}
-        : const <String, PrivateKeyInfo>{};
-    return planner.snapshot(
+    return _buildDialSnapshot(
+      planner,
       effectiveSpi,
-      privateKeysById: allKeys,
       knownHostFingerprints:
           knownHostFingerprints ?? loadKnownHostFingerprints(),
-      approvedProxyCommands: ProxyCommandTrust.loadAll(),
-      serverNamesById: serverNames,
-      cloudflareTokenOf: _lookupCloudflareToken,
+      serverNames: serverNames,
     );
   }
 

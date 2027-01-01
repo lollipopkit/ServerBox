@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/store/entity_store.dart';
 import 'package:server_box/data/store/migrations/all.dart';
@@ -149,8 +150,10 @@ void main() {
     );
     serverStore.saveWithOwned(
       fixture.spi,
-      credentials: fixture.credentials,
-      nodes: fixture.nodes,
+      commit: OwnedRouteCommit(
+        credentials: fixture.credentials,
+        nodes: fixture.nodes,
+      ),
     );
 
     final nodes = {for (final n in NodeStore().fetch()) n.id: n};

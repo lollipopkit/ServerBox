@@ -118,32 +118,36 @@ void main() {
       void seedInitial() {
         Stores.server.saveWithOwned(
           const Spi(id: 'A', name: 'Bastion', routes: [ServerRoute(nodeId: 'N_A')]),
-          credentials: const [
-            route.SshCredential(id: 'C_A', ownerServerId: 'A', user: 'root'),
-          ],
-          nodes: const [
-            SshNode(
-              id: 'N_A',
-              ownerServerId: 'A',
-              host: '10.0.0.1',
-              credentialId: 'C_A',
-            ),
-          ],
+          commit: OwnedRouteCommit(
+            credentials: const [
+              route.SshCredential(id: 'C_A', ownerServerId: 'A', user: 'root'),
+            ],
+            nodes: const [
+              SshNode(
+                id: 'N_A',
+                ownerServerId: 'A',
+                host: '10.0.0.1',
+                credentialId: 'C_A',
+              ),
+            ],
+          ),
         );
         Stores.server.saveWithOwned(
           const Spi(id: 'B', name: 'Target', routes: [ServerRoute(nodeId: 'N_B')]),
-          credentials: const [
-            route.SshCredential(id: 'C_B', ownerServerId: 'B', user: 'root'),
-          ],
-          nodes: const [
-            SshNode(
-              id: 'N_B',
-              ownerServerId: 'B',
-              host: '10.0.0.2',
-              credentialId: 'C_B',
-              via: 'N_A',
-            ),
-          ],
+          commit: OwnedRouteCommit(
+            credentials: const [
+              route.SshCredential(id: 'C_B', ownerServerId: 'B', user: 'root'),
+            ],
+            nodes: const [
+              SshNode(
+                id: 'N_B',
+                ownerServerId: 'B',
+                host: '10.0.0.2',
+                credentialId: 'C_B',
+                via: 'N_A',
+              ),
+            ],
+          ),
         );
       }
 
@@ -337,18 +341,20 @@ void main() {
           dialMode: DialMode.race,
           routes: [ServerRoute(nodeId: 'n1')],
         ),
-        credentials: const [
-          route.SshCredential(id: 'c1', ownerServerId: 's1', user: 'admin'),
-        ],
-        nodes: const [
-          SshNode(
-            id: 'n1',
-            ownerServerId: 's1',
-            host: '198.51.100.1',
-            port: 2222,
-            credentialId: 'c1',
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: const [
+            route.SshCredential(id: 'c1', ownerServerId: 's1', user: 'admin'),
+          ],
+          nodes: const [
+            SshNode(
+              id: 'n1',
+              ownerServerId: 's1',
+              host: '198.51.100.1',
+              port: 2222,
+              credentialId: 'c1',
+            ),
+          ],
+        ),
       );
 
       final bak = await BackupArchive.loadFromStore();
@@ -446,17 +452,19 @@ void main() {
       );
       Stores.server.saveWithOwned(
         const Spi(id: 'bastion', name: 'Bastion', routes: [ServerRoute(nodeId: 'n-bastion')]),
-        credentials: const [
-          route.SshCredential(id: 'c-bastion', ownerServerId: 'bastion', user: 'root'),
-        ],
-        nodes: const [
-          SshNode(
-            id: 'n-bastion',
-            ownerServerId: 'bastion',
-            host: '10.1.0.1',
-            credentialId: 'c-bastion',
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: const [
+            route.SshCredential(id: 'c-bastion', ownerServerId: 'bastion', user: 'root'),
+          ],
+          nodes: const [
+            SshNode(
+              id: 'n-bastion',
+              ownerServerId: 'bastion',
+              host: '10.1.0.1',
+              credentialId: 'c-bastion',
+            ),
+          ],
+        ),
       );
 
       // Server with 3 routes: via shared proxy (kept & inlined), via bastion (omitted), via tailscale (omitted).
@@ -470,32 +478,34 @@ void main() {
             ServerRoute(nodeId: 'n-via-ts'),
           ],
         ),
-        credentials: const [
-          route.SshCredential(id: 'c-app', ownerServerId: 'app', user: 'deploy', pwd: 'secret'),
-        ],
-        nodes: const [
-          SshNode(
-            id: 'n-via-proxy',
-            ownerServerId: 'app',
-            host: '10.0.0.5',
-            credentialId: 'c-app',
-            via: 'n-proxy',
-          ),
-          SshNode(
-            id: 'n-via-bastion',
-            ownerServerId: 'app',
-            host: '10.0.0.5',
-            credentialId: 'c-app',
-            via: 'n-bastion',
-          ),
-          SshNode(
-            id: 'n-via-ts',
-            ownerServerId: 'app',
-            host: '100.64.0.5',
-            credentialId: 'c-app',
-            via: 'n-ts',
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: const [
+            route.SshCredential(id: 'c-app', ownerServerId: 'app', user: 'deploy', pwd: 'secret'),
+          ],
+          nodes: const [
+            SshNode(
+              id: 'n-via-proxy',
+              ownerServerId: 'app',
+              host: '10.0.0.5',
+              credentialId: 'c-app',
+              via: 'n-proxy',
+            ),
+            SshNode(
+              id: 'n-via-bastion',
+              ownerServerId: 'app',
+              host: '10.0.0.5',
+              credentialId: 'c-app',
+              via: 'n-bastion',
+            ),
+            SshNode(
+              id: 'n-via-ts',
+              ownerServerId: 'app',
+              host: '100.64.0.5',
+              credentialId: 'c-app',
+              via: 'n-ts',
+            ),
+          ],
+        ),
       );
 
       final app = Stores.server.fetchOneRaw('app')!;
@@ -536,18 +546,20 @@ void main() {
       // A server with ONLY a jump route cannot be shared (no remaining routes).
       Stores.server.saveWithOwned(
         const Spi(id: 'jump-only', name: 'JumpOnly', routes: [ServerRoute(nodeId: 'n-jo')]),
-        credentials: const [
-          route.SshCredential(id: 'c-jo', ownerServerId: 'jump-only', user: 'root'),
-        ],
-        nodes: const [
-          SshNode(
-            id: 'n-jo',
-            ownerServerId: 'jump-only',
-            host: '10.0.0.99',
-            credentialId: 'c-jo',
-            via: 'n-bastion',
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: const [
+            route.SshCredential(id: 'c-jo', ownerServerId: 'jump-only', user: 'root'),
+          ],
+          nodes: const [
+            SshNode(
+              id: 'n-jo',
+              ownerServerId: 'jump-only',
+              host: '10.0.0.99',
+              credentialId: 'c-jo',
+              via: 'n-bastion',
+            ),
+          ],
+        ),
       );
       final jumpOnly = Stores.server.fetchOneRaw('jump-only')!;
       expect(ServerShareCodec.canShare(jumpOnly), isFalse);

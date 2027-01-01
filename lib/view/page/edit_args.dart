@@ -1,8 +1,8 @@
+import 'package:server_box/core/route/route_advice.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 
-/// Contextual quick route setup actions triggered from Simple mode,
-/// the topology canvas, the routing guide, or a failed server notice.
-enum RouteQuickAction { via, jump, proxy, tailscale, multiRoute }
+export 'package:server_box/core/route/route_advice.dart'
+    show RouteQuickAction;
 
 /// A group of the editor to open on arrival, for a page that sent the user
 /// here to fill in that group.

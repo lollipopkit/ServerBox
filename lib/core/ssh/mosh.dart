@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart';
-import 'package:server_box/core/route/connection.dart';
 import 'package:server_box/core/ssh/direct_socket.dart';
 import 'package:server_box/core/ssh/route_transport_socket.dart';
 import 'package:server_box/core/ssh/shell_backend.dart';
@@ -269,19 +268,6 @@ String? selectMoshLocaleFromEnv(Map<String, String>? environment) {
 /// [ShellBackend] that bootstraps `mosh-server` over an existing SSH connection
 /// and runs the interactive shell over Mosh's authenticated UDP SSP transport.
 class MoshShellBackend implements ShellBackend {
-  /// Constructs a [MoshShellBackend] for an established route-layer
-  /// [SshConnection], allowing Mosh only when the winning route is a single
-  /// `SshNode` without `via` (#2107).
-  MoshShellBackend.forConnection(
-    SshConnection connection, {
-    SshUsage? usage,
-    this.bootstrapTimeout = const Duration(seconds: 10),
-    this.handshakeTimeout = const Duration(seconds: 10),
-  }) : client = connection.client,
-       usage = usage ?? const SshUsage(moshEnabled: true),
-       canUseMosh = connection.canUseMosh,
-       fallbackHost = connection.destination.host;
-
   /// Constructs a [MoshShellBackend] from an already-opened [SSHClient] and
   /// route [SshUsage] (for adopted clients or custom test dialers).
   MoshShellBackend.withUsage(

@@ -29,31 +29,11 @@ final class SshHopDialer implements NodeDialer {
       );
     }
 
-    final baseDigest = routeConfigDigest(
-      routeChainPayload(
-        node,
-        nodesById: context.nodesById,
-        credentialsById: context.credentialsById,
-        tailscaleAccountsById: context.tailscaleAccountsById,
-        privateKeyOf: context.storedKeyMaterial,
-      ),
-    );
-    final revision = context.sshHopPool.captureRevision(node.id, baseDigest);
-    final identityFiles = await context.resolveChainIdentityFiles(
+    final (:revision, :key, :identityFiles) = await _preparePooledHop(
       node,
+      pool: context.sshHopPool,
+      context: context,
       cancel: cancel,
-    );
-    final key = HopPoolKey.forNode(
-      node,
-      nodesById: context.nodesById,
-      credentialsById: context.credentialsById,
-      tailscaleAccountsById: context.tailscaleAccountsById,
-      privateKeyOf: context.storedKeyMaterial,
-      identityFileOf: (sshNode, path) =>
-          identityFiles[SshCredential.identityFileRef(path, sshNode.id)],
-      unattended: context.unattended != null,
-      noBrowser: context.declinesBrowserSignInFor(node),
-      noProxyCommandPrompt: context.declinesProxyCommandPromptFor(node),
     );
 
     bool clientAlive(SSHClient c) => !c.isClosed;
@@ -96,40 +76,30 @@ final class SshHopDialer implements NodeDialer {
       }
     }
 
-    final HopLease<SSHClient> lease;
     var dialTookVia = false;
-    try {
-      lease = await context.sshHopPool.acquire(
-        key,
-        dial: (flightCancel) {
-          dialTookVia = true;
-          return dialAuthenticatedSshNode(
-            node,
-            context: context,
-            via: via,
-            cancel: flightCancel,
-            preResolvedIdentityFiles: identityFiles,
-          );
-        },
-        isAlive: clientAlive,
-        close: (c) => c.close(),
-        cancel: cancel,
-        revision: revision,
-      );
-    } catch (e, s) {
-      if (!dialTookVia) via?.destroy();
-      if (e is NodeDialFailure) {
-        throw context.normalizeHopFailure(e, hopId: node.id);
-      }
-      throw NodeDialFailure(
-        nodeId: node.id,
-        failureClass: classifyDialFailure(e),
-        error: e,
-        stackTrace: s,
-        credentialId: node.credentialId,
-        excludeNode: true,
-      );
-    }
+    final lease = await _acquirePooledHop(
+      node,
+      pool: context.sshHopPool,
+      key: key,
+      revision: revision,
+      context: context,
+      cancel: cancel,
+      dial: (flightCancel) {
+        dialTookVia = true;
+        return dialAuthenticatedSshNode(
+          node,
+          context: context,
+          via: via,
+          cancel: flightCancel,
+          preResolvedIdentityFiles: identityFiles,
+        );
+      },
+      isAlive: clientAlive,
+      close: (c) => c.close(),
+      onAcquireError: () {
+        if (!dialTookVia) via?.destroy();
+      },
+    );
 
     // If a cached hop was reused, any freshly opened `via` passed in is unused.
     if (!dialTookVia) via?.destroy();

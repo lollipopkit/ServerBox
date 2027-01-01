@@ -126,26 +126,6 @@ final class DirectMonitorEndpoint {
 /// Centralizes route inspection so feature callers do not duplicate store
 /// lookups.
 abstract final class SpiRouteQuery {
-  static Node? _lookupNode(
-    String nodeId, {
-    Map<String, Node>? nodesById,
-    required bool hasNodeStore,
-  }) {
-    if (nodesById != null) return nodesById[nodeId];
-    if (!hasNodeStore) return null;
-    return Stores.node.fetchOne(nodeId);
-  }
-
-  static route.Credential? _lookupCredential(
-    String credentialId, {
-    Map<String, route.Credential>? credentialsById,
-    required bool hasCredStore,
-  }) {
-    if (credentialsById != null) return credentialsById[credentialId];
-    if (!hasCredStore) return null;
-    return Stores.credential.fetchOne(credentialId);
-  }
-
   static RouteNodeLookup _nodeLookup(Map<String, Node>? nodesById) {
     if (nodesById != null) return (id) => nodesById[id];
     return Stores.isReady ? Stores.node.fetchOne : (_) => null;
@@ -323,7 +303,8 @@ abstract final class SpiRouteQuery {
     final hasStores = Stores.isReady;
     final hasNodeStore = nodesById == null && hasStores;
     if (nodesById == null && !hasNodeStore) return const [];
-    final hasCredStore = credentialsById == null && hasStores;
+    final nodeOf = _nodeLookup(nodesById);
+    final credOf = _credLookup(credentialsById);
     final pending =
         pendingNodeVias ??
         (hasNodeStore ? Stores.node.allPendingVias() : const {});
@@ -331,19 +312,11 @@ abstract final class SpiRouteQuery {
     final seenNodeIds = <String>{};
     for (final r in spi.routes) {
       if (!r.enabled) continue;
-      final node = _lookupNode(
-        r.nodeId,
-        nodesById: nodesById,
-        hasNodeStore: hasNodeStore,
-      );
+      final node = nodeOf(r.nodeId);
       if (node is! MonitorNode) continue;
       if (node.via != null || pending.containsKey(node.id)) continue;
       if (!seenNodeIds.add(node.id)) continue;
-      final cred = _lookupCredential(
-        node.credentialId,
-        credentialsById: credentialsById,
-        hasCredStore: hasCredStore,
-      );
+      final cred = credOf(node.credentialId);
       if (cred is! route.MonitorCredential) continue;
       final rawUrl = node.url.toString().trim();
       if (rawUrl.isEmpty) continue;
@@ -460,7 +433,8 @@ abstract final class SpiRouteQuery {
   }) {
     final hasStores = Stores.isReady;
     final hasNodeStore = nodesById == null && hasStores;
-    final hasCredStore = credentialsById == null && hasStores;
+    final nodeOf = _nodeLookup(nodesById);
+    final credOf = _credLookup(credentialsById);
     final pendingVias =
         hasNodeStore ? Stores.node.allPendingVias() : const <String, String>{};
     final pendingCreds =
@@ -473,11 +447,7 @@ abstract final class SpiRouteQuery {
 
     void visitNode(String nodeId) {
       if (!visitedNodes.add(nodeId)) return;
-      final node = _lookupNode(
-        nodeId,
-        nodesById: nodesById,
-        hasNodeStore: hasNodeStore,
-      );
+      final node = nodeOf(nodeId);
       if (node == null) {
         serializedNodes[nodeId] = null;
         return;
@@ -492,11 +462,7 @@ abstract final class SpiRouteQuery {
       };
       final credId = node.credentialId;
       if (credId != null && !serializedCreds.containsKey(credId)) {
-        final cred = _lookupCredential(
-          credId,
-          credentialsById: credentialsById,
-          hasCredStore: hasCredStore,
-        );
+        final cred = credOf(credId);
         serializedCreds[credId] = cred == null
             ? null
             : (cred.toJson()

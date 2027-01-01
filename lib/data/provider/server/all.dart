@@ -4,6 +4,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import 'package:server_box/core/route/route_draft.dart';
 import 'package:server_box/core/route/route_planner.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/service/scoped_token.dart';
@@ -273,96 +274,47 @@ class ServersNotifier extends _$ServersNotifier {
     state = state.copyWith(manualDisconnectedIds: next);
   }
 
-  /// Atomically persists a server edit together with its owned route
-  /// [ownedCredentials] and [ownedNodes] (when provided), PVE config, linked
-  /// BMC target, and optional sudo password override, then reloads dependent
-  /// providers unconditionally.
+  /// Atomically persists a server edit together with its owned [routes] (when
+  /// provided) and any explicitly patched [pve], [bmc], or [sudoPassword]
+  /// values, then reloads dependent providers unconditionally.
+  ///
+  /// Omitting [pve], [bmc], or [sudoPassword] (`null`) leaves the stored value
+  /// untouched; passing `() => null` explicitly clears it.
   Future<void> save(
     Spi? old,
     Spi spi, {
-    Map<String, route.Credential>? expectedOwnedCredentials,
-    Map<String, Node>? expectedOwnedNodes,
-    List<route.Credential>? ownedCredentials,
-    List<Node>? ownedNodes,
-    Map<String, TailscaleNode> pendingTailscaleNodes = const {},
-    Set<String> clearedPendingViaNodeIds = const {},
-    PveConfig? pve,
-    BmcCfg? bmc,
-    String? sudoPassword,
-    bool updateSudoPassword = false,
+    OwnedRouteCommit? routes,
+    PveConfig? Function()? pve,
+    BmcCfg? Function()? bmc,
+    String? Function()? sudoPassword,
     bool autoRefresh = true,
   }) => _mutate(
     () => _save(
       old,
       spi,
-      expectedOwnedCredentials: expectedOwnedCredentials,
-      expectedOwnedNodes: expectedOwnedNodes,
-      ownedCredentials: ownedCredentials,
-      ownedNodes: ownedNodes,
-      pendingTailscaleNodes: pendingTailscaleNodes,
-      clearedPendingViaNodeIds: clearedPendingViaNodeIds,
+      routes: routes,
       pve: pve,
       bmc: bmc,
       sudoPassword: sudoPassword,
-      updateSudoPassword: updateSudoPassword,
       autoRefresh: autoRefresh,
-    ),
-  );
-
-  /// Updates only a server's routes and owned route topology without altering
-  /// its existing PVE, BMC, or sudo password settings (used by canvas batch
-  /// apply, #2107).
-  Future<void> saveRoutes(
-    Spi old,
-    Spi spi, {
-    required Map<String, route.Credential> expectedOwnedCredentials,
-    required Map<String, Node> expectedOwnedNodes,
-    required List<route.Credential> ownedCredentials,
-    required List<Node> ownedNodes,
-    Map<String, TailscaleNode> pendingTailscaleNodes = const {},
-    Set<String> clearedPendingViaNodeIds = const {},
-  }) => _mutate(
-    () => _save(
-      old,
-      spi,
-      expectedOwnedCredentials: expectedOwnedCredentials,
-      expectedOwnedNodes: expectedOwnedNodes,
-      ownedCredentials: ownedCredentials,
-      ownedNodes: ownedNodes,
-      pendingTailscaleNodes: pendingTailscaleNodes,
-      clearedPendingViaNodeIds: clearedPendingViaNodeIds,
-      updatePve: false,
-      updateBmc: false,
     ),
   );
 
   Future<void> _save(
     Spi? old,
     Spi spi, {
-    Map<String, route.Credential>? expectedOwnedCredentials,
-    Map<String, Node>? expectedOwnedNodes,
-    List<route.Credential>? ownedCredentials,
-    List<Node>? ownedNodes,
-    Map<String, TailscaleNode> pendingTailscaleNodes = const {},
-    Set<String> clearedPendingViaNodeIds = const {},
-    PveConfig? pve,
-    bool updatePve = true,
-    BmcCfg? bmc,
-    bool updateBmc = true,
-    String? sudoPassword,
-    bool updateSudoPassword = false,
+    OwnedRouteCommit? routes,
+    PveConfig? Function()? pve,
+    BmcCfg? Function()? bmc,
+    String? Function()? sudoPassword,
     bool autoRefresh = true,
   }) async {
-    final isRouteSave = ownedCredentials != null || ownedNodes != null;
+    final isRouteSave = routes != null;
     void validateDraftRoute() {
-      final creds = ownedCredentials ?? const <route.Credential>[];
-      final nodes = ownedNodes ?? const <Node>[];
+      final commit = routes!;
       final planner = _draftRoutePlanner(
         serverId: spi.id,
-        ownedCredentials: creds,
-        ownedNodes: nodes,
-        pendingTailscaleNodes: pendingTailscaleNodes,
-        clearedPendingViaNodeIds: clearedPendingViaNodeIds,
+        commit: commit,
       );
       final validation = planner.validate(spi, requireEnabledDestination: true);
       if (!validation.isValid) {
@@ -405,7 +357,8 @@ class ServersNotifier extends _$ServersNotifier {
     final oldSshLogins = old == null ? null : _sshLoginSignature(old);
     final clearedExistingPendingVia =
         old != null &&
-        clearedPendingViaNodeIds.any(
+        isRouteSave &&
+        routes.clearedPendingViaNodeIds.any(
           (nid) => Stores.node.pendingViaOf(nid) != null,
         );
     final topologyChanged =
@@ -419,11 +372,11 @@ class ServersNotifier extends _$ServersNotifier {
                 (spi.sshUsage ?? const SshUsage()) ||
             !mapEquals(
               {for (final c in Stores.credential.fetchOwnedBy(old.id)) c.id: c},
-              {for (final c in ownedCredentials ?? const <route.Credential>[]) c.id: c},
+              {for (final c in routes.credentials) c.id: c},
             ) ||
             !mapEquals(
               {for (final n in Stores.node.fetchOwnedBy(old.id)) n.id: n},
-              {for (final n in ownedNodes ?? const <Node>[]) n.id: n},
+              {for (final n in routes.nodes) n.id: n},
             ));
     final oldOwnedCommandNodeIds = old != null && isRouteSave
         ? {
@@ -439,12 +392,7 @@ class ServersNotifier extends _$ServersNotifier {
             Stores.server.rename(
               old,
               spi,
-              expectedOwnedCredentials: expectedOwnedCredentials,
-              expectedOwnedNodes: expectedOwnedNodes,
-              ownedCredentials: ownedCredentials ?? const [],
-              ownedNodes: ownedNodes ?? const [],
-              pendingTailscaleNodes: pendingTailscaleNodes,
-              clearedPendingViaNodeIds: clearedPendingViaNodeIds,
+              routes: routes,
               insideTransaction: true,
             );
             Stores.setting.serverOrder.putSync(newOrder);
@@ -452,12 +400,7 @@ class ServersNotifier extends _$ServersNotifier {
             Stores.server.saveWithOwned(
               spi,
               old: old,
-              expectedOwnedCredentials: expectedOwnedCredentials,
-              expectedOwnedNodes: expectedOwnedNodes,
-              credentials: ownedCredentials ?? const [],
-              nodes: ownedNodes ?? const [],
-              pendingTailscaleNodes: pendingTailscaleNodes,
-              clearedPendingViaNodeIds: clearedPendingViaNodeIds,
+              commit: routes,
               insideTransaction: true,
             );
             if (old == null) {
@@ -475,10 +418,10 @@ class ServersNotifier extends _$ServersNotifier {
             Stores.server.update(old, spi);
           }
         }
-        if (updatePve) Stores.pve.put(spi.id, pve);
-        if (updateBmc) _writeLinkedBmcInTx(spi, bmc);
-        if (updateSudoPassword) {
-          SudoPassword.save(spi.id, sudoPassword ?? '');
+        if (pve != null) Stores.pve.put(spi.id, pve());
+        if (bmc != null) _writeLinkedBmcInTx(spi, bmc());
+        if (sudoPassword != null) {
+          SudoPassword.save(spi.id, sudoPassword() ?? '');
         }
       });
     } catch (_) {
@@ -495,7 +438,7 @@ class ServersNotifier extends _$ServersNotifier {
     }
     if (oldOwnedCommandNodeIds.isNotEmpty) {
       final keptCommandNodeIds = {
-        for (final n in ownedNodes ?? const <Node>[])
+        for (final n in routes?.nodes ?? const <Node>[])
           if (n is CommandNode) n.id,
       };
       final removedCommandNodeIds =
@@ -504,7 +447,7 @@ class ServersNotifier extends _$ServersNotifier {
         unawaited(ProxyCommandTrust.forgetMany(removedCommandNodeIds));
       }
     }
-    if (updateSudoPassword) {
+    if (sudoPassword != null) {
       SudoPassword.forget(spi.id);
     }
 
@@ -546,68 +489,15 @@ class ServersNotifier extends _$ServersNotifier {
 
   RoutePlanner _draftRoutePlanner({
     required String serverId,
-    required List<route.Credential> ownedCredentials,
-    required List<Node> ownedNodes,
-    Map<String, TailscaleNode> pendingTailscaleNodes = const {},
-    Set<String> clearedPendingViaNodeIds = const {},
-  }) {
-    final base = Stores.server.routePlanner();
-    final nodesById = Map<String, Node>.from(base.nodesById)
-      ..removeWhere((_, n) => n.ownerServerId == serverId);
-    final pendingAliasRemap = <String, String>{};
-    for (final e in pendingTailscaleNodes.entries) {
-      final existing = nodesById[e.key];
-      if (existing is TailscaleNode &&
-          existing.isShared &&
-          existing.accountId == e.value.accountId) {
-        continue;
-      }
-      if (existing == null) {
-        nodesById[e.key] = e.value;
-      } else {
-        // Keep the foreign active node untouched and validate the pending hop
-        // under a collision-free draft-local alias matching the store's
-        // remapping path.
-        var aliasId = '__pending_ts_${e.value.accountId}';
-        var suffix = 1;
-        while (nodesById.containsKey(aliasId)) {
-          aliasId = '__pending_ts_${e.value.accountId}_$suffix';
-          suffix++;
-        }
-        nodesById[aliasId] = TailscaleNode(
-          id: aliasId,
-          name: e.value.name,
-          accountId: e.value.accountId,
-        );
-        pendingAliasRemap[e.key] = aliasId;
-      }
-    }
-    final pendingVias = Map<String, String>.from(base.pendingNodeVias);
-    for (final rawNode in ownedNodes) {
-      final n = pendingAliasRemap.isEmpty
-          ? rawNode
-          : _remapNodeViaForDraft(rawNode, pendingAliasRemap);
-      nodesById[n.id] = n;
-      if (n.via != null || clearedPendingViaNodeIds.contains(n.id)) {
-        pendingVias.remove(n.id);
-      }
-    }
-    final credsById = Map<String, route.Credential>.from(base.credentialsById)
-      ..removeWhere((_, c) => c.ownerServerId == serverId);
-    for (final c in ownedCredentials) {
-      credsById[c.id] = c;
-    }
-    return RoutePlanner(
-      nodesById: nodesById,
-      credentialsById: credsById,
-      tailscaleAccountsById: base.tailscaleAccountsById,
-      heldNodeIds: base.heldNodeIds,
-      heldCredentialIds: base.heldCredentialIds,
-      heldTailscaleAccountIds: base.heldTailscaleAccountIds,
-      pendingNodeVias: pendingVias,
-      pendingNodeCreds: base.pendingNodeCreds,
-    );
-  }
+    required OwnedRouteCommit commit,
+  }) => RouteDraftState.buildOverlayPlanner(
+    serverId: serverId,
+    basePlanner: Stores.server.routePlanner(),
+    ownedCredentials: commit.credentials,
+    ownedNodes: commit.nodes,
+    pendingTailscaleNodes: commit.pendingTailscaleNodes,
+    clearedPendingViaNodeIds: commit.clearedPendingViaNodeIds,
+  );
 
   void _validateStoredRoutes(Spi spi) {
     final validation = Stores.server.routePlanner().validate(
@@ -622,23 +512,6 @@ class ServersNotifier extends _$ServersNotifier {
   /// [spi] as the store reads it back, so [state] holds what a later
   /// `ServerStore.update` compares against (child tables keep no order).
   Spi _committed(Spi spi) => Stores.server.fetchOne(spi.id) ?? spi;
-
-  static Node _remapNodeViaForDraft(Node node, Map<String, String> remap) {
-    final via = node.via;
-    if (via == null) return node;
-    final mapped = remap[via];
-    if (mapped == null) return node;
-    return switch (node) {
-      SshNode n => n.copyWith(via: () => mapped),
-      MonitorNode n => n.copyWith(via: () => mapped),
-      ProxyNode n => n.copyWith(via: () => mapped),
-      TailscaleNode() ||
-      TailcatNode() ||
-      CommandNode() ||
-      CloudflareNode() ||
-      LocalNode() => node,
-    };
-  }
 
   List<String> _nextOrderForSave(Spi? old, Spi spi) {
     final newOrder = List<String>.from(state.serverOrder);
@@ -1034,25 +907,24 @@ class ServersNotifier extends _$ServersNotifier {
   /// rejected. Existing ids still update in place.
   Future<Spi?> addServerIfUnique(
     Spi spi, {
-    List<route.Credential>? ownedCredentials,
-    List<Node>? ownedNodes,
+    OwnedRouteCommit? routes,
   }) => _mutate(() async {
     if (!state.servers.containsKey(spi.id)) {
       Spi? duplicate;
       final hasStores = Stores.isRegistered;
-      final nodesById = ownedNodes == null
+      final nodesById = routes == null
           ? null
           : {
               if (hasStores)
                 for (final n in Stores.node.fetch()) n.id: n,
-              for (final n in ownedNodes) n.id: n,
+              for (final n in routes.nodes) n.id: n,
             };
-      final credsById = ownedCredentials == null
+      final credsById = routes == null
           ? null
           : {
               if (hasStores)
                 for (final c in Stores.credential.fetch()) c.id: c,
-              for (final c in ownedCredentials) c.id: c,
+              for (final c in routes.credentials) c.id: c,
             };
       final incomingNode = SpiRouteQuery.primarySshNodeOf(
         spi,
@@ -1074,14 +946,11 @@ class ServersNotifier extends _$ServersNotifier {
       }
       if (duplicate != null) return duplicate;
     }
-    if (ownedCredentials != null || ownedNodes != null) {
+    if (routes != null) {
       await _save(
         state.servers[spi.id],
         spi,
-        ownedCredentials: ownedCredentials,
-        ownedNodes: ownedNodes,
-        updatePve: false,
-        updateBmc: false,
+        routes: routes,
       );
     } else {
       await _addServer(spi);

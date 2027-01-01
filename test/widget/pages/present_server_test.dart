@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/view/page/ssh/present_server.dart';
@@ -70,8 +71,10 @@ void main() {
         .save(
           null,
           spi,
-          ownedCredentials: fx.credentials,
-          ownedNodes: fx.nodes,
+          routes: OwnedRouteCommit(
+            credentials: fx.credentials,
+            nodes: fx.nodes,
+          ),
         );
     await tester.pump();
 

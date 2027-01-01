@@ -189,11 +189,13 @@ extension _Discovery on _ServerEditPageState {
           await notifier.save(
             null,
             server.spi,
-            ownedCredentials: server.credentials,
-            ownedNodes: server.nodes,
-            pendingTailscaleNodes: {
-              for (final n in server.sharedTailscaleNodes) n.id: n,
-            },
+            routes: OwnedRouteCommit(
+              credentials: server.credentials,
+              nodes: server.nodes,
+              pendingTailscaleNodes: {
+                for (final n in server.sharedTailscaleNodes) n.id: n,
+              },
+            ),
             autoRefresh: hop.proxyCommand == null,
           );
         }

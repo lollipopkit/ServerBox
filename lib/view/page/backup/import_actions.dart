@@ -10,6 +10,7 @@ import 'package:server_box/data/model/file/file_backend.dart';
 import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/snippet.dart';
@@ -427,7 +428,9 @@ abstract final class BackupImportActions {
               : [
                   for (final n in bundle.nodes)
                     if (n is! CommandNode)
-                      _clearStrippedVia(n, strippedCommandIds),
+                      n.via != null && strippedCommandIds.contains(n.via)
+                          ? n.withVia(null)
+                          : n,
                 ];
 
           // 1. Resolve collision-free server IDs within this bundle's namespace.
@@ -650,21 +653,6 @@ abstract final class BackupImportActions {
     }
   }
 
-  static Node _clearStrippedVia(Node node, Set<String> strippedIds) {
-    final via = node.via;
-    if (via == null || !strippedIds.contains(via)) return node;
-    return switch (node) {
-      SshNode n => n.copyWith(via: () => null),
-      MonitorNode n => n.copyWith(via: () => null),
-      ProxyNode n => n.copyWith(via: () => null),
-      TailscaleNode() ||
-      TailcatNode() ||
-      CommandNode() ||
-      CloudflareNode() ||
-      LocalNode() => node,
-    };
-  }
-
   static Node _rewriteImportedNode(
     Node node, {
     required String id,
@@ -812,11 +800,13 @@ abstract final class BackupImportActions {
           final spi = isNew ? lifted.spi.withJoinTimestamp() : lifted.spi;
           Stores.server.saveWithOwned(
             spi,
-            credentials: lifted.credentials,
-            nodes: lifted.nodes,
-            pendingTailscaleNodes: {
-              for (final n in lifted.sharedTailscaleNodes) n.id: n,
-            },
+            commit: OwnedRouteCommit(
+              credentials: lifted.credentials,
+              nodes: lifted.nodes,
+              pendingTailscaleNodes: {
+                for (final n in lifted.sharedTailscaleNodes) n.id: n,
+              },
+            ),
             deferredPendingNodes: lifted.pendingTailscaleNodes,
             pendingViaRefs: lifted.pendingViaRefs,
             insideTransaction: true,

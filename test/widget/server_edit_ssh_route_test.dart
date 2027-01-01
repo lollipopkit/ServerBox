@@ -4,8 +4,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/route/route_draft.dart';
 import 'package:server_box/data/model/route/credential.dart' as rc;
-
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/route/route_ids.dart';
@@ -16,7 +16,6 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/route/credentials_page.dart';
 import 'package:server_box/view/page/route/nodes_page.dart';
-import 'package:server_box/view/page/route/route_draft.dart';
 import 'package:server_box/view/page/server/edit/edit.dart';
 import 'package:server_box/view/page/server/edit/route_editor.dart';
 import 'package:server_box/view/widget/route_delete_confirm.dart';
@@ -84,19 +83,21 @@ void main() {
           dialMode: DialMode.race,
           routes: [ServerRoute(nodeId: 'n-ssh')],
         ),
-        credentials: const [
-          rc.SshCredential(id: 'c-ssh', ownerServerId: 'srv-adv', user: 'ops'),
-        ],
-        nodes: [
-          SshNode(
-            id: 'n-ssh',
-            ownerServerId: 'srv-adv',
-            host: '100.64.0.9',
-            port: 22,
-            credentialId: 'c-ssh',
-            via: tsNode.id,
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: const [
+            rc.SshCredential(id: 'c-ssh', ownerServerId: 'srv-adv', user: 'ops'),
+          ],
+          nodes: [
+            SshNode(
+              id: 'n-ssh',
+              ownerServerId: 'srv-adv',
+              host: '100.64.0.9',
+              port: 22,
+              credentialId: 'c-ssh',
+              via: tsNode.id,
+            ),
+          ],
+        ),
       );
       final stored = Stores.server.fetchOne('srv-adv')!;
 
@@ -200,34 +201,38 @@ void main() {
     (tester) async {
       Stores.server.saveWithOwned(
         const Spi(id: 'bastion', name: 'Bastion', routes: [ServerRoute(nodeId: 'n-b')]),
-        credentials: const [
-          rc.SshCredential(id: 'c-b', ownerServerId: 'bastion', user: 'root'),
-        ],
-        nodes: const [
-          SshNode(
-            id: 'n-b',
-            ownerServerId: 'bastion',
-            host: '1.2.3.4',
-            port: 22,
-            credentialId: 'c-b',
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: const [
+            rc.SshCredential(id: 'c-b', ownerServerId: 'bastion', user: 'root'),
+          ],
+          nodes: const [
+            SshNode(
+              id: 'n-b',
+              ownerServerId: 'bastion',
+              host: '1.2.3.4',
+              port: 22,
+              credentialId: 'c-b',
+            ),
+          ],
+        ),
       );
       Stores.server.saveWithOwned(
         const Spi(id: 'target', name: 'PrivateDB', routes: [ServerRoute(nodeId: 'n-t')]),
-        credentials: const [
-          rc.SshCredential(id: 'c-t', ownerServerId: 'target', user: 'root'),
-        ],
-        nodes: const [
-          SshNode(
-            id: 'n-t',
-            ownerServerId: 'target',
-            host: '10.0.0.9',
-            port: 22,
-            credentialId: 'c-t',
-            via: 'n-b',
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: const [
+            rc.SshCredential(id: 'c-t', ownerServerId: 'target', user: 'root'),
+          ],
+          nodes: const [
+            SshNode(
+              id: 'n-t',
+              ownerServerId: 'target',
+              host: '10.0.0.9',
+              port: 22,
+              credentialId: 'c-t',
+              via: 'n-b',
+            ),
+          ],
+        ),
       );
       final bastion = Stores.server.fetchOne('bastion')!;
 
@@ -432,34 +437,36 @@ void main() {
             ServerRoute(nodeId: 'n-mon', enabled: true),
           ],
         ),
-        credentials: const [
-          rc.SshCredential(
-            id: 'c-ssh',
-            ownerServerId: 'srv-parked',
-            user: 'root',
-            pwd: 'ssh-secret',
-          ),
-          rc.MonitorCredential(
-            id: 'c-mon',
-            ownerServerId: 'srv-parked',
-            pwd: 'mon-secret',
-          ),
-        ],
-        nodes: [
-          const SshNode(
-            id: 'n-ssh',
-            ownerServerId: 'srv-parked',
-            host: '10.0.0.5',
-            port: 22,
-            credentialId: 'c-ssh',
-          ),
-          MonitorNode(
-            id: 'n-mon',
-            ownerServerId: 'srv-parked',
-            url: Uri.parse('https://monitor.example.com:3770'),
-            credentialId: 'c-mon',
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: const [
+            rc.SshCredential(
+              id: 'c-ssh',
+              ownerServerId: 'srv-parked',
+              user: 'root',
+              pwd: 'ssh-secret',
+            ),
+            rc.MonitorCredential(
+              id: 'c-mon',
+              ownerServerId: 'srv-parked',
+              pwd: 'mon-secret',
+            ),
+          ],
+          nodes: [
+            const SshNode(
+              id: 'n-ssh',
+              ownerServerId: 'srv-parked',
+              host: '10.0.0.5',
+              port: 22,
+              credentialId: 'c-ssh',
+            ),
+            MonitorNode(
+              id: 'n-mon',
+              ownerServerId: 'srv-parked',
+              url: Uri.parse('https://monitor.example.com:3770'),
+              credentialId: 'c-mon',
+            ),
+          ],
+        ),
       );
       final spi = Stores.server.fetchOne('srv-parked')!;
 
@@ -583,15 +590,17 @@ void main() {
       );
       Stores.server.saveWithOwned(
         const Spi(id: 's1', name: 'ApiBox', routes: [ServerRoute(nodeId: 'n1')]),
-        nodes: const [
-          SshNode(
-            id: 'n1',
-            ownerServerId: 's1',
-            host: '10.0.0.8',
-            port: 22,
-            credentialId: 'c-sh',
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          nodes: const [
+            SshNode(
+              id: 'n1',
+              ownerServerId: 's1',
+              host: '10.0.0.8',
+              port: 22,
+              credentialId: 'c-sh',
+            ),
+          ],
+        ),
       );
 
       bool? confirmed;
@@ -836,25 +845,27 @@ void main() {
           dialMode: DialMode.race,
           routes: [ServerRoute(nodeId: 'n-ssh')],
         ),
-        credentials: const [
-          rc.SshCredential(
-            id: 'c-ssh',
-            ownerServerId: 'srv-single-via',
-            user: 'ops',
-            pwd: 'pw',
-          ),
-        ],
-        nodes: [
-          SshNode(
-            id: 'n-ssh',
-            ownerServerId: 'srv-single-via',
-            host: '100.64.2.10',
-            port: 2222,
-            credentialId: 'c-ssh',
-            via: tsNode.id,
-            legacyAlgorithms: true,
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: const [
+            rc.SshCredential(
+              id: 'c-ssh',
+              ownerServerId: 'srv-single-via',
+              user: 'ops',
+              pwd: 'pw',
+            ),
+          ],
+          nodes: [
+            SshNode(
+              id: 'n-ssh',
+              ownerServerId: 'srv-single-via',
+              host: '100.64.2.10',
+              port: 2222,
+              credentialId: 'c-ssh',
+              via: tsNode.id,
+              legacyAlgorithms: true,
+            ),
+          ],
+        ),
       );
       final spi = Stores.server.fetchOne('srv-single-via')!;
 
@@ -915,29 +926,31 @@ void main() {
           name: 'TcBox',
           routes: [ServerRoute(nodeId: 'n-ssh')],
         ),
-        credentials: const [
-          rc.SshCredential(
-            id: 'c-ssh',
-            ownerServerId: 'srv-tc-back',
-            user: 'root',
-            pwd: 'pw',
-          ),
-        ],
-        nodes: const [
-          TailcatNode(
-            id: 'n-tc',
-            ownerServerId: 'srv-tc-back',
-            address: 'tc123456',
-          ),
-          SshNode(
-            id: 'n-ssh',
-            ownerServerId: 'srv-tc-back',
-            host: TailcatNode.displayHost,
-            port: 22,
-            credentialId: 'c-ssh',
-            via: 'n-tc',
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: const [
+            rc.SshCredential(
+              id: 'c-ssh',
+              ownerServerId: 'srv-tc-back',
+              user: 'root',
+              pwd: 'pw',
+            ),
+          ],
+          nodes: const [
+            TailcatNode(
+              id: 'n-tc',
+              ownerServerId: 'srv-tc-back',
+              address: 'tc123456',
+            ),
+            SshNode(
+              id: 'n-ssh',
+              ownerServerId: 'srv-tc-back',
+              host: TailcatNode.displayHost,
+              port: 22,
+              credentialId: 'c-ssh',
+              via: 'n-tc',
+            ),
+          ],
+        ),
       );
       final spi = Stores.server.fetchOne('srv-tc-back')!;
 
@@ -1022,24 +1035,26 @@ void main() {
             ServerRoute(nodeId: 'n-mon-sh'),
           ],
         ),
-        credentials: const [
-          rc.SshCredential(
-            id: 'c-ssh-1',
-            ownerServerId: 'srv-multi',
-            user: 'root',
-            pwd: 'pw',
-          ),
-        ],
-        nodes: [
-          SshNode(
-            id: 'n-ssh-1',
-            ownerServerId: 'srv-multi',
-            host: '10.0.0.10',
-            port: 22,
-            credentialId: 'c-ssh-1',
-            via: tsNode.id,
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: const [
+            rc.SshCredential(
+              id: 'c-ssh-1',
+              ownerServerId: 'srv-multi',
+              user: 'root',
+              pwd: 'pw',
+            ),
+          ],
+          nodes: [
+            SshNode(
+              id: 'n-ssh-1',
+              ownerServerId: 'srv-multi',
+              host: '10.0.0.10',
+              port: 22,
+              credentialId: 'c-ssh-1',
+              via: tsNode.id,
+            ),
+          ],
+        ),
       );
       final spi = Stores.server.fetchOne('srv-multi')!;
 
@@ -1170,35 +1185,37 @@ void main() {
             ServerRoute(nodeId: 'n-mon'),
           ],
         ),
-        credentials: const [
-          rc.SshCredential(
-            id: 'c-ssh',
-            ownerServerId: 'srv-clear-mon',
-            user: 'root',
-            pwd: 'pw',
-          ),
-          rc.MonitorCredential(
-            id: 'c-mon',
-            ownerServerId: 'srv-clear-mon',
-            pwd: 'old-mon-password',
-          ),
-        ],
-        nodes: [
-          const SshNode(
-            id: 'n-ssh',
-            ownerServerId: 'srv-clear-mon',
-            host: '10.0.0.12',
-            port: 22,
-            credentialId: 'c-ssh',
-          ),
-          MonitorNode(
-            id: 'n-mon',
-            ownerServerId: 'srv-clear-mon',
-            url: Uri.parse('https://old-mon.example.com:3770'),
-            credentialId: 'c-mon',
-            certSha256: 'deadbeef',
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: const [
+            rc.SshCredential(
+              id: 'c-ssh',
+              ownerServerId: 'srv-clear-mon',
+              user: 'root',
+              pwd: 'pw',
+            ),
+            rc.MonitorCredential(
+              id: 'c-mon',
+              ownerServerId: 'srv-clear-mon',
+              pwd: 'old-mon-password',
+            ),
+          ],
+          nodes: [
+            const SshNode(
+              id: 'n-ssh',
+              ownerServerId: 'srv-clear-mon',
+              host: '10.0.0.12',
+              port: 22,
+              credentialId: 'c-ssh',
+            ),
+            MonitorNode(
+              id: 'n-mon',
+              ownerServerId: 'srv-clear-mon',
+              url: Uri.parse('https://old-mon.example.com:3770'),
+              credentialId: 'c-mon',
+              certSha256: 'deadbeef',
+            ),
+          ],
+        ),
       );
       final spi = Stores.server.fetchOne('srv-clear-mon')!;
       await pumpApp(

@@ -700,6 +700,7 @@ class TerminalSession {
         s,
         req,
         context: context ?? AppNavigator.context,
+        fallbackPassword: SpiRouteQuery.primarySshCredentialOf(s)?.pwd,
         onCancelled: () {
           if (closes == _closes) userCancelledKi = true;
         },
@@ -812,9 +813,11 @@ class TerminalSession {
     if (usage == null || !usage.moshEnabled) return SshShellBackend(client);
     if (sshConnection != null) {
       if (sshConnection.canUseMosh) {
-        return MoshShellBackend.forConnection(
-          sshConnection,
+        return MoshShellBackend.withUsage(
+          sshConnection.client,
           usage: usage,
+          fallbackHost: sshConnection.destination.host,
+          canUseMosh: sshConnection.canUseMosh,
         );
       }
       return SshShellBackend(client);

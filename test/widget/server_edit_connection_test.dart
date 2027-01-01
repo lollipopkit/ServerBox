@@ -11,6 +11,7 @@ import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/bmc/bmc_cfg.dart';
 import 'package:server_box/data/model/route/credential.dart' as rc;
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/private_key.dart';
@@ -288,16 +289,10 @@ final class _PersistingServersNotifier extends ServersNotifier {
   Future<void> save(
     Spi? old,
     Spi spi, {
-    Map<String, rc.Credential>? expectedOwnedCredentials,
-    Map<String, Node>? expectedOwnedNodes,
-    List<rc.Credential>? ownedCredentials,
-    List<Node>? ownedNodes,
-    Map<String, TailscaleNode> pendingTailscaleNodes = const {},
-    Set<String> clearedPendingViaNodeIds = const {},
-    PveConfig? pve,
-    BmcCfg? bmc,
-    String? sudoPassword,
-    bool updateSudoPassword = false,
+    OwnedRouteCommit? routes,
+    PveConfig? Function()? pve,
+    BmcCfg? Function()? bmc,
+    String? Function()? sudoPassword,
     bool autoRefresh = true,
   }) async {
     // Round-trip through JSON, because that is what the records go through on
@@ -306,13 +301,13 @@ final class _PersistingServersNotifier extends ServersNotifier {
       jsonDecode(jsonEncode(spi.toJson())) as Map<String, dynamic>,
     );
     final roundTrippedNodes = [
-      for (final n in ownedNodes ?? const <Node>[])
+      for (final n in routes?.nodes ?? const <Node>[])
         Node.fromJson(
           jsonDecode(jsonEncode(n.toJson())) as Map<String, dynamic>,
         ),
     ];
     final roundTrippedCreds = [
-      for (final c in ownedCredentials ?? const <rc.Credential>[])
+      for (final c in routes?.credentials ?? const <rc.Credential>[])
         rc.Credential.fromJson(
           jsonDecode(jsonEncode(c.toJson())) as Map<String, dynamic>,
         ),

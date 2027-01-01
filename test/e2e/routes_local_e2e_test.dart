@@ -898,8 +898,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           s6Spi,
-          credentials: [cred],
-          nodes: [rViaEntry1, rViaEntry1b, rViaEntry2],
+          commit: OwnedRouteCommit(
+            credentials: [cred],
+            nodes: [rViaEntry1, rViaEntry1b, rViaEntry2],
+          ),
         );
         pinHostKey(rViaEntry1.id, sshdB);
         pinHostKey(rViaEntry1b.id, sshdB);
@@ -1004,8 +1006,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spi,
-          credentials: [monCred, sshCred],
-          nodes: [monSlow, monFast, sshDirect],
+          commit: OwnedRouteCommit(
+            credentials: [monCred, sshCred],
+            nodes: [monSlow, monFast, sshDirect],
+          ),
         );
         pinHostKey(sshDirect.id, sshdA);
 
@@ -1085,8 +1089,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spi,
-          credentials: [cred],
-          nodes: [slowNode, fastNode],
+          commit: OwnedRouteCommit(
+            credentials: [cred],
+            nodes: [slowNode, fastNode],
+          ),
         );
         pinHostKey(slowNode.id, sshdB);
         pinHostKey(fastNode.id, sshdA);
@@ -1154,8 +1160,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spiA,
-          credentials: [cred],
-          nodes: [unrecordedNode, recordedNode],
+          commit: OwnedRouteCommit(
+            credentials: [cred],
+            nodes: [unrecordedNode, recordedNode],
+          ),
         );
         pinHostKey(recordedNode.id, sshdA);
 
@@ -1212,8 +1220,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spiB,
-          credentials: [credB],
-          nodes: [n0, n1],
+          commit: OwnedRouteCommit(
+            credentials: [credB],
+            nodes: [n0, n1],
+          ),
         );
 
         final promptedEndpoints = <String?>[];
@@ -1274,8 +1284,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spiC,
-          credentials: [credC],
-          nodes: [sibA, sibB],
+          commit: OwnedRouteCommit(
+            credentials: [credC],
+            nodes: [sibA, sibB],
+          ),
         );
         pinHostKey(sibA.id, sshdA);
 
@@ -1340,8 +1352,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spi,
-          credentials: [cred],
-          nodes: [cmdNode, viaCmd, directNode],
+          commit: OwnedRouteCommit(
+            credentials: [cred],
+            nodes: [cmdNode, viaCmd, directNode],
+          ),
         );
         pinHostKey(directNode.id, sshdA);
         pinHostKey(viaCmd.id, sshdA);
@@ -1433,8 +1447,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spiI,
-          credentials: [credI],
-          nodes: [r1, r2],
+          commit: OwnedRouteCommit(
+            credentials: [credI],
+            nodes: [r1, r2],
+          ),
         );
         pinHostKey(r2.id, sshdA);
 
@@ -1521,8 +1537,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spi,
-          credentials: [cred],
-          nodes: [loserNode, winnerNode],
+          commit: OwnedRouteCommit(
+            credentials: [cred],
+            nodes: [loserNode, winnerNode],
+          ),
         );
         pinHostKey(loserNode.id, sshdB);
         pinHostKey(winnerNode.id, sshdB);
@@ -1674,8 +1692,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spi,
-          credentials: [cred],
-          nodes: [rRefuse, rBlackhole, rRelayDenied, rHealthy],
+          commit: OwnedRouteCommit(
+            credentials: [cred],
+            nodes: [rRefuse, rBlackhole, rRelayDenied, rHealthy],
+          ),
         );
         pinHostKey(rBlackhole.id, sshdA);
         pinHostKey(rRelayDenied.id, sshdA);
@@ -1735,8 +1755,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spi,
-          credentials: [cred],
-          nodes: [impostor, realNode],
+          commit: OwnedRouteCommit(
+            credentials: [cred],
+            nodes: [impostor, realNode],
+          ),
         );
         pinHostKey(impostor.id, sshdA); // mismatched pin for sshdB!
         pinHostKey(realNode.id, sshdA);
@@ -1804,8 +1826,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spi,
-          credentials: [cred],
-          nodes: [r1, r2],
+          commit: OwnedRouteCommit(
+            credentials: [cred],
+            nodes: [r1, r2],
+          ),
         );
         pinHostKey(r1.id, sshdA);
         pinHostKey(r2.id, sshdA);
@@ -1886,8 +1910,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           badOnlySpi,
-          credentials: [onlyCred],
-          nodes: [onlyBadPin],
+          commit: OwnedRouteCommit(
+            credentials: [onlyCred],
+            nodes: [onlyBadPin],
+          ),
         );
         await expectLater(
           RouteDialService.acquireMonitor(badOnlySpi),
@@ -1911,8 +1937,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spi,
-          credentials: [cred],
-          nodes: [badPin, goodPin],
+          commit: OwnedRouteCommit(
+            credentials: [cred],
+            nodes: [badPin, goodPin],
+          ),
         );
 
         final lease = await RouteDialService.acquireMonitor(spi);
@@ -1952,7 +1980,7 @@ void main() {
           name: 'fc-decline',
           routes: [ServerRoute(nodeId: n1.id), ServerRoute(nodeId: n2.id)],
         );
-        Stores.server.saveWithOwned(spi, credentials: [cred], nodes: [n1, n2]);
+        Stores.server.saveWithOwned(spi, commit: OwnedRouteCommit(credentials: [cred], nodes: [n1, n2]));
 
         var prompts = 0;
         await expectLater(
@@ -2013,8 +2041,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spi,
-          credentials: [sharedCred],
-          nodes: [n1, n2],
+          commit: OwnedRouteCommit(
+            credentials: [sharedCred],
+            nodes: [n1, n2],
+          ),
         );
         pinHostKey(n1.id, sshdA);
         pinHostKey(n2.id, sshdB);
@@ -2062,8 +2092,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           mSpi,
-          credentials: [mCred],
-          nodes: [m1, m2],
+          commit: OwnedRouteCommit(
+            credentials: [mCred],
+            nodes: [m1, m2],
+          ),
         );
 
         await expectLater(
@@ -2137,8 +2169,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spi,
-          credentials: [cred],
-          nodes: [r1, r2, r3],
+          commit: OwnedRouteCommit(
+            credentials: [cred],
+            nodes: [r1, r2, r3],
+          ),
         );
         pinHostKey(r1.id, sshdA);
         pinHostKey(r2.id, sshdB);
@@ -2213,8 +2247,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spiH,
-          credentials: [credH],
-          nodes: [h1, h2, h3],
+          commit: OwnedRouteCommit(
+            credentials: [credH],
+            nodes: [h1, h2, h3],
+          ),
         );
         pinHostKey(h1.id, sshdA);
         pinHostKey(h2.id, sshdB);
@@ -2286,8 +2322,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spi403,
-          credentials: [cred403],
-          nodes: [f1, f2, f3],
+          commit: OwnedRouteCommit(
+            credentials: [cred403],
+            nodes: [f1, f2, f3],
+          ),
         );
         pinHostKey(f1.id, sshdA);
         pinHostKey(f2.id, sshdB);
@@ -2341,8 +2379,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spiDis,
-          credentials: [credDis],
-          nodes: [nDisabled, nEnabled],
+          commit: OwnedRouteCommit(
+            credentials: [credDis],
+            nodes: [nDisabled, nEnabled],
+          ),
         );
         pinHostKey(nDisabled.id, sshdB);
         pinHostKey(nEnabled.id, sshdA);
@@ -2406,8 +2446,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spiFail,
-          credentials: [credFail],
-          nodes: [rUnreach, rMismatch, rProxyDeny],
+          commit: OwnedRouteCommit(
+            credentials: [credFail],
+            nodes: [rUnreach, rMismatch, rProxyDeny],
+          ),
         );
         pinHostKey(rMismatch.id, sshdA); // mismatched pin for sshdB
         pinHostKey(rProxyDeny.id, sshdA);
@@ -2586,8 +2628,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spiLock,
-          credentials: [lockedCred, okCred],
-          nodes: [rLocked, rFallback],
+          commit: OwnedRouteCommit(
+            credentials: [lockedCred, okCred],
+            nodes: [rLocked, rFallback],
+          ),
         );
         pinHostKey(rLocked.id, sshdA);
         pinHostKey(rFallback.id, sshdB);
@@ -2638,8 +2682,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spiCancel,
-          credentials: [cancelCred],
-          nodes: [c1, c2],
+          commit: OwnedRouteCommit(
+            credentials: [cancelCred],
+            nodes: [c1, c2],
+          ),
         );
         pinHostKey(c1.id, sshdA);
         pinHostKey(c2.id, sshdB);
@@ -2788,8 +2834,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spi,
-          credentials: [monCred, sshCred],
-          nodes: [monNode, sshBackup],
+          commit: OwnedRouteCommit(
+            credentials: [monCred, sshCred],
+            nodes: [monNode, sshBackup],
+          ),
         );
         pinHostKey(sshBackup.id, sshdA);
 
@@ -2885,8 +2933,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spi,
-          credentials: [sshCred, monCred],
-          nodes: [sshNode, monNode],
+          commit: OwnedRouteCommit(
+            credentials: [sshCred, monCred],
+            nodes: [sshNode, monNode],
+          ),
         );
         pinHostKey(sshNode.id, sshdA);
 
@@ -2956,8 +3006,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spi,
-          credentials: [cred],
-          nodes: [pendingNode, fallbackNode],
+          commit: OwnedRouteCommit(
+            credentials: [cred],
+            nodes: [pendingNode, fallbackNode],
+          ),
         );
         PendingRefs.setNodeVia(Stores.node.db, pendingNode.id, 'missing-hop');
         pinHostKey(fallbackNode.id, sshdB);
@@ -3232,7 +3284,15 @@ void main() {
         );
         try {
           expect(directConn.canUseMosh, isTrue);
-          expect(MoshShellBackend.forConnection(directConn).canUseMosh, isTrue);
+          expect(
+            MoshShellBackend.withUsage(
+              directConn.client,
+              usage: const SshUsage(moshEnabled: true),
+              fallbackHost: directConn.destination.host,
+              canUseMosh: directConn.canUseMosh,
+            ).canUseMosh,
+            isTrue,
+          );
         } finally {
           directConn.client.close();
         }
@@ -3263,7 +3323,12 @@ void main() {
         try {
           expect(proxiedConn.canUseMosh, isFalse);
           expect(
-            MoshShellBackend.forConnection(proxiedConn).canUseMosh,
+            MoshShellBackend.withUsage(
+              proxiedConn.client,
+              usage: const SshUsage(moshEnabled: true),
+              fallbackHost: proxiedConn.destination.host,
+              canUseMosh: proxiedConn.canUseMosh,
+            ).canUseMosh,
             isFalse,
           );
         } finally {
@@ -3331,8 +3396,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spi,
-          credentials: [cred],
-          nodes: [mPrimary, mBackup],
+          commit: OwnedRouteCommit(
+            credentials: [cred],
+            nodes: [mPrimary, mBackup],
+          ),
         );
 
         // Initial acquire falls back to backup.

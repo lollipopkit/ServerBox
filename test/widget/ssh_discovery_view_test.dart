@@ -22,6 +22,7 @@ import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/data/model/bmc/bmc_cfg.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
@@ -1688,25 +1689,16 @@ final class _Servers extends ServersNotifier {
   Future<void> save(
     Spi? old,
     Spi spi, {
-    Map<String, route.Credential>? expectedOwnedCredentials,
-    Map<String, Node>? expectedOwnedNodes,
-    List<route.Credential>? ownedCredentials,
-    List<Node>? ownedNodes,
-    Map<String, TailscaleNode> pendingTailscaleNodes = const {},
-    Set<String> clearedPendingViaNodeIds = const {},
-    PveConfig? pve,
-    BmcCfg? bmc,
-    String? sudoPassword,
-    bool updateSudoPassword = false,
+    OwnedRouteCommit? routes,
+    PveConfig? Function()? pve,
+    BmcCfg? Function()? bmc,
+    String? Function()? sudoPassword,
     bool autoRefresh = true,
   }) async {
     if (refuse.contains(spi.id)) throw StateError('refused');
     Stores.server.saveWithOwned(
       spi,
-      credentials: ownedCredentials ?? const [],
-      nodes: ownedNodes ?? const [],
-      pendingTailscaleNodes: pendingTailscaleNodes,
-      clearedPendingViaNodeIds: clearedPendingViaNodeIds,
+      commit: routes ?? const OwnedRouteCommit(),
     );
     ref.read(routeNodesProvider.notifier).reload();
     state = state.copyWith(

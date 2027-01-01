@@ -394,6 +394,34 @@ void main() {
         );
       },
     );
+
+    test(
+      '7. zero downward-violating imports from core transport/protocol modules into lib/core/route/',
+      () {
+        const lowerCorePrefixes = <String>[
+          'lib/core/ssh/',
+          'lib/core/monitor/',
+          'lib/core/cloudflare/',
+          'lib/core/tailscale/',
+          'lib/core/transport/',
+        ];
+        final violations = _collectEdges(
+          graph.edges,
+          (src, dst) =>
+              lowerCorePrefixes.any(src.startsWith) &&
+              dst.startsWith('lib/core/route/'),
+        );
+        expect(
+          violations,
+          isEmpty,
+          reason:
+              'Lower-layer transport/protocol subsystems under lib/core/ '
+              '(ssh, monitor, cloudflare, tailscale, transport) must not '
+              'import lib/core/route/. Move shared primitives into '
+              'lib/core/transport/ or invert via interfaces.',
+        );
+      },
+    );
   });
 }
 

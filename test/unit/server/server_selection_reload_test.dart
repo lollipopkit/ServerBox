@@ -4,7 +4,11 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
+import 'package:server_box/core/utils/sudo_password.dart';
+import 'package:server_box/data/model/bmc/bmc_cfg.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
+import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/selection.dart';
@@ -114,15 +118,19 @@ void main() {
     await notifier.save(
       original,
       newer.spi,
-      ownedCredentials: newer.credentials,
-      ownedNodes: newer.nodes,
+      routes: OwnedRouteCommit(
+        credentials: newer.credentials,
+        nodes: newer.nodes,
+      ),
     );
     await expectLater(
       notifier.save(
         original,
         stale.spi,
-        ownedCredentials: stale.credentials,
-        ownedNodes: stale.nodes,
+        routes: OwnedRouteCommit(
+          credentials: stale.credentials,
+          nodes: stale.nodes,
+        ),
       ),
       throwsA(
         isA<ServerChangedConcurrently>().having(
@@ -141,5 +149,65 @@ void main() {
       Stores.server.fetchOneRaw(original.id)!.name,
       'newer',
     );
+  });
+
+  test('ServersNotifier.save preserves pve/bmc/sudoPassword when omitted and clears them when () => null', () async {
+    final initial = sshServerFixture(
+      id: 'patch-srv',
+      name: 'patch-srv',
+      host: '10.0.0.10',
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final notifier = container.read(serversProvider.notifier);
+
+    const pve = PveConfig(addr: 'https://10.0.0.10:8006');
+    const bmc = BmcCfg(addr: 'https://10.0.0.11');
+    await notifier.save(
+      null,
+      initial.spi,
+      routes: OwnedRouteCommit(
+        credentials: initial.credentials,
+        nodes: initial.nodes,
+      ),
+      pve: () => pve,
+      bmc: () => bmc,
+      sudoPassword: () => 'root-secret',
+    );
+    expect(Stores.pve.fetch('patch-srv'), pve);
+    expect(Stores.bmcTarget.forServer('patch-srv')?.addr, 'https://10.0.0.11');
+    expect(SudoPassword.saved('patch-srv'), 'root-secret');
+
+    // Omitting pve/bmc/sudoPassword preserves all three stored values.
+    final current = container.read(serversProvider).servers['patch-srv']!;
+    final renamed = sshServerFixture(
+      id: 'patch-srv',
+      name: 'patch-srv-2',
+      host: '10.0.0.10',
+    );
+    await notifier.save(
+      current,
+      renamed.spi,
+      routes: OwnedRouteCommit(
+        credentials: renamed.credentials,
+        nodes: renamed.nodes,
+      ),
+    );
+    expect(Stores.pve.fetch('patch-srv'), pve);
+    expect(Stores.bmcTarget.forServer('patch-srv')?.addr, 'https://10.0.0.11');
+    expect(SudoPassword.saved('patch-srv'), 'root-secret');
+
+    // Passing () => null explicitly clears all three stored values.
+    final afterPreserve = container.read(serversProvider).servers['patch-srv']!;
+    await notifier.save(
+      afterPreserve,
+      afterPreserve,
+      pve: () => null,
+      bmc: () => null,
+      sudoPassword: () => null,
+    );
+    expect(Stores.pve.fetch('patch-srv'), isNull);
+    expect(Stores.bmcTarget.forServer('patch-srv'), isNull);
+    expect(SudoPassword.saved('patch-srv'), isNull);
   });
 }

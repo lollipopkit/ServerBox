@@ -8,13 +8,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/route/hop_pool.dart';
 import 'package:server_box/core/route/node_dialers.dart';
-import 'package:server_box/core/route/prompt_queue.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/ssh/config.dart';
 import 'package:server_box/core/ssh/dial_hooks.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/prompt_queue.dart';
 import 'package:server_box/core/transport/route_transport.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/bak/backup2.dart';
@@ -22,6 +22,7 @@ import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/ssh_credential.dart';
 import 'package:server_box/data/provider/server/all.dart';
@@ -455,8 +456,10 @@ Host serverbox-proxycommand-poc
       await notifier.save(
         null,
         bastionSpi,
-        ownedCredentials: [bastionCred],
-        ownedNodes: [cmdHop, bastionNode],
+        routes: OwnedRouteCommit(
+          credentials: [bastionCred],
+          nodes: [cmdHop, bastionNode],
+        ),
       );
       expect(refreshedIds, isEmpty);
       expect(
@@ -485,8 +488,10 @@ Host serverbox-proxycommand-poc
       await notifier.save(
         null,
         appSpi,
-        ownedCredentials: [appCred],
-        ownedNodes: [appNode],
+        routes: OwnedRouteCommit(
+          credentials: [appCred],
+          nodes: [appNode],
+        ),
       );
       expect(refreshedIds, isEmpty);
       expect(
@@ -521,8 +526,10 @@ Host serverbox-proxycommand-poc
       await notifier.save(
         null,
         okSpi,
-        ownedCredentials: [okCred],
-        ownedNodes: [approvedCmd, okNode],
+        routes: OwnedRouteCommit(
+          credentials: [okCred],
+          nodes: [approvedCmd, okNode],
+        ),
       );
       expect(refreshedIds, ['srv-ok']);
       expect(
@@ -683,8 +690,10 @@ Host serverbox-proxycommand-poc
       );
       Stores.server.saveWithOwned(
         spi,
-        credentials: [sshHopCred, monCred],
-        nodes: [cmdHop, sshHop, monNode],
+        commit: OwnedRouteCommit(
+          credentials: [sshHopCred, monCred],
+          nodes: [cmdHop, sshHop, monNode],
+        ),
       );
 
       final bgStarted = Completer<void>();
@@ -798,8 +807,10 @@ Host serverbox-proxycommand-poc
         await container.read(serversProvider.notifier).save(
           null,
           spi,
-          ownedCredentials: [cred],
-          ownedNodes: [cmd, proxied, if (direct) plain],
+          routes: OwnedRouteCommit(
+            credentials: [cred],
+            nodes: [cmd, proxied, if (direct) plain],
+          ),
         );
         return spi;
       }
@@ -952,8 +963,10 @@ Host serverbox-proxycommand-poc
       await notifier.save(
         null,
         spiA,
-        ownedCredentials: [credA],
-        ownedNodes: [sshDirectA],
+        routes: OwnedRouteCommit(
+          credentials: [credA],
+          nodes: [sshDirectA],
+        ),
       );
       expect(refreshedIds, ['srv-a']);
       refreshedIds.clear();
@@ -968,10 +981,12 @@ Host serverbox-proxycommand-poc
       await notifier.save(
         spiA,
         spiA,
-        expectedOwnedCredentials: {credA.id: credA},
-        expectedOwnedNodes: {sshDirectA.id: sshDirectA},
-        ownedCredentials: [credA],
-        ownedNodes: [cmdA, sshViaCmdA],
+        routes: OwnedRouteCommit(
+          expectedCredentials: {credA.id: credA},
+          expectedNodes: {sshDirectA.id: sshDirectA},
+          credentials: [credA],
+          nodes: [cmdA, sshViaCmdA],
+        ),
       );
       expect(refreshedIds, isEmpty);
       expect(
@@ -983,10 +998,12 @@ Host serverbox-proxycommand-poc
       await notifier.save(
         spiA,
         spiA,
-        expectedOwnedCredentials: {credA.id: credA},
-        expectedOwnedNodes: {cmdA.id: cmdA, sshViaCmdA.id: sshViaCmdA},
-        ownedCredentials: [credA],
-        ownedNodes: [sshDirectA],
+        routes: OwnedRouteCommit(
+          expectedCredentials: {credA.id: credA},
+          expectedNodes: {cmdA.id: cmdA, sshViaCmdA.id: sshViaCmdA},
+          credentials: [credA],
+          nodes: [sshDirectA],
+        ),
       );
       expect(
         container.read(serversProvider).manualDisconnectedIds,
@@ -999,10 +1016,12 @@ Host serverbox-proxycommand-poc
       await notifier.save(
         spiA,
         spiA,
-        expectedOwnedCredentials: {credA.id: credA},
-        expectedOwnedNodes: {sshDirectA.id: sshDirectA},
-        ownedCredentials: [credA],
-        ownedNodes: [cmdA, sshViaCmdA],
+        routes: OwnedRouteCommit(
+          expectedCredentials: {credA.id: credA},
+          expectedNodes: {sshDirectA.id: sshDirectA},
+          credentials: [credA],
+          nodes: [cmdA, sshViaCmdA],
+        ),
       );
       expect(
         container.read(serversProvider).manualDisconnectedIds,
@@ -1029,18 +1048,22 @@ Host serverbox-proxycommand-poc
       await notifier.save(
         spiA,
         spiA,
-        expectedOwnedCredentials: {credA.id: credA},
-        expectedOwnedNodes: {cmdA.id: cmdA, sshViaCmdA.id: sshViaCmdA},
-        ownedCredentials: [credA],
-        ownedNodes: [cmdA2, sshViaCmdA2],
+        routes: OwnedRouteCommit(
+          expectedCredentials: {credA.id: credA},
+          expectedNodes: {cmdA.id: cmdA, sshViaCmdA.id: sshViaCmdA},
+          credentials: [credA],
+          nodes: [cmdA2, sshViaCmdA2],
+        ),
       );
       await notifier.save(
         spiA,
         spiA,
-        expectedOwnedCredentials: {credA.id: credA},
-        expectedOwnedNodes: {cmdA2.id: cmdA2, sshViaCmdA2.id: sshViaCmdA2},
-        ownedCredentials: [credA],
-        ownedNodes: [sshDirectA],
+        routes: OwnedRouteCommit(
+          expectedCredentials: {credA.id: credA},
+          expectedNodes: {cmdA2.id: cmdA2, sshViaCmdA2.id: sshViaCmdA2},
+          credentials: [credA],
+          nodes: [sshDirectA],
+        ),
       );
       expect(
         container.read(serversProvider).manualDisconnectedIds,
@@ -1136,8 +1159,10 @@ Host serverbox-proxycommand-poc
       );
       Stores.server.saveWithOwned(
         spi,
-        credentials: [sshHopCred, monCred],
-        nodes: [cmdHop, sshHop, monNode],
+        commit: OwnedRouteCommit(
+          credentials: [sshHopCred, monCred],
+          nodes: [cmdHop, sshHop, monNode],
+        ),
       );
 
       final container = ProviderContainer();
@@ -1297,8 +1322,10 @@ Host serverbox-proxycommand-poc
       );
       Stores.server.saveWithOwned(
         spi,
-        credentials: [sshCred, monCred],
-        nodes: [cmdHop, sshHop, monNode],
+        commit: OwnedRouteCommit(
+          credentials: [sshCred, monCred],
+          nodes: [cmdHop, sshHop, monNode],
+        ),
       );
       await ProxyCommandTrust.approve(cmdHop.id, cmdHop.command);
       final retainedGraph = RouteDialService.snapshotGraph(spi);
@@ -1432,8 +1459,10 @@ Host serverbox-proxycommand-poc
       await notifier.save(
         null,
         spi,
-        ownedCredentials: [cred],
-        ownedNodes: [directNode],
+        routes: OwnedRouteCommit(
+          credentials: [cred],
+          nodes: [directNode],
+        ),
       );
       final genBefore = notifier.manualDisconnectGeneration(spi.id);
 
@@ -1446,10 +1475,12 @@ Host serverbox-proxycommand-poc
       await notifier.save(
         spi,
         spi,
-        expectedOwnedCredentials: {cred.id: cred},
-        expectedOwnedNodes: {directNode.id: directNode},
-        ownedCredentials: [cred],
-        ownedNodes: [cmdNode, viaNode],
+        routes: OwnedRouteCommit(
+          expectedCredentials: {cred.id: cred},
+          expectedNodes: {directNode.id: directNode},
+          credentials: [cred],
+          nodes: [cmdNode, viaNode],
+        ),
       );
       final genAfterPark = notifier.manualDisconnectGeneration(spi.id);
       expect(genAfterPark, genBefore + 1);
@@ -1459,10 +1490,12 @@ Host serverbox-proxycommand-poc
       await notifier.save(
         spi,
         spi,
-        expectedOwnedCredentials: {cred.id: cred},
-        expectedOwnedNodes: {cmdNode.id: cmdNode, viaNode.id: viaNode},
-        ownedCredentials: [cred],
-        ownedNodes: [cmdNode2, viaNode],
+        routes: OwnedRouteCommit(
+          expectedCredentials: {cred.id: cred},
+          expectedNodes: {cmdNode.id: cmdNode, viaNode.id: viaNode},
+          credentials: [cred],
+          nodes: [cmdNode2, viaNode],
+        ),
       );
       expect(notifier.manualDisconnectGeneration(spi.id), genAfterPark);
     });

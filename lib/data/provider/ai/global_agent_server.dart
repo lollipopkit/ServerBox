@@ -62,7 +62,12 @@ extension GlobalAgentServerTools on GlobalAgentToolService {
           options: RouteDialOptions(
             timeout: RouteDialService.resolveTimeout(),
             onKeyboardInteractive: (server, request, cancel) =>
-                KeyboardInteractiveAuth.handle(server, request, cancel: cancel),
+                KeyboardInteractiveAuth.handle(
+                  server,
+                  request,
+                  fallbackPassword: draft.credential.pwd,
+                  cancel: cancel,
+                ),
             // Wraps rather than replaces the default, which is what writes the
             // key to storage. Only called when the user was actually asked, so a
             // host already known reports no fingerprint.
@@ -244,8 +249,12 @@ extension GlobalAgentServerTools on GlobalAgentToolService {
           .read(serversProvider.notifier)
           .addServerIfUnique(
             spi,
-            ownedCredentials: ownedCreds.isEmpty ? null : ownedCreds,
-            ownedNodes: ownedNodes.isEmpty ? null : ownedNodes,
+            routes: (ownedCreds.isEmpty && ownedNodes.isEmpty)
+                ? null
+                : OwnedRouteCommit(
+                    credentials: ownedCreds,
+                    nodes: ownedNodes,
+                  ),
           );
       if (duplicate != null) {
         throw LlmException(

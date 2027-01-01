@@ -228,7 +228,7 @@ enum ServerFuncBtn {
     // A local or dynamic forward is a TCP connection to an address this app
     // names per connection, as a remote desktop is; a remote one has the
     // server listen. Either is enough to open the page, which offers the kinds
-    // that are there. Asked of `SpiCapabilities.forwardsOf` — see
+    // that are there. Asked of `SpiCapabilities.ofSpi` — see
     // `ServerFuncBtnRouteX.availableOn`.
     portForward => caps.tcpRelay || caps.remoteListen,
     remoteDesktop => caps.tcpRelay,

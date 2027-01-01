@@ -20,6 +20,7 @@ import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/server.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/system.dart';
@@ -753,8 +754,10 @@ void main() {
       await container.read(serversProvider.notifier).save(
         current,
         linux.spi,
-        ownedCredentials: linux.credentials,
-        ownedNodes: linux.nodes,
+        routes: OwnedRouteCommit(
+          credentials: linux.credentials,
+          nodes: linux.nodes,
+        ),
       );
       await pumpEventQueue();
       expect(client.installCount, 2);
@@ -841,8 +844,10 @@ void main() {
       await container.read(serversProvider.notifier).save(
         current,
         edited.spi,
-        ownedCredentials: edited.credentials,
-        ownedNodes: edited.nodes,
+        routes: OwnedRouteCommit(
+          credentials: edited.credentials,
+          nodes: edited.nodes,
+        ),
       );
       gate.complete();
       await oldRefresh;

@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:server_box/core/route/route_draft.dart';
 import 'package:server_box/data/model/route/credential.dart' as rc;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
-import 'package:server_box/view/page/route/route_draft.dart';
 
 void main() {
   String Function() seqIds() {

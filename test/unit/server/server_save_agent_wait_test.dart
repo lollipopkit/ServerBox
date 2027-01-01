@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/service/widget_sync.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/store/stores.dart';
 
@@ -82,13 +83,15 @@ void main() {
       // unanswered request has no deadline of its own here.
       await container
           .read(serversProvider.notifier)
-          .saveRoutes(
+          .save(
             before,
             afterFixture.spi,
-            expectedOwnedCredentials: beforeFixture.credentialsById,
-            expectedOwnedNodes: beforeFixture.nodesById,
-            ownedCredentials: afterFixture.credentials,
-            ownedNodes: afterFixture.nodes,
+            routes: OwnedRouteCommit(
+              expectedCredentials: beforeFixture.credentialsById,
+              expectedNodes: beforeFixture.nodesById,
+              credentials: afterFixture.credentials,
+              nodes: afterFixture.nodes,
+            ),
           )
           .timeout(
             const Duration(seconds: 5),
@@ -149,13 +152,15 @@ void main() {
     addTearDown(container.dispose);
     final before = container.read(serversProvider).servers['old-id']!;
 
-    await container.read(serversProvider.notifier).saveRoutes(
+    await container.read(serversProvider.notifier).save(
       before,
       afterFixture.spi,
-      expectedOwnedCredentials: beforeFixture.credentialsById,
-      expectedOwnedNodes: beforeFixture.nodesById,
-      ownedCredentials: afterFixture.credentials,
-      ownedNodes: afterFixture.nodes,
+      routes: OwnedRouteCommit(
+        expectedCredentials: beforeFixture.credentialsById,
+        expectedNodes: beforeFixture.nodesById,
+        credentials: afterFixture.credentials,
+        nodes: afterFixture.nodes,
+      ),
     );
 
     expect(Stores.selfAddr.probedAt('old-id'), isNull);

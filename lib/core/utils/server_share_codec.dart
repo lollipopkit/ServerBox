@@ -1047,8 +1047,10 @@ abstract final class ServerShareInstaller {
 
     Stores.server.saveWithOwned(
       spiToSave,
-      credentials: creds,
-      nodes: nodes,
+      commit: OwnedRouteCommit(
+        credentials: creds,
+        nodes: nodes,
+      ),
       pendingViaRefs: remappedPendingVias,
       insideTransaction: true,
     );

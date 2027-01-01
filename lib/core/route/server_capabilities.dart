@@ -13,13 +13,6 @@ import 'package:server_box/data/store/stores.dart';
 /// Pure capability types and transport-level constructors remain in
 /// `lib/data/model/server/capabilities.dart`.
 abstract final class SpiCapabilities {
-  /// What port forwarding can do on [spi]: the union across all enabled
-  /// transports, matching shell, terminal, files, and remote desktop.
-  static ServerCapabilities forwardsOf(
-    Spi spi, {
-    MonitorAccess? granted,
-  }) => ofSpi(spi, granted: granted);
-
   /// Whether [spi]'s forwards are served exclusively by its agent (no SSH
   /// enabled to fall back to).
   static bool forwardsViaAgent(
@@ -107,15 +100,11 @@ abstract final class SpiCapabilities {
 
 /// Route-backed availability checks for [ServerFuncBtn].
 extension ServerFuncBtnRouteX on ServerFuncBtn {
-  /// [availableWith] for [spi], asked of the capabilities this entry runs on:
-  /// a port forward only of the transport it goes through when the agent
-  /// leads (see [SpiCapabilities.forwardsOf]), everything else of the
-  /// server's union.
-  bool availableOn(Spi spi, MonitorAccess? granted) => availableWith(
-    this == ServerFuncBtn.portForward
-        ? SpiCapabilities.forwardsOf(spi, granted: granted)
-        : SpiCapabilities.ofSpi(spi, granted: granted),
-  );
+  /// [availableWith] for [spi], computed over the union of capabilities across
+  /// all enabled transports on [spi] (matching shell, terminal, files, port
+  /// forwarding, and remote desktop).
+  bool availableOn(Spi spi, MonitorAccess? granted) =>
+      availableWith(SpiCapabilities.ofSpi(spi, granted: granted));
 
   /// Why this is not [availableWith] a server — what would make it so, where
   /// that is something its agent's operator can change.
@@ -125,12 +114,8 @@ extension ServerFuncBtnRouteX on ServerFuncBtn {
   /// is this app's.
   String unavailableReason(Spi spi, MonitorAccess? granted) {
     final generic = l10n.funcUnavailableFmt(toStr);
-    // A forward on a server whose agent leads goes through the agent alone,
-    // SSH or not, so the agent is what would have to change.
-    final agentOnly =
-        !SpiRouteQuery.hasEnabledKind(spi, NodeKind.ssh) ||
-        (this == ServerFuncBtn.portForward &&
-            SpiCapabilities.forwardsViaAgent(spi));
+    // Only an agent-only server (no enabled SSH route) has an agent-side fix.
+    final agentOnly = !SpiRouteQuery.hasEnabledKind(spi, NodeKind.ssh);
     if (!agentOnly ||
         !SpiRouteQuery.hasEnabledKind(spi, NodeKind.monitor) ||
         granted == null) {

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:fl_lib/fl_lib.dart';
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/data/model/route/credential.dart';
@@ -32,7 +33,8 @@ class RouteCredentialsNotifier extends Notifier<List<Credential>> {
 
   void reload() {
     Stores.credential.dropCache();
-    state = Stores.credential.fetch();
+    final next = Stores.credential.fetch();
+    if (!listEquals(state, next)) state = next;
   }
 
   /// Creates or updates a shared [cred] and refreshes affected servers.
@@ -65,6 +67,9 @@ final routeNodesProvider = NotifierProvider<RouteNodesNotifier, List<Node>>(
 );
 
 class RouteNodesNotifier extends Notifier<List<Node>> {
+  Map<String, String> _pendingVias = const {};
+  Map<String, String> _pendingCreds = const {};
+
   @override
   List<Node> build() {
     final unregister = ref
@@ -73,12 +78,24 @@ class RouteNodesNotifier extends Notifier<List<Node>> {
           if (ref.mounted) reload();
         });
     ref.onDispose(unregister);
+    _pendingVias = Stores.node.allPendingVias();
+    _pendingCreds = Stores.node.allPendingCreds();
     return Stores.node.fetch();
   }
 
   void reload() {
     Stores.node.dropCache();
-    state = Stores.node.fetch();
+    final next = Stores.node.fetch();
+    final nextPendingVias = Stores.node.allPendingVias();
+    final nextPendingCreds = Stores.node.allPendingCreds();
+    final changed =
+        !listEquals(state, next) ||
+        !mapEquals(_pendingVias, nextPendingVias) ||
+        !mapEquals(_pendingCreds, nextPendingCreds);
+    if (!changed) return;
+    _pendingVias = nextPendingVias;
+    _pendingCreds = nextPendingCreds;
+    state = next;
   }
 
   /// Creates or updates a shared [node] and refreshes affected servers.
@@ -121,6 +138,8 @@ class RouteNodesNotifier extends Notifier<List<Node>> {
     } else {
       Stores.node.update(existing, node);
     }
+    _pendingVias = Stores.node.allPendingVias();
+    _pendingCreds = Stores.node.allPendingCreds();
     state = Stores.node.fetch();
     final effectiveChanged =
         existing != null &&
@@ -309,6 +328,8 @@ class RouteNodesNotifier extends Notifier<List<Node>> {
   void delete(String id) {
     Stores.node.deleteById(id);
     unawaited(ProxyCommandTrust.forget(id));
+    _pendingVias = Stores.node.allPendingVias();
+    _pendingCreds = Stores.node.allPendingCreds();
     state = Stores.node.fetch();
   }
 
@@ -316,6 +337,8 @@ class RouteNodesNotifier extends Notifier<List<Node>> {
   /// transaction.
   Node promote(String nodeId, {Map<String, String> names = const {}}) {
     final promoted = Stores.node.promoteToShared(nodeId, names: names);
+    _pendingVias = Stores.node.allPendingVias();
+    _pendingCreds = Stores.node.allPendingCreds();
     state = Stores.node.fetch();
     ref.read(routeCredentialsProvider.notifier).reload();
     unawaited(

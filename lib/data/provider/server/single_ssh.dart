@@ -171,6 +171,8 @@ mixin _SshStatus on _ScriptStatus {
             KeyboardInteractiveAuth.handle(
               server,
               request,
+              fallbackPassword:
+                  SpiRouteQuery.primarySshCredentialOf(server)?.pwd,
               onInteractionRequired: interactive
                   ? null
                   : () => keyboardInteractiveRequested = true,
@@ -316,7 +318,11 @@ mixin _SshStatus on _ScriptStatus {
     final client = state.client!;
     try {
       if (!_systemDetected) {
-        final detected = await SystemDetector.detect(client, spi);
+        final detected = await SystemDetector.detect(
+          client,
+          spi,
+          displayAddr: SpiRouteQuery.displayAddrOf(spi),
+        );
         if (!_isRefreshCurrent(operation, spi) || !identical(state.client, client)) {
           return const _RefreshStopped();
         }

@@ -335,11 +335,13 @@ extension _Actions on _SshDiscoveryViewState {
         server.spi.copyWith(
           createdAt: DateTime.now().millisecondsSinceEpoch,
         ),
-        ownedCredentials: server.credentials,
-        ownedNodes: server.nodes,
-        pendingTailscaleNodes: {
-          for (final n in server.sharedTailscaleNodes) n.id: n,
-        },
+        routes: OwnedRouteCommit(
+          credentials: server.credentials,
+          nodes: server.nodes,
+          pendingTailscaleNodes: {
+            for (final n in server.sharedTailscaleNodes) n.id: n,
+          },
+        ),
         autoRefresh: autoRefresh,
       );
       return true;
@@ -366,7 +368,7 @@ extension _Actions on _SshDiscoveryViewState {
           name: Platform.localHostname,
           routes: [ServerRoute(nodeId: local.id)],
         ).withJoinTimestamp(),
-        ownedNodes: [local],
+        routes: OwnedRouteCommit(nodes: [local]),
       );
       return true;
     } catch (e, s) {

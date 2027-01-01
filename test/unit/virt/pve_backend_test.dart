@@ -19,6 +19,7 @@ import 'package:server_box/core/ssh/local_tunnel.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -1093,30 +1094,32 @@ void main() {
               ServerRoute(nodeId: sshNodeId, enabled: false),
             ],
           ),
-          credentials: const [
-            route.MonitorCredential(id: monCredId, ownerServerId: serverId),
-            route.SshCredential(
-              id: sshCredId,
-              ownerServerId: serverId,
-              user: 'ops',
-              pwd: 'parked-ssh-password',
-            ),
-          ],
-          nodes: [
-            MonitorNode(
-              id: monNodeId,
-              ownerServerId: serverId,
-              url: Uri.parse('https://10.0.0.8:3770'),
-              credentialId: monCredId,
-            ),
-            const SshNode(
-              id: sshNodeId,
-              ownerServerId: serverId,
-              host: '10.0.0.8',
-              port: 22,
-              credentialId: sshCredId,
-            ),
-          ],
+          commit: OwnedRouteCommit(
+            credentials: const [
+              route.MonitorCredential(id: monCredId, ownerServerId: serverId),
+              route.SshCredential(
+                id: sshCredId,
+                ownerServerId: serverId,
+                user: 'ops',
+                pwd: 'parked-ssh-password',
+              ),
+            ],
+            nodes: [
+              MonitorNode(
+                id: monNodeId,
+                ownerServerId: serverId,
+                url: Uri.parse('https://10.0.0.8:3770'),
+                credentialId: monCredId,
+              ),
+              const SshNode(
+                id: sshNodeId,
+                ownerServerId: serverId,
+                host: '10.0.0.8',
+                port: 22,
+                credentialId: sshCredId,
+              ),
+            ],
+          ),
         );
 
         final spi = Stores.server.fetchOneRaw(serverId)!;
@@ -1156,36 +1159,38 @@ void main() {
               ServerRoute(nodeId: enabledNodeId, enabled: true),
             ],
           ),
-          credentials: const [
-            route.SshCredential(
-              id: disabledCredId,
-              ownerServerId: serverId,
-              user: 'old-user',
-              pwd: 'old-password',
-            ),
-            route.SshCredential(
-              id: enabledCredId,
-              ownerServerId: serverId,
-              user: 'active-user',
-              pwd: 'active-password',
-            ),
-          ],
-          nodes: const [
-            SshNode(
-              id: disabledNodeId,
-              ownerServerId: serverId,
-              host: '10.0.0.9',
-              port: 22,
-              credentialId: disabledCredId,
-            ),
-            SshNode(
-              id: enabledNodeId,
-              ownerServerId: serverId,
-              host: '10.0.0.10',
-              port: 22,
-              credentialId: enabledCredId,
-            ),
-          ],
+          commit: OwnedRouteCommit(
+            credentials: const [
+              route.SshCredential(
+                id: disabledCredId,
+                ownerServerId: serverId,
+                user: 'old-user',
+                pwd: 'old-password',
+              ),
+              route.SshCredential(
+                id: enabledCredId,
+                ownerServerId: serverId,
+                user: 'active-user',
+                pwd: 'active-password',
+              ),
+            ],
+            nodes: const [
+              SshNode(
+                id: disabledNodeId,
+                ownerServerId: serverId,
+                host: '10.0.0.9',
+                port: 22,
+                credentialId: disabledCredId,
+              ),
+              SshNode(
+                id: enabledNodeId,
+                ownerServerId: serverId,
+                host: '10.0.0.10',
+                port: 22,
+                credentialId: enabledCredId,
+              ),
+            ],
+          ),
         );
 
         final spi = Stores.server.fetchOneRaw(serverId)!;
@@ -1224,36 +1229,38 @@ void main() {
               ServerRoute(nodeId: liveNodeId, enabled: false),
             ],
           ),
-          credentials: const [
-            route.SshCredential(
-              id: heldCredId,
-              ownerServerId: serverId,
-              user: 'held-user',
-              pwd: 'held-password',
-            ),
-            route.SshCredential(
-              id: liveCredId,
-              ownerServerId: serverId,
-              user: 'fallback-user',
-              pwd: 'fallback-password',
-            ),
-          ],
-          nodes: const [
-            SshNode(
-              id: heldNodeId,
-              ownerServerId: serverId,
-              host: '10.0.0.11',
-              port: 22,
-              credentialId: heldCredId,
-            ),
-            SshNode(
-              id: liveNodeId,
-              ownerServerId: serverId,
-              host: '10.0.0.12',
-              port: 22,
-              credentialId: liveCredId,
-            ),
-          ],
+          commit: OwnedRouteCommit(
+            credentials: const [
+              route.SshCredential(
+                id: heldCredId,
+                ownerServerId: serverId,
+                user: 'held-user',
+                pwd: 'held-password',
+              ),
+              route.SshCredential(
+                id: liveCredId,
+                ownerServerId: serverId,
+                user: 'fallback-user',
+                pwd: 'fallback-password',
+              ),
+            ],
+            nodes: const [
+              SshNode(
+                id: heldNodeId,
+                ownerServerId: serverId,
+                host: '10.0.0.11',
+                port: 22,
+                credentialId: heldCredId,
+              ),
+              SshNode(
+                id: liveNodeId,
+                ownerServerId: serverId,
+                host: '10.0.0.12',
+                port: 22,
+                credentialId: liveCredId,
+              ),
+            ],
+          ),
         );
         HeldRows.markHeld(Stores.credential.db, 'credential', heldCredId);
         Stores.credential.dropCache();

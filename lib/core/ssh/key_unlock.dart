@@ -12,6 +12,9 @@ import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
 
+export 'package:server_box/core/ssh/noninteractive.dart'
+    show PrivateKeyChangedException;
+
 /// Asks for a key's passphrase and answers with it, or null if the person
 /// declined. Throws when it cannot ask at all. Closes itself once [withdrawn]
 /// is cancelled: no one is waiting for the answer any more.
@@ -21,17 +24,6 @@ typedef PassphrasePrompt =
       required bool retry,
       required DialCancel withdrawn,
     });
-
-/// Thrown when a key's stored material or generation changed while a caller
-/// was waiting to unlock an obsolete PEM revision.
-final class PrivateKeyChangedException implements Exception {
-  const PrivateKeyChangedException(this.cacheKey);
-
-  final String cacheKey;
-
-  @override
-  String toString() => 'PrivateKeyChangedException($cacheKey)';
-}
 
 /// Opening a private key that is stored encrypted.
 ///

@@ -8,6 +8,7 @@ import 'package:server_box/data/model/bmc/bmc_target.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/custom.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/snippet.dart';
@@ -70,8 +71,10 @@ void main() {
 
   void saveFixture(RouteServerFixture fx) => store.saveWithOwned(
     fx.spi,
-    credentials: fx.credentials,
-    nodes: fx.nodes,
+    commit: OwnedRouteCommit(
+      credentials: fx.credentials,
+      nodes: fx.nodes,
+    ),
   );
 
   test('a record survives the round trip through six tables', () {
@@ -503,8 +506,10 @@ void main() {
           sshFx.spi.copyWith(
             routes: [...sshFx.spi.routes, ServerRoute(nodeId: monNode.id)],
           ),
-          credentials: [...sshFx.credentials, monCred],
-          nodes: [...sshFx.nodes, monNode],
+          commit: OwnedRouteCommit(
+            credentials: [...sshFx.credentials, monCred],
+            nodes: [...sshFx.nodes, monNode],
+          ),
         );
 
         final dependents = ServerDependents.of(SqliteDb.instance, 'srv-poly');
@@ -559,8 +564,10 @@ void main() {
           sshFx.spi.copyWith(
             routes: [...sshFx.spi.routes, ServerRoute(nodeId: monNode.id)],
           ),
-          credentials: [...sshFx.credentials, monCred],
-          nodes: [...sshFx.nodes, monNode],
+          commit: OwnedRouteCommit(
+            credentials: [...sshFx.credentials, monCred],
+            nodes: [...sshFx.nodes, monNode],
+          ),
         );
 
         PendingRefs.setPendingNode(SqliteDb.instance, 'ts-ssh-node', {

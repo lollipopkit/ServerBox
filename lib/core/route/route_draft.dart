@@ -188,6 +188,45 @@ final class RouteDraftState {
     if (pendingTailscaleNodes.isEmpty) {
       return (draft: this, keyRemap: const {});
     }
+    final rekeyed = rekeyPendingTailscaleEntries(
+      storeNodes: storeNodes,
+      ownedNodes: ownedNodes,
+      pendingTailscaleNodes: pendingTailscaleNodes,
+    );
+    if (rekeyed.keyRemap.isEmpty &&
+        rekeyed.pendingTailscaleNodes.length == pendingTailscaleNodes.length) {
+      return (draft: this, keyRemap: const {});
+    }
+    return (
+      draft: copyWith(
+        ownedNodes: rekeyed.ownedNodes,
+        pendingTailscaleNodes: rekeyed.pendingTailscaleNodes,
+      ),
+      keyRemap: rekeyed.keyRemap,
+    );
+  }
+
+  /// Re-keys any entry in [pendingTailscaleNodes] whose key collides with a
+  /// non-matching node in [storeNodes] or [ownedNodes] to a collision-free
+  /// `__pending_ts_<accountId>` alias and remaps all [ownedNodes] `via`
+  /// references to match.
+  static ({
+    Map<String, Node> ownedNodes,
+    Map<String, TailscaleNode> pendingTailscaleNodes,
+    Map<String, String> keyRemap,
+  })
+  rekeyPendingTailscaleEntries({
+    required Map<String, Node> storeNodes,
+    required Map<String, Node> ownedNodes,
+    required Map<String, TailscaleNode> pendingTailscaleNodes,
+  }) {
+    if (pendingTailscaleNodes.isEmpty) {
+      return (
+        ownedNodes: ownedNodes,
+        pendingTailscaleNodes: pendingTailscaleNodes,
+        keyRemap: const {},
+      );
+    }
     final occupied = <String, Node>{...storeNodes, ...ownedNodes};
     final nextPending = <String, TailscaleNode>{};
     final remap = <String, String>{};
@@ -217,20 +256,15 @@ final class RouteDraftState {
         remap[e.key] = aliasId;
       }
     }
-    if (remap.isEmpty && nextPending.length == pendingTailscaleNodes.length) {
-      return (draft: this, keyRemap: const {});
-    }
     final nextOwned = remap.isEmpty
         ? ownedNodes
         : {
             for (final e in ownedNodes.entries)
-              e.key: _remapVia(e.value, remap),
+              e.key: e.value.withRemappedVia(remap),
           };
     return (
-      draft: copyWith(
-        ownedNodes: nextOwned,
-        pendingTailscaleNodes: nextPending,
-      ),
+      ownedNodes: nextOwned,
+      pendingTailscaleNodes: nextPending,
       keyRemap: remap,
     );
   }
@@ -251,21 +285,56 @@ final class RouteDraftState {
     return candidate;
   }
 
-  static Node _remapVia(Node node, Map<String, String> remap) {
-    final via = node.via;
-    if (via == null) return node;
-    final mapped = remap[via];
-    if (mapped == null) return node;
-    return switch (node) {
-      SshNode n => n.copyWith(via: () => mapped),
-      MonitorNode n => n.copyWith(via: () => mapped),
-      ProxyNode n => n.copyWith(via: () => mapped),
-      TailscaleNode() ||
-      TailcatNode() ||
-      CommandNode() ||
-      CloudflareNode() ||
-      LocalNode() => node,
-    };
+  /// Builds a [RoutePlanner] overlaying uncommitted owned route objects onto
+  /// [basePlanner], re-keying colliding pending Tailscale entries and clearing
+  /// superseded `pendingNodeVias`.
+  static RoutePlanner buildOverlayPlanner({
+    required String serverId,
+    required RoutePlanner basePlanner,
+    required Iterable<rc.Credential> ownedCredentials,
+    required Iterable<Node> ownedNodes,
+    Map<String, TailscaleNode> pendingTailscaleNodes = const {},
+    Set<String> clearedPendingViaNodeIds = const {},
+    Map<String, Set<String>>? tailscalePeersByAccountId,
+  }) {
+    final ownedNodesById = {for (final n in ownedNodes) n.id: n};
+    final nodesById = Map<String, Node>.from(basePlanner.nodesById)
+      ..removeWhere((_, n) => n.ownerServerId == serverId);
+    final rekeyed = rekeyPendingTailscaleEntries(
+      storeNodes: nodesById,
+      ownedNodes: ownedNodesById,
+      pendingTailscaleNodes: pendingTailscaleNodes,
+    );
+    nodesById
+      ..addAll(rekeyed.pendingTailscaleNodes)
+      ..addAll(rekeyed.ownedNodes);
+
+    final pendingVias = Map<String, String>.from(basePlanner.pendingNodeVias);
+    for (final entry in rekeyed.ownedNodes.entries) {
+      if (entry.value.via != null ||
+          clearedPendingViaNodeIds.contains(entry.key)) {
+        pendingVias.remove(entry.key);
+      }
+    }
+
+    final credsById = Map<String, rc.Credential>.from(
+      basePlanner.credentialsById,
+    )..removeWhere((_, c) => c.ownerServerId == serverId);
+    for (final c in ownedCredentials) {
+      credsById[c.id] = c;
+    }
+
+    return RoutePlanner(
+      nodesById: nodesById,
+      credentialsById: credsById,
+      tailscaleAccountsById: basePlanner.tailscaleAccountsById,
+      heldNodeIds: basePlanner.heldNodeIds,
+      heldCredentialIds: basePlanner.heldCredentialIds,
+      heldTailscaleAccountIds: basePlanner.heldTailscaleAccountIds,
+      pendingNodeVias: pendingVias,
+      pendingNodeCreds: basePlanner.pendingNodeCreds,
+      tailscalePeersByAccountId: tailscalePeersByAccountId,
+    );
   }
 
   /// Deterministic snapshot of the upstream hop chain starting at [viaNodeId],
@@ -308,31 +377,15 @@ final class RouteDraftState {
     required String serverId,
     required RoutePlanner basePlanner,
     Map<String, Set<String>>? tailscalePeersByAccountId,
-  }) {
-    final merged = mergedMaps(
-      serverId: serverId,
-      storeNodes: basePlanner.nodesById,
-      storeCreds: basePlanner.credentialsById,
-    );
-    final pendingVias = Map<String, String>.from(basePlanner.pendingNodeVias);
-    for (final entry in ownedNodes.entries) {
-      if (entry.value.via != null ||
-          clearedPendingViaNodeIds.contains(entry.key)) {
-        pendingVias.remove(entry.key);
-      }
-    }
-    return RoutePlanner(
-      nodesById: merged.nodesById,
-      credentialsById: merged.credsById,
-      tailscaleAccountsById: basePlanner.tailscaleAccountsById,
-      heldNodeIds: basePlanner.heldNodeIds,
-      heldCredentialIds: basePlanner.heldCredentialIds,
-      heldTailscaleAccountIds: basePlanner.heldTailscaleAccountIds,
-      pendingNodeVias: pendingVias,
-      pendingNodeCreds: basePlanner.pendingNodeCreds,
-      tailscalePeersByAccountId: tailscalePeersByAccountId,
-    );
-  }
+  }) => buildOverlayPlanner(
+    serverId: serverId,
+    basePlanner: basePlanner,
+    ownedCredentials: ownedCredentials.values,
+    ownedNodes: ownedNodes.values,
+    pendingTailscaleNodes: pendingTailscaleNodes,
+    clearedPendingViaNodeIds: clearedPendingViaNodeIds,
+    tailscalePeersByAccountId: tailscalePeersByAccountId,
+  );
 
   /// Returns only owned objects still reachable from [routes], pruning stale
   /// draft nodes/credentials before validation and persistence.

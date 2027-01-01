@@ -8,6 +8,7 @@ import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/bmc/bmc_cfg.dart';
 import 'package:server_box/data/model/route/credential.dart' as rc;
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -314,22 +315,16 @@ final class _PersistingServersNotifier extends ServersNotifier {
   Future<void> save(
     Spi? old,
     Spi spi, {
-    Map<String, rc.Credential>? expectedOwnedCredentials,
-    Map<String, Node>? expectedOwnedNodes,
-    List<rc.Credential>? ownedCredentials,
-    List<Node>? ownedNodes,
-    Map<String, TailscaleNode> pendingTailscaleNodes = const {},
-    Set<String> clearedPendingViaNodeIds = const {},
-    PveConfig? pve,
-    BmcCfg? bmc,
-    String? sudoPassword,
-    bool updateSudoPassword = false,
+    OwnedRouteCommit? routes,
+    PveConfig? Function()? pve,
+    BmcCfg? Function()? bmc,
+    String? Function()? sudoPassword,
     bool autoRefresh = true,
   }) async {
     _onUpdate((
       spi: spi,
-      nodes: ownedNodes ?? const <Node>[],
-      credentials: ownedCredentials ?? const <rc.Credential>[],
+      nodes: routes?.nodes ?? const <Node>[],
+      credentials: routes?.credentials ?? const <rc.Credential>[],
     ));
   }
 }

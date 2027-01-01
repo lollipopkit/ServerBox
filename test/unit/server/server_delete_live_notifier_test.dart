@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
@@ -102,18 +103,20 @@ void main() {
         name: 'Bastion',
         routes: [ServerRoute(nodeId: 'n-b')],
       ),
-      credentials: const [
-        route.SshCredential(id: 'c-b', ownerServerId: 'bastion', user: 'root'),
-      ],
-      nodes: const [
-        SshNode(
-          id: 'n-b',
-          ownerServerId: 'bastion',
-          host: '10.0.0.1',
-          port: 22,
-          credentialId: 'c-b',
-        ),
-      ],
+      commit: OwnedRouteCommit(
+        credentials: const [
+          route.SshCredential(id: 'c-b', ownerServerId: 'bastion', user: 'root'),
+        ],
+        nodes: const [
+          SshNode(
+            id: 'n-b',
+            ownerServerId: 'bastion',
+            host: '10.0.0.1',
+            port: 22,
+            credentialId: 'c-b',
+          ),
+        ],
+      ),
     );
     Stores.server.saveWithOwned(
       const Spi(
@@ -121,19 +124,21 @@ void main() {
         name: 'Dependent',
         routes: [ServerRoute(nodeId: 'n-d')],
       ),
-      credentials: const [
-        route.SshCredential(id: 'c-d', ownerServerId: 'dependent', user: 'root'),
-      ],
-      nodes: const [
-        SshNode(
-          id: 'n-d',
-          ownerServerId: 'dependent',
-          host: '10.0.0.2',
-          port: 22,
-          credentialId: 'c-d',
-          via: 'n-b',
-        ),
-      ],
+      commit: OwnedRouteCommit(
+        credentials: const [
+          route.SshCredential(id: 'c-d', ownerServerId: 'dependent', user: 'root'),
+        ],
+        nodes: const [
+          SshNode(
+            id: 'n-d',
+            ownerServerId: 'dependent',
+            host: '10.0.0.2',
+            port: 22,
+            credentialId: 'c-d',
+            via: 'n-b',
+          ),
+        ],
+      ),
     );
 
     final container = ProviderContainer();

@@ -512,22 +512,23 @@ extension _SaveActions on _ServerEditPageState {
       await ref.read(serversProvider.notifier).save(
         spi,
         nextSpi,
-        expectedOwnedCredentials: _initialOwnedCredentials,
-        expectedOwnedNodes: _initialOwnedNodes,
-        ownedCredentials: ownedCredentials,
-        ownedNodes: ownedNodes,
-        pendingTailscaleNodes: pendingTailscaleNodes,
-        clearedPendingViaNodeIds: clearedPendingViaNodeIds,
-        pve: PveSectionState.keepPinFor(
+        routes: OwnedRouteCommit(
+          expectedCredentials: _initialOwnedCredentials,
+          expectedNodes: _initialOwnedNodes,
+          credentials: ownedCredentials,
+          nodes: ownedNodes,
+          pendingTailscaleNodes: pendingTailscaleNodes,
+          clearedPendingViaNodeIds: clearedPendingViaNodeIds,
+        ),
+        pve: () => PveSectionState.keepPinFor(
           pve,
           oldSpi: spi,
           nextSpi: nextSpi,
           oldNodes: oldNodes,
           nextNodes: nextNodes,
         ),
-        bmc: bmc,
-        sudoPassword: sudoPassword,
-        updateSudoPassword: updateSudoPassword,
+        bmc: () => bmc,
+        sudoPassword: updateSudoPassword ? () => sudoPassword : null,
       );
       if (updateSudoPassword && _pendingSudoPassword == sudoPassword) {
         _sudoPasswordDirty = false;

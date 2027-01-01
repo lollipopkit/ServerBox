@@ -224,29 +224,24 @@ final class TailscaleManager {
         message: 'Userspace Tailscale is unavailable in this build',
       );
     }
+    final trimmedId = account.id.trim();
     final activeToken =
         scopedRouteToken ?? currentTailscaleScopedRouteToken(account.id);
     final hasScopedRoute = scopedRouteAccount(account.id, activeToken) != null;
-    if (hasScopedRoute) {
-      final live = _handles[account.id] ?? _engine.lookupNode(account.id);
-      if (live > 0) return live;
-      // Never wait on `_closing` (which may be awaiting this committing
-      // transfer's `settled`) or reopen a deleted account if its live handle
-      // is already gone.
-      if (_deletedAccountIds.contains(account.id.trim())) {
-        throw TailscaleErr(
-          type: TailscaleErrType.accountNotFound,
-          message: 'Tailscale account was deleted: ${account.id}',
-        );
-      }
-    }
     final dirName = _accountDirName(account.id);
     while (true) {
+      if (hasScopedRoute) {
+        final live = _handles[account.id] ?? _engine.lookupNode(account.id);
+        final running = _knownAccounts[account.id];
+        if (live > 0 &&
+            (running == null || running.sameConnectionConfigAs(account))) {
+          return live;
+        }
+      }
       // Reject deleted accounts immediately before waiting on any close
       // barrier (which may be waiting for a committing transfer to finish),
-      // unless this call carries an explicit scoped route token for a
-      // committing transfer.
-      if (!hasScopedRoute && _deletedAccountIds.contains(account.id.trim())) {
+      // and never reopen a deleted account once its live handle is gone.
+      if (_deletedAccountIds.contains(trimmedId)) {
         throw TailscaleErr(
           type: TailscaleErrType.accountNotFound,
           message: 'Tailscale account was deleted: ${account.id}',
@@ -256,10 +251,6 @@ final class TailscaleManager {
       // pick up a transient handle being closed or logged out.
       final closing = _closing[account.id] ?? _closing[dirName];
       if (closing != null) {
-        if (hasScopedRoute) {
-          final live = _handles[account.id] ?? _engine.lookupNode(account.id);
-          if (live > 0) return live;
-        }
         await closing.catchError((Object _) {});
         continue;
       }
@@ -291,9 +282,8 @@ final class TailscaleManager {
     final epoch = _epochs[account.id] ?? 0;
     bool isStillCurrent() =>
         (_epochs[account.id] ?? 0) == epoch &&
-        (hasScopedRoute ||
-            (!_deletedAccountIds.contains(account.id.trim()) &&
-                !_isStaleConfig(account)));
+        !_deletedAccountIds.contains(trimmedId) &&
+        (hasScopedRoute || !_isStaleConfig(account));
     // The settings this open runs with, so a concurrent caller with the same
     // ones joins it instead of restarting it.
     _knownAccounts[account.id] = account;
@@ -571,7 +561,7 @@ final class TailscaleManager {
     }
     final parsed = TailscaleTailnetStatus.fromFfi(item);
     if ((_epochs[account.id] ?? 0) == epoch &&
-        !_deletedAccountIds.contains(account.id)) {
+        !_deletedAccountIds.contains(account.id.trim())) {
       _cachedStatus[account.id] = parsed;
       _cachedStatusAt[account.id] = DateTime.now();
     }
@@ -584,7 +574,8 @@ final class TailscaleManager {
     TailscaleAccount account, {
     required Duration timeout,
   }) async {
-    if (_deletedAccountIds.contains(account.id) ||
+    final trimmedId = account.id.trim();
+    if (_deletedAccountIds.contains(trimmedId) ||
         _closing.containsKey(account.id)) {
       return null;
     }
@@ -596,7 +587,7 @@ final class TailscaleManager {
       final item = (_statusParser ?? _parseStatus)(raw);
       final parsed = TailscaleTailnetStatus.fromFfi(item);
       if ((_epochs[account.id] ?? 0) != epoch ||
-          _deletedAccountIds.contains(account.id) ||
+          _deletedAccountIds.contains(trimmedId) ||
           _closing.containsKey(account.id)) {
         return null;
       }
@@ -624,7 +615,8 @@ final class TailscaleManager {
     final out = <String, Set<String>>{};
     final toFetch = <TailscaleAccount>[];
     for (final acc in requested) {
-      if (_deletedAccountIds.contains(acc.id) || _closing.containsKey(acc.id)) {
+      if (_deletedAccountIds.contains(acc.id.trim()) ||
+          _closing.containsKey(acc.id)) {
         continue;
       }
       final cached = _cachedStatus[acc.id];
@@ -652,7 +644,8 @@ final class TailscaleManager {
       // Revalidate every collected entry against current lifecycle state so
       // an account deleted or disconnected during the wait is dropped.
       out.removeWhere((id, _) {
-        if (_deletedAccountIds.contains(id) || _closing.containsKey(id)) {
+        if (_deletedAccountIds.contains(id.trim()) ||
+            _closing.containsKey(id)) {
           return true;
         }
         if ((_epochs[id] ?? 0) != (snapshotEpochs[id] ?? 0)) return true;

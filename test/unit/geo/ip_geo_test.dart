@@ -7,6 +7,7 @@ import 'package:server_box/core/service/geo_data.dart';
 import 'package:server_box/core/service/ip_geo.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/custom.dart';
 import 'package:server_box/data/model/server/geo.dart';
 import 'package:server_box/data/model/server/geo_source.dart';
@@ -587,7 +588,7 @@ void main() {
           routes.add(ServerRoute(nodeId: monNode.id));
         }
         final spi = Spi(id: id, name: name, routes: routes);
-        Stores.server.saveWithOwned(spi, credentials: creds, nodes: nodes);
+        Stores.server.saveWithOwned(spi, commit: OwnedRouteCommit(credentials: creds, nodes: nodes));
         return spi;
       }
 

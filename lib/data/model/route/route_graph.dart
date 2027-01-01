@@ -127,6 +127,27 @@ final class RouteValidationException implements Exception {
       'RouteValidationException(${errors.map((e) => e.kind.name).join(', ')})';
 }
 
+/// Immutable commit payload for a server's owned route objects, optimistic
+/// concurrency expectations, lazy shared Tailscale nodes, and explicitly
+/// cleared pending `via` references.
+final class OwnedRouteCommit {
+  const OwnedRouteCommit({
+    this.expectedCredentials,
+    this.expectedNodes,
+    this.credentials = const [],
+    this.nodes = const [],
+    this.pendingTailscaleNodes = const {},
+    this.clearedPendingViaNodeIds = const {},
+  });
+
+  final Map<String, Credential>? expectedCredentials;
+  final Map<String, Node>? expectedNodes;
+  final List<Credential> credentials;
+  final List<Node> nodes;
+  final Map<String, TailscaleNode> pendingTailscaleNodes;
+  final Set<String> clearedPendingViaNodeIds;
+}
+
 /// One resolved candidate chain for dialing a destination, ordered from the
 /// destination node back toward this device (`chain.first == destination`).
 final class RouteCandidate {

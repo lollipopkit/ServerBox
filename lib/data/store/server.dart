@@ -6,6 +6,7 @@ import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/custom.dart';
 import 'package:server_box/data/model/server/geo.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -328,9 +329,10 @@ class ServerStore extends EntityStore<Spi> {
 
   // ---- Write & atomic save ----
 
-  /// Atomically writes [spi] together with its owned [credentials] and [nodes],
-  /// then deletes any previously owned nodes/credentials of [spi.id] that are
-  /// no longer referenced (each removed owned object gets its own tombstone).
+  /// Atomically writes [spi] together with its owned [commit] credentials and
+  /// nodes, then deletes any previously owned nodes/credentials of [spi.id]
+  /// that are no longer referenced (each removed owned object gets its own
+  /// tombstone).
   ///
   /// When [old] is provided, checks for concurrent modifications against the
   /// stored server before writing. Set [insideTransaction] when the caller
@@ -339,14 +341,9 @@ class ServerStore extends EntityStore<Spi> {
   void saveWithOwned(
     Spi spi, {
     Spi? old,
-    Map<String, Credential>? expectedOwnedCredentials,
-    Map<String, Node>? expectedOwnedNodes,
-    List<Credential> credentials = const [],
-    List<Node> nodes = const [],
-    Map<String, TailscaleNode> pendingTailscaleNodes = const {},
+    OwnedRouteCommit commit = const OwnedRouteCommit(),
     List<Node> deferredPendingNodes = const [],
     List<PendingViaRef> pendingViaRefs = const [],
-    Set<String> clearedPendingViaNodeIds = const {},
     bool strict = true,
     bool insideTransaction = false,
   }) {
@@ -361,19 +358,16 @@ class ServerStore extends EntityStore<Spi> {
           _requireStored(old);
           _requireStoredOwned(
             old.id,
-            expectedCredentials: expectedOwnedCredentials,
-            expectedNodes: expectedOwnedNodes,
+            expectedCredentials: commit.expectedCredentials,
+            expectedNodes: commit.expectedNodes,
           );
         }
         final at = SyncClock.now();
         _writeWithOwnedInTx(
           spi,
-          credentials: credentials,
-          nodes: nodes,
-          pendingTailscaleNodes: pendingTailscaleNodes,
+          commit: commit,
           deferredPendingNodes: deferredPendingNodes,
           pendingViaRefs: pendingViaRefs,
-          clearedPendingViaNodeIds: clearedPendingViaNodeIds,
           strict: strict,
           at: at,
         );
@@ -393,15 +387,16 @@ class ServerStore extends EntityStore<Spi> {
 
   void _writeWithOwnedInTx(
     Spi spi, {
-    required List<Credential> credentials,
-    required List<Node> nodes,
-    Map<String, TailscaleNode> pendingTailscaleNodes = const {},
+    required OwnedRouteCommit commit,
     List<Node> deferredPendingNodes = const [],
     List<PendingViaRef> pendingViaRefs = const [],
-    Set<String> clearedPendingViaNodeIds = const {},
     required bool strict,
     required int at,
   }) {
+    final credentials = commit.credentials;
+    final nodes = commit.nodes;
+    final pendingTailscaleNodes = commit.pendingTailscaleNodes;
+    final clearedPendingViaNodeIds = commit.clearedPendingViaNodeIds;
     for (final c in credentials) {
       if (c.ownerServerId != spi.id) {
         throw ArgumentError.value(
@@ -458,7 +453,7 @@ class ServerStore extends EntityStore<Spi> {
       }
       if (remap.isNotEmpty) {
         effectiveNodes = [
-          for (final n in nodes) _remapOwnedNodeVia(n, remap),
+          for (final n in nodes) n.withRemappedVia(remap),
         ];
       }
     }
@@ -533,23 +528,6 @@ class ServerStore extends EntityStore<Spi> {
         _scheduleDropMonitorDevices(monitorNodes);
       });
     }
-  }
-
-  static Node _remapOwnedNodeVia(Node node, Map<String, String> remap) {
-    final via = node.via;
-    if (via == null) return node;
-    final mapped = remap[via];
-    if (mapped == null) return node;
-    return switch (node) {
-      SshNode n => n.copyWith(via: () => mapped),
-      MonitorNode n => n.copyWith(via: () => mapped),
-      ProxyNode n => n.copyWith(via: () => mapped),
-      TailscaleNode() ||
-      TailcatNode() ||
-      CommandNode() ||
-      CloudflareNode() ||
-      LocalNode() => node,
-    };
   }
 
   @override
@@ -1768,26 +1746,15 @@ class ServerStore extends EntityStore<Spi> {
   void rename(
     Spi old,
     Spi replacement, {
-    Map<String, Credential>? expectedOwnedCredentials,
-    Map<String, Node>? expectedOwnedNodes,
-    List<Credential>? ownedCredentials,
-    List<Node>? ownedNodes,
-    Map<String, TailscaleNode> pendingTailscaleNodes = const {},
-    Set<String> clearedPendingViaNodeIds = const {},
+    OwnedRouteCommit? routes,
     bool insideTransaction = false,
   }) {
-    final isRouteSave = ownedCredentials != null || ownedNodes != null;
     if (old.id == replacement.id) {
-      if (isRouteSave) {
+      if (routes != null) {
         saveWithOwned(
           replacement,
           old: old,
-          expectedOwnedCredentials: expectedOwnedCredentials,
-          expectedOwnedNodes: expectedOwnedNodes,
-          credentials: ownedCredentials ?? const [],
-          nodes: ownedNodes ?? const [],
-          pendingTailscaleNodes: pendingTailscaleNodes,
-          clearedPendingViaNodeIds: clearedPendingViaNodeIds,
+          commit: routes,
           insideTransaction: insideTransaction,
         );
       } else {
@@ -1833,8 +1800,8 @@ class ServerStore extends EntityStore<Spi> {
         _requireStored(old);
         _requireStoredOwned(
           old.id,
-          expectedCredentials: expectedOwnedCredentials,
-          expectedNodes: expectedOwnedNodes,
+          expectedCredentials: routes?.expectedCredentials,
+          expectedNodes: routes?.expectedNodes,
         );
         final at = SyncClock.now();
         final nodeSync = SyncedTable('node');
@@ -1904,13 +1871,10 @@ class ServerStore extends EntityStore<Spi> {
 
         final sshNodesBeforeWrite = sshNodeAddressesOf(replacement.id);
 
-        if (isRouteSave) {
+        if (routes != null) {
           _writeWithOwnedInTx(
             replacement,
-            credentials: ownedCredentials ?? const [],
-            nodes: ownedNodes ?? const [],
-            pendingTailscaleNodes: pendingTailscaleNodes,
-            clearedPendingViaNodeIds: clearedPendingViaNodeIds,
+            commit: routes,
             strict: true,
             at: at,
           );

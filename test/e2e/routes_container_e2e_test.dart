@@ -24,6 +24,7 @@ import 'package:server_box/core/tailscale/manager.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/host_cert_authority.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -502,8 +503,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           spiS6,
-          credentials: [credS6],
-          nodes: [rEdge, rTs],
+          commit: OwnedRouteCommit(
+            credentials: [credS6],
+            nodes: [rEdge, rTs],
+          ),
         );
         pinKey(rEdge.id, env.privateTargetFp);
         pinKey(rTs.id, env.privateTargetFp);
@@ -687,8 +690,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           raceSpi,
-          credentials: [cred],
-          nodes: [slowTsRoute, fastDirectRoute],
+          commit: OwnedRouteCommit(
+            credentials: [cred],
+            nodes: [slowTsRoute, fastDirectRoute],
+          ),
         );
         pinKey(slowTsRoute.id, env.tsPeerAFp);
         pinKey(fastDirectRoute.id, env.bastionFp);
@@ -762,8 +767,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           soSpi,
-          credentials: [credSo],
-          nodes: [tsSoRoute, fallbackDirect],
+          commit: OwnedRouteCommit(
+            credentials: [credSo],
+            nodes: [tsSoRoute, fallbackDirect],
+          ),
         );
         pinKey(fallbackDirect.id, env.bastionFp);
 
@@ -813,8 +820,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           warmSpi,
-          credentials: [warmCred],
-          nodes: [warmRoute],
+          commit: OwnedRouteCommit(
+            credentials: [warmCred],
+            nodes: [warmRoute],
+          ),
         );
         pinKey(warmRoute.id, env.tsPeerBFp);
         expect(await sshHostname(warmSpi), 'ts-peer-b');
@@ -875,8 +884,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           offSpi,
-          credentials: [credOff],
-          nodes: [offlineTsRoute, offlineFallback],
+          commit: OwnedRouteCommit(
+            credentials: [credOff],
+            nodes: [offlineTsRoute, offlineFallback],
+          ),
         );
         pinKey(offlineTsRoute.id, env.tsPeerBFp);
         pinKey(offlineFallback.id, env.bastionFp);
@@ -938,8 +949,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           tcOnlySpi,
-          credentials: [cred],
-          nodes: [tcNode, tcSshNode],
+          commit: OwnedRouteCommit(
+            credentials: [cred],
+            nodes: [tcNode, tcSshNode],
+          ),
         );
 
         // 1. Host certificates MUST NOT be trusted over Tailcat:
@@ -1016,8 +1029,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           dualSpi,
-          credentials: [dualCred],
-          nodes: [dualTcHop, dualTcSsh, dualDirectSsh],
+          commit: OwnedRouteCommit(
+            credentials: [dualCred],
+            nodes: [dualTcHop, dualTcSsh, dualDirectSsh],
+          ),
         );
         // Intentionally do NOT pin any node on dualSpi: dualDirectSsh must be
         // trusted solely via HostCertAuthority (not via sibling pin).
@@ -1085,8 +1100,10 @@ void main() {
         );
         Stores.server.saveWithOwned(
           fbSpi,
-          credentials: [fbCred],
-          nodes: [brokenTcHop, brokenTcSsh, okDirectSsh],
+          commit: OwnedRouteCommit(
+            credentials: [fbCred],
+            nodes: [brokenTcHop, brokenTcSsh, okDirectSsh],
+          ),
         );
 
         var fallbackPrompts = 0;

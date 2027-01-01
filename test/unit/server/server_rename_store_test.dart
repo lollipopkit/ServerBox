@@ -3,6 +3,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' show ChatMeta, LlmStores;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/model/app/error.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/dist.dart';
 import 'package:server_box/data/model/server/port_forward.dart';
 import 'package:server_box/data/model/server/remote_desktop.dart';
@@ -89,13 +90,17 @@ void main() {
     jumpOwner = jumpOwnerFixture.spi;
     servers.saveWithOwned(
       original,
-      credentials: originalFixture.credentials,
-      nodes: originalFixture.nodes,
+      commit: OwnedRouteCommit(
+        credentials: originalFixture.credentials,
+        nodes: originalFixture.nodes,
+      ),
     );
     servers.saveWithOwned(
       jumpOwner,
-      credentials: jumpOwnerFixture.credentials,
-      nodes: jumpOwnerFixture.nodes,
+      commit: OwnedRouteCommit(
+        credentials: jumpOwnerFixture.credentials,
+        nodes: jumpOwnerFixture.nodes,
+      ),
     );
     forwards.put(forward);
     remoteDesktops.put(remoteDesktop);

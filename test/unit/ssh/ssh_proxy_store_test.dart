@@ -756,9 +756,11 @@ void main() {
       final node4 = _primarySshNodeOf('s-order-4')!;
       Stores.server.saveWithOwned(
         fetched4.copyWith(name: 'web-4-direct'),
-        credentials: Stores.credential.fetchOwnedBy('s-order-4'),
-        nodes: Stores.node.fetchOwnedBy('s-order-4'),
-        clearedPendingViaNodeIds: {node4.id},
+        commit: OwnedRouteCommit(
+          credentials: Stores.credential.fetchOwnedBy('s-order-4'),
+          nodes: Stores.node.fetchOwnedBy('s-order-4'),
+          clearedPendingViaNodeIds: {node4.id},
+        ),
       );
       EntityRecords.instance.write([
         (c: 'ssh_proxy', id: remoteProxy4.id, h: h(8), d: remoteProxy4.toJson()),
@@ -1013,9 +1015,11 @@ void main() {
       Stores.server.rename(
         loaded2,
         loaded2.copyWith(id: 'srv-new-2'),
-        ownedCredentials: creds2,
-        ownedNodes: nodes2,
-        clearedPendingViaNodeIds: {node2.id},
+        routes: OwnedRouteCommit(
+          credentials: creds2,
+          nodes: nodes2,
+          clearedPendingViaNodeIds: {node2.id},
+        ),
       );
       expect(_primarySshNodeOf('srv-new-2'), isNotNull);
       expect(_proxyViaOf('srv-new-2'), isNull);
@@ -1061,9 +1065,11 @@ void main() {
       Stores.server.rename(
         loaded3,
         loaded3.copyWith(id: 'srv-new-3'),
-        ownedCredentials: creds3,
-        ownedNodes: nodes3,
-        clearedPendingViaNodeIds: {node3.id},
+        routes: OwnedRouteCommit(
+          credentials: creds3,
+          nodes: nodes3,
+          clearedPendingViaNodeIds: {node3.id},
+        ),
       );
       expect(_proxyViaOf('srv-new-3'), cmdNode.id);
       expect(

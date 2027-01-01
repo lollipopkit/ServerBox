@@ -2,10 +2,25 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:fl_lib/fl_lib.dart';
-import 'package:server_box/core/route/route_dial_service.dart';
+import 'package:server_box/core/monitor/http.dart';
 import 'package:server_box/data/model/server/monitor/monitor_exec_output.dart';
 import 'package:server_box/src/rust/api/detached_run.dart';
 import 'package:server_box/src/rust/api/exec_session.dart' show SudoEntry;
+
+/// Narrow interface over a lazily acquired, failover-capable Monitor client
+/// lease so `core/monitor/` stays decoupled from `core/route/`.
+abstract interface class MonitorClientRunner {
+  String? get currentNodeId;
+
+  Future<T> runOnClient<T>(
+    Future<T> Function(MonitorHttpClient client) action, {
+    void Function(String nodeId)? onNodeId,
+  });
+
+  void dropLease();
+
+  void release();
+}
 
 /// A script run on a server's agent for as long as it takes.
 ///
@@ -21,8 +36,8 @@ class MonitorDetachedRun {
   /// lease.
   MonitorDetachedRun(this._holder, {this.forNode});
 
-  final RouteMonitorHolder _holder;
-  final RouteMonitorHolder Function(String nodeId)? forNode;
+  final MonitorClientRunner _holder;
+  final MonitorClientRunner Function(String nodeId)? forNode;
 
   /// How long the agent may be out of reach before the run is given up.
   static const _giveUpAfter = Duration(minutes: 10);
@@ -61,9 +76,12 @@ class MonitorDetachedRun {
           throw ArgumentError.value('password', 'password', 'sudo password must not contain line breaks or NUL bytes');
         }
       }
-      final started = await _holder.run(
-        (client) => client.exec(detachedRunStartCommand(entry: entry), stdin: '$login$script'),
-        onLease: (lease) => node = lease.route.nodeId,
+      final started = await _holder.runOnClient(
+        (client) => client.exec(
+          detachedRunStartCommand(entry: entry),
+          stdin: '$login$script',
+        ),
+        onNodeId: (nodeId) => node = nodeId,
       );
       run = detachedRunFind(stdout: started.stdout);
       if (run == null) throw const DetachedRunUnavailable();
@@ -123,9 +141,9 @@ class MonitorDetachedRun {
   Future<(DetachedRunPoll?, Object?)> _poll(String run, int offset, String? node) async {
     try {
       String? answering;
-      final MonitorExecOutput out = await _holder.run(
+      final MonitorExecOutput out = await _holder.runOnClient(
         (client) => client.exec(detachedRunPollCommand(run: run, offset: offset)),
-        onLease: (lease) => answering = lease.route.nodeId,
+        onNodeId: (nodeId) => answering = nodeId,
       );
       final poll = detachedRunReadPoll(stdout: out.stdout);
       // Another agent, on a machine that has no such run.
@@ -141,9 +159,9 @@ class MonitorDetachedRun {
   /// stop would go on. Always targets [node] (the agent that started the run)
   /// so a failover lease on another node cannot falsely report success.
   Future<void> _stop(String command, String login, String? node) async {
-    RouteMonitorHolder holder = _holder;
+    MonitorClientRunner holder = _holder;
     final pin = forNode;
-    if (node != null && pin != null && holder.currentLease?.route.nodeId != node) {
+    if (node != null && pin != null && holder.currentNodeId != node) {
       holder.release();
       holder = pin(node);
     }
@@ -151,20 +169,20 @@ class MonitorDetachedRun {
       for (var wait = const Duration(seconds: 1); ; wait *= 2) {
         try {
           String? answering;
-          await holder.run(
+          await holder.runOnClient(
             (client) async {
               if (node != null && answering != node) {
                 throw StateError('Stop requires node $node, got $answering');
               }
               return client.exec(command, stdin: login);
             },
-            onLease: (lease) => answering = lease.route.nodeId,
+            onNodeId: (nodeId) => answering = nodeId,
           );
           return;
         } catch (e) {
           Loggers.app.warning('Ending a script failed: $e');
           if (wait > const Duration(minutes: 1)) return;
-          if (node != null && holder.currentLease?.route.nodeId != node) {
+          if (node != null && holder.currentNodeId != node) {
             if (pin != null && identical(holder, _holder)) {
               holder.release();
               holder = pin(node);

@@ -21,6 +21,7 @@ import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/monitor/monitor_http_credential.dart';
 import 'package:server_box/data/model/server/port_forward.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
@@ -515,8 +516,10 @@ Future<Map<String, Spi>> _ensureScreenshotMonitors(
     await notifier.save(
       null,
       spi,
-      ownedCredentials: lifted.credentials,
-      ownedNodes: lifted.nodes,
+      routes: OwnedRouteCommit(
+        credentials: lifted.credentials,
+        nodes: lifted.nodes,
+      ),
     );
     debugPrint('[screenshot] auto-configured monitor "${spi.name}" (${spi.id})');
     resolved[seed.key] = Stores.server.fetchOne(spi.id) ?? spi;

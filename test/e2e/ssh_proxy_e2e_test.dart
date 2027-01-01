@@ -18,6 +18,7 @@ import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/ssh_proxy.dart';
@@ -936,25 +937,27 @@ void main() {
       );
       Stores.server.saveWithOwned(
         pendingTarget,
-        credentials: [pendingCred],
-        nodes: [
-          SshNode(
-            id: '$pendingTargetId:ssh-1',
-            ownerServerId: pendingTargetId,
-            host: 'localhost',
-            port: sshd.port,
-            credentialId: pendingCred.id,
-            via: '${brokenJump.id}:ssh',
-          ),
-          SshNode(
-            id: '$pendingTargetId:ssh-2',
-            ownerServerId: pendingTargetId,
-            host: 'localhost',
-            port: sshd.port,
-            credentialId: pendingCred.id,
-            via: '${healthyJump.id}:ssh',
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: [pendingCred],
+          nodes: [
+            SshNode(
+              id: '$pendingTargetId:ssh-1',
+              ownerServerId: pendingTargetId,
+              host: 'localhost',
+              port: sshd.port,
+              credentialId: pendingCred.id,
+              via: '${brokenJump.id}:ssh',
+            ),
+            SshNode(
+              id: '$pendingTargetId:ssh-2',
+              ownerServerId: pendingTargetId,
+              host: 'localhost',
+              port: sshd.port,
+              credentialId: pendingCred.id,
+              via: '${healthyJump.id}:ssh',
+            ),
+          ],
+        ),
         strict: false,
       );
 
@@ -1006,25 +1009,27 @@ void main() {
       );
       Stores.server.saveWithOwned(
         failoverTarget,
-        credentials: [failoverCred],
-        nodes: [
-          SshNode(
-            id: '$failoverTargetId:ssh-1',
-            ownerServerId: failoverTargetId,
-            host: 'localhost',
-            port: sshd.port,
-            credentialId: failoverCred.id,
-            via: '${unreachableJump.id}:ssh',
-          ),
-          SshNode(
-            id: '$failoverTargetId:ssh-2',
-            ownerServerId: failoverTargetId,
-            host: 'localhost',
-            port: sshd.port,
-            credentialId: failoverCred.id,
-            via: '${healthyJump.id}:ssh',
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: [failoverCred],
+          nodes: [
+            SshNode(
+              id: '$failoverTargetId:ssh-1',
+              ownerServerId: failoverTargetId,
+              host: 'localhost',
+              port: sshd.port,
+              credentialId: failoverCred.id,
+              via: '${unreachableJump.id}:ssh',
+            ),
+            SshNode(
+              id: '$failoverTargetId:ssh-2',
+              ownerServerId: failoverTargetId,
+              host: 'localhost',
+              port: sshd.port,
+              credentialId: failoverCred.id,
+              via: '${healthyJump.id}:ssh',
+            ),
+          ],
+        ),
       );
 
       final before = socks5NoAuth.connectionsHandled;

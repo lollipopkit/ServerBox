@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/ssh_credential.dart';
 import 'package:server_box/data/store/migrations/all.dart';
 import 'package:server_box/data/store/migrations/m046_ssh_proxy.dart';
@@ -120,8 +121,10 @@ void main() {
     );
     serverStore.saveWithOwned(
       linked.spi,
-      credentials: linked.credentials,
-      nodes: linked.nodes,
+      commit: OwnedRouteCommit(
+        credentials: linked.credentials,
+        nodes: linked.nodes,
+      ),
     );
 
     expect(
@@ -141,8 +144,10 @@ void main() {
     );
     serverStore.saveWithOwned(
       unlinked.spi,
-      credentials: unlinked.credentials,
-      nodes: unlinked.nodes,
+      commit: OwnedRouteCommit(
+        credentials: unlinked.credentials,
+        nodes: unlinked.nodes,
+      ),
     );
     expect(nodeStore.dependantsOf('p1'), isEmpty);
     nodeStore.deleteById('p1');

@@ -4,6 +4,17 @@ class SshInteractionRequired implements Exception {
   const SshInteractionRequired();
 }
 
+/// Thrown when a key's stored material or generation changed while a caller
+/// was waiting to unlock an obsolete PEM revision.
+final class PrivateKeyChangedException implements Exception {
+  const PrivateKeyChangedException(this.cacheKey);
+
+  final String cacheKey;
+
+  @override
+  String toString() => 'PrivateKeyChangedException($cacheKey)';
+}
+
 class NonInteractiveSsh {
   bool needsUser = false;
 

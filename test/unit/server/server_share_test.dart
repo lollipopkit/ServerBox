@@ -163,32 +163,34 @@ void main() {
       );
       Stores.server.saveWithOwned(
         host,
-        credentials: const [
-          route.SshCredential(
-            id: credId,
-            ownerServerId: 'srv1',
-            user: 'root',
-            pwd: 'hunter2',
-            identityFiles: ['/home/me/.ssh/id_ed25519'],
-          ),
-        ],
-        nodes: [
-          SshNode(
-            id: jumpRouteNodeId,
-            ownerServerId: 'srv1',
-            host: '10.0.0.1',
-            port: 22,
-            credentialId: credId,
-            via: jumpNodeId,
-          ),
-          const SshNode(
-            id: directNodeId,
-            ownerServerId: 'srv1',
-            host: '10.0.0.1',
-            port: 22,
-            credentialId: credId,
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: const [
+            route.SshCredential(
+              id: credId,
+              ownerServerId: 'srv1',
+              user: 'root',
+              pwd: 'hunter2',
+              identityFiles: ['/home/me/.ssh/id_ed25519'],
+            ),
+          ],
+          nodes: [
+            SshNode(
+              id: jumpRouteNodeId,
+              ownerServerId: 'srv1',
+              host: '10.0.0.1',
+              port: 22,
+              credentialId: credId,
+              via: jumpNodeId,
+            ),
+            const SshNode(
+              id: directNodeId,
+              ownerServerId: 'srv1',
+              host: '10.0.0.1',
+              port: 22,
+              credentialId: credId,
+            ),
+          ],
+        ),
       );
       Stores.bmcCredential.put(
         const BmcCredential(id: 'cred1', name: 'rack', user: 'root'),
@@ -1134,39 +1136,41 @@ void main() {
         );
         Stores.server.saveWithOwned(
           host,
-          credentials: const [
-            route.SshCredential(
-              id: credId,
-              ownerServerId: 'srv-sec',
-              user: 'ops',
-              pwd: 'pw',
-              identityAgent: '/tmp/agent.sock',
-              forwardAgent: true,
-            ),
-          ],
-          nodes: const [
-            CommandNode(
-              id: cmdId,
-              ownerServerId: 'srv-sec',
-              command: 'ssh -W %h:%p bastion',
-            ),
-            SshNode(
-              id: sshCmdId,
-              ownerServerId: 'srv-sec',
-              host: '10.0.0.10',
-              credentialId: credId,
-              via: cmdId,
-            ),
-            LocalNode(id: localId, ownerServerId: 'srv-sec'),
-            SshNode(
-              id: sshDirectId,
-              ownerServerId: 'srv-sec',
-              host: '10.0.0.10',
-              credentialId: credId,
-              controlPath: '/tmp/ctrl-%C',
-              legacyAlgorithms: true,
-            ),
-          ],
+          commit: OwnedRouteCommit(
+            credentials: const [
+              route.SshCredential(
+                id: credId,
+                ownerServerId: 'srv-sec',
+                user: 'ops',
+                pwd: 'pw',
+                identityAgent: '/tmp/agent.sock',
+                forwardAgent: true,
+              ),
+            ],
+            nodes: const [
+              CommandNode(
+                id: cmdId,
+                ownerServerId: 'srv-sec',
+                command: 'ssh -W %h:%p bastion',
+              ),
+              SshNode(
+                id: sshCmdId,
+                ownerServerId: 'srv-sec',
+                host: '10.0.0.10',
+                credentialId: credId,
+                via: cmdId,
+              ),
+              LocalNode(id: localId, ownerServerId: 'srv-sec'),
+              SshNode(
+                id: sshDirectId,
+                ownerServerId: 'srv-sec',
+                host: '10.0.0.10',
+                credentialId: credId,
+                controlPath: '/tmp/ctrl-%C',
+                legacyAlgorithms: true,
+              ),
+            ],
+          ),
         );
 
         final omissions = ServerShareCodec.omissionsOf(host);
@@ -1201,27 +1205,29 @@ void main() {
         );
         Stores.server.saveWithOwned(
           cmdOnly,
-          credentials: const [
-            route.SshCredential(
-              id: 'srv-cmd-only:cred',
-              ownerServerId: 'srv-cmd-only',
-              user: 'ops',
-            ),
-          ],
-          nodes: const [
-            CommandNode(
-              id: 'srv-cmd-only:cmd',
-              ownerServerId: 'srv-cmd-only',
-              command: 'nc %h %p',
-            ),
-            SshNode(
-              id: 'srv-cmd-only:ssh',
-              ownerServerId: 'srv-cmd-only',
-              host: '10.0.0.2',
-              credentialId: 'srv-cmd-only:cred',
-              via: 'srv-cmd-only:cmd',
-            ),
-          ],
+          commit: OwnedRouteCommit(
+            credentials: const [
+              route.SshCredential(
+                id: 'srv-cmd-only:cred',
+                ownerServerId: 'srv-cmd-only',
+                user: 'ops',
+              ),
+            ],
+            nodes: const [
+              CommandNode(
+                id: 'srv-cmd-only:cmd',
+                ownerServerId: 'srv-cmd-only',
+                command: 'nc %h %p',
+              ),
+              SshNode(
+                id: 'srv-cmd-only:ssh',
+                ownerServerId: 'srv-cmd-only',
+                host: '10.0.0.2',
+                credentialId: 'srv-cmd-only:cred',
+                via: 'srv-cmd-only:cmd',
+              ),
+            ],
+          ),
         );
         expect(ServerShareCodec.canShare(cmdOnly), isFalse);
 
@@ -1232,9 +1238,11 @@ void main() {
         );
         Stores.server.saveWithOwned(
           localOnly,
-          nodes: const [
-            LocalNode(id: 'srv-local-only:local', ownerServerId: 'srv-local-only'),
-          ],
+          commit: OwnedRouteCommit(
+            nodes: const [
+              LocalNode(id: 'srv-local-only:local', ownerServerId: 'srv-local-only'),
+            ],
+          ),
         );
         expect(ServerShareCodec.canShare(localOnly), isFalse);
       });

@@ -22,64 +22,28 @@ final class MonitorHopDialer implements NodeDialer {
     }
     cancel.throwIfCancelled();
 
-    final baseDigest = routeConfigDigest(
-      routeChainPayload(
-        node,
-        nodesById: context.nodesById,
-        credentialsById: context.credentialsById,
-        tailscaleAccountsById: context.tailscaleAccountsById,
-        privateKeyOf: context.storedKeyMaterial,
-      ),
-    );
-    final revision = context.monitorHopPool.captureRevision(
-      node.id,
-      baseDigest,
-    );
-    final identityFiles = await context.resolveChainIdentityFiles(
+    final (:revision, :key, identityFiles: _) = await _preparePooledHop(
       node,
+      pool: context.monitorHopPool,
+      context: context,
       cancel: cancel,
     );
-    final key = HopPoolKey.forNode(
+    final lease = await _acquirePooledHop(
       node,
-      nodesById: context.nodesById,
-      credentialsById: context.credentialsById,
-      tailscaleAccountsById: context.tailscaleAccountsById,
-      privateKeyOf: context.storedKeyMaterial,
-      identityFileOf: (sshNode, path) =>
-          identityFiles[SshCredential.identityFileRef(path, sshNode.id)],
-      unattended: context.unattended != null,
-      noBrowser: context.declinesBrowserSignInFor(node),
-      noProxyCommandPrompt: context.declinesProxyCommandPromptFor(node),
+      pool: context.monitorHopPool,
+      key: key,
+      revision: revision,
+      context: context,
+      cancel: cancel,
+      dial: (flightCancel) => dialAuthenticatedMonitorNode(
+        node,
+        context: context,
+        cancel: flightCancel,
+      ),
+      isAlive: (c) => c.isAlive,
+      close: (c) => c.dispose(),
+      onAcquireError: () => via?.destroy(),
     );
-
-    final HopLease<MonitorHttpClient> lease;
-    try {
-      lease = await context.monitorHopPool.acquire(
-        key,
-        dial: (flightCancel) => dialAuthenticatedMonitorNode(
-          node,
-          context: context,
-          cancel: flightCancel,
-        ),
-        isAlive: (c) => c.isAlive,
-        close: (c) => c.dispose(),
-        cancel: cancel,
-        revision: revision,
-      );
-    } catch (e, s) {
-      via?.destroy();
-      if (e is NodeDialFailure) {
-        throw context.normalizeHopFailure(e, hopId: node.id);
-      }
-      throw NodeDialFailure(
-        nodeId: node.id,
-        failureClass: classifyDialFailure(e),
-        error: e,
-        stackTrace: s,
-        credentialId: node.credentialId,
-        excludeNode: true,
-      );
-    }
 
     // MonitorHttpClient opens its own transports per connection via its
     // `transportOpener`; destroy any unused `via` if one was passed.
@@ -224,50 +188,34 @@ Future<MonitorHttpClient> dialAuthenticatedMonitorNode(
 }) async {
   final client = buildMonitorClientForNode(node, context: context);
   final disposeCancel = cancel.listen(client.dispose);
+  Future<void> runStage(DialStage stage, Future<void> Function() step) async {
+    try {
+      await step();
+    } on DialCancelledException {
+      rethrow;
+    } catch (e, s) {
+      if (cancel.isCancelled) throw const DialCancelledException();
+      if (e is NodeDialFailure) rethrow;
+      final failureClass = classifyDialFailure(e);
+      final effectiveStage = node.via == null && _isDirectMonitorTransportError(e)
+          ? DialStage.transport
+          : stage;
+      throw NodeDialFailure(
+        nodeId: node.id,
+        failureClass: failureClass,
+        error: e,
+        stackTrace: s,
+        credentialId: node.credentialId,
+        excludeNode: true,
+        stage: effectiveStage,
+      );
+    }
+  }
+
   try {
-    try {
-      await client.probeHealth(cancel: cancel);
-    } on DialCancelledException {
-      rethrow;
-    } catch (e, s) {
-      if (cancel.isCancelled) throw const DialCancelledException();
-      if (e is NodeDialFailure) rethrow;
-      final failureClass = classifyDialFailure(e);
-      final stage = node.via == null && _isDirectMonitorTransportError(e)
-          ? DialStage.transport
-          : DialStage.verify;
-      throw NodeDialFailure(
-        nodeId: node.id,
-        failureClass: failureClass,
-        error: e,
-        stackTrace: s,
-        credentialId: node.credentialId,
-        excludeNode: true,
-        stage: stage,
-      );
-    }
+    await runStage(DialStage.verify, () => client.probeHealth(cancel: cancel));
     cancel.throwIfCancelled();
-    try {
-      await client.authenticate();
-    } on DialCancelledException {
-      rethrow;
-    } catch (e, s) {
-      if (cancel.isCancelled) throw const DialCancelledException();
-      if (e is NodeDialFailure) rethrow;
-      final failureClass = classifyDialFailure(e);
-      final stage = node.via == null && _isDirectMonitorTransportError(e)
-          ? DialStage.transport
-          : DialStage.auth;
-      throw NodeDialFailure(
-        nodeId: node.id,
-        failureClass: failureClass,
-        error: e,
-        stackTrace: s,
-        credentialId: node.credentialId,
-        excludeNode: true,
-        stage: stage,
-      );
-    }
+    await runStage(DialStage.auth, client.authenticate);
     cancel.throwIfCancelled();
     return client;
   } catch (_) {

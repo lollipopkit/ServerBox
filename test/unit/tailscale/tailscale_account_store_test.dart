@@ -503,8 +503,10 @@ void main() {
     final monNodeId = oldFixture.nodes.whereType<MonitorNode>().single.id;
     Stores.server.saveWithOwned(
       oldFixture.spi,
-      credentials: oldFixture.credentials,
-      nodes: oldFixture.nodes,
+      commit: OwnedRouteCommit(
+        credentials: oldFixture.credentials,
+        nodes: oldFixture.nodes,
+      ),
       deferredPendingNodes: const [
         TailscaleNode(id: 'ts-node-ssh', name: 'ts-pending', accountId: 'ts-pending'),
         TailscaleNode(id: 'ts-node-mon', name: 'ts-pending-mon', accountId: 'ts-pending-mon'),
@@ -1300,5 +1302,66 @@ void main() {
       discovery.discover,
       throwsA(isA<SshDiscoveryException>()),
     );
+  });
+
+  test('TailscaleManager.ensureStarted rejects scoped route after deletion during disconnect and trims whitespace IDs', () async {
+    final (mgr, engine, _) = await tempManager('ts-scoped-del-');
+    const padded = TailscaleAccount(
+      id: ' acc-pad ',
+      name: 'Padded',
+      authMode: TailscaleAuthMode.authKey,
+      authKey: 'tskey-auth-pad',
+    );
+    final handle = await mgr.ensureStarted(padded);
+    expect(handle, greaterThan(0));
+
+    final closeGate = engine.closeGate = Completer<void>();
+    final disconnectFuture = mgr.disconnect(padded.id);
+    await engine.closedStarted.future.timeout(const Duration(seconds: 2));
+    // Make the live handle unavailable while closeNode is still in flight so
+    // the scoped caller waits on the `_closing` barrier instead of taking the
+    // live-handle fast path.
+    engine.openedByAccount.remove(padded.id);
+
+    // Register a scoped route under the trimmed key (matching tokenFor) and
+    // start ensureStarted while disconnect is closing.
+    final routeRef = TailscaleScopedRouteRef();
+    routeRef.tokens[padded.id.trim()] = mgr.grantScopedRoute(padded);
+    var scopedSettled = false;
+    final scopedFuture = runZoned(
+      () => mgr.ensureStarted(padded),
+      zoneValues: {tailscaleScopedRouteZoneKey: routeRef},
+    );
+    unawaited(
+      scopedFuture.then(
+        (_) => scopedSettled = true,
+        onError: (Object _) => scopedSettled = true,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(scopedSettled, isFalse);
+
+    // Delete the account before disconnect completes: once closing finishes,
+    // the scoped ensureStarted must reject with accountNotFound instead of
+    // reopening the deleted account.
+    final deleteFuture = mgr.onAccountDeleted(padded);
+    closeGate.complete();
+    await disconnectFuture;
+
+    await expectLater(
+      scopedFuture,
+      throwsA(
+        isA<TailscaleErr>().having(
+          (e) => e.type,
+          'type',
+          TailscaleErrType.accountNotFound,
+        ),
+      ),
+    );
+    await deleteFuture;
+    expect(engine.openedAccounts, hasLength(1));
+
+    // Whitespace-padded ID is also rejected by peerAddressesForSave.
+    expect(await mgr.peerAddressesForSave([padded]), isEmpty);
   });
 }

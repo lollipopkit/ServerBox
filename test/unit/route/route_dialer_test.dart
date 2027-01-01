@@ -11,7 +11,6 @@ import 'package:server_box/core/route/connection.dart';
 import 'package:server_box/core/route/failures.dart';
 import 'package:server_box/core/route/hop_pool.dart';
 import 'package:server_box/core/route/node_dialers.dart';
-import 'package:server_box/core/route/prompt_queue.dart';
 import 'package:server_box/core/route/route_dial_service.dart';
 import 'package:server_box/core/route/route_dialer.dart';
 import 'package:server_box/core/route/route_planner.dart';
@@ -28,6 +27,7 @@ import 'package:server_box/core/ssh/proxy_command_trust.dart';
 import 'package:server_box/core/ssh/route_transport_socket.dart';
 import 'package:server_box/core/tailscale/errors.dart';
 import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/prompt_queue.dart';
 import 'package:server_box/core/transport/route_transport.dart';
 import 'package:server_box/data/file/transfer_refs.dart';
 import 'package:server_box/data/model/app/error.dart';
@@ -2592,6 +2592,142 @@ void main() {
       expect(graphCtx.allowsInteractiveBrowserAuth, isFalse);
       expect(graphCtx.allowsInteractiveProxyCommandPrompt, isFalse);
       expect(graphCtx.hostCertAuthorities, isEmpty);
+    });
+
+    test('post-verify exclusion cancels and re-arms staggerTimer for a full raceStagger interval', () {
+      fakeAsync((async) {
+        const proxy = ProxyNode(
+          id: 'p-stagger',
+          name: 'Proxy',
+          type: ProxyType.socks5,
+          host: '10.0.0.99',
+          port: 1080,
+        );
+        const cred = route.MonitorCredential(
+          id: 'mc-stagger',
+          name: 'mc',
+          pwd: 'secret',
+        );
+        MonitorNode mon(String id, {String? via}) => MonitorNode(
+          id: id,
+          name: id,
+          url: Uri.parse('http://10.0.0.1:3770'),
+          credentialId: cred.id,
+          via: via,
+        );
+        final m0 = mon('m0', via: proxy.id);
+        final m1 = mon('m1', via: proxy.id);
+        final m2 = mon('m2', via: proxy.id);
+        final m3 = mon('m3');
+        final m4 = mon('m4');
+        final nodes = {
+          proxy.id: proxy,
+          m0.id: m0,
+          m1.id: m1,
+          m2.id: m2,
+          m3.id: m3,
+          m4.id: m4,
+        };
+        final creds = {cred.id: cred};
+        final spi = Spi(
+          id: 'srv-stagger',
+          name: 'Stagger',
+          routes: [
+            ServerRoute(nodeId: m0.id),
+            ServerRoute(nodeId: m1.id),
+            ServerRoute(nodeId: m2.id),
+            ServerRoute(nodeId: m3.id),
+            ServerRoute(nodeId: m4.id),
+          ],
+        );
+        final planner = RoutePlanner(
+          nodesById: nodes,
+          credentialsById: creds,
+          tailscaleAccountsById: const {},
+        );
+        final candidates = planner.candidates(spi);
+        final context = RouteDialContext(
+          spi: spi,
+          nodesById: nodes,
+          credentialsById: creds,
+          options: RouteDialOptions(
+            sshHopPool: HopPool<SSHClient>(),
+            monitorHopPool: HopPool<MonitorHttpClient>(),
+          ),
+        );
+
+        final launched = <String>[];
+        final gates = {
+          for (final id in ['m0', 'm1', 'm2', 'm3', 'm4'])
+            id: Completer<MonitorHttpClient>(),
+        };
+        final dialer = RouteDialer(
+          raceStagger: const Duration(milliseconds: 250),
+          verifyMonitor: (c, {required cancel}) {
+            launched.add(c.destination.id);
+            return gates[c.destination.id]!.future;
+          },
+          authenticateMonitor: (c, client, {required cancel}) async =>
+              MonitorConnection(
+                route: c.route,
+                destination: c.destination as MonitorNode,
+                client: client,
+              ),
+        );
+
+        Object? dialResult;
+        unawaited(
+          dialer
+              .dial(candidates, context: context, mode: DialMode.race)
+              .then((v) => dialResult = v),
+        );
+        async.flushMicrotasks();
+        // t = 0ms: m0 launched; stagger armed for 250ms.
+        expect(launched, ['m0']);
+
+        // t = 250ms: stagger launches m1; next stagger armed for 500ms.
+        async.elapse(const Duration(milliseconds: 250));
+        expect(launched, ['m0', 'm1']);
+
+        // t = 300ms: m1 fails with proxyDenial on p-stagger -> excludes p-stagger,
+        // tries m2 which is early-excluded (still active=1 for m0), leaves
+        // staggerTimer armed for 550ms (250ms from t=300ms).
+        async.elapse(const Duration(milliseconds: 50));
+        gates['m1']!.completeError(
+          NodeDialFailure(
+            nodeId: proxy.id,
+            failureClass: DialFailureClass.proxyDenial,
+            error: const ProxyDenialException('denied'),
+            stackTrace: StackTrace.current,
+          ),
+        );
+        async.flushMicrotasks();
+        expect(launched, ['m0', 'm1']);
+
+        // t = 450ms (100ms before the old 550ms timer): m0 finishes verify and
+        // hits post-verify exclusion -> activeCount drops to 0, launches m3
+        // immediately, and MUST re-arm staggerTimer for a full 250ms (to 700ms).
+        async.elapse(const Duration(milliseconds: 150));
+        gates['m0']!.complete(MonitorHttpClient(m0, pwd: cred.pwd));
+        async.flushMicrotasks();
+        expect(launched, ['m0', 'm1', 'm3']);
+
+        // t = 600ms (150ms after m3; past the stale 550ms mark): m4 must NOT
+        // have launched yet.
+        async.elapse(const Duration(milliseconds: 150));
+        expect(launched, ['m0', 'm1', 'm3']);
+
+        // t = 700ms (full 250ms after m3): m4 launches now.
+        async.elapse(const Duration(milliseconds: 100));
+        expect(launched, ['m0', 'm1', 'm3', 'm4']);
+
+        gates['m4']!.complete(MonitorHttpClient(m4, pwd: cred.pwd));
+        async.flushMicrotasks();
+        expect(dialResult, isNotNull);
+        ((dialResult! as RouteDialResult).connection as MonitorConnection)
+            .client
+            .dispose();
+      });
     });
   });
 }

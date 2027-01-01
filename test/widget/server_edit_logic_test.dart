@@ -10,7 +10,7 @@ import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/ssh/agent.dart';
 import 'package:server_box/data/model/bmc/bmc_cfg.dart';
 import 'package:server_box/data/model/route/credential.dart' as rc;
-import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/private_key_info.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -454,25 +454,17 @@ final class _PersistingServersNotifier extends ServersNotifier {
   Future<void> save(
     Spi? old,
     Spi spi, {
-    Map<String, rc.Credential>? expectedOwnedCredentials,
-    Map<String, Node>? expectedOwnedNodes,
-    List<rc.Credential>? ownedCredentials,
-    List<Node>? ownedNodes,
-    Map<String, TailscaleNode> pendingTailscaleNodes = const {},
-    Set<String> clearedPendingViaNodeIds = const {},
-    PveConfig? pve,
-    BmcCfg? bmc,
-    String? sudoPassword,
-    bool updateSudoPassword = false,
+    OwnedRouteCommit? routes,
+    PveConfig? Function()? pve,
+    BmcCfg? Function()? bmc,
+    String? Function()? sudoPassword,
     bool autoRefresh = true,
   }) {
     final Spi projected;
-    if (ownedCredentials != null || ownedNodes != null) {
+    if (routes != null) {
       Stores.server.saveWithOwned(
         spi,
-        credentials: ownedCredentials ?? const [],
-        nodes: ownedNodes ?? const [],
-        pendingTailscaleNodes: pendingTailscaleNodes,
+        commit: routes,
       );
       projected = Stores.server.fetchOne(spi.id) ?? spi;
     } else {

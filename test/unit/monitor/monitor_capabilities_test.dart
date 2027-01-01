@@ -235,7 +235,7 @@ void main() {
     );
 
     test('the agent leading still falls back to SSH when the agent refuses', () {
-      final caps = SpiCapabilities.forwardsOf(
+      final caps = SpiCapabilities.ofSpi(
         both(monitorFirst: true),
         granted: MonitorAccess.none,
       );
@@ -244,7 +244,7 @@ void main() {
     });
 
     test('SSH leading, answers with both', () {
-      final caps = SpiCapabilities.forwardsOf(
+      final caps = SpiCapabilities.ofSpi(
         both(monitorFirst: false),
         granted: MonitorAccess.none,
       );

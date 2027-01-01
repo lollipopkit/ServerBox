@@ -27,6 +27,12 @@ void main() {
   test('a refused credential is an auth failure, anything else unknown', () {
     expect(classifyConnectionError(Exception('Permission denied (publickey)')), ConnectionResult.authFailed);
     expect(classifyConnectionError(StateError('odd')), ConnectionResult.unknownError);
+    // Untyped exception carrying a hostname containing "auth" must not be
+    // misclassified as authFailed via bare substring match.
+    expect(
+      classifyConnectionError(Exception("Failed resolving 'auth.example.com'")),
+      ConnectionResult.unknownError,
+    );
   });
 
   test('typed exceptions are classified before text fallbacks', () {

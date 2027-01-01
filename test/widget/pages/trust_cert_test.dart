@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/app/error.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/res/status.dart';
@@ -109,8 +110,10 @@ void main() {
         .save(
           null,
           fx.spi,
-          ownedCredentials: fx.credentials,
-          ownedNodes: fx.nodes,
+          routes: OwnedRouteCommit(
+            credentials: fx.credentials,
+            nodes: fx.nodes,
+          ),
         );
     await tester.pump();
 
@@ -153,8 +156,10 @@ void main() {
         .save(
           null,
           fx.spi,
-          ownedCredentials: fx.credentials,
-          ownedNodes: fx.nodes,
+          routes: OwnedRouteCommit(
+            credentials: fx.credentials,
+            nodes: fx.nodes,
+          ),
         );
     await tester.pump();
 

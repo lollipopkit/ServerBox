@@ -11,6 +11,7 @@ import 'package:server_box/data/file/transfer_worker.dart';
 import 'package:server_box/data/model/file/file_ref.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/src/rust/frb_generated.dart';
@@ -490,8 +491,10 @@ void main() {
       );
       Stores.server.saveWithOwned(
         viaMonSpi,
-        credentials: const [sshViaMonCred],
-        nodes: const [sshViaMonNode],
+        commit: OwnedRouteCommit(
+          credentials: const [sshViaMonCred],
+          nodes: const [sshViaMonNode],
+        ),
       );
       final viaMonRef = TransferRefs.sshForServer(viaMonSpi, '/remote/a');
       expect(
@@ -550,8 +553,10 @@ void main() {
       );
       Stores.server.saveWithOwned(
         viaCfSpi,
-        credentials: const [sshViaCfCred],
-        nodes: const [sshViaCfNode],
+        commit: OwnedRouteCommit(
+          credentials: const [sshViaCfCred],
+          nodes: const [sshViaCfNode],
+        ),
       );
       final viaCfRef = TransferRefs.sshForServer(viaCfSpi, '/remote/b');
       expect(

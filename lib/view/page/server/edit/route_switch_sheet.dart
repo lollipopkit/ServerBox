@@ -1,12 +1,12 @@
 import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/route/route_draft.dart';
 import 'package:server_box/data/model/route/credential.dart' as rc;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/view/page/route/node_kind_ui.dart' show nodeKindIcon;
-import 'package:server_box/view/page/route/route_draft.dart';
 
 /// Returns a [CardThemeData] derived from [context] with a colored outline.
 CardThemeData cardThemeWithBorder(

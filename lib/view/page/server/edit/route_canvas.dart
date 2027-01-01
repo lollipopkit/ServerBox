@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/local/server.dart';
+import 'package:server_box/core/route/route_draft.dart';
 import 'package:server_box/data/model/route/credential.dart' as rc;
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -16,7 +17,6 @@ import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/view/page/route/node_kind_ui.dart';
 import 'package:server_box/view/page/route/nodes_page.dart'
     show SharedNodeEditArgs, SharedNodeEditPage;
-import 'package:server_box/view/page/route/route_draft.dart';
 import 'package:server_box/view/page/server/edit/route_batch_apply.dart';
 import 'package:server_box/view/page/server/edit/route_canvas_layout.dart';
 import 'package:server_box/view/page/server/edit/route_guidance.dart';
@@ -25,6 +25,19 @@ import 'package:server_box/view/page/server/edit/route_item_sheets.dart'
         isOwnedRouteClosureSyncedWithStore,
         promoteRouteNodeWithSheet,
         showRouteItemEditorSheet;
+
+part 'route_canvas_page.dart';
+
+typedef _CanvasSnapshot = ({
+  RouteDraftState workingDraft,
+  Map<String, Node> allNodes,
+  Map<String, rc.Credential> allCreds,
+  Map<String, TailscaleAccount> tsAccounts,
+  Map<String, Spi> serversById,
+  Map<String, Node> storeNodes,
+  Map<String, rc.Credential> storeCreds,
+  RouteCanvasLayout layout,
+});
 
 /// Interactive left-to-right route topology canvas (`This device` -> hops ->
 /// destinations) used inline in `RouteEditorSection` and expanded in
@@ -202,6 +215,16 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
       pendingNodeVias: pendingVias,
       pendingNodeCreds: pendingCreds,
     );
+    final snapshot = (
+      workingDraft: workingDraft,
+      allNodes: merged.nodesById,
+      allCreds: merged.credsById,
+      tsAccounts: tsAccounts,
+      serversById: serversById,
+      storeNodes: storeNodes,
+      storeCreds: storeCreds,
+      layout: layout,
+    );
 
     final selectedId = _selectedVertexId;
     final selectedVertex =
@@ -287,14 +310,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
                             child: _buildVertexCard(
                               ctx,
                               vertex: vertex,
-                              workingDraft: workingDraft,
-                              allNodes: merged.nodesById,
-                              allCreds: merged.credsById,
-                              tsAccounts: tsAccounts,
-                              serversById: serversById,
-                              storeNodes: storeNodes,
-                              storeCreds: storeCreds,
-                              layout: layout,
+                              snapshot: snapshot,
                               useDockedInspector: useDockedInspector,
                               highlighted:
                                   vertex.id == selectedVertex?.id ||
@@ -308,27 +324,14 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
                           ..._buildConvergedEdgeBadge(
                             ctx,
                             edge: edge,
-                            layout: layout,
+                            snapshot: snapshot,
                             highlightedRoutes: highlightedRoutes,
-                            workingDraft: workingDraft,
-                            allNodes: merged.nodesById,
-                            allCreds: merged.credsById,
-                            tsAccounts: tsAccounts,
-                            serversById: serversById,
-                            storeNodes: storeNodes,
-                            storeCreds: storeCreds,
                             useDockedInspector: useDockedInspector,
                           ),
                           ..._buildEdgeInsertHopButton(
                             ctx,
                             edge: edge,
-                            layout: layout,
-                            workingDraft: workingDraft,
-                            allNodes: merged.nodesById,
-                            allCreds: merged.credsById,
-                            tsAccounts: tsAccounts,
-                            serversById: serversById,
-                            storeNodes: storeNodes,
+                            snapshot: snapshot,
                           ),
                         ],
                       ],
@@ -351,14 +354,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
           _buildDockedInspector(
             context,
             vertex: selectedVertex,
-            workingDraft: workingDraft,
-            allNodes: merged.nodesById,
-            allCreds: merged.credsById,
-            tsAccounts: tsAccounts,
-            serversById: serversById,
-            storeNodes: storeNodes,
-            storeCreds: storeCreds,
-            layout: layout,
+            snapshot: snapshot,
           ),
         ],
       );
@@ -441,14 +437,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
   Widget _buildDockedInspector(
     BuildContext context, {
     required RouteCanvasVertex? vertex,
-    required RouteDraftState workingDraft,
-    required Map<String, Node> allNodes,
-    required Map<String, rc.Credential> allCreds,
-    required Map<String, TailscaleAccount> tsAccounts,
-    required Map<String, Spi> serversById,
-    required Map<String, Node> storeNodes,
-    required Map<String, rc.Credential> storeCreds,
-    required RouteCanvasLayout layout,
+    required _CanvasSnapshot snapshot,
   }) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
@@ -479,33 +468,18 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
                 _buildInspectorHeader(
                   context,
                   vertex: vertex,
-                  allCreds: allCreds,
-                  tsAccounts: tsAccounts,
-                  serversById: serversById,
+                  snapshot: snapshot,
                   scheme: scheme,
                 ),
                 UIs.height13,
                 ..._buildVertexActionTiles(
                   context,
                   vertex: vertex,
-                  workingDraft: workingDraft,
-                  allNodes: allNodes,
-                  allCreds: allCreds,
-                  tsAccounts: tsAccounts,
-                  serversById: serversById,
-                  storeNodes: storeNodes,
-                  storeCreds: storeCreds,
-                  layout: layout,
+                  snapshot: snapshot,
                   onAction: (act) => _runVertexAction(
                     act,
                     vertex: vertex,
-                    workingDraft: workingDraft,
-                    allNodes: allNodes,
-                    allCreds: allCreds,
-                    tsAccounts: tsAccounts,
-                    serversById: serversById,
-                    storeNodes: storeNodes,
-                    layout: layout,
+                    snapshot: snapshot,
                   ),
                 ),
               ],
@@ -516,9 +490,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
   Widget _buildInspectorHeader(
     BuildContext context, {
     required RouteCanvasVertex vertex,
-    required Map<String, rc.Credential> allCreds,
-    required Map<String, TailscaleAccount> tsAccounts,
-    required Map<String, Spi> serversById,
+    required _CanvasSnapshot snapshot,
     required ColorScheme scheme,
   }) {
     final node = vertex.node;
@@ -528,9 +500,9 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
         ? '?${vertex.id}'
         : RouteDraftState.describeNode(
             node,
-            allCreds: allCreds,
-            tsAccounts: tsAccounts,
-            serversById: serversById,
+            allCreds: snapshot.allCreds,
+            tsAccounts: snapshot.tsAccounts,
+            serversById: snapshot.serversById,
           );
     final chips = <Widget>[];
     if (vertex.isDeviceAnchor) {
@@ -623,14 +595,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
   Widget _buildVertexCard(
     BuildContext context, {
     required RouteCanvasVertex vertex,
-    required RouteDraftState workingDraft,
-    required Map<String, Node> allNodes,
-    required Map<String, rc.Credential> allCreds,
-    required Map<String, TailscaleAccount> tsAccounts,
-    required Map<String, Spi> serversById,
-    required Map<String, Node> storeNodes,
-    required Map<String, rc.Credential> storeCreds,
-    required RouteCanvasLayout layout,
+    required _CanvasSnapshot snapshot,
     required bool useDockedInspector,
     required bool highlighted,
   }) {
@@ -650,7 +615,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => _openAddRoute(workingDraft, viaNodeId: null),
+          onTap: () => _openAddRoute(snapshot.workingDraft, viaNodeId: null),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             child: Row(
@@ -689,11 +654,11 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
         ? '?${vertex.id}'
         : RouteDraftState.describeNode(
             node,
-            allCreds: allCreds,
-            tsAccounts: tsAccounts,
-            serversById: serversById,
+            allCreds: snapshot.allCreds,
+            tsAccounts: snapshot.tsAccounts,
+            serversById: snapshot.serversById,
           );
-    final subtitle = _vertexSubtitle(vertex, serversById: serversById);
+    final subtitle = _vertexSubtitle(vertex, serversById: snapshot.serversById);
     final borderColor = hasError
         ? scheme.error
         : highlighted
@@ -731,14 +696,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
               _showVertexActions(
                 context,
                 vertex: vertex,
-                workingDraft: workingDraft,
-                allNodes: allNodes,
-                allCreds: allCreds,
-                tsAccounts: tsAccounts,
-                serversById: serversById,
-                storeNodes: storeNodes,
-                storeCreds: storeCreds,
-                layout: layout,
+                snapshot: snapshot,
               );
             }
           },
@@ -823,8 +781,10 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
                     if (vertex.canSpawnDownstreamRoute)
                       GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onTap: () =>
-                            _openAddRoute(workingDraft, viaNodeId: vertex.id),
+                        onTap: () => _openAddRoute(
+                          snapshot.workingDraft,
+                          viaNodeId: vertex.id,
+                        ),
                         child: Tooltip(
                           message: l10n.routeCanvasAddRouteVia,
                           child: Padding(
@@ -853,19 +813,12 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
   List<Widget> _buildConvergedEdgeBadge(
     BuildContext context, {
     required RouteCanvasEdge edge,
-    required RouteCanvasLayout layout,
+    required _CanvasSnapshot snapshot,
     required Set<int> highlightedRoutes,
-    required RouteDraftState workingDraft,
-    required Map<String, Node> allNodes,
-    required Map<String, rc.Credential> allCreds,
-    required Map<String, TailscaleAccount> tsAccounts,
-    required Map<String, Spi> serversById,
-    required Map<String, Node> storeNodes,
-    required Map<String, rc.Credential> storeCreds,
     required bool useDockedInspector,
   }) {
     if (edge.isCycle || edge.routeIndices.isEmpty) return const [];
-    final to = layout.vertexOf(edge.toId);
+    final to = snapshot.layout.vertexOf(edge.toId);
     if (to == null || !to.isConverged) return const [];
     final badgeText = RouteCanvasLayout.formatRouteBadge(edge.routeIndices);
     if (badgeText == null) return const [];
@@ -917,14 +870,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
                   _showVertexActions(
                     context,
                     vertex: to,
-                    workingDraft: workingDraft,
-                    allNodes: allNodes,
-                    allCreds: allCreds,
-                    tsAccounts: tsAccounts,
-                    serversById: serversById,
-                    storeNodes: storeNodes,
-                    storeCreds: storeCreds,
-                    layout: layout,
+                    snapshot: snapshot,
                     routeIndicesFilter: edge.routeIndices,
                   );
                 }
@@ -953,20 +899,14 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
   List<Widget> _buildEdgeInsertHopButton(
     BuildContext context, {
     required RouteCanvasEdge edge,
-    required RouteCanvasLayout layout,
-    required RouteDraftState workingDraft,
-    required Map<String, Node> allNodes,
-    required Map<String, rc.Credential> allCreds,
-    required Map<String, TailscaleAccount> tsAccounts,
-    required Map<String, Spi> serversById,
-    required Map<String, Node> storeNodes,
+    required _CanvasSnapshot snapshot,
   }) {
     if (edge.fromId != RouteCanvasLayout.deviceNodeId ||
         edge.isCycle ||
         edge.isPending) {
       return const [];
     }
-    final to = layout.vertexOf(edge.toId);
+    final to = snapshot.layout.vertexOf(edge.toId);
     final targetNode = to?.node;
     if (to == null ||
         to.isConverged ||
@@ -991,16 +931,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
           child: GestureDetector(
             key: ValueKey('canvas_edge_insert_hop_${targetNode.id}'),
             behavior: HitTestBehavior.opaque,
-            onTap: () => _rewireNodeVia(
-              targetNode,
-              workingDraft: workingDraft,
-              allNodes: allNodes,
-              allCreds: allCreds,
-              tsAccounts: tsAccounts,
-              serversById: serversById,
-              storeNodes: storeNodes,
-              layout: layout,
-            ),
+            onTap: () => _rewireNodeVia(targetNode, snapshot: snapshot),
             child: Center(
               child: Container(
                 width: visualSize,
@@ -1050,17 +981,11 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
   List<Widget> _buildVertexActionTiles(
     BuildContext context, {
     required RouteCanvasVertex vertex,
-    required RouteDraftState workingDraft,
-    required Map<String, Node> allNodes,
-    required Map<String, rc.Credential> allCreds,
-    required Map<String, TailscaleAccount> tsAccounts,
-    required Map<String, Spi> serversById,
-    required Map<String, Node> storeNodes,
-    required Map<String, rc.Credential> storeCreds,
-    required RouteCanvasLayout layout,
+    required _CanvasSnapshot snapshot,
     required ValueChanged<_CanvasVertexAction> onAction,
     List<int>? routeIndicesFilter,
   }) {
+    final workingDraft = snapshot.workingDraft;
     final node = vertex.node;
     if (vertex.isDeviceAnchor) {
       return [
@@ -1096,14 +1021,8 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
               context,
               routeIdx: routeIdx,
               route: workingDraft.routes[routeIdx],
-              totalRoutes: workingDraft.routes.length,
               isPendingVertex: vertex.isPending,
-              allNodes: allNodes,
-              allCreds: allCreds,
-              tsAccounts: tsAccounts,
-              serversById: serversById,
-              storeNodes: storeNodes,
-              storeCreds: storeCreds,
+              snapshot: snapshot,
               selected: activeRoute == routeIdx,
               scheme: scheme,
               onAction: onAction,
@@ -1143,10 +1062,10 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
         node.ownerServerId == widget.serverId &&
         isOwnedRouteClosureSyncedWithStore(
           node.id,
-          allNodes: allNodes,
-          allCreds: allCreds,
-          storeNodes: storeNodes,
-          storeCreds: storeCreds,
+          allNodes: snapshot.allNodes,
+          allCreds: snapshot.allCreds,
+          storeNodes: snapshot.storeNodes,
+          storeCreds: snapshot.storeCreds,
         );
 
     return [
@@ -1257,27 +1176,22 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
     BuildContext context, {
     required int routeIdx,
     required ServerRoute route,
-    required int totalRoutes,
     required bool isPendingVertex,
-    required Map<String, Node> allNodes,
-    required Map<String, rc.Credential> allCreds,
-    required Map<String, TailscaleAccount> tsAccounts,
-    required Map<String, Spi> serversById,
-    required Map<String, Node> storeNodes,
-    required Map<String, rc.Credential> storeCreds,
+    required _CanvasSnapshot snapshot,
     required bool selected,
     required ColorScheme scheme,
     required ValueChanged<_CanvasVertexAction> onAction,
   }) {
-    final routeNode = allNodes[route.nodeId];
+    final totalRoutes = snapshot.workingDraft.routes.length;
+    final routeNode = snapshot.allNodes[route.nodeId];
     final hopChain = routeNode == null
         ? null
         : RouteDraftState.hopChainSummary(
             routeNode,
-            allNodes: allNodes,
-            allCreds: allCreds,
-            tsAccounts: tsAccounts,
-            serversById: serversById,
+            allNodes: snapshot.allNodes,
+            allCreds: snapshot.allCreds,
+            tsAccounts: snapshot.tsAccounts,
+            serversById: snapshot.serversById,
           );
     final pathLabel = routeNode == null
         ? l10n.routeErrMissingNode
@@ -1299,10 +1213,10 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
         routeNode.ownerServerId == widget.serverId &&
         isOwnedRouteClosureSyncedWithStore(
           routeNode.id,
-          allNodes: allNodes,
-          allCreds: allCreds,
-          storeNodes: storeNodes,
-          storeCreds: storeCreds,
+          allNodes: snapshot.allNodes,
+          allCreds: snapshot.allCreds,
+          storeNodes: snapshot.storeNodes,
+          storeCreds: snapshot.storeCreds,
         );
 
     return Padding(
@@ -1444,14 +1358,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
   Future<void> _showVertexActions(
     BuildContext context, {
     required RouteCanvasVertex vertex,
-    required RouteDraftState workingDraft,
-    required Map<String, Node> allNodes,
-    required Map<String, rc.Credential> allCreds,
-    required Map<String, TailscaleAccount> tsAccounts,
-    required Map<String, Spi> serversById,
-    required Map<String, Node> storeNodes,
-    required Map<String, rc.Credential> storeCreds,
-    required RouteCanvasLayout layout,
+    required _CanvasSnapshot snapshot,
     List<int>? routeIndicesFilter,
   }) async {
     final node = vertex.node;
@@ -1459,9 +1366,9 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
         ? '?${vertex.id}'
         : RouteDraftState.describeNode(
             node,
-            allCreds: allCreds,
-            tsAccounts: tsAccounts,
-            serversById: serversById,
+            allCreds: snapshot.allCreds,
+            tsAccounts: snapshot.tsAccounts,
+            serversById: snapshot.serversById,
           );
     final action = await showRowsSheet<_CanvasVertexAction>(
       context,
@@ -1469,43 +1376,21 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
       rows: (sheetCtx) => _buildVertexActionTiles(
         sheetCtx,
         vertex: vertex,
-        workingDraft: workingDraft,
-        allNodes: allNodes,
-        allCreds: allCreds,
-        tsAccounts: tsAccounts,
-        serversById: serversById,
-        storeNodes: storeNodes,
-        storeCreds: storeCreds,
-        layout: layout,
+        snapshot: snapshot,
         onAction: sheetCtx.popSheet,
         routeIndicesFilter: routeIndicesFilter,
       ),
     );
     if (action == null || !mounted) return;
-    await _runVertexAction(
-      action,
-      vertex: vertex,
-      workingDraft: workingDraft,
-      allNodes: allNodes,
-      allCreds: allCreds,
-      tsAccounts: tsAccounts,
-      serversById: serversById,
-      storeNodes: storeNodes,
-      layout: layout,
-    );
+    await _runVertexAction(action, vertex: vertex, snapshot: snapshot);
   }
 
   Future<void> _runVertexAction(
     _CanvasVertexAction action, {
     required RouteCanvasVertex vertex,
-    required RouteDraftState workingDraft,
-    required Map<String, Node> allNodes,
-    required Map<String, rc.Credential> allCreds,
-    required Map<String, TailscaleAccount> tsAccounts,
-    required Map<String, Spi> serversById,
-    required Map<String, Node> storeNodes,
-    required RouteCanvasLayout layout,
+    required _CanvasSnapshot snapshot,
   }) async {
+    final workingDraft = snapshot.workingDraft;
     final node = vertex.node;
     final targetIdx = action.routeIndex ??
         (vertex.routeIndicesAtDestination.isEmpty
@@ -1518,7 +1403,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
         ? workingDraft.routes[targetIdx]
         : null;
     final targetNode = targetRoute != null
-        ? (allNodes[targetRoute.nodeId] ?? node)
+        ? (snapshot.allNodes[targetRoute.nodeId] ?? node)
         : node;
 
     switch (action.kind) {
@@ -1533,16 +1418,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
         }
       case _CanvasVertexActionKind.rewireVia:
         if (targetNode != null) {
-          await _rewireNodeVia(
-            targetNode,
-            workingDraft: workingDraft,
-            allNodes: allNodes,
-            allCreds: allCreds,
-            tsAccounts: tsAccounts,
-            serversById: serversById,
-            storeNodes: storeNodes,
-            layout: layout,
-          );
+          await _rewireNodeVia(targetNode, snapshot: snapshot);
         }
       case _CanvasVertexActionKind.addRouteVia:
         await _openAddRoute(
@@ -1598,7 +1474,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
           final next = List<ServerRoute>.from(workingDraft.routes)
             ..removeAt(targetIdx);
           widget.onChanged(
-            workingDraft.copyWith(routes: next).pruned(storeNodes),
+            workingDraft.copyWith(routes: next).pruned(snapshot.storeNodes),
           );
           _setSelectedVertex(null);
         }
@@ -1613,14 +1489,10 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
   /// directly to `This device` (#2107 UI).
   Future<void> _rewireNodeVia(
     Node node, {
-    required RouteDraftState workingDraft,
-    required Map<String, Node> allNodes,
-    required Map<String, rc.Credential> allCreds,
-    required Map<String, TailscaleAccount> tsAccounts,
-    required Map<String, Spi> serversById,
-    required Map<String, Node> storeNodes,
-    required RouteCanvasLayout layout,
+    required _CanvasSnapshot snapshot,
   }) async {
+    final workingDraft = snapshot.workingDraft;
+    final allNodes = snapshot.allNodes;
     bool wouldCycle(String candidateHopId) {
       final seen = <String>{node.id};
       String? cur = candidateHopId;
@@ -1654,7 +1526,7 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
       canvasHops.add(n);
     }
 
-    for (final v in layout.vertices) {
+    for (final v in snapshot.layout.vertices) {
       if (v.isDeviceAnchor ||
           v.isMissing ||
           v.isPending ||
@@ -1751,357 +1623,6 @@ class _RouteTopologyCanvasState extends ConsumerState<RouteTopologyCanvas> {
       }
     }
   }
-}
-
-/// Full-screen interactive topology canvas editor pushed from
-/// `RouteEditorSection` (#2107).
-class RouteCanvasPage extends ConsumerStatefulWidget {
-  const RouteCanvasPage({
-    super.key,
-    required this.serverId,
-    required this.initialDraft,
-    required this.otherIsLocal,
-    required this.tailcatAvailable,
-    required this.persistedCredIdsWithPwd,
-    required this.onPromoted,
-    this.onDraftChanged,
-  });
-
-  final String serverId;
-  final RouteDraftState initialDraft;
-  final bool otherIsLocal;
-  final bool tailcatAvailable;
-  final Set<String> persistedCredIdsWithPwd;
-  final void Function(Set<String> promotedNodeIds, Set<String> promotedCredIds)
-  onPromoted;
-  final ValueChanged<RouteDraftState>? onDraftChanged;
-
-  @override
-  ConsumerState<RouteCanvasPage> createState() => _RouteCanvasPageState();
-}
-
-class _RouteCanvasPageState extends ConsumerState<RouteCanvasPage> {
-  late RouteDraftState _draft;
-  String? _selectedVertexId;
-  int? _selectedRouteIndex;
-
-  @override
-  void initState() {
-    super.initState();
-    _draft = widget.initialDraft;
-  }
-
-  void _updateDraft(RouteDraftState next) {
-    setState(() => _draft = next);
-    widget.onDraftChanged?.call(next);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final storeNodes = {
-      for (final n in ref.watch(routeNodesProvider)) n.id: n,
-    };
-    final storeCreds = {
-      for (final c in ref.watch(routeCredentialsProvider)) c.id: c,
-    };
-    final tsAccounts = {
-      for (final a in ref.watch(tailscaleAccountProvider).accounts) a.id: a,
-    };
-    final serversById = ref.watch(serversProvider).servers;
-    final merged = _draft.mergedMaps(
-      serverId: widget.serverId,
-      storeNodes: storeNodes,
-      storeCreds: storeCreds,
-    );
-
-    return Scaffold(
-      appBar: CustomAppBar(
-        title: Text(l10n.routeCanvasTitle),
-        actions: [
-          Btn.icon(
-            icon: const Icon(Icons.playlist_add_check_outlined),
-            text: l10n.routeBatchApply,
-            onTap: _draft.routes.isEmpty
-                ? null
-                : () => showRouteBatchApplySheet(
-                    context,
-                    ref: ref,
-                    sourceServerId: widget.serverId,
-                    sourceDraft: _draft,
-                  ),
-          ),
-          Btn.icon(
-            icon: const Icon(Icons.add),
-            text: l10n.routeAddRoute,
-            onTap: () async {
-              final updated = await showRouteItemEditorSheet(
-                context,
-                ref: ref,
-                serverId: widget.serverId,
-                draft: _draft,
-                routeIndex: null,
-                allowLocal: LocalServer.isSupported && !widget.otherIsLocal,
-                tailcatAvailable: widget.tailcatAvailable,
-                persistedCredIdsWithPwd: widget.persistedCredIdsWithPwd,
-              );
-              if (updated != null && mounted) {
-                _updateDraft(updated);
-              }
-            },
-          ),
-        ],
-      ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: RouteTopologyCanvas(
-              serverId: widget.serverId,
-              draft: _draft,
-              otherIsLocal: widget.otherIsLocal,
-              tailcatAvailable: widget.tailcatAvailable,
-              persistedCredIdsWithPwd: widget.persistedCredIdsWithPwd,
-              expanded: true,
-              selectedVertexId: _selectedVertexId,
-              onSelectedVertexChanged: (id) =>
-                  setState(() => _selectedVertexId = id),
-              selectedRouteIndex: _selectedRouteIndex,
-              onSelectedRouteChanged: (idx) =>
-                  setState(() => _selectedRouteIndex = idx),
-              onChanged: _updateDraft,
-              onPromoted: (promotedNodes, promotedCreds) {
-                widget.onPromoted(promotedNodes, promotedCreds);
-                final stripped = _draft.copyWith(
-                  ownedNodes: {
-                    for (final e in _draft.ownedNodes.entries)
-                      if (!promotedNodes.contains(e.key)) e.key: e.value,
-                  },
-                  ownedCredentials: {
-                    for (final e in _draft.ownedCredentials.entries)
-                      if (!promotedCreds.contains(e.key)) e.key: e.value,
-                  },
-                );
-                _updateDraft(stripped);
-              },
-            ),
-          ),
-          if (_draft.routes.isNotEmpty)
-            SafeArea(
-              top: false,
-              child: Container(
-                decoration: BoxDecoration(
-                  border: Border(
-                    top: BorderSide(
-                      color: Hairline.color(context),
-                      width: Hairline.thickness,
-                    ),
-                  ),
-                ),
-                height: 54,
-                child: EdgeFadeScroll(
-                  builder: (_, controller) => ReorderableListView.builder(
-                    scrollController: controller,
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    buildDefaultDragHandles: false,
-                    itemCount: _draft.routes.length,
-                    onReorderItem: (oldIndex, newIndex) {
-                      final next = List<ServerRoute>.from(_draft.routes);
-                      final moved = next.removeAt(oldIndex);
-                      next.insert(newIndex, moved);
-                      if (_selectedRouteIndex case final sel?) {
-                        if (sel == oldIndex) {
-                          _selectedRouteIndex = newIndex;
-                        } else if (oldIndex < sel && newIndex >= sel) {
-                          _selectedRouteIndex = sel - 1;
-                        } else if (oldIndex > sel && newIndex <= sel) {
-                          _selectedRouteIndex = sel + 1;
-                        }
-                      }
-                      _updateDraft(_draft.copyWith(routes: next));
-                    },
-                    itemBuilder: (ctx, i) {
-                      final r = _draft.routes[i];
-                      final n = merged.nodesById[r.nodeId];
-                      final baseLabel = n == null
-                          ? r.nodeId
-                          : RouteDraftState.describeNode(
-                              n,
-                              allCreds: merged.credsById,
-                              tsAccounts: tsAccounts,
-                              serversById: serversById,
-                            );
-                      final hopSummary = n == null
-                          ? null
-                          : RouteDraftState.hopChainSummary(
-                              n,
-                              allNodes: merged.nodesById,
-                              allCreds: merged.credsById,
-                              tsAccounts: tsAccounts,
-                              serversById: serversById,
-                            );
-                      final label = hopSummary == null
-                          ? baseLabel
-                          : '$baseLabel · $hopSummary';
-                      final isSelected = _selectedRouteIndex == i;
-                      return Padding(
-                        key: ValueKey('canvas-strip-$i-${r.nodeId}'),
-                        padding: const EdgeInsets.only(right: 8),
-                        child: ReorderableDragStartListener(
-                          index: i,
-                          child: InputChip(
-                            avatar: Text('#${i + 1}', style: UIs.text11Bold),
-                            label: Text(
-                              label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: r.enabled ? null : UIs.textGrey,
-                            ),
-                            selected: isSelected,
-                            onPressed: () {
-                              if (isSelected) {
-                                final next = List<ServerRoute>.from(
-                                  _draft.routes,
-                                );
-                                next[i] = ServerRoute(
-                                  nodeId: r.nodeId,
-                                  enabled: !r.enabled,
-                                );
-                                _updateDraft(_draft.copyWith(routes: next));
-                              } else {
-                                setState(() {
-                                  _selectedVertexId = r.nodeId;
-                                  _selectedRouteIndex = i;
-                                });
-                              }
-                            },
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CanvasDotGridPainter extends CustomPainter {
-  const _CanvasDotGridPainter({required this.dotColor});
-
-  final Color dotColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const spacing = 18.0;
-    final paint = Paint()
-      ..color = dotColor
-      ..style = PaintingStyle.fill;
-    for (var y = spacing / 2; y < size.height; y += spacing) {
-      for (var x = spacing / 2; x < size.width; x += spacing) {
-        canvas.drawCircle(Offset(x, y), 1.0, paint);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _CanvasDotGridPainter oldDelegate) =>
-      oldDelegate.dotColor != dotColor;
-}
-
-class _RouteTopologyEdgePainter extends CustomPainter {
-  const _RouteTopologyEdgePainter({
-    required this.layout,
-    required this.highlightedRoutes,
-    required this.primaryColor,
-    required this.outlineColor,
-    required this.errorColor,
-  });
-
-  final RouteCanvasLayout layout;
-  final Set<int> highlightedRoutes;
-  final Color primaryColor;
-  final Color outlineColor;
-  final Color errorColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final byId = {for (final v in layout.vertices) v.id: v};
-
-    for (final edge in layout.edges) {
-      final from = byId[edge.fromId];
-      final to = byId[edge.toId];
-      if (from == null || to == null) continue;
-
-      final isHighlighted =
-          highlightedRoutes.isNotEmpty &&
-          edge.routeIndices.any(highlightedRoutes.contains);
-      final isError = edge.isPending || edge.isCycle;
-
-      final color = isError
-          ? errorColor
-          : isHighlighted
-          ? primaryColor
-          : edge.enabled
-          ? primaryColor.withValues(alpha: 0.58)
-          : outlineColor.withValues(alpha: 0.42);
-      final strokeWidth = isHighlighted ? 2.4 : 1.6;
-      final dashed = isError || !edge.enabled;
-
-      final path = RouteCanvasLayout.buildEdgePath(edge);
-      final paint = Paint()
-        ..color = color
-        ..strokeWidth = strokeWidth
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round;
-
-      if (dashed) {
-        _drawDashedPath(canvas, path, paint);
-      } else {
-        canvas.drawPath(path, paint);
-      }
-
-      final end = edge.end;
-      final arrowPaint = Paint()
-        ..color = color
-        ..style = PaintingStyle.fill;
-      const arrowLen = 7.0;
-      const arrowHalf = 3.5;
-      final arrow = Path()
-        ..moveTo(end.dx, end.dy)
-        ..lineTo(end.dx - arrowLen, end.dy - arrowHalf)
-        ..lineTo(end.dx - arrowLen, end.dy + arrowHalf)
-        ..close();
-      canvas.drawPath(arrow, arrowPaint);
-    }
-  }
-
-  void _drawDashedPath(Canvas canvas, Path path, Paint paint) {
-    const dashLen = 6.0;
-    const gapLen = 4.0;
-    for (final metric in path.computeMetrics()) {
-      var dist = 0.0;
-      while (dist < metric.length) {
-        final next = math.min(dist + dashLen, metric.length);
-        canvas.drawPath(metric.extractPath(dist, next), paint);
-        dist = next + gapLen;
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _RouteTopologyEdgePainter oldDelegate) =>
-      oldDelegate.layout != layout ||
-      oldDelegate.highlightedRoutes != highlightedRoutes ||
-      oldDelegate.primaryColor != primaryColor ||
-      oldDelegate.outlineColor != outlineColor ||
-      oldDelegate.errorColor != errorColor;
 }
 
 final class _CanvasVertexAction {

@@ -5,8 +5,11 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/transport_errors.dart';
 import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
+import 'package:server_box/data/model/route/server_route.dart';
 import 'package:server_box/data/model/server/transport.dart';
 
 void main() {
@@ -175,6 +178,109 @@ void main() {
       );
       expect(a, equals(b));
       expect(a.hashCode, equals(b.hashCode));
+    });
+  });
+
+  group('Route dial failure unwrapping in failover helpers', () {
+    const route = ServerRoute(nodeId: 'n1');
+
+    test('isTransportFailoverBlocked handles DialCancelledException, NodeDialFailure, and RouteDialException', () {
+      expect(isTransportFailoverBlocked(const DialCancelledException()), isTrue);
+      expect(
+        isTransportFailoverBlocked(
+          NodeDialFailure(
+            nodeId: 'n1',
+            failureClass: DialFailureClass.userDecision,
+            error: const SshAuthCancelled(),
+            stackTrace: StackTrace.current,
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        isTransportFailoverBlocked(
+          RouteDialException([
+            RouteAttemptFailure(
+              route: route,
+              failureClass: DialFailureClass.userDecision,
+              error: const DialCancelledException(),
+              stackTrace: StackTrace.current,
+            ),
+          ]),
+        ),
+        isTrue,
+      );
+      expect(
+        isTransportFailoverBlocked(
+          RouteDialException([
+            RouteAttemptFailure(
+              route: route,
+              failureClass: DialFailureClass.unreachable,
+              error: const SocketException('Connection refused'),
+              stackTrace: StackTrace.current,
+            ),
+          ]),
+        ),
+        isFalse,
+      );
+      // Empty RouteDialException must not misclassify its DialCancelledException
+      // primaryError fallback as user-cancelled failover block.
+      expect(isTransportFailoverBlocked(RouteDialException(const [])), isFalse);
+    });
+
+    test('isSshAuthCancelled and isCommandApprovalRequired unwrap NodeDialFailure and RouteDialException', () {
+      const approval = ProxyCommandApprovalRequiredException('cmd1', 'digest');
+      expect(
+        isSshAuthCancelled(
+          NodeDialFailure(
+            nodeId: 'n1',
+            failureClass: DialFailureClass.userDecision,
+            error: const SshAuthCancelled(),
+            stackTrace: StackTrace.current,
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        isSshAuthCancelled(
+          RouteDialException([
+            RouteAttemptFailure(
+              route: route,
+              failureClass: DialFailureClass.userDecision,
+              error: const SshAuthCancelled(),
+              stackTrace: StackTrace.current,
+            ),
+          ]),
+        ),
+        isTrue,
+      );
+      expect(isSshAuthCancelled(RouteDialException(const [])), isFalse);
+
+      expect(
+        isCommandApprovalRequired(
+          NodeDialFailure(
+            nodeId: 'n1',
+            failureClass: DialFailureClass.unapprovedCommand,
+            error: approval,
+            stackTrace: StackTrace.current,
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        isCommandApprovalRequired(
+          RouteDialException([
+            RouteAttemptFailure(
+              route: route,
+              failureClass: DialFailureClass.unapprovedCommand,
+              error: approval,
+              stackTrace: StackTrace.current,
+            ),
+          ]),
+        ),
+        isTrue,
+      );
+      expect(isCommandApprovalRequired(RouteDialException(const [])), isFalse);
     });
   });
 }

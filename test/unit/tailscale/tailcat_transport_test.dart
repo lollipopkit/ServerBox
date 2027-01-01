@@ -317,24 +317,26 @@ void main() {
       );
       Stores.server.saveWithOwned(
         tcSpi,
-        credentials: const [
-          rc.SshCredential(id: 'tc-box:cred', ownerServerId: 'tc-box', user: 'root'),
-        ],
-        nodes: const [
-          TailcatNode(
-            id: 'tc-box:tc',
-            ownerServerId: 'tc-box',
-            address: _kValidTailcatAddr,
-          ),
-          SshNode(
-            id: 'tc-box:ssh',
-            ownerServerId: 'tc-box',
-            host: TailcatNode.displayHost,
-            port: 22,
-            credentialId: 'tc-box:cred',
-            via: 'tc-box:tc',
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: const [
+            rc.SshCredential(id: 'tc-box:cred', ownerServerId: 'tc-box', user: 'root'),
+          ],
+          nodes: const [
+            TailcatNode(
+              id: 'tc-box:tc',
+              ownerServerId: 'tc-box',
+              address: _kValidTailcatAddr,
+            ),
+            SshNode(
+              id: 'tc-box:ssh',
+              ownerServerId: 'tc-box',
+              host: TailcatNode.displayHost,
+              port: 22,
+              credentialId: 'tc-box:cred',
+              via: 'tc-box:tc',
+            ),
+          ],
+        ),
       );
       expect(
         () => const Snippet(id: 'snip-1', name: 'ping', script: r'echo ${host}')
@@ -436,32 +438,34 @@ void main() {
       );
       Stores.server.saveWithOwned(
         spi,
-        credentials: const [
-          rc.SshCredential(id: 'tc-alter:cred', ownerServerId: 'tc-alter', user: 'ops'),
-          rc.SshCredential(id: 'tc-alter:cred-alt', ownerServerId: 'tc-alter', user: 'alt'),
-        ],
-        nodes: [
-          const TailcatNode(
-            id: 'tc-alter:tc',
-            ownerServerId: 'tc-alter',
-            address: _kValidTailcatAddr,
-          ),
-          const SshNode(
-            id: 'tc-alter:ssh',
-            ownerServerId: 'tc-alter',
-            host: TailcatNode.displayHost,
-            port: 22,
-            credentialId: 'tc-alter:cred',
-            via: 'tc-alter:tc',
-          ),
-          SshNode(
-            id: 'tc-alter:ssh-alt',
-            ownerServerId: 'tc-alter',
-            host: '127.0.0.1',
-            port: server.port,
-            credentialId: 'tc-alter:cred-alt',
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: const [
+            rc.SshCredential(id: 'tc-alter:cred', ownerServerId: 'tc-alter', user: 'ops'),
+            rc.SshCredential(id: 'tc-alter:cred-alt', ownerServerId: 'tc-alter', user: 'alt'),
+          ],
+          nodes: [
+            const TailcatNode(
+              id: 'tc-alter:tc',
+              ownerServerId: 'tc-alter',
+              address: _kValidTailcatAddr,
+            ),
+            const SshNode(
+              id: 'tc-alter:ssh',
+              ownerServerId: 'tc-alter',
+              host: TailcatNode.displayHost,
+              port: 22,
+              credentialId: 'tc-alter:cred',
+              via: 'tc-alter:tc',
+            ),
+            SshNode(
+              id: 'tc-alter:ssh-alt',
+              ownerServerId: 'tc-alter',
+              host: '127.0.0.1',
+              port: server.port,
+              credentialId: 'tc-alter:cred-alt',
+            ),
+          ],
+        ),
       );
       // The secondary address hangs up on accept: the dial fails, after it.
       await expectLater(

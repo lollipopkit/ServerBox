@@ -10,6 +10,7 @@ import 'package:server_box/data/model/app/bak/backup_reader.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/legacy_spi.dart';
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/route/route_ids.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -359,23 +360,25 @@ void main() {
           name: 'srv-held-node',
           routes: [ServerRoute(nodeId: heldNodeId)],
         ),
-        credentials: [
-          route.SshCredential(
-            id: heldCredId,
-            ownerServerId: heldServerId,
-            user: 'held-user',
-            pwd: 'held-password',
-          ),
-        ],
-        nodes: [
-          SshNode(
-            id: heldNodeId,
-            ownerServerId: heldServerId,
-            host: '10.88.0.1',
-            port: 2200,
-            credentialId: heldCredId,
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: [
+            route.SshCredential(
+              id: heldCredId,
+              ownerServerId: heldServerId,
+              user: 'held-user',
+              pwd: 'held-password',
+            ),
+          ],
+          nodes: [
+            SshNode(
+              id: heldNodeId,
+              ownerServerId: heldServerId,
+              host: '10.88.0.1',
+              port: 2200,
+              credentialId: heldCredId,
+            ),
+          ],
+        ),
       );
       HeldRows.markHeld(Stores.node.db, 'node', heldNodeId);
       HeldRows.markHeld(Stores.credential.db, 'credential', heldCredId);
@@ -390,22 +393,24 @@ void main() {
           name: 'old-bastion',
           routes: [ServerRoute(nodeId: heldBastionNodeId)],
         ),
-        credentials: [
-          route.SshCredential(
-            id: heldBastionCredId,
-            ownerServerId: heldBastionId,
-            user: 'old-bastion-user',
-          ),
-        ],
-        nodes: [
-          SshNode(
-            id: heldBastionNodeId,
-            ownerServerId: heldBastionId,
-            host: '10.77.0.1',
-            port: 22,
-            credentialId: heldBastionCredId,
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: [
+            route.SshCredential(
+              id: heldBastionCredId,
+              ownerServerId: heldBastionId,
+              user: 'old-bastion-user',
+            ),
+          ],
+          nodes: [
+            SshNode(
+              id: heldBastionNodeId,
+              ownerServerId: heldBastionId,
+              host: '10.77.0.1',
+              port: 22,
+              credentialId: heldBastionCredId,
+            ),
+          ],
+        ),
       );
       HeldRows.markHeld(Stores.server.db, 'server', heldBastionId);
 
@@ -434,22 +439,24 @@ void main() {
           name: 'live-srv',
           routes: [ServerRoute(nodeId: liveNodeId)],
         ),
-        credentials: [
-          route.SshCredential(
-            id: liveCredId,
-            ownerServerId: liveServerId,
-            user: 'old-user',
-          ),
-        ],
-        nodes: [
-          SshNode(
-            id: liveNodeId,
-            ownerServerId: liveServerId,
-            host: '10.1.0.1',
-            port: 22,
-            credentialId: liveCredId,
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: [
+            route.SshCredential(
+              id: liveCredId,
+              ownerServerId: liveServerId,
+              user: 'old-user',
+            ),
+          ],
+          nodes: [
+            SshNode(
+              id: liveNodeId,
+              ownerServerId: liveServerId,
+              host: '10.1.0.1',
+              port: 22,
+              credentialId: liveCredId,
+            ),
+          ],
+        ),
       );
 
       Stores.server.dropCache();
@@ -929,22 +936,24 @@ void main() {
             name: 'existing',
             routes: [ServerRoute(nodeId: 'n-existing')],
           ),
-          credentials: const [
-            route.SshCredential(
-              id: 'c-existing',
-              ownerServerId: 'srv-existing',
-              user: 'old-user',
-            ),
-          ],
-          nodes: const [
-            SshNode(
-              id: 'n-existing',
-              ownerServerId: 'srv-existing',
-              host: '10.0.0.1',
-              port: 22,
-              credentialId: 'c-existing',
-            ),
-          ],
+          commit: OwnedRouteCommit(
+            credentials: const [
+              route.SshCredential(
+                id: 'c-existing',
+                ownerServerId: 'srv-existing',
+                user: 'old-user',
+              ),
+            ],
+            nodes: const [
+              SshNode(
+                id: 'n-existing',
+                ownerServerId: 'srv-existing',
+                host: '10.0.0.1',
+                port: 22,
+                credentialId: 'c-existing',
+              ),
+            ],
+          ),
         );
         Stores.pve.put('srv-existing', const PveConfig(addr: 'https://old-pve:8006'));
         PendingRefs.setPendingNode(

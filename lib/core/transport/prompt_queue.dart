@@ -46,8 +46,8 @@ class PromptQueue {
     });
 
     final queued = _tail.then<void>((_) async {
-      if (cancel.isCancelled || completer.isCompleted) return;
       try {
+        if (cancel.isCancelled || completer.isCompleted) return;
         final value = await ask();
         if (!completer.isCompleted) {
           completer.complete(value);

@@ -16,8 +16,10 @@ import 'package:server_box/data/provider/bmc/targets.dart';
 import 'package:server_box/data/provider/private_key.dart';
 import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/provider/server/lifecycle.dart';
 import 'package:server_box/data/provider/snippet.dart';
 import 'package:server_box/data/provider/store_reload.dart';
+import 'package:server_box/data/store/pending_ref.dart';
 import 'package:server_box/data/store/store_hooks.dart';
 import 'package:server_box/data/store/store_invalidation.dart';
 import 'package:server_box/data/store/store_reload.dart';
@@ -327,5 +329,89 @@ void main() {
 
     expect(distEvents, 1);
     expect(Stores.serverDist.get('srv-dist'), Dist.ubuntu);
+  });
+
+  test('routeCredentialsProvider and routeNodesProvider skip listener notifications when reload is unchanged', () {
+    Stores.credential.put(
+      const route.ProxyCredential(id: 'pc-eq', name: 'Proxy', user: 'u'),
+    );
+    Stores.node.put(
+      const ProxyNode(
+        id: 'pn-eq',
+        name: 'ProxyNode',
+        type: ProxyType.socks5,
+        host: '127.0.0.1',
+        port: 1080,
+        credentialId: 'pc-eq',
+      ),
+    );
+
+    var credEvents = 0;
+    var nodeEvents = 0;
+    final credSub = container.listen(
+      routeCredentialsProvider,
+      (_, _) => credEvents++,
+    );
+    final nodeSub = container.listen(
+      routeNodesProvider,
+      (_, _) => nodeEvents++,
+    );
+    addTearDown(credSub.close);
+    addTearDown(nodeSub.close);
+
+    // Unchanged reloads and topology notifications must not emit.
+    container.read(routeCredentialsProvider.notifier).reload();
+    container.read(routeNodesProvider.notifier).reload();
+    container.read(serverLifecycleProvider).notifyTopologyChanged();
+    expect(credEvents, 0);
+    expect(nodeEvents, 0);
+
+    // Real store updates still emit on reload / topology notification.
+    Stores.credential.put(
+      const route.ProxyCredential(id: 'pc-eq-2', name: 'Proxy 2', user: 'u2'),
+    );
+    Stores.node.put(
+      const ProxyNode(
+        id: 'pn-eq-2',
+        name: 'ProxyNode 2',
+        type: ProxyType.http,
+        host: '127.0.0.2',
+        port: 8080,
+        credentialId: 'pc-eq-2',
+      ),
+    );
+    container.read(serverLifecycleProvider).notifyTopologyChanged();
+    expect(credEvents, 1);
+    expect(nodeEvents, 1);
+    expect(
+      container.read(routeCredentialsProvider).map((c) => c.id),
+      containsAll(['pc-eq', 'pc-eq-2']),
+    );
+    expect(
+      container.read(routeNodesProvider).map((n) => n.id),
+      containsAll(['pn-eq', 'pn-eq-2']),
+    );
+
+    // Changing only pending_via or pending_cred in sync_state (without mutating
+    // the node row itself) must still emit on routeNodesProvider.
+    PendingRefs.setNodeVia(SqliteDb.instance, 'pn-eq', 'missing-hop');
+    container.read(serverLifecycleProvider).notifyTopologyChanged();
+    expect(nodeEvents, 2);
+
+    // Subsequent unchanged reload stays silent.
+    container.read(routeNodesProvider.notifier).reload();
+    expect(nodeEvents, 2);
+
+    PendingRefs.clearNodeVia(SqliteDb.instance, 'pn-eq');
+    container.read(routeNodesProvider.notifier).reload();
+    expect(nodeEvents, 3);
+
+    PendingRefs.setNodeCred(SqliteDb.instance, 'pn-eq-2', 'missing-cred');
+    container.read(routeNodesProvider.notifier).reload();
+    expect(nodeEvents, 4);
+
+    PendingRefs.clearNodeCred(SqliteDb.instance, 'pn-eq-2');
+    container.read(routeNodesProvider.notifier).reload();
+    expect(nodeEvents, 5);
   });
 }

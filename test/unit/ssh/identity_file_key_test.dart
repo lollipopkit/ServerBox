@@ -27,6 +27,7 @@ import 'package:server_box/data/file/transfer_refs.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/ssh_credential.dart';
 import 'package:server_box/data/store/migrations/m004_kv_to_tables.dart';
@@ -496,6 +497,8 @@ void main() {
                 KeyboardInteractiveAuth.handle(
                   spi,
                   request,
+                  fallbackPassword:
+                      SpiRouteQuery.primarySshCredentialOf(spi)?.pwd,
                   cancel: cancel,
                   onInteractionRequired: () => asked++,
                 ),
@@ -599,8 +602,10 @@ void main() {
         );
         ServerStore().saveWithOwned(
           spi,
-          credentials: [credWithPath],
-          nodes: const [node],
+          commit: OwnedRouteCommit(
+            credentials: [credWithPath],
+            nodes: const [node],
+          ),
         );
 
         final transfer = TransferRefs.sshCredsForServer(spi);

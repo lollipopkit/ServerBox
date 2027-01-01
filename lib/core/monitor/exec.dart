@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/core/monitor/detached_run.dart';
 import 'package:server_box/core/monitor/http.dart';
-import 'package:server_box/core/route/route_dial_service.dart' show RouteMonitorHolder;
 import 'package:server_box/data/model/server/monitor/monitor_exec_output.dart';
 import 'package:server_box/data/model/server/server_exec.dart';
 import 'package:server_box/src/rust/api/exec_session.dart' show SudoEntry;
@@ -33,7 +32,7 @@ class MonitorExec implements CommandExec {
   final void Function(Object error)? onError;
 
   /// A connection of its own for [runLong], which may outlive [client].
-  final RouteMonitorHolder Function({String? onlyNodeId})? newRoute;
+  final MonitorClientRunner Function({String? onlyNodeId})? newRoute;
 
   /// Runs [script] for as long as it takes, where [run] is ended by the agent
   /// after a minute: see [MonitorDetachedRun.run], whose errors these are.

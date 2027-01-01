@@ -5,6 +5,7 @@ import 'package:server_box/core/utils/transport_failover.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/terminal/shell_backend.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -347,25 +348,27 @@ void _dualTransportTmuxFailoverTests() {
       );
       Stores.server.saveWithOwned(
         spi,
-        credentials: const [
-          route.SshCredential(id: 'c-ssh', ownerServerId: 'srv-dual-tmux', user: 'root'),
-          route.MonitorCredential(id: 'c-mon', ownerServerId: 'srv-dual-tmux', pwd: 'pw'),
-        ],
-        nodes: [
-          const SshNode(
-            id: 'n-ssh',
-            ownerServerId: 'srv-dual-tmux',
-            host: '10.0.0.1',
-            port: 22,
-            credentialId: 'c-ssh',
-          ),
-          MonitorNode(
-            id: 'n-mon',
-            ownerServerId: 'srv-dual-tmux',
-            url: Uri.parse('https://10.0.0.1:3770'),
-            credentialId: 'c-mon',
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: const [
+            route.SshCredential(id: 'c-ssh', ownerServerId: 'srv-dual-tmux', user: 'root'),
+            route.MonitorCredential(id: 'c-mon', ownerServerId: 'srv-dual-tmux', pwd: 'pw'),
+          ],
+          nodes: [
+            const SshNode(
+              id: 'n-ssh',
+              ownerServerId: 'srv-dual-tmux',
+              host: '10.0.0.1',
+              port: 22,
+              credentialId: 'c-ssh',
+            ),
+            MonitorNode(
+              id: 'n-mon',
+              ownerServerId: 'srv-dual-tmux',
+              url: Uri.parse('https://10.0.0.1:3770'),
+              credentialId: 'c-mon',
+            ),
+          ],
+        ),
       );
       return spi;
     }

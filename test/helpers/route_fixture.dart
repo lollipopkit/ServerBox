@@ -46,8 +46,10 @@ extension RouteServerFixtureX on RouteServerFixture {
   Spi save({bool strict = true, bool approveProxyCommand = true}) {
     Stores.server.saveWithOwned(
       spi,
-      credentials: credentials,
-      nodes: nodes,
+      commit: OwnedRouteCommit(
+        credentials: credentials,
+        nodes: nodes,
+      ),
       strict: strict,
     );
     if (approveProxyCommand && getIt.isRegistered<SettingStore>()) {

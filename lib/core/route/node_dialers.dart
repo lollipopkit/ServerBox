@@ -113,6 +113,85 @@ class NodeDialerRegistry implements NodeDialerLookup {
   };
 }
 
+Future<
+  ({
+    int revision,
+    HopPoolKey key,
+    Map<String, String> identityFiles,
+  })
+>
+_preparePooledHop<T extends Object>(
+  Node node, {
+  required HopPool<T> pool,
+  required RouteDialContext context,
+  required DialCancel cancel,
+}) async {
+  final baseDigest = routeConfigDigest(
+    routeChainPayload(
+      node,
+      nodesById: context.nodesById,
+      credentialsById: context.credentialsById,
+      tailscaleAccountsById: context.tailscaleAccountsById,
+      privateKeyOf: context.storedKeyMaterial,
+    ),
+  );
+  final revision = pool.captureRevision(node.id, baseDigest);
+  final identityFiles = await context.resolveChainIdentityFiles(
+    node,
+    cancel: cancel,
+  );
+  final key = HopPoolKey.forNode(
+    node,
+    nodesById: context.nodesById,
+    credentialsById: context.credentialsById,
+    tailscaleAccountsById: context.tailscaleAccountsById,
+    privateKeyOf: context.storedKeyMaterial,
+    identityFileOf: (sshNode, path) =>
+        identityFiles[SshCredential.identityFileRef(path, sshNode.id)],
+    unattended: context.unattended != null,
+    noBrowser: context.declinesBrowserSignInFor(node),
+    noProxyCommandPrompt: context.declinesProxyCommandPromptFor(node),
+  );
+  return (revision: revision, key: key, identityFiles: identityFiles);
+}
+
+Future<HopLease<T>> _acquirePooledHop<T extends Object>(
+  Node node, {
+  required HopPool<T> pool,
+  required HopPoolKey key,
+  required int revision,
+  required RouteDialContext context,
+  required DialCancel cancel,
+  required Future<T> Function(DialCancel flightCancel) dial,
+  required bool Function(T) isAlive,
+  required void Function(T) close,
+  void Function()? onAcquireError,
+}) async {
+  try {
+    return await pool.acquire(
+      key,
+      dial: dial,
+      isAlive: isAlive,
+      close: close,
+      cancel: cancel,
+      revision: revision,
+    );
+  } catch (e, s) {
+    onAcquireError?.call();
+    if (e is NodeDialFailure) {
+      throw context.normalizeHopFailure(e, hopId: node.id);
+    }
+    throw NodeDialFailure(
+      nodeId: node.id,
+      failureClass: classifyDialFailure(e),
+      error: e,
+      stackTrace: s,
+      credentialId: node.credentialId,
+      excludeNode: true,
+    );
+  }
+}
+
 /// Opens a [RouteTransport] carrying [target] through [viaNodeId]'s upstream
 /// hop chain without requiring [target] to exist as a synthetic node in
 /// [RouteDialContext.nodesById].

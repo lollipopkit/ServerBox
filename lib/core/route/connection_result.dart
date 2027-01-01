@@ -192,11 +192,7 @@ ConnectionResult classifyConnectionError(Object e) {
 
   final said = e.toString().toLowerCase();
   if (isTimeoutMessage(said)) return ConnectionResult.timeout;
-  if (said.contains('auth') ||
-      said.contains('permission denied') ||
-      said.contains('access denied')) {
-    return ConnectionResult.authFailed;
-  }
+  if (isAuthFailureMessage(said)) return ConnectionResult.authFailed;
   if (said.contains('connection refused') ||
       said.contains('no route to host') ||
       said.contains('network') ||

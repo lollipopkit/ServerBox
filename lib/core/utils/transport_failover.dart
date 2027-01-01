@@ -3,18 +3,13 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:server_box/core/cloudflare/errors.dart';
 import 'package:server_box/core/ssh/noninteractive.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
+import 'package:server_box/core/transport/dial_cancel.dart';
+import 'package:server_box/core/transport/transport_errors.dart';
 import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 
-/// Thrown when the user explicitly dismisses an interactive SSH authentication
-/// prompt (e.g. keyboard-interactive / 2FA), preventing silent failover to
-/// another transport.
-final class SshAuthCancelled implements Exception {
-  const SshAuthCancelled();
-
-  @override
-  String toString() => 'SSH authentication cancelled';
-}
+export 'package:server_box/core/transport/transport_errors.dart'
+    show SshAuthCancelled;
 
 /// Whether [error] is the person dismissing an SSH prompt just now — the
 /// keyboard-interactive one, or a key's passphrase (`PrivateKeyUnlock`).
@@ -22,6 +17,9 @@ bool isSshAuthCancelled(Object error) => switch (error) {
   SshAuthCancelled() => true,
   ProxyCommandRejectedException() => true,
   CloudflareAccessErr(type: CloudflareAccessErrType.loginCancelled) => true,
+  NodeDialFailure(:final error) => isSshAuthCancelled(error),
+  RouteDialException(:final failures, :final primaryError) =>
+    failures.isNotEmpty && isSshAuthCancelled(primaryError),
   ServerTcpErr(:final cause?) => isSshAuthCancelled(cause),
   SSHErr(:final cause?) => isSshAuthCancelled(cause),
   MonitorHttpErr(:final cause?) => isSshAuthCancelled(cause),
@@ -44,6 +42,10 @@ bool isTransportFailoverBlocked(Object error) => switch (error) {
   // Raised only where nobody may be asked. The other transport does not run
   // the command, so it needs no answer.
   ProxyCommandApprovalRequiredException() => false,
+  DialCancelledException() => true,
+  NodeDialFailure(:final error) => isTransportFailoverBlocked(error),
+  RouteDialException(:final failures, :final primaryError) =>
+    failures.isNotEmpty && isTransportFailoverBlocked(primaryError),
   SSHHostkeyError() => true,
   SshInteractionRequired() => true,
   SshAuthCancelled() => true,
@@ -69,6 +71,9 @@ bool isTransportFailoverBlocked(Object error) => switch (error) {
 /// report once another transport was tried and failed for a reason of its own.
 bool isCommandApprovalRequired(Object? error) => switch (error) {
   ProxyCommandApprovalRequiredException() => true,
+  NodeDialFailure(:final error) => isCommandApprovalRequired(error),
+  RouteDialException(:final failures, :final primaryError) =>
+    failures.isNotEmpty && isCommandApprovalRequired(primaryError),
   SSHErr(:final cause?) => isCommandApprovalRequired(cause),
   ServerTcpErr(:final cause?) => isCommandApprovalRequired(cause),
   MonitorHttpErr(:final cause?) => isCommandApprovalRequired(cause),

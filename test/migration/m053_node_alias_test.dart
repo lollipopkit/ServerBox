@@ -4,6 +4,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/data/model/route/credential.dart' as route;
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/store/migrations/all.dart';
 import 'package:server_box/data/store/migrations/m053_node_alias.dart';
@@ -122,8 +123,10 @@ void main() {
         name: 'bastion (ops@2200)',
         routes: [ServerRoute(nodeId: 'n-bastion')],
       ),
-      credentials: const [cred],
-      nodes: const [node],
+      commit: OwnedRouteCommit(
+        credentials: const [cred],
+        nodes: const [node],
+      ),
     );
 
     final fromFetch = nodeStore.fetchOneRaw('n-bastion')! as SshNode;
@@ -142,8 +145,10 @@ void main() {
         name: 'bastion (ops@2200)',
         routes: [ServerRoute(nodeId: 'n-bastion')],
       ),
-      credentials: const [cred],
-      nodes: [cleared],
+      commit: OwnedRouteCommit(
+        credentials: const [cred],
+        nodes: [cleared],
+      ),
     );
     final afterClear = NodeStore().fetchOneRaw('n-bastion')! as SshNode;
     final afterClearByIds = nodeStore.readByIds(['n-bastion'])['n-bastion']!
@@ -192,8 +197,10 @@ void main() {
         name: 'fallback-name',
         routes: [ServerRoute(nodeId: 'n-ws')],
       ),
-      credentials: const [cred],
-      nodes: const [blankAliasNode],
+      commit: OwnedRouteCommit(
+        credentials: const [cred],
+        nodes: const [blankAliasNode],
+      ),
     );
     final stored = nodeStore.fetchOneRaw('n-ws')! as SshNode;
     expect(stored.alias, isNull);

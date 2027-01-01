@@ -4,13 +4,18 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/route/route_draft.dart';
 import 'package:server_box/data/model/route/credential.dart' as rc;
+import 'package:server_box/data/model/route/legacy_spi.dart' show PendingViaRef;
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/view/page/server/edit/edit.dart';
 import 'package:server_box/view/page/server/edit/route_guidance.dart';
+import 'package:server_box/view/page/server/edit/route_item_sheets.dart'
+    show showRouteItemEditorSheet;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/rust_lib_helper.dart';
@@ -571,28 +576,30 @@ void main() {
       );
       Stores.server.saveWithOwned(
         soloSpi,
-        credentials: const [
-          rc.SshCredential(
-            id: soloCredId,
-            ownerServerId: 'srv-solo-cmd',
-            user: 'root',
-          ),
-        ],
-        nodes: const [
-          CommandNode(
-            id: soloCmdId,
-            ownerServerId: 'srv-solo-cmd',
-            command: 'nc -X connect -x old:8080 %h %p',
-          ),
-          SshNode(
-            id: soloSshId,
-            ownerServerId: 'srv-solo-cmd',
-            host: '10.0.10.1',
-            port: 22,
-            credentialId: soloCredId,
-            via: soloCmdId,
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: const [
+            rc.SshCredential(
+              id: soloCredId,
+              ownerServerId: 'srv-solo-cmd',
+              user: 'root',
+            ),
+          ],
+          nodes: const [
+            CommandNode(
+              id: soloCmdId,
+              ownerServerId: 'srv-solo-cmd',
+              command: 'nc -X connect -x old:8080 %h %p',
+            ),
+            SshNode(
+              id: soloSshId,
+              ownerServerId: 'srv-solo-cmd',
+              host: '10.0.10.1',
+              port: 22,
+              credentialId: soloCredId,
+              via: soloCmdId,
+            ),
+          ],
+        ),
       );
 
       await pumpEditor(tester, args: const ServerEditArgs(soloSpi));
@@ -639,36 +646,38 @@ void main() {
       );
       Stores.server.saveWithOwned(
         twoSpi,
-        credentials: const [
-          rc.SshCredential(
-            id: twoCredId,
-            ownerServerId: 'srv-two-cmd',
-            user: 'root',
-          ),
-        ],
-        nodes: const [
-          CommandNode(
-            id: sharedCmdId,
-            ownerServerId: 'srv-two-cmd',
-            command: 'nc -X connect -x shared:8080 %h %p',
-          ),
-          SshNode(
-            id: ssh1Id,
-            ownerServerId: 'srv-two-cmd',
-            host: '10.0.20.1',
-            port: 22,
-            credentialId: twoCredId,
-            via: sharedCmdId,
-          ),
-          SshNode(
-            id: ssh2Id,
-            ownerServerId: 'srv-two-cmd',
-            host: '10.0.20.2',
-            port: 22,
-            credentialId: twoCredId,
-            via: sharedCmdId,
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: const [
+            rc.SshCredential(
+              id: twoCredId,
+              ownerServerId: 'srv-two-cmd',
+              user: 'root',
+            ),
+          ],
+          nodes: const [
+            CommandNode(
+              id: sharedCmdId,
+              ownerServerId: 'srv-two-cmd',
+              command: 'nc -X connect -x shared:8080 %h %p',
+            ),
+            SshNode(
+              id: ssh1Id,
+              ownerServerId: 'srv-two-cmd',
+              host: '10.0.20.1',
+              port: 22,
+              credentialId: twoCredId,
+              via: sharedCmdId,
+            ),
+            SshNode(
+              id: ssh2Id,
+              ownerServerId: 'srv-two-cmd',
+              host: '10.0.20.2',
+              port: 22,
+              credentialId: twoCredId,
+              via: sharedCmdId,
+            ),
+          ],
+        ),
       );
 
       await pumpEditor(tester, args: const ServerEditArgs(twoSpi));
@@ -716,22 +725,24 @@ void main() {
       );
       Stores.server.saveWithOwned(
         spi,
-        credentials: const [
-          rc.SshCredential(
-            id: credId,
-            ownerServerId: 'srv-cyc',
-            user: 'root',
-          ),
-        ],
-        nodes: const [
-          SshNode(
-            id: targetNodeId,
-            ownerServerId: 'srv-cyc',
-            host: '10.0.30.1',
-            port: 22,
-            credentialId: credId,
-          ),
-        ],
+        commit: OwnedRouteCommit(
+          credentials: const [
+            rc.SshCredential(
+              id: credId,
+              ownerServerId: 'srv-cyc',
+              user: 'root',
+            ),
+          ],
+          nodes: const [
+            SshNode(
+              id: targetNodeId,
+              ownerServerId: 'srv-cyc',
+              host: '10.0.30.1',
+              port: 22,
+              credentialId: credId,
+            ),
+          ],
+        ),
       );
       // Shared proxy that routes through `targetNodeId` — picking it as `via`
       // on `targetNodeId` would create `targetNodeId -> px-cyc-a -> targetNodeId`.
@@ -785,6 +796,108 @@ void main() {
       // Target remains direct (hop was rejected).
       expect(find.textContaining('→ Safe Proxy'), findsNothing);
       expect(find.text(app_locale.l10n.routeQuickAddHop), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'RouteItemEditorSheet clearing a pendingVia to Direct does not resurrect it when reopening hop picker',
+    (tester) async {
+      const sshId = 'ssh-pending-clear';
+      const credId = 'cred-pending-clear';
+      const cred = rc.SshCredential(
+        id: credId,
+        ownerServerId: 'srv-pending-clear',
+        user: 'root',
+      );
+      const sshNode = SshNode(
+        id: sshId,
+        ownerServerId: 'srv-pending-clear',
+        host: '10.0.40.1',
+        port: 22,
+        credentialId: credId,
+      );
+      const spi = Spi(
+        id: 'srv-pending-clear',
+        name: 'pending-clear',
+        routes: [ServerRoute(nodeId: sshId)],
+      );
+      Stores.server.saveWithOwned(
+        spi,
+        commit: const OwnedRouteCommit(
+          credentials: [cred],
+          nodes: [sshNode],
+        ),
+        pendingViaRefs: const [
+          PendingViaRef(nodeId: sshId, targetNodeId: 'missing-hop-id'),
+        ],
+      );
+
+      final draft = RouteDraftState(
+        routes: spi.routes,
+        ownedNodes: const {sshId: sshNode},
+        ownedCredentials: const {credId: cred},
+      );
+      tester.view.physicalSize = const Size(900, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            builder: (context, child) =>
+                ResponsivePoints.builder(context, ToastHost(child: child!)),
+            locale: const Locale('en'),
+            localizationsDelegates: const [
+              ...app_locale.appLocalizationsDelegates,
+            ],
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Consumer(
+              builder: (context, ref, _) {
+                app_locale.l10n = AppLocalizations.of(context)!;
+                context.setLibL10n();
+                return Scaffold(
+                  body: TextButton(
+                    key: const ValueKey('open-item-sheet'),
+                    onPressed: () => showRouteItemEditorSheet(
+                      context,
+                      ref: ref,
+                      serverId: spi.id,
+                      draft: draft,
+                      routeIndex: 0,
+                      allowLocal: false,
+                      tailcatAvailable: true,
+                    ),
+                    child: const Text('Open Item'),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('open-item-sheet')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('?missing-hop-id'), findsOneWidget);
+
+      // Clear pendingVia to Direct via the delegated hop picker.
+      await tapVisible(tester, find.text(app_locale.l10n.routeHop));
+      await tapVisible(
+        tester,
+        find.widgetWithText(SheetChoiceTile, app_locale.l10n.sshRouteDirect),
+      );
+      expect(find.text('?missing-hop-id'), findsNothing);
+      expect(find.text(app_locale.l10n.sshRouteDirect), findsOneWidget);
+
+      // Reopen the hop picker inside the same editor sheet: Direct must stay
+      // selected (clearedPendingViaNodeIds prevents Stores.node.pendingViaOf
+      // from resurrecting the pending via).
+      await tapVisible(tester, find.text(app_locale.l10n.routeHop));
+      final directTile = tester.widget<SheetChoiceTile>(
+        find.widgetWithText(SheetChoiceTile, app_locale.l10n.sshRouteDirect),
+      );
+      expect(directTile.selected, isTrue);
     },
   );
 }

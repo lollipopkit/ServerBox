@@ -59,12 +59,14 @@ void main() {
     var requested = false;
     final password = KeyboardInteractiveAuth.handle(
       _spiWithPassword, SSHUserInfoRequest('Login', '', [SSHUserInfoPrompt('Password:', false)]),
+      fallbackPassword: 'stored-password',
       onInteractionRequired: () => requested = true,
     );
     expect(password, ['stored-password']);
     expect(requested, false);
     final secondFactor = KeyboardInteractiveAuth.handle(
       _spiWithPassword, SSHUserInfoRequest('Login', '', [SSHUserInfoPrompt('Verification code:', false)]),
+      fallbackPassword: 'stored-password',
       onInteractionRequired: () => requested = true,
     );
     expect(secondFactor, isNull);
@@ -179,6 +181,7 @@ void main() {
     final result = KeyboardInteractiveAuth.handle(
       _spiWithPassword,
       SSHUserInfoRequest('Login', '', [SSHUserInfoPrompt('Password:', false)]),
+      fallbackPassword: 'stored-password',
     );
 
     expect(result, ['stored-password']);
@@ -370,6 +373,7 @@ void main() {
                 SSHUserInfoPrompt('Verification code:', false),
               ]),
               context: context,
+              fallbackPassword: 'stored-password',
             )
             as Future<List<String>?>;
 
@@ -414,6 +418,7 @@ void main() {
                 SSHUserInfoPrompt('Password:', false),
               ]),
               context: context,
+              fallbackPassword: 'stored-password',
             )
             as Future<List<String>?>;
 
@@ -609,6 +614,7 @@ void main() {
                 SSHUserInfoPrompt('One-time password:', false),
               ]),
               context: context,
+              fallbackPassword: 'stored-password',
             )
             as Future<List<String>?>;
 
@@ -650,6 +656,7 @@ void main() {
                 SSHUserInfoPrompt('Verification code:', false),
               ]),
               context: context,
+              fallbackPassword: 'stored-password',
             )
             as Future<List<String>?>;
 

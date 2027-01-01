@@ -34,13 +34,13 @@ part 'port_forward.g.dart';
 /// connection dialled from the server per connection; [listen] a remote one,
 /// the server listening.
 ///
-/// Asked of [SpiCapabilities.forwardsOf], so a server carrying both
+/// Asked of [SpiCapabilities.ofSpi], so a server carrying both
 /// transports can fail over across SSH and the agent in either direction. An
 /// agent-only server that has not answered yet is given the benefit of the
 /// doubt: it refuses for itself, and a forward started before the first poll
 /// should not fail on an answer nobody has heard.
 ({bool relay, bool listen}) portForwardKinds(ServerState server) {
-  final caps = SpiCapabilities.forwardsOf(
+  final caps = SpiCapabilities.ofSpi(
     server.spi,
     granted: server.agentAccess,
   );

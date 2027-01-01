@@ -1,28 +1,23 @@
-import 'dart:io';
-
 import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart';
+import 'package:server_box/core/route/route_advice.dart';
+import 'package:server_box/core/route/route_draft.dart';
 import 'package:server_box/core/ssh/proxy_command_trust.dart';
-import 'package:server_box/data/model/app/error.dart';
 import 'package:server_box/data/model/route/credential.dart';
 import 'package:server_box/data/model/route/node.dart';
 import 'package:server_box/data/model/route/route_ids.dart';
-import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
 import 'package:server_box/data/provider/route/topology.dart';
 import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/tailscale_account.dart';
 import 'package:server_box/data/store/stores.dart';
-import 'package:server_box/view/page/edit_args.dart' show RouteQuickAction;
 import 'package:server_box/view/page/route/node_kind_ui.dart';
 import 'package:server_box/view/page/route/nodes_page.dart'
     show SharedNodeEditArgs, SharedNodeEditPage;
-import 'package:server_box/view/page/route/route_draft.dart';
-import 'package:server_box/view/page/server/edit/host_route_hint.dart';
 import 'package:server_box/view/page/server/edit/route_canvas_layout.dart';
-import 'package:server_box/view/page/server/edit/route_item_sheets.dart'
+import 'package:server_box/view/page/server/edit/route_hop_sheets.dart'
     show
         pickThroughServerHopSheet,
         showCloudflareHopSheet,
@@ -30,84 +25,15 @@ import 'package:server_box/view/page/server/edit/route_item_sheets.dart'
         showTailcatHopSheet;
 import 'package:server_box/view/page/tailscale/edit.dart';
 
-export 'package:server_box/view/page/edit_args.dart' show RouteQuickAction;
+export 'package:server_box/core/route/route_advice.dart'
+    show
+        RouteQuickAction,
+        isPrivateLanHost,
+        isPrivateLanMonitorUrl,
+        suggestRouteActionForFailedConnection;
 
 /// Tabs in the on-demand routing topology guide sheet.
 enum RouteGuideTab { jump, proxy, tailscale, multiRoute }
-
-/// Whether [raw] is a private RFC 1918 IPv4 (`10/8`, `172.16/12`,
-/// `192.168/16`) or non-Tailscale IPv6 ULA (`fc00::/7`) literal.
-///
-/// Tailscale CGNAT (`100.64.0.0/10`) and Tailscale ULA (`fd7a:115c:a1e0::/48`)
-/// return `false` so Tailscale addresses stay classified by [isTailnetHost].
-bool isPrivateLanHost(String raw) {
-  final stripped = ProxyNode.stripBrackets(raw.trim()).split('%').first;
-  if (stripped.isEmpty) return false;
-  if (isTailnetHost(stripped)) return false;
-  final addr = InternetAddress.tryParse(stripped);
-  if (addr == null) return false;
-  final b = addr.rawAddress;
-  if (addr.type == InternetAddressType.IPv4 && b.length == 4) {
-    if (b[0] == 10) return true;
-    if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
-    if (b[0] == 192 && b[1] == 168) return true;
-    return false;
-  }
-  if (addr.type == InternetAddressType.IPv6 && b.length == 16) {
-    return (b[0] & 0xfe) == 0xfc;
-  }
-  return false;
-}
-
-/// Whether a Monitor URL candidate points at a private LAN IP.
-bool isPrivateLanMonitorUrl(String raw) {
-  final uri = parseMonitorCandidateUri(raw);
-  if (uri == null) return false;
-  return isPrivateLanHost(uri.host);
-}
-
-/// Suggests a contextual route setup action for a failed network connection
-/// when all enabled routes on [spi] are still direct (no hops configured).
-///
-/// Matches strictly on typed network-layer errors (`SSHErrType.connect` and
-/// `MonitorHttpErrType.net`) rather than error strings.
-RouteQuickAction? suggestRouteActionForFailedConnection({
-  required Err? err,
-  required Spi spi,
-  required Map<String, Node> nodesById,
-}) {
-  final isNetworkFailure = switch (err) {
-    SSHErr(type: SSHErrType.connect) => true,
-    MonitorHttpErr(type: MonitorHttpErrType.net) => true,
-    _ => false,
-  };
-  if (!isNetworkFailure) return null;
-
-  final enabledNodes = <Node>[];
-  for (final r in spi.routes) {
-    if (!r.enabled) continue;
-    final n = nodesById[r.nodeId];
-    if (n != null) enabledNodes.add(n);
-  }
-  if (enabledNodes.isEmpty) return null;
-  if (enabledNodes.any((n) => n is LocalNode || n.via != null)) {
-    return null;
-  }
-
-  var hasPrivateLan = false;
-  for (final node in enabledNodes) {
-    final host = switch (node) {
-      SshNode(:final host) => host,
-      MonitorNode(:final url) => url.host,
-      _ => '',
-    };
-    if (host.isEmpty) continue;
-    if (isTailnetHost(host)) return RouteQuickAction.tailscale;
-    if (isPrivateLanHost(host)) hasPrivateLan = true;
-  }
-  if (hasPrivateLan) return RouteQuickAction.multiRoute;
-  return RouteQuickAction.via;
-}
 
 /// Outcome of [pickRouteHopForNode].
 sealed class RouteHopPickResult {

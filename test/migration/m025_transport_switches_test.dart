@@ -2,6 +2,7 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/store/migrations/all.dart';
 import 'package:server_box/data/store/migrations/m025_transport_switches.dart';
 import 'package:server_box/data/store/migrations/m052_server_routes.dart';
@@ -123,8 +124,10 @@ void main() {
     );
     store.saveWithOwned(
       fixture.spi,
-      credentials: fixture.credentials,
-      nodes: fixture.nodes,
+      commit: OwnedRouteCommit(
+        credentials: fixture.credentials,
+        nodes: fixture.nodes,
+      ),
     );
 
     final read = store.fetchOneRaw('s2')!;

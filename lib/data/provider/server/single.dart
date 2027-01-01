@@ -1635,6 +1635,8 @@ class ServerNotifier extends _$ServerNotifier
             KeyboardInteractiveAuth.handle(
               server,
               request,
+              fallbackPassword:
+                  SpiRouteQuery.primarySshCredentialOf(server)?.pwd,
               onInteractionRequired: unattended?.decline,
               onCancelled: () => userCancelled = true,
               cancel: cancel,

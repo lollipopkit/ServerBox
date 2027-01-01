@@ -6,7 +6,6 @@ import 'package:fl_lib/fl_lib.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/app_navigator.dart';
 import 'package:server_box/core/extension/context/locale.dart';
-import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/core/transport/dial_cancel.dart';
 import 'package:server_box/core/utils/app_foreground.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
@@ -126,12 +125,16 @@ abstract final class KeyboardInteractiveAuth {
     Spi spi,
     SSHUserInfoRequest request, {
     BuildContext? context,
+    String? fallbackPassword,
     void Function()? onInteractionRequired,
     void Function()? onCancelled,
     Duration timeout = promptTimeout,
     DialCancel? cancel,
   }) {
-    final prepared = _prepareRequest(spi, request);
+    final prepared = _prepareRequest(
+      request,
+      fallbackPassword: fallbackPassword,
+    );
     if (prepared.pendingPrompts.isEmpty) {
       return prepared.merge(const <String>[]);
     }
@@ -227,15 +230,15 @@ abstract final class KeyboardInteractiveAuth {
   }
 
   static _PreparedKeyboardInteractiveRequest _prepareRequest(
-    Spi spi,
-    SSHUserInfoRequest request,
-  ) {
+    SSHUserInfoRequest request, {
+    String? fallbackPassword,
+  }) {
     final responses = List<String?>.filled(request.prompts.length, null);
     final pendingIndexes = <int>[];
     final pendingPrompts = <SSHUserInfoPrompt>[];
     final password = switch (passwordOverride) {
       (:final password) => password,
-      null => SpiRouteQuery.primarySshCredentialOf(spi)?.pwd,
+      null => fallbackPassword,
     };
     var usedStoredPassword = false;
 

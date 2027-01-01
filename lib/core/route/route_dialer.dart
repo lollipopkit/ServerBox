@@ -424,7 +424,6 @@ final class RouteDialer {
   bool _hasRecordedVerificationKey(
     RouteCandidate candidate,
     RouteDialContext context,
-    Set<String> sshSiblingIds,
   ) {
     final dest = candidate.destination;
     switch (dest) {
@@ -688,291 +687,13 @@ final class RouteDialer {
     required Map<RouteCandidate, int> routeOrderOf,
     required RouteDialContext context,
     required _DialSession session,
-  }) async {
-    final raceCancel = DialCancel.child(session.parentCancel);
-    final childCancels = <RouteCandidate, DialCancel>{};
-    final activeTrackers = <RouteCandidate, CandidateTraceTracker>{};
-    final failedCandidates = <RouteCandidate>{};
-    final doneCompleter =
-        Completer<
-          ({
-            _VerifiedCandidate? winner,
-            Set<RouteCandidate> failedCandidates,
-            bool stopError,
-          })
-        >();
-
-    // First-contact gate: unrecorded candidates wait while any recorded-key
-    // candidate is still pending/in-flight.
-    var recordedRemaining = 0;
-    for (final c in wave) {
-      if (_hasRecordedVerificationKey(c, context, session.sshSiblingIds)) {
-        recordedRemaining++;
-      }
-    }
-    final recordedAllFailed = Completer<void>();
-
-    // Sequential route-order gate for unrecorded candidates (and any recorded
-    // candidate that unexpectedly hits first contact, e.g. server offers a new
-    // key algorithm) once all remaining recorded candidates have failed.
-    final unrecordedInOrder = [
-      for (final c in wave)
-        if (!_hasRecordedVerificationKey(c, context, session.sshSiblingIds)) c,
-    ]..sort((a, b) => (routeOrderOf[a] ?? 0).compareTo(routeOrderOf[b] ?? 0));
-    final unrecordedTurn = <RouteCandidate, Completer<void>>{
-      for (final c in unrecordedInOrder) c: Completer<void>(),
-    };
-    final demotedToFirstContact = <RouteCandidate>{};
-
-    void releaseNextUnrecorded() {
-      // Only open first-contact turns once no recorded-key candidate remains
-      // active; otherwise a higher-priority recorded candidate that later
-      // demotes to first contact would be overtaken by a lower-priority route.
-      if (!recordedAllFailed.isCompleted) return;
-      // Always scan from index 0 so out-of-order failures (e.g. u2 failing
-      // before u1) never release u3 ahead of an earlier pending candidate u1.
-      for (final next in unrecordedInOrder) {
-        if (!failedCandidates.contains(next)) {
-          final gate = unrecordedTurn[next]!;
-          if (!gate.isCompleted) gate.complete();
-          break;
-        }
-      }
-    }
-
-    void completeRecordedIfDone() {
-      if (recordedRemaining <= 0 && !recordedAllFailed.isCompleted) {
-        recordedAllFailed.complete();
-        releaseNextUnrecorded();
-      }
-    }
-
-    completeRecordedIfDone();
-
-    void demoteRecordedToFirstContact(RouteCandidate candidate) {
-      if (!demotedToFirstContact.add(candidate)) return;
-      // Insert in route order BEFORE completing `recordedAllFailed` so this
-      // candidate claims its ordered turn ahead of lower-priority unrecorded
-      // candidates.
-      final order = routeOrderOf[candidate] ?? 0;
-      var insertAt = unrecordedInOrder.length;
-      for (var i = 0; i < unrecordedInOrder.length; i++) {
-        if ((routeOrderOf[unrecordedInOrder[i]] ?? 0) > order) {
-          insertAt = i;
-          break;
-        }
-      }
-      unrecordedInOrder.insert(insertAt, candidate);
-      unrecordedTurn[candidate] = Completer<void>();
-      recordedRemaining--;
-      completeRecordedIfDone();
-      releaseNextUnrecorded();
-    }
-
-    Timer? staggerTimer;
-    var nextLaunchIdx = 0;
-    var activeCount = 0;
-    var settled = false;
-
-    void cancelAllOthers(RouteCandidate? winner) {
-      staggerTimer?.cancel();
-      staggerTimer = null;
-      for (final entry in childCancels.entries) {
-        if (entry.key != winner) {
-          entry.value.cancel();
-        }
-      }
-    }
-
-    void finish({
-      _VerifiedCandidate? winner,
-      bool stopError = false,
-    }) {
-      if (settled) return;
-      settled = true;
-      for (final entry in activeTrackers.entries) {
-        if (entry.key != winner?.candidate) {
-          session.attemptTraces.add(entry.value.finishCancelled());
-        }
-      }
-      activeTrackers.clear();
-      cancelAllOthers(winner?.candidate);
-      raceCancel.detach();
-      if (!doneCompleter.isCompleted) {
-        doneCompleter.complete((
-          winner: winner,
-          failedCandidates: failedCandidates,
-          stopError: stopError,
-        ));
-      }
-    }
-
-    late void Function() scheduleNextLaunch;
-
-    void launchCandidate(RouteCandidate candidate) {
-      if (settled) return;
-      if (_isExcluded(candidate, session)) {
-        failedCandidates.add(candidate);
-        if (_hasRecordedVerificationKey(
-          candidate,
-          context,
-          session.sshSiblingIds,
-        )) {
-          recordedRemaining--;
-          completeRecordedIfDone();
-        } else {
-          releaseNextUnrecorded();
-        }
-        if (nextLaunchIdx >= wave.length && activeCount == 0) {
-          finish();
-        } else if (activeCount == 0 && nextLaunchIdx < wave.length) {
-          // Don't burn a full stagger interval when nothing is in flight.
-          final next = wave[nextLaunchIdx++];
-          launchCandidate(next);
-        } else {
-          scheduleNextLaunch();
-        }
-        return;
-      }
-
-      activeCount++;
-      final childCancel = DialCancel.child(raceCancel);
-      childCancels[candidate] = childCancel;
-      final isRecorded = _hasRecordedVerificationKey(
-        candidate,
-        context,
-        session.sshSiblingIds,
-      );
-
-      Future<void> firstContactGate() async {
-        if (isRecorded) {
-          demoteRecordedToFirstContact(candidate);
-        }
-        if (!recordedAllFailed.isCompleted) {
-          await Future.any([recordedAllFailed.future, childCancel.onCancel]);
-        }
-        childCancel.throwIfCancelled();
-        final myTurn = unrecordedTurn[candidate];
-        if (myTurn != null && !myTurn.isCompleted) {
-          await Future.any([myTurn.future, childCancel.onCancel]);
-        }
-        childCancel.throwIfCancelled();
-      }
-
-      final tracker = session.newTracker(candidate);
-      activeTrackers[candidate] = tracker;
-
-      unawaited(() async {
-        try {
-          final verified = await _verifyCandidate(
-            candidate,
-            context: context,
-            sshSiblingIds: session.sshSiblingIds,
-            cancel: childCancel,
-            beforeFirstContactPrompt: firstContactGate,
-            trace: tracker,
-          );
-          if (settled || childCancel.isCancelled) {
-            verified.destroy();
-            return;
-          }
-          // What verification set up (a keyboard-interactive question for
-          // authentication) listens to this, which the race lets go of.
-          verified.verifyCancel = childCancel;
-          // Recheck exclusions before accepting the winner: a sibling attempt
-          // sharing the same proxy/hop may have excluded it while verifying.
-          if (_isExcluded(candidate, session)) {
-            activeTrackers.remove(candidate);
-            session.attemptTraces.add(tracker.finishCancelled());
-            verified.destroy();
-            childCancel.cancel();
-            activeCount--;
-            failedCandidates.add(candidate);
-            if (isRecorded && !demotedToFirstContact.contains(candidate)) {
-              recordedRemaining--;
-              completeRecordedIfDone();
-            } else {
-              releaseNextUnrecorded();
-            }
-            if (nextLaunchIdx >= wave.length && activeCount == 0) {
-              finish();
-            } else if (activeCount == 0 && nextLaunchIdx < wave.length) {
-              final next = wave[nextLaunchIdx++];
-              launchCandidate(next);
-            }
-            return;
-          }
-          activeTrackers.remove(candidate);
-          // Cancel every other branch immediately so their hops/sockets release.
-          finish(winner: verified);
-        } catch (e, s) {
-          childCancel.cancel();
-          if (settled) return;
-          activeTrackers.remove(candidate);
-          activeCount--;
-          failedCandidates.add(candidate);
-          if (isRecorded && !demotedToFirstContact.contains(candidate)) {
-            recordedRemaining--;
-            completeRecordedIfDone();
-          } else {
-            releaseNextUnrecorded();
-          }
-
-          final shouldStop = _recordAndApplyFailure(
-            candidate,
-            e,
-            s,
-            session: session,
-            tracker: tracker,
-          );
-          if (shouldStop) {
-            finish(stopError: true);
-            return;
-          }
-
-          // On failure, start the next candidate immediately without waiting
-          // for the 250 ms stagger timer (RFC 8305).
-          if (nextLaunchIdx < wave.length) {
-            staggerTimer?.cancel();
-            staggerTimer = null;
-            final next = wave[nextLaunchIdx++];
-            launchCandidate(next);
-            scheduleNextLaunch();
-          } else if (activeCount == 0) {
-            finish();
-          }
-        }
-      }());
-    }
-
-    scheduleNextLaunch = () {
-      if (settled || nextLaunchIdx >= wave.length) return;
-      staggerTimer?.cancel();
-      staggerTimer = Timer(raceStagger, () {
-        if (settled || nextLaunchIdx >= wave.length) return;
-        final next = wave[nextLaunchIdx++];
-        launchCandidate(next);
-        scheduleNextLaunch();
-      });
-    };
-
-    final disposeParentCancel = session.parentCancel.listen(() {
-      finish(stopError: false);
-    });
-
-    // Launch candidate 0 immediately, then stagger every `raceStagger`.
-    final first = wave[nextLaunchIdx++];
-    launchCandidate(first);
-    scheduleNextLaunch();
-
-    try {
-      return await doneCompleter.future;
-    } finally {
-      disposeParentCancel();
-      staggerTimer?.cancel();
-      raceCancel.detach();
-    }
-  }
+  }) => _RaceWave(
+    dialer: this,
+    wave: wave,
+    routeOrderOf: routeOrderOf,
+    context: context,
+    session: session,
+  ).run();
 
   Future<Connection> _dialSingleCandidate(
     RouteCandidate candidate, {
@@ -1003,6 +724,61 @@ final class RouteDialer {
     }
   }
 
+  Future<T> _timedVerifyStage<T>(
+    Node dest,
+    CandidateTraceTracker? trace,
+    Future<T> Function() run, {
+    void Function()? onBeforeError,
+    bool skipTraceIfDestFailed = false,
+    bool wrapUnknownAsNodeFailure = false,
+    String? credentialId,
+  }) async {
+    final sw = Stopwatch()..start();
+    try {
+      final result = await run();
+      sw.stop();
+      trace?.recordStage(
+        nodeId: dest.id,
+        kind: dest.kind,
+        stage: DialStage.verify,
+        durationMs: sw.elapsedMilliseconds,
+        succeeded: true,
+      );
+      return result;
+    } catch (e, s) {
+      sw.stop();
+      onBeforeError?.call();
+      final failureClass = e is NodeDialFailure
+          ? e.failureClass
+          : classifyDialFailure(e);
+      final failingNodeId = e is NodeDialFailure ? e.nodeId : dest.id;
+      final shouldRecord =
+          !skipTraceIfDestFailed ||
+          (failingNodeId == dest.id && !(trace?.hasFailed(dest.id) ?? false));
+      if (shouldRecord) {
+        trace?.recordStage(
+          nodeId: failingNodeId,
+          kind: dest.kind,
+          stage: e is NodeDialFailure
+              ? (e.stage ?? DialStage.verify)
+              : DialStage.verify,
+          durationMs: sw.elapsedMilliseconds,
+          succeeded: false,
+          failureClass: failureClass,
+          error: e is NodeDialFailure ? e.error : e,
+        );
+      }
+      if (!wrapUnknownAsNodeFailure || e is NodeDialFailure) rethrow;
+      throw NodeDialFailure(
+        nodeId: dest.id,
+        failureClass: failureClass,
+        error: e,
+        stackTrace: s,
+        credentialId: credentialId,
+      );
+    }
+  }
+
   Future<_VerifiedCandidate> _verifyCandidate(
     RouteCandidate candidate, {
     required RouteDialContext context,
@@ -1025,41 +801,18 @@ final class RouteDialer {
         return _VerifiedLocal(candidate, dest, trace: trace);
       case SshNode():
         if (verifySsh case final customVerify?) {
-          final sw = Stopwatch()..start();
-          try {
-            final handle = await customVerify(
+          final handle = await _timedVerifyStage(
+            dest,
+            trace,
+            () => customVerify(
               candidate,
               context: context,
               siblingNodeIds: sshSiblingIds,
               cancel: cancel,
               beforeFirstContactPrompt: beforeFirstContactPrompt,
-            );
-            sw.stop();
-            trace?.recordStage(
-              nodeId: dest.id,
-              kind: dest.kind,
-              stage: DialStage.verify,
-              durationMs: sw.elapsedMilliseconds,
-              succeeded: true,
-            );
-            return _VerifiedSsh(candidate, dest, handle, trace: trace);
-          } catch (e) {
-            sw.stop();
-            trace?.recordStage(
-              nodeId: e is NodeDialFailure ? e.nodeId : dest.id,
-              kind: dest.kind,
-              stage: e is NodeDialFailure
-                  ? (e.stage ?? DialStage.verify)
-                  : DialStage.verify,
-              durationMs: sw.elapsedMilliseconds,
-              succeeded: false,
-              failureClass: e is NodeDialFailure
-                  ? e.failureClass
-                  : classifyDialFailure(e),
-              error: e is NodeDialFailure ? e.error : e,
-            );
-            rethrow;
-          }
+            ),
+          );
+          return _VerifiedSsh(candidate, dest, handle, trace: trace);
         }
         final transport = await openTransportChainForNode(
           dest,
@@ -1067,9 +820,10 @@ final class RouteDialer {
           cancel: cancel,
           onHopTrace: trace?.recordStage,
         );
-        final sw = Stopwatch()..start();
-        try {
-          final handle = await verifySshOverTransport(
+        final handle = await _timedVerifyStage(
+          dest,
+          trace,
+          () => verifySshOverTransport(
             dest,
             transport: transport,
             context: context,
@@ -1078,64 +832,17 @@ final class RouteDialer {
             beforeFirstContactPrompt: beforeFirstContactPrompt,
             // A race asks for no passphrase before it has a winner.
             interactiveUnlock: beforeFirstContactPrompt == null,
-          );
-          sw.stop();
-          trace?.recordStage(
-            nodeId: dest.id,
-            kind: dest.kind,
-            stage: DialStage.verify,
-            durationMs: sw.elapsedMilliseconds,
-            succeeded: true,
-          );
-          return _VerifiedSsh(candidate, dest, handle, trace: trace);
-        } catch (e) {
-          sw.stop();
-          trace?.recordStage(
-            nodeId: e is NodeDialFailure ? e.nodeId : dest.id,
-            kind: dest.kind,
-            stage: e is NodeDialFailure
-                ? (e.stage ?? DialStage.verify)
-                : DialStage.verify,
-            durationMs: sw.elapsedMilliseconds,
-            succeeded: false,
-            failureClass: e is NodeDialFailure
-                ? e.failureClass
-                : classifyDialFailure(e),
-            error: e is NodeDialFailure ? e.error : e,
-          );
-          rethrow;
-        }
+          ),
+        );
+        return _VerifiedSsh(candidate, dest, handle, trace: trace);
       case MonitorNode():
         if (verifyMonitor case final customVerify?) {
-          final sw = Stopwatch()..start();
-          try {
-            final client = await customVerify(candidate, cancel: cancel);
-            sw.stop();
-            trace?.recordStage(
-              nodeId: dest.id,
-              kind: dest.kind,
-              stage: DialStage.verify,
-              durationMs: sw.elapsedMilliseconds,
-              succeeded: true,
-            );
-            return _VerifiedMonitor(candidate, dest, client, trace: trace);
-          } catch (e) {
-            sw.stop();
-            trace?.recordStage(
-              nodeId: e is NodeDialFailure ? e.nodeId : dest.id,
-              kind: dest.kind,
-              stage: e is NodeDialFailure
-                  ? (e.stage ?? DialStage.verify)
-                  : DialStage.verify,
-              durationMs: sw.elapsedMilliseconds,
-              succeeded: false,
-              failureClass: e is NodeDialFailure
-                  ? e.failureClass
-                  : classifyDialFailure(e),
-              error: e is NodeDialFailure ? e.error : e,
-            );
-            rethrow;
-          }
+          final client = await _timedVerifyStage(
+            dest,
+            trace,
+            () => customVerify(candidate, cancel: cancel),
+          );
+          return _VerifiedMonitor(candidate, dest, client, trace: trace);
         }
         HopTraceCallback? activeHopTrace = trace?.recordStage;
         final client = buildMonitorClientForNode(
@@ -1160,56 +867,27 @@ final class RouteDialer {
                 error: error,
               ),
         );
-        final sw = Stopwatch()..start();
-        try {
-          await client.probeHealth(cancel: cancel);
-          sw.stop();
-          trace?.recordStage(
-            nodeId: dest.id,
-            kind: dest.kind,
-            stage: DialStage.verify,
-            durationMs: sw.elapsedMilliseconds,
-            succeeded: true,
-          );
-          return _VerifiedMonitor(
-            candidate,
-            dest,
-            client,
-            trace: trace,
-            detachHopTrace: () => activeHopTrace = null,
-          );
-        } catch (e, s) {
-          sw.stop();
-          activeHopTrace = null;
-          client.dispose();
-          final failureClass = e is NodeDialFailure
-              ? e.failureClass
-              : classifyDialFailure(e);
-          final failingNodeId = e is NodeDialFailure ? e.nodeId : dest.id;
-          // Upstream or destination transport failures were already recorded by
-          // `openTransportChainForNode`; avoid overwriting them with `verify`.
-          if (failingNodeId == dest.id && !(trace?.hasFailed(dest.id) ?? false)) {
-            trace?.recordStage(
-              nodeId: dest.id,
-              kind: dest.kind,
-              stage: e is NodeDialFailure
-                  ? (e.stage ?? DialStage.verify)
-                  : DialStage.verify,
-              durationMs: sw.elapsedMilliseconds,
-              succeeded: false,
-              failureClass: failureClass,
-              error: e is NodeDialFailure ? e.error : e,
-            );
-          }
-          if (e is NodeDialFailure) rethrow;
-          throw NodeDialFailure(
-            nodeId: dest.id,
-            failureClass: failureClass,
-            error: e,
-            stackTrace: s,
-            credentialId: dest.credentialId,
-          );
-        }
+        // Upstream or destination transport failures were already recorded by
+        // `openTransportChainForNode`; avoid overwriting them with `verify`.
+        await _timedVerifyStage(
+          dest,
+          trace,
+          () => client.probeHealth(cancel: cancel),
+          onBeforeError: () {
+            activeHopTrace = null;
+            client.dispose();
+          },
+          skipTraceIfDestFailed: true,
+          wrapUnknownAsNodeFailure: true,
+          credentialId: dest.credentialId,
+        );
+        return _VerifiedMonitor(
+          candidate,
+          dest,
+          client,
+          trace: trace,
+          detachHopTrace: () => activeHopTrace = null,
+        );
       default:
         throw RouteConfigurationException(
           'Route destination ${dest.id} (${dest.kind.name}) is not dialable',
@@ -1663,5 +1341,302 @@ final class _VerifiedMonitor extends _VerifiedCandidate {
   void destroy() {
     detachHopTrace?.call();
     client.dispose();
+  }
+}
+
+typedef _RaceWaveResult = ({
+  _VerifiedCandidate? winner,
+  Set<RouteCandidate> failedCandidates,
+  bool stopError,
+});
+
+/// Owns the Happy-Eyeballs stagger timer, first-contact turn gate, exclusion
+/// handling, and branch cancellation for a single raced candidate wave.
+final class _RaceWave {
+  _RaceWave({
+    required this._dialer,
+    required this._wave,
+    required this._routeOrderOf,
+    required this._context,
+    required this._session,
+  }) : _raceCancel = DialCancel.child(_session.parentCancel) {
+    for (final c in _wave) {
+      if (_dialer._hasRecordedVerificationKey(c, _context)) {
+        _recordedCandidates.add(c);
+        _recordedRemaining++;
+      } else {
+        _unrecordedInOrder.add(c);
+      }
+    }
+    _unrecordedInOrder.sort(
+      (a, b) => (_routeOrderOf[a] ?? 0).compareTo(_routeOrderOf[b] ?? 0),
+    );
+    for (final c in _unrecordedInOrder) {
+      _unrecordedTurn[c] = Completer<void>();
+    }
+    _completeRecordedIfDone();
+  }
+
+  final RouteDialer _dialer;
+  final List<RouteCandidate> _wave;
+  final Map<RouteCandidate, int> _routeOrderOf;
+  final RouteDialContext _context;
+  final _DialSession _session;
+
+  final DialCancel _raceCancel;
+  final _childCancels = <RouteCandidate, DialCancel>{};
+  final _activeTrackers = <RouteCandidate, CandidateTraceTracker>{};
+  final _failedCandidates = <RouteCandidate>{};
+  final _doneCompleter = Completer<_RaceWaveResult>();
+
+  // First-contact gate: unrecorded candidates wait while any recorded-key
+  // candidate is still pending/in-flight.
+  final _recordedCandidates = <RouteCandidate>{};
+  var _recordedRemaining = 0;
+  final _recordedAllFailed = Completer<void>();
+
+  // Sequential route-order gate for unrecorded candidates (and any recorded
+  // candidate that unexpectedly hits first contact, e.g. server offers a new
+  // key algorithm) once all remaining recorded candidates have failed.
+  final _unrecordedInOrder = <RouteCandidate>[];
+  final _unrecordedTurn = <RouteCandidate, Completer<void>>{};
+  final _demotedToFirstContact = <RouteCandidate>{};
+
+  Timer? _staggerTimer;
+  var _nextLaunchIdx = 0;
+  var _activeCount = 0;
+  var _settled = false;
+
+  Future<_RaceWaveResult> run() async {
+    final disposeParentCancel = _session.parentCancel.listen(() {
+      _finish(stopError: false);
+    });
+
+    // Launch candidate 0 immediately, then stagger every `raceStagger`.
+    final first = _wave[_nextLaunchIdx++];
+    _launchCandidate(first);
+    if (_staggerTimer == null) _scheduleNextLaunch();
+
+    try {
+      return await _doneCompleter.future;
+    } finally {
+      disposeParentCancel();
+      _staggerTimer?.cancel();
+      _raceCancel.detach();
+    }
+  }
+
+  void _releaseNextUnrecorded() {
+    // Only open first-contact turns once no recorded-key candidate remains
+    // active; otherwise a higher-priority recorded candidate that later
+    // demotes to first contact would be overtaken by a lower-priority route.
+    if (!_recordedAllFailed.isCompleted) return;
+    // Always scan from index 0 so out-of-order failures (e.g. u2 failing
+    // before u1) never release u3 ahead of an earlier pending candidate u1.
+    for (final next in _unrecordedInOrder) {
+      if (!_failedCandidates.contains(next)) {
+        final gate = _unrecordedTurn[next]!;
+        if (!gate.isCompleted) gate.complete();
+        break;
+      }
+    }
+  }
+
+  void _completeRecordedIfDone() {
+    if (_recordedRemaining <= 0 && !_recordedAllFailed.isCompleted) {
+      _recordedAllFailed.complete();
+      _releaseNextUnrecorded();
+    }
+  }
+
+  void _demoteRecordedToFirstContact(RouteCandidate candidate) {
+    if (!_demotedToFirstContact.add(candidate)) return;
+    // Insert in route order BEFORE completing `_recordedAllFailed` so this
+    // candidate claims its ordered turn ahead of lower-priority unrecorded
+    // candidates.
+    final order = _routeOrderOf[candidate] ?? 0;
+    var insertAt = _unrecordedInOrder.length;
+    for (var i = 0; i < _unrecordedInOrder.length; i++) {
+      if ((_routeOrderOf[_unrecordedInOrder[i]] ?? 0) > order) {
+        insertAt = i;
+        break;
+      }
+    }
+    _unrecordedInOrder.insert(insertAt, candidate);
+    _unrecordedTurn[candidate] = Completer<void>();
+    _recordedRemaining--;
+    _completeRecordedIfDone();
+    _releaseNextUnrecorded();
+  }
+
+  void _cancelAllOthers(RouteCandidate? winner) {
+    _staggerTimer?.cancel();
+    _staggerTimer = null;
+    for (final entry in _childCancels.entries) {
+      if (entry.key != winner) {
+        entry.value.cancel();
+      }
+    }
+  }
+
+  void _finish({
+    _VerifiedCandidate? winner,
+    bool stopError = false,
+  }) {
+    if (_settled) return;
+    _settled = true;
+    for (final entry in _activeTrackers.entries) {
+      if (entry.key != winner?.candidate) {
+        _session.attemptTraces.add(entry.value.finishCancelled());
+      }
+    }
+    _activeTrackers.clear();
+    _cancelAllOthers(winner?.candidate);
+    _raceCancel.detach();
+    if (!_doneCompleter.isCompleted) {
+      _doneCompleter.complete((
+        winner: winner,
+        failedCandidates: _failedCandidates,
+        stopError: stopError,
+      ));
+    }
+  }
+
+  void _scheduleNextLaunch() {
+    if (_settled || _nextLaunchIdx >= _wave.length) return;
+    _staggerTimer?.cancel();
+    _staggerTimer = Timer(_dialer.raceStagger, () {
+      _staggerTimer = null;
+      if (_settled || _nextLaunchIdx >= _wave.length) return;
+      final next = _wave[_nextLaunchIdx++];
+      _launchCandidate(next);
+      if (_staggerTimer == null) _scheduleNextLaunch();
+    });
+  }
+
+  void _onCandidateDropped(
+    RouteCandidate candidate, {
+    required bool wasRecorded,
+    required bool launchImmediately,
+    bool stopError = false,
+  }) {
+    _failedCandidates.add(candidate);
+    if (wasRecorded) {
+      _recordedRemaining--;
+      _completeRecordedIfDone();
+    } else {
+      _releaseNextUnrecorded();
+    }
+    if (stopError) {
+      _finish(stopError: true);
+      return;
+    }
+    if (_nextLaunchIdx >= _wave.length && _activeCount == 0) {
+      _finish();
+    } else if (_nextLaunchIdx < _wave.length &&
+        (launchImmediately || _activeCount == 0)) {
+      _staggerTimer?.cancel();
+      _staggerTimer = null;
+      final next = _wave[_nextLaunchIdx++];
+      _launchCandidate(next);
+      if (_staggerTimer == null) _scheduleNextLaunch();
+    } else if (_nextLaunchIdx < _wave.length && _staggerTimer == null) {
+      _scheduleNextLaunch();
+    }
+  }
+
+  void _launchCandidate(RouteCandidate candidate) {
+    if (_settled) return;
+    final isRecorded = _recordedCandidates.contains(candidate);
+    if (_dialer._isExcluded(candidate, _session)) {
+      _onCandidateDropped(
+        candidate,
+        wasRecorded: isRecorded,
+        launchImmediately: false,
+      );
+      return;
+    }
+
+    _activeCount++;
+    final childCancel = DialCancel.child(_raceCancel);
+    _childCancels[candidate] = childCancel;
+
+    Future<void> firstContactGate() async {
+      if (isRecorded) {
+        _demoteRecordedToFirstContact(candidate);
+      }
+      if (!_recordedAllFailed.isCompleted) {
+        await Future.any([_recordedAllFailed.future, childCancel.onCancel]);
+      }
+      childCancel.throwIfCancelled();
+      final myTurn = _unrecordedTurn[candidate];
+      if (myTurn != null && !myTurn.isCompleted) {
+        await Future.any([myTurn.future, childCancel.onCancel]);
+      }
+      childCancel.throwIfCancelled();
+    }
+
+    final tracker = _session.newTracker(candidate);
+    _activeTrackers[candidate] = tracker;
+
+    unawaited(() async {
+      try {
+        final verified = await _dialer._verifyCandidate(
+          candidate,
+          context: _context,
+          sshSiblingIds: _session.sshSiblingIds,
+          cancel: childCancel,
+          beforeFirstContactPrompt: firstContactGate,
+          trace: tracker,
+        );
+        if (_settled || childCancel.isCancelled) {
+          verified.destroy();
+          return;
+        }
+        // What verification set up (a keyboard-interactive question for
+        // authentication) listens to this, which the race lets go of.
+        verified.verifyCancel = childCancel;
+        // Recheck exclusions before accepting the winner: a sibling attempt
+        // sharing the same proxy/hop may have excluded it while verifying.
+        if (_dialer._isExcluded(candidate, _session)) {
+          _activeTrackers.remove(candidate);
+          _session.attemptTraces.add(tracker.finishCancelled());
+          verified.destroy();
+          childCancel.cancel();
+          _activeCount--;
+          _onCandidateDropped(
+            candidate,
+            wasRecorded:
+                isRecorded && !_demotedToFirstContact.contains(candidate),
+            launchImmediately: false,
+          );
+          return;
+        }
+        _activeTrackers.remove(candidate);
+        // Cancel every other branch immediately so their hops/sockets release.
+        _finish(winner: verified);
+      } catch (e, s) {
+        childCancel.cancel();
+        if (_settled) return;
+        _activeTrackers.remove(candidate);
+        _activeCount--;
+        final shouldStop = _dialer._recordAndApplyFailure(
+          candidate,
+          e,
+          s,
+          session: _session,
+          tracker: tracker,
+        );
+        // On failure, start the next candidate immediately without waiting
+        // for the 250 ms stagger timer (RFC 8305).
+        _onCandidateDropped(
+          candidate,
+          wasRecorded:
+              isRecorded && !_demotedToFirstContact.contains(candidate),
+          launchImmediately: true,
+          stopError: shouldStop,
+        );
+      }
+    }());
   }
 }

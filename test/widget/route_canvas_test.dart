@@ -3,9 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
+import 'package:server_box/core/route/route_draft.dart';
 import 'package:server_box/core/utils/sudo_password.dart';
 import 'package:server_box/data/model/route/credential.dart' as rc;
 import 'package:server_box/data/model/route/node.dart';
+import 'package:server_box/data/model/route/route_graph.dart';
 import 'package:server_box/data/model/server/pve_config.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/tailscale_account.dart';
@@ -14,7 +16,6 @@ import 'package:server_box/data/provider/server/all.dart';
 import 'package:server_box/data/provider/server/tailscale_account.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
-import 'package:server_box/view/page/route/route_draft.dart';
 import 'package:server_box/view/page/server/edit/route_batch_apply.dart';
 import 'package:server_box/view/page/server/edit/route_canvas.dart';
 import 'package:server_box/view/page/server/edit/route_editor.dart';
@@ -217,18 +218,20 @@ void main() {
         name: 'web-01',
         routes: [ServerRoute(nodeId: 'n-w1')],
       ),
-      credentials: const [
-        rc.SshCredential(id: 'c-w1', ownerServerId: 'web-01', user: 'root'),
-      ],
-      nodes: const [
-        SshNode(
-          id: 'n-w1',
-          ownerServerId: 'web-01',
-          host: '10.0.0.1',
-          port: 22,
-          credentialId: 'c-w1',
-        ),
-      ],
+      commit: OwnedRouteCommit(
+        credentials: const [
+          rc.SshCredential(id: 'c-w1', ownerServerId: 'web-01', user: 'root'),
+        ],
+        nodes: const [
+          SshNode(
+            id: 'n-w1',
+            ownerServerId: 'web-01',
+            host: '10.0.0.1',
+            port: 22,
+            credentialId: 'c-w1',
+          ),
+        ],
+      ),
     );
     Stores.server.saveWithOwned(
       const Spi(
@@ -236,18 +239,20 @@ void main() {
         name: 'web-02',
         routes: [ServerRoute(nodeId: 'n-w2')],
       ),
-      credentials: const [
-        rc.SshCredential(id: 'c-w2', ownerServerId: 'web-02', user: 'ops'),
-      ],
-      nodes: const [
-        SshNode(
-          id: 'n-w2',
-          ownerServerId: 'web-02',
-          host: '10.0.0.2',
-          port: 22,
-          credentialId: 'c-w2',
-        ),
-      ],
+      commit: OwnedRouteCommit(
+        credentials: const [
+          rc.SshCredential(id: 'c-w2', ownerServerId: 'web-02', user: 'ops'),
+        ],
+        nodes: const [
+          SshNode(
+            id: 'n-w2',
+            ownerServerId: 'web-02',
+            host: '10.0.0.2',
+            port: 22,
+            credentialId: 'c-w2',
+          ),
+        ],
+      ),
     );
     const pveCfg = PveConfig(addr: 'https://10.0.0.2:8006');
     Stores.pve.put('web-02', pveCfg);
@@ -516,8 +521,10 @@ void main() {
       );
       Stores.server.saveWithOwned(
         spiA,
-        credentials: const [cred],
-        nodes: const [tcA, sshA],
+        commit: OwnedRouteCommit(
+          credentials: const [cred],
+          nodes: const [tcA, sshA],
+        ),
       );
 
       late ProviderContainer container;
@@ -542,13 +549,15 @@ void main() {
         ownerServerId: 'tc-srv',
         address: 'tc-peer-b',
       );
-      await container.read(serversProvider.notifier).saveRoutes(
+      await container.read(serversProvider.notifier).save(
         current,
         current,
-        expectedOwnedCredentials: const {'c-tc': cred},
-        expectedOwnedNodes: const {'tc-a': tcA, 'ssh-tc': sshA},
-        ownedCredentials: const [cred],
-        ownedNodes: const [tcB, sshA],
+        routes: const OwnedRouteCommit(
+          expectedCredentials: {'c-tc': cred},
+          expectedNodes: {'tc-a': tcA, 'ssh-tc': sshA},
+          credentials: [cred],
+          nodes: [tcB, sshA],
+        ),
       );
 
       expect(SudoPassword.typed('tc-srv'), isNull);
@@ -567,7 +576,7 @@ void main() {
         url: Uri.parse('https://10.0.0.9:3770'),
         credentialId: 'c-mon',
       );
-      await container.read(serversProvider.notifier).saveRoutes(
+      await container.read(serversProvider.notifier).save(
         afterSwitch,
         afterSwitch.copyWith(
           routes: const [
@@ -575,10 +584,12 @@ void main() {
             ServerRoute(nodeId: 'mon-1'),
           ],
         ),
-        expectedOwnedCredentials: const {'c-tc': cred},
-        expectedOwnedNodes: const {'tc-a': tcB, 'ssh-tc': sshA},
-        ownedCredentials: const [cred, monCred],
-        ownedNodes: [tcB, sshA, monNode],
+        routes: OwnedRouteCommit(
+          expectedCredentials: const {'c-tc': cred},
+          expectedNodes: const {'tc-a': tcB, 'ssh-tc': sshA},
+          credentials: const [cred, monCred],
+          nodes: [tcB, sshA, monNode],
+        ),
       );
       expect(SudoPassword.typed('tc-srv'), 'session-secret-2');
     },
