@@ -310,6 +310,7 @@ class _SharedCredentialEditPageState
   Credential? _loaded;
   bool _lastReportedDirty = false;
   bool _syncing = false;
+  bool _saving = false;
 
   Credential? get _existing => _loaded;
   bool get _embedded => widget.args?.embedded ?? false;
@@ -393,25 +394,33 @@ class _SharedCredentialEditPageState
     _fields.addListener(_notifyDirty);
   }
 
-  @override
-  void didUpdateWidget(covariant SharedCredentialEditPage oldWidget) {
-    super.didUpdateWidget(oldWidget);
+  bool _shouldSyncWidgetUpdate() {
     final next = widget.args?.credential;
     final idChanged = next?.id != _loaded?.id;
     final updatedClean = next != _loaded && listEquals(_entered, _stored);
-    if (idChanged || updatedClean) {
-      final wasDirty = _lastReportedDirty;
-      _syncFromCredential(
-        next,
-        fallbackKind: widget.args?.initialKind ?? CredentialKind.ssh,
-        notify: false,
-      );
-      if (wasDirty) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _notifyDirty();
-        });
-      }
+    return idChanged || updatedClean;
+  }
+
+  void _syncIfWidgetUpdated({required bool deferDirtyNotify}) {
+    if (!_shouldSyncWidgetUpdate()) return;
+    final wasDirty = _lastReportedDirty;
+    _syncFromCredential(
+      widget.args?.credential,
+      fallbackKind: widget.args?.initialKind ?? CredentialKind.ssh,
+      notify: !deferDirtyNotify,
+    );
+    if (deferDirtyNotify && wasDirty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _notifyDirty();
+      });
     }
+  }
+
+  @override
+  void didUpdateWidget(covariant SharedCredentialEditPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_saving) return;
+    _syncIfWidgetUpdated(deferDirtyNotify: true);
   }
 
   @override
@@ -646,6 +655,7 @@ class _SharedCredentialEditPageState
   }
 
   Future<void> _onSave() async {
+    if (_saving) return;
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) {
       Toast.show('${libL10n.empty}: ${libL10n.name}');
@@ -711,52 +721,62 @@ class _SharedCredentialEditPageState
     }
 
     final observedInitial = _existing;
-    if (!await ensureVaultPersisted(context) || !mounted) return;
-
-    if (observedInitial != null) {
-      Credential? observed = observedInitial;
-      while (true) {
-        final latest = Stores.credential.fetchOneRaw(observedInitial.id);
-        if (latest == observed) break;
-        final overwrite = await context.showSheet<bool>(
-          title: libL10n.attention,
-          child: Text(const ServerChangedConcurrently().toString()),
-          actions: Btnx.cancelRedOk,
-        );
-        if (overwrite != true || !mounted) return;
-        // Recheck after the confirmation sheet closes: if sync wrote yet
-        // another revision while the prompt was open, confirm again.
-        final afterPrompt = Stores.credential.fetchOneRaw(observedInitial.id);
-        if (afterPrompt == latest) break;
-        observed = latest;
-      }
-    }
-
-    // Re-check SOCKS5 references right before persisting in case a concurrent
-    // sync attached a SOCKS5 ProxyNode while the overwrite prompt was open.
-    if (built is ProxyCredential &&
-        !_isValidProxyAuth(built.user, built.pwd)) {
-      Toast.show('${libL10n.invalid}: ${libL10n.user}/${libL10n.pwd}');
-      return;
-    }
-
+    _saving = true;
+    var saved = false;
     try {
-      ref.read(routeCredentialsProvider.notifier).save(built);
-    } on DuplicateNameException catch (e) {
-      Toast.error(l10n.nameAlreadyExistsFmt(e.name));
-      return;
-    } catch (e, s) {
-      context.showErrSheet(e, s);
-      return;
-    }
-    _loaded = built;
-    _stored = _entered;
-    _notifyDirty();
-    if (_embedded) {
-      widget.args?.onSaved?.call(built);
-      Toast.success(libL10n.success);
-    } else {
-      context.pop(built);
+      if (!await ensureVaultPersisted(context) || !mounted) return;
+
+      if (observedInitial != null) {
+        Credential? observed = observedInitial;
+        while (true) {
+          final latest = Stores.credential.fetchOneRaw(observedInitial.id);
+          if (latest == observed) break;
+          final overwrite = await context.showSheet<bool>(
+            title: libL10n.attention,
+            child: Text(const ServerChangedConcurrently().toString()),
+            actions: Btnx.cancelRedOk,
+          );
+          if (overwrite != true || !mounted) return;
+          // Recheck after the confirmation sheet closes: if sync wrote yet
+          // another revision while the prompt was open, confirm again.
+          final afterPrompt = Stores.credential.fetchOneRaw(observedInitial.id);
+          if (afterPrompt == latest) break;
+          observed = latest;
+        }
+      }
+
+      // Re-check SOCKS5 references right before persisting in case a concurrent
+      // sync attached a SOCKS5 ProxyNode while the overwrite prompt was open.
+      if (built is ProxyCredential &&
+          !_isValidProxyAuth(built.user, built.pwd)) {
+        Toast.show('${libL10n.invalid}: ${libL10n.user}/${libL10n.pwd}');
+        return;
+      }
+
+      try {
+        ref.read(routeCredentialsProvider.notifier).save(built);
+      } on DuplicateNameException catch (e) {
+        Toast.error(l10n.nameAlreadyExistsFmt(e.name));
+        return;
+      } catch (e, s) {
+        context.showErrSheet(e, s);
+        return;
+      }
+      _loaded = built;
+      _stored = _entered;
+      _notifyDirty();
+      saved = true;
+      if (_embedded) {
+        widget.args?.onSaved?.call(built);
+        Toast.success(libL10n.success);
+      } else {
+        context.pop(built);
+      }
+    } finally {
+      _saving = false;
+      if (!saved && mounted && _shouldSyncWidgetUpdate()) {
+        setState(() => _syncIfWidgetUpdated(deferDirtyNotify: false));
+      }
     }
   }
 

@@ -342,6 +342,7 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
   String? _loadedPendingCred;
   bool _lastReportedDirty = false;
   bool _syncing = false;
+  bool _saving = false;
 
   Node? get _existing => _loaded;
   bool get _embedded => widget.args?.embedded ?? false;
@@ -503,9 +504,7 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
     _fields.addListener(_notifyDirty);
   }
 
-  @override
-  void didUpdateWidget(covariant SharedNodeEditPage oldWidget) {
-    super.didUpdateWidget(oldWidget);
+  bool _shouldSyncWidgetUpdate() {
     final next = widget.args?.node;
     final nextPendingVia =
         next == null ? null : Stores.node.pendingViaOf(next.id);
@@ -518,19 +517,29 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
             nextPendingVia != _loadedPendingVia ||
             nextPendingCred != _loadedPendingCred) &&
         listEquals(_entered, _stored);
-    if (idChanged || updatedClean) {
-      final wasDirty = _lastReportedDirty;
-      _syncFromNode(
-        next,
-        fallbackKind: widget.args?.initialKind ?? NodeKind.ssh,
-        notify: false,
-      );
-      if (wasDirty) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _notifyDirty();
-        });
-      }
+    return idChanged || updatedClean;
+  }
+
+  void _syncIfWidgetUpdated({required bool deferDirtyNotify}) {
+    if (!_shouldSyncWidgetUpdate()) return;
+    final wasDirty = _lastReportedDirty;
+    _syncFromNode(
+      widget.args?.node,
+      fallbackKind: widget.args?.initialKind ?? NodeKind.ssh,
+      notify: !deferDirtyNotify,
+    );
+    if (deferDirtyNotify && wasDirty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _notifyDirty();
+      });
     }
+  }
+
+  @override
+  void didUpdateWidget(covariant SharedNodeEditPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_saving) return;
+    _syncIfWidgetUpdated(deferDirtyNotify: true);
   }
 
   @override
@@ -1132,6 +1141,7 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
   }
 
   Future<void> _onSave() async {
+    if (_saving) return;
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) {
       Toast.show('${libL10n.empty}: ${libL10n.name}');
@@ -1279,135 +1289,145 @@ class _SharedNodeEditPageState extends ConsumerState<SharedNodeEditPage> {
     final observedInitial = _existing;
     final observedInitialPendingVia = _loadedPendingVia;
     final observedInitialPendingCred = _loadedPendingCred;
-    if (!await ensureVaultPersisted(context) || !mounted) return;
+    _saving = true;
+    var saved = false;
+    try {
+      if (!await ensureVaultPersisted(context) || !mounted) return;
 
-    if (observedInitial != null) {
-      Node? observedNode = observedInitial;
-      var observedPendingVia = observedInitialPendingVia;
-      var observedPendingCred = observedInitialPendingCred;
-      while (true) {
-        final latestNode = Stores.node.fetchOneRaw(observedInitial.id);
-        final latestPendingVia = Stores.node.pendingViaOf(observedInitial.id);
-        final latestPendingCred =
-            latestNode != null && latestNode.kind.credentialOptional
-            ? Stores.node.pendingCredOf(observedInitial.id)
-            : null;
-        if (latestNode == observedNode &&
-            latestPendingVia == observedPendingVia &&
-            latestPendingCred == observedPendingCred) {
-          break;
+      if (observedInitial != null) {
+        Node? observedNode = observedInitial;
+        var observedPendingVia = observedInitialPendingVia;
+        var observedPendingCred = observedInitialPendingCred;
+        while (true) {
+          final latestNode = Stores.node.fetchOneRaw(observedInitial.id);
+          final latestPendingVia = Stores.node.pendingViaOf(observedInitial.id);
+          final latestPendingCred =
+              latestNode != null && latestNode.kind.credentialOptional
+              ? Stores.node.pendingCredOf(observedInitial.id)
+              : null;
+          if (latestNode == observedNode &&
+              latestPendingVia == observedPendingVia &&
+              latestPendingCred == observedPendingCred) {
+            break;
+          }
+          final overwrite = await context.showSheet<bool>(
+            title: libL10n.attention,
+            child: Text(const ServerChangedConcurrently().toString()),
+            actions: Btnx.cancelRedOk,
+          );
+          if (overwrite != true || !mounted) return;
+          // Recheck after the confirmation sheet closes: if sync wrote yet
+          // another revision (including its `via` or pending refs) while the
+          // prompt was open, confirm again.
+          final afterNode = Stores.node.fetchOneRaw(observedInitial.id);
+          final afterPendingVia = Stores.node.pendingViaOf(observedInitial.id);
+          final afterPendingCred =
+              afterNode != null && afterNode.kind.credentialOptional
+              ? Stores.node.pendingCredOf(observedInitial.id)
+              : null;
+          if (afterNode == latestNode &&
+              afterPendingVia == latestPendingVia &&
+              afterPendingCred == latestPendingCred) {
+            break;
+          }
+          observedNode = latestNode;
+          observedPendingVia = latestPendingVia;
+          observedPendingCred = latestPendingCred;
         }
-        final overwrite = await context.showSheet<bool>(
-          title: libL10n.attention,
-          child: Text(const ServerChangedConcurrently().toString()),
-          actions: Btnx.cancelRedOk,
-        );
-        if (overwrite != true || !mounted) return;
-        // Recheck after the confirmation sheet closes: if sync wrote yet
-        // another revision (including its `via` or pending refs) while the
-        // prompt was open, confirm again.
-        final afterNode = Stores.node.fetchOneRaw(observedInitial.id);
-        final afterPendingVia = Stores.node.pendingViaOf(observedInitial.id);
-        final afterPendingCred =
-            afterNode != null && afterNode.kind.credentialOptional
-            ? Stores.node.pendingCredOf(observedInitial.id)
-            : null;
-        if (afterNode == latestNode &&
-            afterPendingVia == latestPendingVia &&
-            afterPendingCred == latestPendingCred) {
-          break;
-        }
-        observedNode = latestNode;
-        observedPendingVia = latestPendingVia;
-        observedPendingCred = latestPendingCred;
       }
-    }
 
-    // Re-read the selected credential immediately before persisting in case a
-    // concurrent sync modified it while the overwrite prompt was open.
-    if (built is ProxyNode &&
-        built.type == ProxyType.socks5 &&
-        built.credentialId != null) {
-      final cred = Stores.credential.fetchOneRaw(built.credentialId!);
-      if (cred is ProxyCredential &&
-          !ProxyNode.isValidSocks5Auth(cred.user, cred.pwd)) {
-        Toast.show('${libL10n.invalid}: ${libL10n.user}/${libL10n.pwd}');
+      // Re-read the selected credential immediately before persisting in case a
+      // concurrent sync modified it while the overwrite prompt was open.
+      if (built is ProxyNode &&
+          built.type == ProxyType.socks5 &&
+          built.credentialId != null) {
+        final cred = Stores.credential.fetchOneRaw(built.credentialId!);
+        if (cred is ProxyCredential &&
+            !ProxyNode.isValidSocks5Auth(cred.user, cred.pwd)) {
+          Toast.show('${libL10n.invalid}: ${libL10n.user}/${libL10n.pwd}');
+          return;
+        }
+      }
+
+      // Re-check Monitor cert pin against the latest upstream hop endpoint in
+      // case sync modified the hop while the overwrite prompt was open.
+      var toSave = built;
+      if (toSave is MonitorNode && toSave.certSha256 != null) {
+        final latestHopSnapshot = _liveHopSnapshot();
+        if (_certPinnedUrl != null &&
+            (_certPinnedUrl != toSave.url.toString() ||
+                _certPinnedHopSnapshot != latestHopSnapshot)) {
+          _certCtrl.clear();
+          _certPinnedUrl = null;
+          _certPinnedHopSnapshot = null;
+          toSave = MonitorNode(
+            id: toSave.id,
+            name: toSave.name,
+            url: toSave.url,
+            credentialId: toSave.credentialId,
+            certSha256: null,
+            allowInsecure: toSave.allowInsecure,
+            via: toSave.via,
+          );
+        }
+      }
+
+      final loaded = _loaded;
+      final commandChanged =
+          toSave is CommandNode &&
+          (loaded is! CommandNode || loaded.command != toSave.command);
+      Map<String, String?> previousCmdApproval = const {};
+      if (commandChanged &&
+          !ProxyCommandTrust.isApproved(toSave.id, toSave.command)) {
+        previousCmdApproval = {
+          toSave.id: ProxyCommandTrust.loadAll()[toSave.id],
+        };
+        ProxyCommandTrust.approveSync(toSave.id, toSave.command);
+      }
+      try {
+        ref
+            .read(routeNodesProvider.notifier)
+            .save(
+              toSave,
+              clearPendingVia: _viaEdited,
+              clearPendingCred: _credEdited,
+            );
+      } on DuplicateNameException catch (e) {
+        await ProxyCommandTrust.restoreDigests(previousCmdApproval);
+        Toast.error(l10n.nameAlreadyExistsFmt(e.name));
+        return;
+      } on RouteValidationException catch (e) {
+        await ProxyCommandTrust.restoreDigests(previousCmdApproval);
+        if (e.errors.isNotEmpty) {
+          Toast.error(routeValidationErrorMessage(e.errors.first));
+        }
+        return;
+      } catch (e, s) {
+        await ProxyCommandTrust.restoreDigests(previousCmdApproval);
+        context.showErrSheet(e, s);
         return;
       }
-    }
-
-    // Re-check Monitor cert pin against the latest upstream hop endpoint in
-    // case sync modified the hop while the overwrite prompt was open.
-    var toSave = built;
-    if (toSave is MonitorNode && toSave.certSha256 != null) {
-      final latestHopSnapshot = _liveHopSnapshot();
-      if (_certPinnedUrl != null &&
-          (_certPinnedUrl != toSave.url.toString() ||
-              _certPinnedHopSnapshot != latestHopSnapshot)) {
-        _certCtrl.clear();
-        _certPinnedUrl = null;
-        _certPinnedHopSnapshot = null;
-        toSave = MonitorNode(
-          id: toSave.id,
-          name: toSave.name,
-          url: toSave.url,
-          credentialId: toSave.credentialId,
-          certSha256: null,
-          allowInsecure: toSave.allowInsecure,
-          via: toSave.via,
-        );
+      _loaded = toSave;
+      _loadedPendingVia = Stores.node.pendingViaOf(toSave.id);
+      _loadedPendingCred = toSave.kind.credentialOptional
+          ? Stores.node.pendingCredOf(toSave.id)
+          : null;
+      _viaEdited = false;
+      _credEdited = false;
+      _stored = _entered;
+      _notifyDirty();
+      saved = true;
+      if (_embedded) {
+        widget.args?.onSaved?.call(toSave);
+        Toast.success(libL10n.success);
+      } else {
+        context.pop(toSave);
       }
-    }
-
-    final loaded = _loaded;
-    final commandChanged =
-        toSave is CommandNode &&
-        (loaded is! CommandNode || loaded.command != toSave.command);
-    Map<String, String?> previousCmdApproval = const {};
-    if (commandChanged &&
-        !ProxyCommandTrust.isApproved(toSave.id, toSave.command)) {
-      previousCmdApproval = {
-        toSave.id: ProxyCommandTrust.loadAll()[toSave.id],
-      };
-      ProxyCommandTrust.approveSync(toSave.id, toSave.command);
-    }
-    try {
-      ref
-          .read(routeNodesProvider.notifier)
-          .save(
-            toSave,
-            clearPendingVia: _viaEdited,
-            clearPendingCred: _credEdited,
-          );
-    } on DuplicateNameException catch (e) {
-      await ProxyCommandTrust.restoreDigests(previousCmdApproval);
-      Toast.error(l10n.nameAlreadyExistsFmt(e.name));
-      return;
-    } on RouteValidationException catch (e) {
-      await ProxyCommandTrust.restoreDigests(previousCmdApproval);
-      if (e.errors.isNotEmpty) {
-        Toast.error(routeValidationErrorMessage(e.errors.first));
+    } finally {
+      _saving = false;
+      if (!saved && mounted && _shouldSyncWidgetUpdate()) {
+        setState(() => _syncIfWidgetUpdated(deferDirtyNotify: false));
       }
-      return;
-    } catch (e, s) {
-      await ProxyCommandTrust.restoreDigests(previousCmdApproval);
-      context.showErrSheet(e, s);
-      return;
-    }
-    _loaded = toSave;
-    _loadedPendingVia = Stores.node.pendingViaOf(toSave.id);
-    _loadedPendingCred = toSave.kind.credentialOptional
-        ? Stores.node.pendingCredOf(toSave.id)
-        : null;
-    _viaEdited = false;
-    _credEdited = false;
-    _stored = _entered;
-    _notifyDirty();
-    if (_embedded) {
-      widget.args?.onSaved?.call(toSave);
-      Toast.success(libL10n.success);
-    } else {
-      context.pop(toSave);
     }
   }
 }
