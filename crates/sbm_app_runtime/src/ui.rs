@@ -205,6 +205,38 @@ pub fn validate_tree(root: &UiNode) -> Result<usize, String> {
     Ok(state.nodes)
 }
 
+/// Validates that a `ui.card` tree uses only nodes rendered by the stateless
+/// server-detail card renderer (`PluginUiView`), rejecting reactive/form nodes
+/// that require `ui.spec` state management so plugin authors receive an
+/// explicit `InvalidUiTree` error instead of silent drops.
+pub fn validate_card_tree(root: &UiNode) -> Result<(), String> {
+    match root {
+        UiNode::Input { .. } => Err("ui.card does not support `input` nodes; use ui.spec instead".into()),
+        UiNode::ItemList { .. } => {
+            Err("ui.card does not support `itemList` nodes; use ui.spec instead".into())
+        }
+        UiNode::SearchBar { .. } => {
+            Err("ui.card does not support `searchBar` nodes; use ui.spec instead".into())
+        }
+        UiNode::DataTable { .. } => {
+            Err("ui.card does not support `dataTable` nodes; use ui.spec instead".into())
+        }
+        UiNode::Cond { .. } => Err("ui.card does not support `cond` nodes; use ui.spec instead".into()),
+        UiNode::Column { children, .. }
+        | UiNode::Row { children, .. }
+        | UiNode::Grid { children, .. }
+        | UiNode::Card { children, .. }
+        | UiNode::SettingsGroup { children, .. }
+        | UiNode::Expand { children, .. } => {
+            for child in children {
+                validate_card_tree(child)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Enforces `sbm:app/metrics` namespace isolation on declarative UI metric
 /// bindings (`Sparkline`, `TimeSeriesChart`, `HeatGrid`) so unprivileged
 /// plugins cannot use host UI widgets to read `core.*` or other plugins' metrics.
@@ -1944,5 +1976,40 @@ mod tests {
         assert!(parse_ui_tree(&json!({ "type": "image", "src": "asset://../escape.png" })).is_err());
         assert!(parse_ui_tree(&json!({ "type": "image", "src": "asset://assets/a.png", "width": 5000.0 })).is_err());
         assert!(parse_ui_tree(&json!({ "type": "listTile", "title": "Bad", "leadingImage": "javascript:alert(1)" })).is_err());
+    }
+
+    #[test]
+    fn validate_card_tree_rejects_reactive_and_form_nodes() {
+        let valid_card = parse_ui_tree(&json!({
+            "type": "card",
+            "title": "Status",
+            "children": [
+                { "type": "stat", "label": "CPU", "value": "12%" },
+                { "type": "button", "id": "refresh", "label": "Refresh" },
+                {
+                    "type": "select",
+                    "id": "mode",
+                    "value": "a",
+                    "options": [{ "value": "a", "label": "A" }]
+                }
+            ]
+        }))
+        .expect("static card parses");
+        assert!(validate_card_tree(&valid_card).is_ok());
+
+        for unsupported in [
+            json!({ "type": "input", "id": "cmd", "value": "who" }),
+            json!({ "type": "itemList", "id": "list", "itemsKey": "rows", "itemKey": "id", "titleField": "name" }),
+            json!({ "type": "searchBar", "id": "q", "bind": "q" }),
+            json!({ "type": "dataTable", "id": "dt", "itemsKey": "rows", "itemKey": "id", "columns": [{ "key": "a", "label": "A" }] }),
+            json!({ "type": "cond", "key": "ready", "then": [{ "type": "text", "text": "ok" }] }),
+        ] {
+            let nested = parse_ui_tree(&json!({
+                "type": "card",
+                "children": [unsupported]
+            }))
+            .expect("node is valid in general tree");
+            assert!(validate_card_tree(&nested).is_err());
+        }
     }
 }

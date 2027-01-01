@@ -839,20 +839,15 @@ class _PluginServerCardState extends ConsumerState<PluginServerCard> {
     PluginUiTimeSeriesChart() ||
     PluginUiHeatGrid() ||
     PluginUiTable() ||
-    PluginUiDataTable() ||
     PluginUiTabs() ||
-    PluginUiItemList() ||
     PluginUiButton() ||
-    PluginUiInput() ||
     PluginUiSwitch() ||
     PluginUiSelect() ||
     PluginUiSort() ||
     PluginUiChipGroup() ||
-    PluginUiSearchBar() ||
     PluginUiLogView() ||
     PluginUiMarkdown() ||
-    PluginUiImage() ||
-    PluginUiCond() => true,
+    PluginUiImage() => true,
     PluginUiListTile(:final action, :final actionId, :final leadingImage) =>
       action != null || actionId != null || leadingImage != null,
     PluginUiColumn(:final children) ||

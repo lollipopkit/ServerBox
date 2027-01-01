@@ -614,7 +614,7 @@ void main() {
     await done.future.timeout(const Duration(seconds: 5));
     expect(
       events,
-      contains(const TransferStageEvent(FileTransferStage.finished)),
+      const [TransferStageEvent(FileTransferStage.finished)],
     );
   });
 

@@ -34,7 +34,7 @@ use sbm_app_runtime::runtime::{
 };
 use sbm_app_runtime::ui::{
     parse_ui_action_result, parse_ui_action_result_str, parse_ui_spec, parse_ui_spec_str,
-    parse_ui_tree, parse_ui_tree_str, validate_spec_image_permissions,
+    parse_ui_tree, parse_ui_tree_str, validate_card_tree, validate_spec_image_permissions,
     validate_spec_metric_permissions, validate_tree_image_permissions,
     validate_tree_metric_permissions,
 };
@@ -1742,6 +1742,8 @@ async fn invoke_inner(
                     other => parse_ui_tree(other),
                 }
                 .map_err(|detail| PluginBridgeError::InvalidUiTree { detail })?;
+                validate_card_tree(&tree)
+                    .map_err(|detail| PluginBridgeError::InvalidUiTree { detail })?;
                 validate_tree_metric_permissions(&tree, &req.plugin_id, has_status)
                     .map_err(|_| PluginBridgeError::PermissionDenied { permission: "status".into() })?;
                 validate_tree_image_permissions(&tree, has_network)

@@ -539,20 +539,30 @@ void main() {
           writeTimeout: Duration.zero,
         );
         final unhandled = <Object>[];
+        Object? bodyError;
+        StackTrace? bodyStack;
         await runZonedGuarded(
           () async {
-            await expectLater(
-              tightStore.set('lk.timeout', 'default', 'k', bytes('v')),
-              throwsA(isA<TimeoutException>()),
-            );
-            await expectLater(
-              tightStore.get('lk.timeout', 'default', 'k'),
-              throwsA(isA<TimeoutException>()),
-            );
-            await Future<void>.delayed(const Duration(milliseconds: 20));
+            try {
+              await expectLater(
+                tightStore.set('lk.timeout', 'default', 'k', bytes('v')),
+                throwsA(isA<TimeoutException>()),
+              );
+              await expectLater(
+                tightStore.get('lk.timeout', 'default', 'k'),
+                throwsA(isA<TimeoutException>()),
+              );
+              await Future<void>.delayed(const Duration(milliseconds: 20));
+            } catch (e, s) {
+              bodyError = e;
+              bodyStack = s;
+            }
           },
           (error, _) => unhandled.add(error),
         );
+        if (bodyError != null) {
+          Error.throwWithStackTrace(bodyError!, bodyStack!);
+        }
         expect(unhandled, isEmpty);
       },
     );
