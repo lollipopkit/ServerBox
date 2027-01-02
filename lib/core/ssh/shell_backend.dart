@@ -110,18 +110,22 @@ class SshShellSession implements PausableShell {
   void close() {
     if (_closed) return;
     _closed = true;
+    // The connection may outlive this session (the status poll shares it),
+    // and EOF alone means nothing to a server's pseudo-terminal: without a
+    // hang-up and an immediate channel close, the shell and what it runs can
+    // keep one of the connection's `MaxSessions` — especially on servers that
+    // ignore channel `signal` requests (OpenSSH before 7.9).
+    if (!_ended) {
+      try {
+        session.kill(SSHSignal.HUP);
+      } on SSHError {
+        // Transport or channel already closed; still tear down locally below.
+      }
+    }
     try {
-      // The connection may outlive this session (the status poll shares it),
-      // and the end of file a close sends means nothing to a server's
-      // pseudo-terminal: without a hang-up the shell and what it runs go on,
-      // and keep one of the connection's `MaxSessions`.
-      //
-      // TODO: also close the channel at once, for servers that take no signal
-      // (OpenSSH before 7.9), once dartssh2 has `SSHSession.destroy`.
-      if (!_ended) session.kill(SSHSignal.HUP);
-      session.close();
+      session.destroy();
     } on SSHError {
-      // Transport already closed; nothing left to signal.
+      // Transport already closed; nothing left to close.
     }
   }
 }
