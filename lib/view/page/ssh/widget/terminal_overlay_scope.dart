@@ -81,6 +81,7 @@ final class TerminalOverlayViewport extends StatefulWidget {
     required this.scrollController,
     required this.hasTopBarAbove,
     this.controller,
+    this.terminalViewKey,
     required this.child,
   });
 
@@ -95,6 +96,11 @@ final class TerminalOverlayViewport extends StatefulWidget {
   /// Optional selection controller used to keep pull-to-reveal out of the way
   /// while a text selection or selection handle drag is active.
   final TerminalController? controller;
+
+  /// Optional key of the wrapped [TerminalView] so auto-reveal can read
+  /// `RenderTerminal.followOffset` and `lineHeight` during deferred resize
+  /// animations (such as keyboard open/close).
+  final GlobalKey<TerminalViewState>? terminalViewKey;
 
   final Widget child;
 
@@ -118,24 +124,56 @@ final class _TerminalOverlayViewportState extends State<TerminalOverlayViewport>
 
   bool _userDismissedAutoReveal = false;
   bool _userPulledReveal = false;
+  bool _pendingFullAutoReveal = false;
+  bool _wasBelowTop = false;
+  bool _scrolledFromBelowThisGesture = false;
   int? _activePointer;
   Offset _pointerDownPos = Offset.zero;
   double _lastPointerY = 0;
   bool _draggingReveal = false;
+  bool _axisLockedVertical = false;
   double _lastRevealDistance = 0;
   double _lastViewportHeight = 0;
   double? _revealTarget;
   bool _autoRevealSyncScheduled = false;
   double _pulledAtOffset = 0;
 
+  double get _viewportHeight {
+    if (widget.scrollController.hasClients) {
+      final pos = widget.scrollController.position;
+      if (pos.hasViewportDimension && pos.viewportDimension > 0) {
+        return pos.viewportDimension;
+      }
+    }
+    return _lastViewportHeight;
+  }
+
+  double get _rowHeight {
+    final render = widget.terminalViewKey?.currentState?.laidOutRenderTerminal;
+    final cellH = render?.lineHeight ?? 0;
+    if (cellH > 0 && cellH.isFinite) return cellH;
+    final viewH = widget.terminal.viewHeight;
+    final vpH = _viewportHeight;
+    if (vpH > 0 && viewH > 0) {
+      return vpH / viewH;
+    }
+    return 16.0;
+  }
+
   int get _insetRows {
     final inset = _lastRevealDistance;
     if (inset <= 0) return 3;
-    final viewH = widget.terminal.viewHeight;
-    final rowHeight = (_lastViewportHeight > 0 && viewH > 0)
-        ? (_lastViewportHeight / viewH)
-        : 16.0;
-    return math.max(3, (inset / math.max(8.0, rowHeight)).ceil());
+    return math.max(3, (inset / math.max(8.0, _rowHeight)).ceil());
+  }
+
+  int get _effectiveViewRows {
+    final render = widget.terminalViewKey?.currentState?.laidOutRenderTerminal;
+    final cellH = render?.lineHeight ?? 0;
+    final vpH = _viewportHeight;
+    if (cellH > 0 && cellH.isFinite && vpH > 0) {
+      return math.max(1, (vpH / cellH).floor());
+    }
+    return widget.terminal.viewHeight;
   }
 
   bool get _atScrollTop {
@@ -146,6 +184,18 @@ final class _TerminalOverlayViewportState extends State<TerminalOverlayViewport>
   bool get _atLiveBottom {
     if (!widget.scrollController.hasClients) return true;
     final pos = widget.scrollController.position;
+    if (!pos.hasContentDimensions) return true;
+    final render = widget.terminalViewKey?.currentState?.laidOutRenderTerminal;
+    if (render != null) {
+      // `RenderTerminal` defers `Terminal.resize` until height animations
+      // (such as keyboard open/close) settle. While shrinking, `maxScrollExtent`
+      // temporarily includes un-trimmed blank rows below the cursor whereas
+      // `followOffset` stays anchored at the live screen top.
+      return pos.pixels >= render.followOffset - 0.5;
+    }
+    if (widget.terminal.buffer.scrollBack <= 0 && pos.pixels <= 0.5) {
+      return true;
+    }
     return pos.pixels >= pos.maxScrollExtent - 0.5;
   }
 
@@ -153,7 +203,7 @@ final class _TerminalOverlayViewportState extends State<TerminalOverlayViewport>
     if (widget.terminal.isUsingAltBuffer) return false;
     if (!_atLiveBottom) return false;
     final buf = widget.terminal.buffer;
-    final viewH = widget.terminal.viewHeight;
+    final viewH = _effectiveViewRows;
     if (viewH <= 0) return true;
     // Keep a freshly opened or cleared short shell (`clear` / Ctrl+L, even
     // when scrollback history exists above) cleanly below the top island until
@@ -174,21 +224,39 @@ final class _TerminalOverlayViewportState extends State<TerminalOverlayViewport>
   @override
   void didUpdateWidget(covariant TerminalOverlayViewport oldWidget) {
     super.didUpdateWidget(oldWidget);
+    var needsPostFrameSync = false;
+    if (!identical(oldWidget.scrollController, widget.scrollController)) {
+      oldWidget.scrollController.removeListener(_onScrollChanged);
+      widget.scrollController.addListener(_onScrollChanged);
+      _pulledAtOffset = 0;
+      _wasBelowTop = false;
+      _scrolledFromBelowThisGesture = false;
+      needsPostFrameSync = true;
+    }
+    if (!identical(oldWidget.terminalViewKey, widget.terminalViewKey)) {
+      needsPostFrameSync = true;
+    }
     if (!identical(oldWidget.terminal, widget.terminal)) {
       oldWidget.terminal.removeListener(_onTerminalChanged);
       widget.terminal.addListener(_onTerminalChanged);
       _userDismissedAutoReveal = false;
       _userPulledReveal = false;
+      _pendingFullAutoReveal = !widget.terminal.isUsingAltBuffer;
+      _wasBelowTop = false;
+      _scrolledFromBelowThisGesture = false;
       _draggingReveal = false;
+      _axisLockedVertical = false;
       _activePointer = null;
       _revealTarget = null;
       _pulledAtOffset = 0;
       _inAltBuffer = widget.terminal.isUsingAltBuffer;
-      _revealCtrl.value = _shouldAutoReveal ? 1.0 : 0.0;
+      // Avoid reading the previous TerminalView's RenderTerminal before the
+      // child updates and lays out with the new terminal; re-sync post-frame.
+      _revealCtrl.value = _inAltBuffer ? 0.0 : _revealCtrl.value;
+      needsPostFrameSync = true;
     }
-    if (!identical(oldWidget.scrollController, widget.scrollController)) {
-      oldWidget.scrollController.removeListener(_onScrollChanged);
-      widget.scrollController.addListener(_onScrollChanged);
+    if (needsPostFrameSync) {
+      _scheduleAutoRevealSync();
     }
   }
 
@@ -203,11 +271,13 @@ final class _TerminalOverlayViewportState extends State<TerminalOverlayViewport>
   void _scheduleAutoRevealSync() {
     if (_autoRevealSyncScheduled) return;
     _autoRevealSyncScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _autoRevealSyncScheduled = false;
-      if (!mounted) return;
-      _syncAutoReveal();
-    });
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        _autoRevealSyncScheduled = false;
+        if (!mounted) return;
+        _syncAutoReveal();
+      })
+      ..ensureVisualUpdate();
   }
 
   void _onTerminalChanged() {
@@ -217,30 +287,47 @@ final class _TerminalOverlayViewportState extends State<TerminalOverlayViewport>
       setState(() => _inAltBuffer = nextAlt);
       if (nextAlt) {
         _userPulledReveal = false;
+        _pendingFullAutoReveal = false;
+        _wasBelowTop = false;
+        _scrolledFromBelowThisGesture = false;
         _revealTarget = 0.0;
         _revealCtrl.value = 0.0;
-      } else if (_shouldAutoReveal && !_userDismissedAutoReveal) {
-        _animateRevealTo(1.0);
+      } else {
+        // Defer reveal check until after `RenderTerminal.performLayout()`
+        // updates `ScrollPosition.pixels` from alt-buffer 0 to main-buffer
+        // `followOffset`.
+        _pendingFullAutoReveal = true;
+        _scheduleAutoRevealSync();
       }
       return;
     }
-    _syncAutoReveal();
+    // Defer sync until post-frame so `RenderTerminal.performLayout()` has
+    // already reconciled `pos.pixels` via `correctBy(followOffset - offset)`
+    // before `_atLiveBottom` compares `pos.pixels` against `followOffset`.
+    _scheduleAutoRevealSync();
   }
 
   void _syncAutoReveal() {
+    final fullAutoReveal = _pendingFullAutoReveal;
+    _pendingFullAutoReveal = false;
     if (_inAltBuffer || _draggingReveal) return;
+    if (widget.scrollController.hasClients &&
+        widget.scrollController.offset > 0.5) {
+      _wasBelowTop = true;
+    }
     // When output fills the viewport, smoothly release the initial/cleared
     // short-shell reveal so the terminal fills the full height behind the
     // glass island while keeping the bottom prompt unobstructed. Respect an
     // explicit user pull-down until the user scrolls away or pushes back up.
     if (_revealCtrl.value > 0 && !_shouldAutoReveal && !_userPulledReveal) {
       _animateRevealTo(0.0);
-    } else if (_revealCtrl.value == 0 &&
+    } else if (_revealCtrl.value < 1 &&
         _shouldAutoReveal &&
         !_userDismissedAutoReveal &&
-        widget.terminal.buffer.cursorY <= 1) {
-      // Fresh screen after `clear` / Ctrl+L: reveal prompt cleanly below the
-      // island, even if scrollback history exists above.
+        (fullAutoReveal || widget.terminal.buffer.cursorY <= 1)) {
+      // Fresh screen after `clear` / Ctrl+L, terminal switch, or returning from
+      // an alt-screen TUI app: reveal prompt cleanly below the island, even if
+      // scrollback history exists above.
       _animateRevealTo(1.0);
     }
   }
@@ -248,15 +335,41 @@ final class _TerminalOverlayViewportState extends State<TerminalOverlayViewport>
   void _onScrollChanged() {
     if (!mounted || _inAltBuffer || _draggingReveal) return;
     if (!widget.scrollController.hasClients) return;
-    if (_revealCtrl.value <= 0) return;
-    final offset = widget.scrollController.offset;
-    final movedFromPull =
-        _userPulledReveal && (offset - _pulledAtOffset).abs() > 1.0;
-    final anchoredAtTop = _atScrollTop;
-    final anchoredAtClearedLive = _atLiveBottom && _shouldAutoReveal;
-    if (movedFromPull || (!anchoredAtTop && !anchoredAtClearedLive)) {
-      _userPulledReveal = false;
-      _animateRevealTo(0.0);
+    final pos = widget.scrollController.position;
+    final offset = pos.pixels;
+    if (offset > 0.5) {
+      _wasBelowTop = true;
+      _userDismissedAutoReveal = false;
+      if (_revealCtrl.value > 0) {
+        final movedFromPull =
+            _userPulledReveal && (offset - _pulledAtOffset).abs() > 1.0;
+        final anchoredAtClearedLive = _atLiveBottom && _shouldAutoReveal;
+        if (movedFromPull || !anchoredAtClearedLive) {
+          _userPulledReveal = false;
+          _animateRevealTo(0.0);
+        }
+      }
+      return;
+    }
+    // Reached the very top (`offset <= 0.5`) after scrolling up through
+    // scrollback history via fling/programmatic scroll (when a touch drag is
+    // still active, `_onPointerMove`/`_endRevealDrag` drives the reveal
+    // directly with 1:1 tracking and completes it on release).
+    if (_activePointer == null &&
+        _wasBelowTop &&
+        !_userDismissedAutoReveal &&
+        !widget.hasTopBarAbove &&
+        _lastRevealDistance > 0 &&
+        !_hasSelection &&
+        widget.terminal.buffer.scrollBack > 0 &&
+        pos.hasContentDimensions &&
+        pos.maxScrollExtent > 0.5) {
+      _wasBelowTop = false;
+      _userPulledReveal = true;
+      _pulledAtOffset = offset;
+      if (_revealCtrl.value < 1.0) {
+        _animateRevealTo(1.0);
+      }
     }
   }
 
@@ -274,10 +387,9 @@ final class _TerminalOverlayViewportState extends State<TerminalOverlayViewport>
     }
   }
 
-  // Manual downward pull-to-reveal only starts when the scrollable is already
-  // clamped at offset 0 (no scrollback or scrolled to top of history), so
-  // dragging down at live bottom with retained scrollback smoothly scrolls into
-  // history without moving both scroll offset and reveal translation at once.
+  // Manual downward pull-to-reveal activates once the scrollable is clamped at
+  // offset 0 (no scrollback or scrolled to top of history), so scrolling into
+  // history and pulling past the top seamlessly chain in a single gesture.
   bool get _canPullDownToReveal => _atScrollTop;
 
   bool get _hasSelection => widget.controller?.selection != null;
@@ -285,9 +397,13 @@ final class _TerminalOverlayViewportState extends State<TerminalOverlayViewport>
   void _onPointerDown(PointerDownEvent e) {
     if (e.kind != PointerDeviceKind.touch) return;
     if (_activePointer != null) {
-      // Multi-touch (e.g. pinch-to-zoom): abort reveal drag cleanly.
-      _endRevealDrag();
+      // Multi-touch (e.g. pinch-to-zoom): cancel reveal drag cleanly without
+      // committing pull-reveal or flipping `_userDismissedAutoReveal`.
+      _endRevealDrag(cancelled: true);
       _activePointer = null;
+      _axisLockedVertical = false;
+      _scrolledFromBelowThisGesture = false;
+      _wasBelowTop = false;
       return;
     }
     if (_hasSelection) return;
@@ -295,13 +411,23 @@ final class _TerminalOverlayViewportState extends State<TerminalOverlayViewport>
     _pointerDownPos = e.position;
     _lastPointerY = e.position.dy;
     _draggingReveal = false;
+    _axisLockedVertical = false;
+    final startedBelowTop =
+        widget.scrollController.hasClients &&
+        widget.scrollController.offset > 0.5;
+    _scrolledFromBelowThisGesture = startedBelowTop;
+    if (startedBelowTop) {
+      _wasBelowTop = true;
+    }
   }
 
   void _onPointerMove(PointerMoveEvent e) {
     if (e.pointer != _activePointer) return;
     if (_hasSelection) {
       _activePointer = null;
-      _endRevealDrag();
+      _axisLockedVertical = false;
+      _scrolledFromBelowThisGesture = false;
+      _endRevealDrag(cancelled: true);
       return;
     }
     final revealDist = _lastRevealDistance;
@@ -309,24 +435,16 @@ final class _TerminalOverlayViewportState extends State<TerminalOverlayViewport>
       _lastPointerY = e.position.dy;
       return;
     }
-    if (!_draggingReveal) {
+    if (!_axisLockedVertical) {
       final totalDx = (e.position.dx - _pointerDownPos.dx).abs();
       final totalDy = (e.position.dy - _pointerDownPos.dy).abs();
       if (math.max(totalDx, totalDy) < kTouchSlop) return;
       if (totalDx >= totalDy) {
         _activePointer = null;
+        _scrolledFromBelowThisGesture = false;
         return;
       }
-      final initialDy = e.position.dy - _pointerDownPos.dy;
-      final canPullDown =
-          initialDy > 0 && _canPullDownToReveal && _revealCtrl.value < 1.0;
-      final canPushUp = initialDy < 0 && _revealCtrl.value > 0.0;
-      if (!canPullDown && !canPushUp) {
-        _activePointer = null;
-        return;
-      }
-      _draggingReveal = true;
-      _revealTarget = null;
+      _axisLockedVertical = true;
       _lastPointerY = e.position.dy;
       return;
     }
@@ -335,28 +453,120 @@ final class _TerminalOverlayViewportState extends State<TerminalOverlayViewport>
     _lastPointerY = e.position.dy;
     if (dy == 0) return;
 
+    final canScrollDown =
+        widget.scrollController.hasClients &&
+        widget.scrollController.position.hasContentDimensions &&
+        widget.scrollController.position.pixels <
+            widget.scrollController.position.maxScrollExtent - 0.5;
+
+    if (!_draggingReveal) {
+      final canPullDown =
+          dy > 0 && _canPullDownToReveal && _revealCtrl.value < 1.0;
+      // When the viewport cannot scroll further down (short shell or cleared
+      // shell sitting at live bottom), dragging up pushes the reveal back
+      // behind the header directly. When downward scroll room exists (e.g. at
+      // top of scrollback), let Scrollable scroll and `_onScrollChanged`
+      // release reveal cleanly without double-moving the text.
+      final canPushUp = dy < 0 && _revealCtrl.value > 0.0 && !canScrollDown;
+      if (!canPullDown && !canPushUp) return;
+      _draggingReveal = true;
+      _revealTarget = null;
+    }
+
+    // If the user pulled past offset 0 and then reversed upward without
+    // lifting, Scrollable has already started scrolling away from offset 0:
+    // hand off immediately instead of double-moving text or stranding reveal
+    // mid-scrollback.
+    if (dy < 0 && canScrollDown && !_atScrollTop) {
+      _draggingReveal = false;
+      _userPulledReveal = false;
+      _scrolledFromBelowThisGesture = false;
+      _wasBelowTop = true;
+      _animateRevealTo(0.0);
+      return;
+    }
+
     final next = (_revealCtrl.value + dy / revealDist).clamp(0.0, 1.0);
     _revealCtrl.value = next;
     if (dy < 0 && next <= 0.05) {
       _userDismissedAutoReveal = true;
+      if (canScrollDown) {
+        // User reversed direction back toward scrolling down: hand off cleanly
+        // to Scrollable without waiting for pointer-up.
+        _draggingReveal = false;
+        _userPulledReveal = false;
+        _scrolledFromBelowThisGesture = false;
+        _revealCtrl.value = 0.0;
+      }
     } else if (dy > 0 && next >= 0.5) {
       _userDismissedAutoReveal = false;
     }
   }
 
-  void _onPointerEnd(int pointer) {
+  void _onPointerEnd(int pointer, {bool cancelled = false}) {
     if (pointer != _activePointer) return;
     _activePointer = null;
-    _endRevealDrag();
+    _axisLockedVertical = false;
+    final reachedTopFromBelow =
+        !cancelled &&
+        _scrolledFromBelowThisGesture &&
+        !_inAltBuffer &&
+        !widget.hasTopBarAbove &&
+        _lastRevealDistance > 0 &&
+        _atScrollTop &&
+        widget.terminal.buffer.scrollBack > 0;
+    _scrolledFromBelowThisGesture = false;
+    if (cancelled) {
+      _wasBelowTop = false;
+    }
+    if (_draggingReveal) {
+      _endRevealDrag(
+        reachedTopFromBelow: reachedTopFromBelow,
+        cancelled: cancelled,
+      );
+    } else if (reachedTopFromBelow && !_userDismissedAutoReveal) {
+      // Single drag reached offset 0 right as the finger lifted: finish
+      // revealing line 1 below the floating header without a second swipe.
+      _wasBelowTop = false;
+      _userPulledReveal = true;
+      _pulledAtOffset = widget.scrollController.hasClients
+          ? widget.scrollController.offset
+          : 0;
+      if (_revealCtrl.value < 1.0) {
+        _animateRevealTo(1.0);
+      }
+    }
   }
 
-  void _endRevealDrag() {
+  void _endRevealDrag({
+    bool reachedTopFromBelow = false,
+    bool cancelled = false,
+  }) {
     if (!_draggingReveal) return;
     _draggingReveal = false;
-    final target = _revealCtrl.value >= 0.35 ? 1.0 : 0.0;
+    final canAnchorReveal =
+        _atScrollTop || (_atLiveBottom && _shouldAutoReveal);
+    if (cancelled) {
+      final restTarget =
+          (!_inAltBuffer &&
+                  canAnchorReveal &&
+                  (_userPulledReveal ||
+                      (_shouldAutoReveal && !_userDismissedAutoReveal)))
+              ? 1.0
+              : 0.0;
+      _animateRevealTo(restTarget);
+      return;
+    }
+    final target =
+        canAnchorReveal && (reachedTopFromBelow || _revealCtrl.value >= 0.35)
+            ? 1.0
+            : 0.0;
     _userPulledReveal = target == 1.0;
-    if (_userPulledReveal && widget.scrollController.hasClients) {
-      _pulledAtOffset = widget.scrollController.offset;
+    if (_userPulledReveal) {
+      _wasBelowTop = false;
+      if (widget.scrollController.hasClients) {
+        _pulledAtOffset = widget.scrollController.offset;
+      }
     }
     _userDismissedAutoReveal = target == 0.0;
     _animateRevealTo(target);
@@ -394,7 +604,7 @@ final class _TerminalOverlayViewportState extends State<TerminalOverlayViewport>
           onPointerDown: _onPointerDown,
           onPointerMove: _onPointerMove,
           onPointerUp: (e) => _onPointerEnd(e.pointer),
-          onPointerCancel: (e) => _onPointerEnd(e.pointer),
+          onPointerCancel: (e) => _onPointerEnd(e.pointer, cancelled: true),
           child: AnimatedPadding(
             duration: duration,
             curve: Curves.easeOutCubic,
