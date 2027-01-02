@@ -510,7 +510,11 @@ final class PluginDevServer {
       } catch (_) {
         // Client disconnected before the reply could be flushed.
       } finally {
-        await dropSub?.cancel();
+        try {
+          await dropSub?.cancel();
+        } catch (_) {
+          // Ignore stream teardown errors after the error response closes.
+        }
       }
     }
 
@@ -563,7 +567,11 @@ final class PluginDevServer {
           await reply(408, const {'error': 'timeout'});
           return;
         } finally {
-          await chunks.cancel();
+          try {
+            await chunks.cancel();
+          } catch (_) {
+            // Ignore stream teardown errors after the response closes.
+          }
         }
 
         final info = await onReload(builder.takeBytes());
