@@ -5,11 +5,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/locale.dart' as app_locale;
 import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/data/model/server/snippet.dart';
+import 'package:server_box/data/provider/snippet.dart';
 import 'package:server_box/data/res/default.dart';
 import 'package:server_box/data/terminal/snippet_runner.dart';
 import 'package:server_box/generated/l10n/l10n.dart';
 import 'package:server_box/generated/l10n/l10n_en.dart';
 import 'package:server_box/view/page/ssh/snippet_run.dart';
+import 'package:server_box/view/widget/snippet_picker.dart';
+import 'package:server_box/view/widget/tag_manager_sheet.dart';
 
 import '../helpers/route_fixture.dart';
 import '../helpers/rust_lib_helper.dart';
@@ -109,7 +112,7 @@ void main() {
     expect(find.text('Check ports'), findsOneWidget);
     expect(find.text('Docker df'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'net'));
+    await tester.tap(find.widgetWithText(TagOptionChip, 'net'));
     await tester.pumpAndSettle();
     expect(find.text('Check ports'), findsOneWidget);
     expect(find.text('Docker df'), findsNothing);
@@ -396,4 +399,77 @@ void main() {
     expect(tagText.overflow, TextOverflow.ellipsis);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'global pickSnippet searches, filters tags, gates server macros, and returns on single tap',
+    (tester) async {
+      Snippet? picked;
+      var allowServerMacros = false;
+      await pumpHost(
+        tester,
+        onOpen: (ctx, ref) async {
+          ref.read(snippetProvider.notifier)
+            ..add(
+              const Snippet(
+                id: 'gp-1',
+                name: 'Disk Usage',
+                script: 'df -h',
+                tags: ['ops'],
+              ),
+            )
+            ..add(
+              const Snippet(
+                id: 'gp-2',
+                name: 'Host Ping',
+                script: 'ping -c 1 \${host}',
+                tags: ['net'],
+              ),
+            )
+            ..add(
+              const Snippet(
+                id: 'gp-3',
+                name: 'Docker PS',
+                script: 'docker ps',
+                tags: ['docker'],
+              ),
+            );
+          picked = await pickSnippet(
+            ctx,
+            allowServerMacros: allowServerMacros,
+          );
+        },
+      );
+
+      // Local shell mode (`allowServerMacros: false`) hides `${host}` snippets.
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('snippet-picker-sheet')), findsOneWidget);
+      expect(find.text('Disk Usage'), findsOneWidget);
+      expect(find.text('Docker PS'), findsOneWidget);
+      expect(find.text('Host Ping'), findsNothing);
+
+      // Tag filter narrows to `docker`, and tapping a row immediately returns it.
+      await tester.tap(find.widgetWithText(TagOptionChip, 'docker'));
+      await tester.pumpAndSettle();
+      expect(find.text('Docker PS'), findsOneWidget);
+      expect(find.text('Disk Usage'), findsNothing);
+
+      await tester.tap(find.text('Docker PS'));
+      await tester.pumpAndSettle();
+      expect(picked?.id, 'gp-3');
+
+      // Server mode (`allowServerMacros: true`) exposes `${host}` snippets.
+      allowServerMacros = true;
+      picked = null;
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.text('Host Ping'), findsOneWidget);
+      expect(find.text(r'${…}'), findsOneWidget);
+
+      await tester.tap(find.text('Host Ping'));
+      await tester.pumpAndSettle();
+      expect(picked?.id, 'gp-2');
+    },
+  );
 }

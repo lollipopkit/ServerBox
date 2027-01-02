@@ -116,11 +116,12 @@ class _Launchpad extends StatelessWidget {
     required this.onRootfsRemove,
     required this.onEdit,
     required this.onSelectSession,
+    required this.onJumpToServer,
     required this.onCloseSessionId,
   });
 
   final bool compact;
-  final SessionTabsController<_SshSession> sessions;
+  final SessionTabsController<_SshTabGroup> sessions;
   final Listenable sortVersion;
   final InlineSearchController search;
   final ValueNotifier<String> tag;
@@ -131,6 +132,7 @@ class _Launchpad extends StatelessWidget {
   final void Function(LinuxProfile profile) onRootfsRemove;
   final void Function(Spi spi) onEdit;
   final void Function(int index) onSelectSession;
+  final void Function(String serverId) onJumpToServer;
   final void Function(String id) onCloseSessionId;
 
   @override
@@ -159,7 +161,7 @@ class _Launchpad extends StatelessWidget {
         return sessions.listenSessions(() {
           final running = sessions.tabs;
           final liveCounts = sessions.liveCountsByServer();
-          final showRunning = compact && running.isNotEmpty && unfiltered;
+          final showRunning = running.isNotEmpty && unfiltered;
           final showDevice = hasDevice && unfiltered;
 
           if (filtered.servers.isEmpty &&
@@ -183,8 +185,8 @@ class _Launchpad extends StatelessWidget {
               _GroupedCardList(
                 children: [
                   for (var i = 0; i < running.length; i++)
-                    _listenTab(
-                      running[i],
+                    _listenPane(
+                      running[i].data.focusedPane,
                       () => _RunningLaunchTile(
                         tab: running[i],
                         onTap: () => onSelectSession(i + 1),
@@ -241,10 +243,7 @@ class _Launchpad extends StatelessWidget {
                         spi: spi,
                         liveCount: liveCounts[spi.id] ?? 0,
                         onTap: () => onOpen(spi),
-                        onJumpLive: () {
-                          final idx = sessions.firstIndexForServer(spi.id);
-                          if (idx != null) onSelectSession(idx);
-                        },
+                        onJumpLive: () => onJumpToServer(spi.id),
                         onEdit: () => onEdit(spi),
                       ),
                   ],
@@ -424,10 +423,7 @@ class _Launchpad extends StatelessWidget {
             badge: switch (liveCounts[spi.id] ?? 0) {
               final count when count > 0 => _LiveCountPill(
                 count: count,
-                onTap: () {
-                  final idx = sessions.firstIndexForServer(spi.id);
-                  if (idx != null) onSelectSession(idx);
-                },
+                onTap: () => onJumpToServer(spi.id),
               ),
               _ => Consumer(
                 builder: (_, ref, _) {
@@ -460,12 +456,17 @@ class _SideBar extends StatelessWidget {
     required this.tag,
     required this.sortAction,
     required this.onOpen,
+    required this.onSplitServer,
+    required this.onSplitServerDown,
+    required this.onSplitTab,
     required this.onLocal,
+    required this.onSplitLocal,
     required this.onRootfsOpen,
     required this.onRootfsAdd,
     required this.onRootfsRemove,
     required this.onEdit,
     required this.onSelect,
+    required this.onJumpToServer,
     required this.onCloseId,
     required this.onDuplicate,
     required this.isFloating,
@@ -473,35 +474,47 @@ class _SideBar extends StatelessWidget {
     required this.onMoveTab,
   });
 
-  final SessionTabsController<_SshSession> sessions;
+  final SessionTabsController<_SshTabGroup> sessions;
   final Listenable sortVersion;
   final InlineSearchController search;
   final ValueNotifier<String> tag;
   final BarAction sortAction;
   final void Function(Spi spi) onOpen;
+  final void Function(Spi spi) onSplitServer;
+  final void Function(Spi spi) onSplitServerDown;
+  final void Function(String tabId, Spi spi) onSplitTab;
   final VoidCallback onLocal;
+  final VoidCallback onSplitLocal;
   final void Function(String profileId) onRootfsOpen;
   final VoidCallback onRootfsAdd;
   final void Function(LinuxProfile profile) onRootfsRemove;
   final void Function(Spi spi) onEdit;
   final void Function(int index) onSelect;
+  final void Function(String serverId) onJumpToServer;
   final void Function(String id) onCloseId;
   final void Function(Spi spi) onDuplicate;
-  final bool Function(SessionTab<_SshSession> tab) isFloating;
-  final void Function(SessionTab<_SshSession> tab) onFloatTab;
-  final void Function(SessionTab<_SshSession> tab) onMoveTab;
+  final bool Function(SessionTab<_SshTabGroup> tab) isFloating;
+  final void Function(SessionTab<_SshTabGroup> tab) onFloatTab;
+  final void Function(SessionTab<_SshTabGroup> tab) onMoveTab;
 
-  List<ContextMenuAction> _runningMenu(SessionTab<_SshSession> tab) {
-    final spi = tab.data.spi;
+  List<ContextMenuAction> _runningMenu(SessionTab<_SshTabGroup> tab) {
+    final pane = tab.data.focusedPane;
+    final spi = pane.spi;
     final floating = isFloating(tab);
-    final canFloat = tab.data.pageKey.currentState != null;
-    final canMove = tab.data.isReadyForHandOff;
+    final canFloat = pane.pageKey.currentState != null;
+    final canMove = pane.isReadyForHandOff;
     return [
       if (spi != null)
         ContextMenuAction(
           icon: Icons.add,
           text: l10n.termNewShellHere,
           onTap: () => onDuplicate(spi),
+        ),
+      if (spi != null && tab.data.paneCount < kMaxTerminalPanesPerTab)
+        ContextMenuAction(
+          icon: Icons.vertical_split_outlined,
+          text: l10n.workspaceSplitRight,
+          onTap: () => onSplitTab(tab.id, spi),
         ),
       ContextMenuAction(
         icon: floating
@@ -553,175 +566,230 @@ class _SideBar extends StatelessWidget {
             needle.isEmpty &&
             isAllTagFilter(filtered.activeTag);
 
-        return Scaffold(
-          appBar: CustomAppBar(
-            title: SearchPill(
-              controller: search.text,
-              hint: libL10n.search,
-              compact: true,
-              onChanged: (v) => search.value = v.isEmpty ? null : v,
-            ),
-            actions: [sortAction.button(), const SizedBox(width: 4)],
-            bottom: PreferredSize(
-              preferredSize: const Size.fromHeight(Hairline.thickness),
-              child: Divider(
+        return ColoredBox(
+          color: Theme.of(context).scaffoldBackgroundColor,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 6, 7),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: SearchPill(
+                        controller: search.text,
+                        hint: libL10n.search,
+                        compact: true,
+                        onChanged: (v) => search.value = v.isEmpty ? null : v,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    sortAction.button(),
+                  ],
+                ),
+              ),
+              Divider(
                 height: Hairline.thickness,
                 thickness: Hairline.thickness,
                 color: Hairline.color(context),
               ),
-            ),
+              Expanded(
+                child: sessions.listenSessions(() {
+                  final tabs = sessions.tabs;
+                  final liveCounts = sessions.liveCountsByServer();
+                  final ok = _okColor(scheme);
+                  return ListView(
+                    padding: context.padBottom(
+                      const EdgeInsets.fromLTRB(8, 8, 8, 16),
+                    ),
+                    children: [
+                      if (tabs.isNotEmpty) ...[
+                        GroupTitle(
+                          libL10n.running,
+                          right: '${tabs.length}',
+                          padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+                        ),
+                        for (var i = 0; i < tabs.length; i++)
+                          _listenPane(
+                            tabs[i].data.focusedPane,
+                            key: ValueKey('run-${tabs[i].id}'),
+                            () => _buildRunningRow(
+                              context,
+                              tab: tabs[i],
+                              index: i + 1,
+                              selected: sessions.index == i + 1,
+                              ok: ok,
+                            ),
+                          ),
+                      ],
+                      if (showDevice) ...[
+                        GroupTitle(
+                          libL10n.device,
+                          padding: EdgeInsets.fromLTRB(
+                            8,
+                            tabs.isEmpty ? 2 : 12,
+                            8,
+                            6,
+                          ),
+                        ),
+                        if (LocalShellBackend.isSupported)
+                          Stores.setting.localShell.listenable().listenVal(
+                            (_) => _buildRailTile(
+                              context,
+                              leading: const Icon(Icons.terminal, size: 14),
+                              title: libL10n.device,
+                              subtitle: _shortShellLabel(
+                                LocalShellBackend.shellPath,
+                              ),
+                              hoverActionIcon: Icons.vertical_split_outlined,
+                              hoverActionTooltip: l10n.workspaceSplitRight,
+                              onHoverAction: onSplitLocal,
+                              onTap: onLocal,
+                            ),
+                          ),
+                        if (Rootfs.isAvailable) ...[
+                          for (final profile in Rootfs.profiles)
+                            _buildRailTile(
+                              context,
+                              key: ValueKey('rf-${profile.id}'),
+                              leading:
+                                  linuxDistIcon(profile.distro, size: 15) ??
+                                  SideInitialMark(label: profile.label),
+                              title: profile.label,
+                              subtitle: _describeRootfs(profile),
+                              inlineBadge: Rootfs.isOutdated(profile)
+                                  ? _ProtoPill(
+                                      label: libL10n.update,
+                                      color: _warnColor(scheme),
+                                    )
+                                  : null,
+                              hoverActionIcon: Icons.add,
+                              hoverActionTooltip: profile.label,
+                              onHoverAction: () => onRootfsOpen(profile.id),
+                              onTap: () => onRootfsOpen(profile.id),
+                              onLongPress: () => onRootfsRemove(profile),
+                            ),
+                          _buildRailTile(
+                            context,
+                            leading: Icon(
+                              Rootfs.profiles.isEmpty ? Icons.add : Icons.tune,
+                              size: 14,
+                            ),
+                            title: Rootfs.profiles.isEmpty
+                                ? libL10n.install
+                                : '${libL10n.manage} Linux',
+                            subtitle: Rootfs.profiles.isEmpty ? 'Linux' : null,
+                            monoSubtitle: false,
+                            hoverActionIcon: Icons.chevron_right,
+                            hoverActionTooltip: '${libL10n.manage} Linux',
+                            onHoverAction: onRootfsAdd,
+                            onTap: onRootfsAdd,
+                          ),
+                        ],
+                      ],
+                      GroupTitle(
+                        libL10n.servers,
+                        right: '${filtered.servers.length}',
+                        padding: EdgeInsets.fromLTRB(
+                          8,
+                          (tabs.isEmpty && !showDevice) ? 2 : 12,
+                          8,
+                          6,
+                        ),
+                      ),
+                      if (filtered.tags.isNotEmpty || filtered.showUngrouped)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                          child: CompactTagFilterStrip(
+                            tags: filtered.tags,
+                            activeTag: filtered.activeTag,
+                            showUngrouped: filtered.showUngrouped,
+                            onSelect: (t) => tag.value = t,
+                          ),
+                        ),
+                      if (filtered.servers.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 20),
+                          child: EmptyPane(
+                            icon: needle.isEmpty
+                                ? Icons.dns_outlined
+                                : Icons.search_off,
+                            label: needle.isEmpty ? null : needle,
+                          ),
+                        )
+                      else
+                        for (final spi in filtered.servers)
+                          () {
+                            final liveCount = liveCounts[spi.id] ?? 0;
+                            final proto = _spiProtocol(
+                              spi,
+                              effectiveTransport: ref
+                                  .watchPresentEffectiveTransport(spi.id),
+                            );
+                            return _buildRailTile(
+                              context,
+                              key: ValueKey('srv-${spi.id}'),
+                              leading:
+                                  distIcon(spi.id, size: 15) ??
+                                  SideInitialMark(label: spi.name),
+                              title: spi.name,
+                              subtitle: _shortServerAddr(spi),
+                              revealSubtitleOnHover: !SpiRouteQuery.isLocalServer(
+                                spi,
+                              ),
+                              inlineBadge: _ProtoPill(
+                                label: proto,
+                                color: _protocolColor(proto, scheme),
+                              ),
+                              badge: liveCount > 0
+                                  ? _LiveCountPill(
+                                      count: liveCount,
+                                      onTap: () => onJumpToServer(spi.id),
+                                    )
+                                  : null,
+                              hoverActionIcon: liveCount > 0
+                                  ? null
+                                  : Icons.vertical_split_outlined,
+                              hoverActionTooltip: l10n.workspaceSplitRight,
+                              onHoverAction: liveCount > 0
+                                  ? null
+                                  : () => onSplitServer(spi),
+                              onTap: () => onOpen(spi),
+                              onLongPress: () => onEdit(spi),
+                              onMenu: (pos) => showContextMenu(
+                                context,
+                                [
+                                  ContextMenuAction(
+                                    icon: Icons.vertical_split_outlined,
+                                    text: l10n.workspaceSplitRight,
+                                    onTap: () => onSplitServer(spi),
+                                  ),
+                                  ContextMenuAction(
+                                    icon: Icons.horizontal_split_outlined,
+                                    text: l10n.workspaceSplitDown,
+                                    onTap: () => onSplitServerDown(spi),
+                                  ),
+                                  ContextMenuAction(
+                                    icon: Icons.add,
+                                    text: l10n.termNewShellHere,
+                                    onTap: () => onDuplicate(spi),
+                                  ),
+                                  ContextMenuAction(
+                                    icon: Icons.edit_outlined,
+                                    text: libL10n.edit,
+                                    onTap: () => onEdit(spi),
+                                  ),
+                                ],
+                                title: pos == null ? spi.name : null,
+                                at: pos,
+                              ),
+                            );
+                          }(),
+                    ],
+                  );
+                }),
+              ),
+            ],
           ),
-          body: sessions.listenSessions(() {
-            final tabs = sessions.tabs;
-            final liveCounts = sessions.liveCountsByServer();
-            final ok = _okColor(scheme);
-            return ListView(
-              padding: context.padBottom(const EdgeInsets.fromLTRB(8, 8, 8, 16)),
-              children: [
-                if (tabs.isNotEmpty) ...[
-                  GroupTitle(
-                    libL10n.running,
-                    right: '${tabs.length}',
-                    padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
-                  ),
-                  for (var i = 0; i < tabs.length; i++)
-                    _listenTab(
-                      tabs[i],
-                      key: ValueKey('run-${tabs[i].id}'),
-                      () => _buildRunningRow(
-                        context,
-                        tab: tabs[i],
-                        index: i + 1,
-                        selected: sessions.index == i + 1,
-                        ok: ok,
-                      ),
-                    ),
-                ],
-                if (showDevice) ...[
-                  GroupTitle(
-                    libL10n.device,
-                    padding: EdgeInsets.fromLTRB(8, tabs.isEmpty ? 2 : 12, 8, 6),
-                  ),
-                  if (LocalShellBackend.isSupported)
-                    Stores.setting.localShell.listenable().listenVal(
-                      (_) => _buildRailTile(
-                        context,
-                        leading: const Icon(Icons.terminal, size: 14),
-                        title: libL10n.device,
-                        subtitle: _shortShellLabel(LocalShellBackend.shellPath),
-                        hoverActionIcon: Icons.add,
-                        hoverActionTooltip: libL10n.device,
-                        onHoverAction: onLocal,
-                        onTap: onLocal,
-                      ),
-                    ),
-                  if (Rootfs.isAvailable) ...[
-                    for (final profile in Rootfs.profiles)
-                      _buildRailTile(
-                        context,
-                        key: ValueKey('rf-${profile.id}'),
-                        leading:
-                            linuxDistIcon(profile.distro, size: 15) ??
-                            SideInitialMark(label: profile.label),
-                        title: profile.label,
-                        subtitle: _describeRootfs(profile),
-                        inlineBadge: Rootfs.isOutdated(profile)
-                            ? _ProtoPill(
-                                label: libL10n.update,
-                                color: _warnColor(scheme),
-                              )
-                            : null,
-                        hoverActionIcon: Icons.add,
-                        hoverActionTooltip: profile.label,
-                        onHoverAction: () => onRootfsOpen(profile.id),
-                        onTap: () => onRootfsOpen(profile.id),
-                        onLongPress: () => onRootfsRemove(profile),
-                      ),
-                    _buildRailTile(
-                      context,
-                      leading: Icon(
-                        Rootfs.profiles.isEmpty ? Icons.add : Icons.tune,
-                        size: 14,
-                      ),
-                      title: Rootfs.profiles.isEmpty
-                          ? libL10n.install
-                          : '${libL10n.manage} Linux',
-                      subtitle: Rootfs.profiles.isEmpty ? 'Linux' : null,
-                      monoSubtitle: false,
-                      hoverActionIcon: Icons.chevron_right,
-                      hoverActionTooltip: '${libL10n.manage} Linux',
-                      onHoverAction: onRootfsAdd,
-                      onTap: onRootfsAdd,
-                    ),
-                  ],
-                ],
-                GroupTitle(
-                  libL10n.servers,
-                  right: '${filtered.servers.length}',
-                  padding: EdgeInsets.fromLTRB(
-                    8,
-                    (tabs.isEmpty && !showDevice) ? 2 : 12,
-                    8,
-                    6,
-                  ),
-                ),
-                if (filtered.tags.isNotEmpty || filtered.showUngrouped)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-                    child: CompactTagFilterStrip(
-                      tags: filtered.tags,
-                      activeTag: filtered.activeTag,
-                      showUngrouped: filtered.showUngrouped,
-                      onSelect: (t) => tag.value = t,
-                    ),
-                  ),
-                if (filtered.servers.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 20),
-                    child: EmptyPane(
-                      icon: needle.isEmpty ? Icons.dns_outlined : Icons.search_off,
-                      label: needle.isEmpty ? null : needle,
-                    ),
-                  )
-                else
-                  for (final spi in filtered.servers)
-                    () {
-                      final liveCount = liveCounts[spi.id] ?? 0;
-                      return _buildRailTile(
-                        context,
-                        key: ValueKey('srv-${spi.id}'),
-                        leading:
-                            distIcon(spi.id, size: 15) ??
-                            SideInitialMark(label: spi.name),
-                        title: spi.name,
-                        subtitle: _shortServerAddr(spi),
-                        revealSubtitleOnHover: !SpiRouteQuery.isLocalServer(spi),
-                        badge: liveCount > 0
-                            ? _LiveCountPill(
-                                count: liveCount,
-                                onTap: () {
-                                  final idx = sessions.firstIndexForServer(
-                                    spi.id,
-                                  );
-                                  if (idx != null) onSelect(idx);
-                                },
-                              )
-                            : null,
-                        // Omit the hover '+' when a live-count pill sits at the
-                        // trailing edge so hovering never shifts the pill away from
-                        // the pointer.
-                        hoverActionIcon: liveCount > 0 ? null : Icons.add,
-                        hoverActionTooltip: l10n.termNewShellHere,
-                        onHoverAction: liveCount > 0
-                            ? null
-                            : () => onDuplicate(spi),
-                        onTap: () => onOpen(spi),
-                        onLongPress: () => onEdit(spi),
-                      );
-                    }(),
-              ],
-            );
-          }),
         );
         },
       ),
@@ -730,49 +798,54 @@ class _SideBar extends StatelessWidget {
 
   Widget _buildRunningRow(
     BuildContext context, {
-    required SessionTab<_SshSession> tab,
+    required SessionTab<_SshTabGroup> tab,
     required int index,
     required bool selected,
     required Color ok,
   }) {
     final scheme = Theme.of(context).colorScheme;
-    final sub = tab.data.subtitleOf(scheme, compact: true);
-    final headlineColor = tab.data.held?.status.headline?.colorIn(scheme);
-    final liveColor = tab.data.isLive ? ok : scheme.error;
+    final group = tab.data;
+    final pane = group.focusedPane;
+    final sub = pane.subtitleOf(scheme, compact: true);
+    final headlineColor = pane.held?.status.headline?.colorIn(scheme);
+    final liveColor = group.isLive ? ok : scheme.error;
     // Show the leading accent bar only for the focused session or an explicit
     // alert/error state; the corner status dot already indicates live state.
     final barColor = headlineColor ??
-        (!tab.data.isLive
+        (!group.isLive
             ? scheme.error
             : selected
             ? scheme.primary
             : null);
-    final mark = switch (tab.data.source) {
+    final mark = switch (pane.source) {
       ServerSource(:final spi) =>
         distIcon(spi.id, size: 15) ?? SideInitialMark(label: spi.name),
       LocalSource(rootfs: true) => const Icon(Icons.memory, size: 14),
       _ => const Icon(Icons.terminal, size: 14),
     };
+    final badgeLabel = group.isMultiPane
+        ? '×${group.paneCount}'
+        : pane.protocolLabel;
 
     return _buildRailTile(
       context,
       key: ValueKey('run-${tab.id}'),
       leading: mark,
       statusBadge: TerminalStatusDot(
-        tab.data.session,
+        pane.session,
         ringed: false,
         idle: SideMarkDot(color: liveColor, ringed: false),
       ),
       liveBarColor: barColor,
       selected: selected,
-      title: tab.name,
+      title: group.displayTitle,
       subtitle: sub?.text,
       subtitleColor: sub?.color,
       monoSubtitle: sub?.mono ?? true,
       revealSubtitleOnHover: sub?.isPrivate ?? false,
       inlineBadge: _ProtoPill(
-        label: tab.data.protocolLabel,
-        color: tab.data.protocolColor(scheme),
+        label: badgeLabel,
+        color: group.isMultiPane ? scheme.primary : pane.protocolColor(scheme),
       ),
       hoverActionIcon: Icons.close,
       hoverActionTooltip: libL10n.close,
@@ -783,7 +856,7 @@ class _SideBar extends StatelessWidget {
       onMenu: (pos) => showContextMenu(
         context,
         _runningMenu(tab),
-        title: pos == null ? tab.name : null,
+        title: pos == null ? group.displayTitle : null,
         at: pos,
       ),
     );
@@ -860,7 +933,7 @@ class _SideBar extends StatelessWidget {
   }
 }
 
-/// Running session row inside the phone launchpad's Running card.
+/// Running session row inside the launchpad's Running card.
 final class _RunningLaunchTile extends StatelessWidget {
   const _RunningLaunchTile({
     required this.tab,
@@ -868,22 +941,27 @@ final class _RunningLaunchTile extends StatelessWidget {
     required this.onClose,
   });
 
-  final SessionTab<_SshSession> tab;
+  final SessionTab<_SshTabGroup> tab;
   final VoidCallback onTap;
   final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final liveColor = tab.data.isLive ? _okColor(scheme) : scheme.error;
-    final rawSub = tab.data.subtitleOf(scheme, compact: true);
+    final group = tab.data;
+    final pane = group.focusedPane;
+    final liveColor = group.isLive ? _okColor(scheme) : scheme.error;
+    final rawSub = pane.subtitleOf(scheme, compact: true);
     final sub = (rawSub != null && !rawSub.isPrivate) ? rawSub : null;
-    final mark = switch (tab.data.source) {
+    final mark = switch (pane.source) {
       ServerSource(:final spi) =>
         distIcon(spi.id, size: 16) ?? SideInitialMark(label: spi.name),
       LocalSource(rootfs: true) => const Icon(Icons.memory, size: 15),
       _ => const Icon(Icons.terminal, size: 15),
     };
+    final protoLabel = group.isMultiPane
+        ? '${pane.protocolLabel} ×${group.paneCount}'
+        : pane.protocolLabel;
 
     return ListTile(
       contentPadding: const EdgeInsets.fromLTRB(13, 0, 6, 0),
@@ -891,7 +969,7 @@ final class _RunningLaunchTile extends StatelessWidget {
         size: 26,
         ringColor: CardTheme.of(context).color ?? scheme.surfaceContainerLow,
         badge: TerminalStatusDot(
-          tab.data.session,
+          pane.session,
           ringed: false,
           idle: SideMarkDot(color: liveColor, ringed: false),
         ),
@@ -901,7 +979,7 @@ final class _RunningLaunchTile extends StatelessWidget {
         children: [
           Flexible(
             child: Text(
-              tab.name,
+              group.displayTitle,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
@@ -909,8 +987,8 @@ final class _RunningLaunchTile extends StatelessWidget {
           ),
           const SizedBox(width: 6),
           _ProtoPill(
-            label: tab.data.protocolLabel,
-            color: tab.data.protocolColor(scheme),
+            label: protoLabel,
+            color: pane.protocolColor(scheme),
           ),
         ],
       ),
@@ -1424,25 +1502,37 @@ final class _LiveCountPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final ok = _okColor(scheme);
     final label = l10n.termLiveSessions(count);
     final style = TextStyle(
-      fontSize: 9.5,
+      fontSize: 10.5,
       height: 1.15,
-      fontWeight: FontWeight.w600,
-      color: scheme.onPrimaryContainer,
+      fontWeight: FontWeight.w700,
+      fontFeatures: kTabularFigures,
+      color: ok,
     );
     final badge = DecoratedBox(
       decoration: BoxDecoration(
-        color: scheme.primaryContainer,
-        borderRadius: BorderRadius.circular(5),
+        color: ok.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(999),
       ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1.5),
-        child: Text(
-          label,
-          maxLines: 1,
-          style: style,
-          strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          minWidth: 20,
+          minHeight: 20,
+          maxHeight: 20,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 5.5),
+          child: Center(
+            widthFactor: 1,
+            child: Text(
+              '$count',
+              maxLines: 1,
+              style: style,
+              strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
+            ),
+          ),
         ),
       ),
     );
@@ -1475,24 +1565,10 @@ final class _LiveCountPill extends StatelessWidget {
         button: true,
         label: label,
         child: Material(
-          color: scheme.primaryContainer,
-          borderRadius: BorderRadius.circular(5),
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(999),
           clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1.5),
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 9.5,
-                  height: 1.15,
-                  fontWeight: FontWeight.w600,
-                  color: scheme.onPrimaryContainer,
-                ),
-              ),
-            ),
-          ),
+          child: InkWell(onTap: onTap, child: badge),
         ),
       ),
     );

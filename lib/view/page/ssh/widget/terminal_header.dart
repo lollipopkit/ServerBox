@@ -143,6 +143,8 @@ final class TerminalHeaderTitle extends StatefulWidget {
     this.trailingBadge,
     this.onTapTitle,
     this.paneLabel,
+    this.compact = false,
+    this.showDisconnectedDot = true,
   });
 
   final ValueListenable<TerminalSession?> session;
@@ -154,6 +156,8 @@ final class TerminalHeaderTitle extends StatefulWidget {
   final Widget Function(ColorScheme scheme)? trailingBadge;
   final VoidCallback? onTapTitle;
   final String? Function(TmuxPaneId pane)? paneLabel;
+  final bool compact;
+  final bool showDisconnectedDot;
 
   @override
   State<TerminalHeaderTitle> createState() => _TerminalHeaderTitleState();
@@ -253,7 +257,7 @@ final class _TerminalHeaderTitleState extends State<TerminalHeaderTitle> {
     Widget line1 = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (!isLive) ...[
+        if (!isLive && widget.showDisconnectedDot) ...[
           Container(
             key: const ValueKey('terminal-disconnected-dot'),
             width: 7,
@@ -270,8 +274,8 @@ final class _TerminalHeaderTitleState extends State<TerminalHeaderTitle> {
             titleText,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 13.5,
+            style: TextStyle(
+              fontSize: widget.compact ? 12.5 : 13.5,
               fontWeight: FontWeight.w600,
               height: 1.2,
             ),
@@ -483,11 +487,16 @@ final class _StatusSecondLine extends StatelessWidget {
 /// `blocked`, taking zero extra height.
 final class TerminalHeaderProgressHairline extends StatelessWidget
     implements PreferredSizeWidget {
-  const TerminalHeaderProgressHairline({super.key, required this.session});
+  const TerminalHeaderProgressHairline({
+    super.key,
+    required this.session,
+    this.showIdleHairline = true,
+  });
 
   static const double height = 2.0;
 
   final ValueListenable<TerminalSession?> session;
+  final bool showIdleHairline;
 
   @override
   Size get preferredSize => const Size.fromHeight(height);
@@ -531,6 +540,7 @@ final class TerminalHeaderProgressHairline extends StatelessWidget
   }
 
   Widget _idleHairline(BuildContext context) {
+    if (!showIdleHairline) return const SizedBox.shrink();
     return SizedBox(
       height: height,
       child: Align(

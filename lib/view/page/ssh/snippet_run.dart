@@ -22,7 +22,7 @@ import 'package:server_box/view/page/ssh/present_server.dart';
 import 'package:server_box/view/page/ssh/widget/mosh_status_banner.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_header.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
-import 'package:server_box/view/widget/search_pill.dart';
+import 'package:server_box/view/widget/snippet_picker.dart';
 import 'package:server_box/view/widget/terminal_look_scope.dart';
 import 'package:xterm_plus/ui.dart' hide TerminalThemes;
 
@@ -503,7 +503,6 @@ final class _SnippetFlowSheetState extends ConsumerState<_SnippetFlowSheet> {
   }
 
   Widget _buildPickBody(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final items = _filteredSnippets;
     final media = context.mediaQuery;
     final availH = (media.size.height - media.viewInsets.bottom) * 0.52;
@@ -512,212 +511,27 @@ final class _SnippetFlowSheetState extends ConsumerState<_SnippetFlowSheet> {
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: maxH),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(13, 11, 13, 13),
+        padding: const EdgeInsets.fromLTRB(0, 11, 0, 13),
         child: LayoutBuilder(
           builder: (context, cons) {
-            final content = Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SearchPill(
-                  controller: _searchCtrl,
-                  hint: l10n.snippetSearchHint,
-                  compact: true,
-                  onChanged: (v) => setState(() => _query = v),
-                  onClear: () {
-                    _searchCtrl.clear();
-                    setState(() => _query = '');
-                  },
-                ),
-                if (widget.tags.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  EdgeFadeRow(
-                    child: Row(
-                      children: [
-                        for (final tag in [
-                          TagSwitcher.kDefaultTag,
-                          ...widget.tags,
-                        ]) ...[
-                          Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: ChoiceChip(
-                              label: Text(
-                                tag == TagSwitcher.kDefaultTag
-                                    ? libL10n.all
-                                    : tag,
-                              ),
-                              selected: _tag == tag,
-                              visualDensity: VisualDensity.compact,
-                              onSelected: (_) => setState(() => _tag = tag),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 9),
-                if (items.isEmpty)
-                  Container(
-                    padding: const EdgeInsets.symmetric(vertical: 28),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(13),
-                      border: Border.all(color: Hairline.color(context)),
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(libL10n.empty, style: UIs.text13Grey),
-                  )
-                else
-                  Flexible(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainer,
-                        borderRadius: BorderRadius.circular(13),
-                        border: Border.all(color: Hairline.color(context)),
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(13),
-                        child: ListView.separated(
-                          shrinkWrap: true,
-                          itemCount: items.length,
-                          separatorBuilder: (_, _) => const Divider(height: 1),
-                          itemBuilder: (context, index) {
-                            final snippet = items[index];
-                            final firstTag = snippet.tags?.firstOrNull;
-                            final hasVars = snippet.needsServer;
-                            return InkWell(
-                              onTap: () => _prepareConfirm(snippet),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 10,
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Flexible(
-                                                child: Text(
-                                                  snippet.name,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    fontSize: 13.5,
-                                                    fontWeight: FontWeight.w600,
-                                                  ),
-                                                ),
-                                              ),
-                                              if (hasVars) ...[
-                                                const SizedBox(width: 6),
-                                                Container(
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                        horizontal: 5,
-                                                        vertical: 2,
-                                                      ),
-                                                  decoration: BoxDecoration(
-                                                    color: scheme.primary
-                                                        .withValues(
-                                                          alpha: context.isDark
-                                                              ? 0.18
-                                                              : 0.12,
-                                                        ),
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          5,
-                                                        ),
-                                                  ),
-                                                  child: Text(
-                                                    r'${…}',
-                                                    style: TextStyle(
-                                                      fontFamily: 'monospace',
-                                                      fontSize: 10,
-                                                      color: scheme.primary,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                              if (firstTag != null) ...[
-                                                const SizedBox(width: 5),
-                                                ConstrainedBox(
-                                                  constraints:
-                                                      const BoxConstraints(
-                                                        maxWidth: 108,
-                                                      ),
-                                                  child: Container(
-                                                    padding:
-                                                        const EdgeInsets.symmetric(
-                                                          horizontal: 5,
-                                                          vertical: 2,
-                                                        ),
-                                                    decoration: BoxDecoration(
-                                                      color: scheme
-                                                          .surfaceContainerHighest,
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                            5,
-                                                          ),
-                                                    ),
-                                                    child: Text(
-                                                      firstTag,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        fontFamily: 'monospace',
-                                                        fontSize: 10,
-                                                        color: scheme
-                                                            .onSurfaceVariant,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ],
-                                          ),
-                                          const SizedBox(height: 3),
-                                          Text(
-                                            snippet.script.replaceAll(
-                                              '\n',
-                                              ' ',
-                                            ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontFamily: 'monospace',
-                                              fontSize: 11,
-                                              color: scheme.onSurfaceVariant,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    Icon(
-                                      Icons.chevron_right_rounded,
-                                      size: 18,
-                                      color: scheme.outline,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
+            final tight = cons.maxHeight < 170;
+            final list = SnippetPickerList(
+              snippets: items,
+              tags: widget.tags.toList(),
+              activeTag: _tag,
+              onTagChanged: (t) => setState(() => _tag = t),
+              searchController: _searchCtrl,
+              query: _query,
+              onQueryChanged: (v) => setState(() => _query = v),
+              onSelect: _prepareConfirm,
+              horizontalPadding: 13,
+              compact: true,
+              scrollable: !tight,
             );
-            if (cons.maxHeight < 170) {
-              return SingleChildScrollView(child: content);
+            if (tight) {
+              return SingleChildScrollView(child: list);
             }
-            return content;
+            return list;
           },
         ),
       ),

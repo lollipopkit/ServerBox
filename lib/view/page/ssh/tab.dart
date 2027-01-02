@@ -1,9 +1,10 @@
 import 'dart:async';
-import 'dart:ui' show FlutterView;
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_tty/fl_tty.dart';
-import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, ValueListenable, defaultTargetPlatform;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:server_box/core/extension/context/inset.dart';
@@ -15,22 +16,24 @@ import 'package:server_box/data/model/app/tab.dart';
 import 'package:server_box/data/model/app/tag_entry.dart';
 import 'package:server_box/data/model/server/server_private_info.dart';
 import 'package:server_box/data/model/server/snippet.dart';
+import 'package:server_box/data/model/workspace/tree.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
 import 'package:server_box/data/provider/app/terminal_shell.dart';
 import 'package:server_box/data/provider/server/all.dart';
+import 'package:server_box/data/provider/server/reading_fmt.dart'
+    show kTabularFigures;
+import 'package:server_box/data/provider/snippet.dart';
 import 'package:server_box/data/provider/tag_registry.dart';
 import 'package:server_box/data/provider/workspace.dart';
 import 'package:server_box/data/store/stores.dart';
 import 'package:server_box/data/terminal/session_manager.dart';
 import 'package:server_box/data/terminal/terminal_session.dart';
 import 'package:server_box/data/terminal/terminal_source.dart';
-import 'package:server_box/data/terminal/terminal_title.dart';
 import 'package:server_box/view/agent/screen.dart';
 import 'package:server_box/view/page/server/edit/edit.dart';
 import 'package:server_box/view/page/setting/app_page.dart';
 import 'package:server_box/view/page/ssh/page/page.dart';
 import 'package:server_box/view/page/ssh/present_server.dart';
-import 'package:server_box/view/page/ssh/widget/session_dock_scope.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_header.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_status_dot.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_title_format_sheet.dart';
@@ -39,13 +42,21 @@ import 'package:server_box/view/widget/group_title.dart';
 import 'package:server_box/view/widget/pane_settings.dart';
 import 'package:server_box/view/widget/rootfs_install.dart';
 import 'package:server_box/view/widget/search_pill.dart';
+import 'package:server_box/view/widget/server_picker.dart';
 import 'package:server_box/view/widget/server_picker_sort.dart';
+import 'package:server_box/view/widget/snippet_picker.dart';
 import 'package:server_box/view/widget/status/server_side_tile.dart';
 import 'package:server_box/view/widget/tag_manager_sheet.dart';
+import 'package:server_box/view/widget/terminal_look_scope.dart';
 
+part 'tab_model.dart';
+part 'tab_split_area.dart';
+part 'tab_strip.dart';
+part 'tab_sheets.dart';
 part 'tab_add.dart';
 
-/// Every open terminal, one tab each, plus a launchpad at the head of the strip.
+/// Every open terminal workspace tab (1..4 split panes per tab), plus a
+/// launchpad at index 0.
 class SSHTabPage extends ConsumerStatefulWidget {
   const SSHTabPage({super.key});
 
@@ -53,273 +64,26 @@ class SSHTabPage extends ConsumerStatefulWidget {
   ConsumerState<SSHTabPage> createState() => _SSHTabPageState();
 }
 
-/// A [ValueNotifier] that ignores late writes once closed and disposes as soon
-/// as the last listener (such as an exiting bottom sheet) detaches.
-final class _SafeValueNotifier<T> extends ValueNotifier<T> {
-  _SafeValueNotifier(super.value);
-
-  bool _closed = false;
-  bool _disposed = false;
-
-  void updateIfOpen(T next) {
-    if (!_closed) value = next;
-  }
-
-  void closeWhenIdle() {
-    _closed = true;
-    if (!_disposed && !hasListeners) {
-      _disposed = true;
-      dispose();
-    }
-  }
-
-  @override
-  void removeListener(VoidCallback listener) {
-    super.removeListener(listener);
-    if (_closed && !_disposed && !hasListeners) {
-      _disposed = true;
-      dispose();
-    }
-  }
-}
-
-/// What a terminal tab is, beyond the name, focus and visibility that
-/// [SessionTabsController] already keeps for it.
-///
-/// The page is built once and held rather than rebuilt from this record: a
-/// terminal's state lives in its element, and handing `PageView` a fresh
-/// widget every frame would be leaning on `GlobalKey` to put it back.
-class _SshSession {
-  const _SshSession({
-    required this.page,
-    required this.pageKey,
-    required this.session,
-    required this.lifecycle,
-  });
-
-  final SSHPage page;
-  final GlobalKey<SSHPageState> pageKey;
-
-  /// The page's terminal session, once the page has been built: a tab is
-  /// built when first visited.
-  final _SafeValueNotifier<TerminalSession?> session;
-
-  /// Latest live lifecycle status and handoff readiness reported by [page].
-  final _SafeValueNotifier<TermSessionLifecycle> lifecycle;
-
-  void disposeNotifiers() {
-    session.closeWhenIdle();
-    lifecycle.closeWhenIdle();
-  }
-
-  /// The page's own first: [session] is filled in after the first frame.
-  TerminalSession? get held => pageKey.currentState?.session ?? session.value;
-
-  TerminalSource get source => page.args.source;
-
-  Spi? get spi => page.args.spi;
-
-  /// Whether this tab is currently live (connecting, recovering, or connected).
-  bool get isLive => lifecycle.value.status != TermSessionStatus.disconnected;
-
-  /// Whether this tab's initial shell is bound, startup input has finished, and
-  /// the session can be safely handed off to a workspace.
-  bool get isReadyForHandOff =>
-      pageKey.currentState?.isReadyForHandOff ?? false;
-
-  /// Short transport/mode badge for headers, rail rows, and session cards.
-  String get protocolLabel =>
-      resolveTerminalProtocolLabel(session: held, source: source, spi: spi);
-
-  /// Local shell executable path used as a fallback `{bin}` value for local
-  /// non-rootfs terminals when no foreground command is reported.
-  String? get fallbackShellPath =>
-      resolveTerminalFallbackShellPath(source, session: held);
-
-  /// Configured SSH username fallback for `~` shortening before the session
-  /// reports a connected SSH user.
-  String? get fallbackUser => resolveTerminalFallbackUser(spi);
-
-  /// Live signals used for formatting the AppBar title and preview sheet.
-  TerminalTitleSignals get titleSignals => resolveTerminalTitleSignals(
-    held,
-    fallbackUser: fallbackUser,
-    fallbackShellPath: fallbackShellPath,
-  );
-
-  /// Accent color for [protocolLabel], or null for neutral chip styling.
-  Color? protocolColor(ColorScheme scheme) =>
-      _protocolColor(protocolLabel, scheme);
-
-  String get _localShellPath => switch (held?.backend) {
-    final LocalShellBackend local when !local.inRootfs => local.activeShellPath,
-    _ => LocalShellBackend.shellPath,
-  };
-
-  /// Address or local shell path shown when no program status headline is set.
-  String? get addressLabel => switch (source) {
-    ServerSource(:final spi) => SpiRouteQuery.displayAddrOf(spi),
-    LocalSource(rootfs: true, :final profileId) => () {
-      final profile = profileId == null
-          ? Rootfs.selected
-          : Rootfs.profiles.firstWhereOrNull((e) => e.id == profileId);
-      final name = profile?.distro.label ?? Rootfs.nextDistro.label;
-      return '$name · rootfs';
-    }(),
-    LocalSource() => _localShellPath,
-    ConsoleSource() => null,
-  };
-
-  /// Compact address label for narrow sidebar rows and phone cards.
-  String? get shortAddressLabel => switch (source) {
-    ServerSource(:final spi) => _shortServerAddr(spi),
-    LocalSource(rootfs: false) => _shortShellLabel(_localShellPath),
-    _ => addressLabel,
-  };
-
-  /// Whether this session's address is a remote server host/IP that should stay
-  /// hidden at rest and reveal only on hover.
-  bool get isAddressPrivate =>
-      source is ServerSource &&
-      !(spi != null && SpiRouteQuery.isLocalServer(spi!));
-
-  /// Non-private detail text for sheets: program status, local shell, or Linux
-  /// rootfs, omitting remote server IPs.
-  String? get publicDetail {
-    final headline = held?.status.headline;
-    if (headline != null) return headline.describe();
-    return isAddressPrivate ? null : addressLabel;
-  }
-
-  /// Live program status headline when reported, otherwise [addressLabel] (or
-  /// [shortAddressLabel] when [compact] is true).
-  ///
-  /// [isPrivate] is true only for remote server addresses without an active
-  /// status headline so callers can hide them at rest and reveal them on hover.
-  ({String text, Color? color, bool mono, bool isPrivate})? subtitleOf(
-    ColorScheme scheme, {
-    bool compact = false,
-  }) {
-    final headline = held?.status.headline;
-    if (headline != null) {
-      return (
-        text: headline.describe(),
-        color: headline.colorIn(scheme),
-        mono: false,
-        isPrivate: false,
-      );
-    }
-    final addr = compact ? shortAddressLabel : addressLabel;
-    if (addr == null || addr.isEmpty) return null;
-    return (text: addr, color: null, mono: true, isPrivate: isAddressPrivate);
-  }
-}
-
-extension on SessionTabsController<_SshSession> {
-  /// What the programs in the session at [index] report about themselves, for
-  /// the strip's sheet: on the server's mark where it has one.
-  Widget? statusOf(int index) {
-    final tab = tabs.elementAtOrNull(index - 1);
-    if (tab == null) return null;
-    final serverId = tab.data.spi?.id;
-    return sideMark(
-      mark: serverId == null ? null : distIcon(serverId, size: kSideMarkSize),
-      badge: TerminalStatusDot(tab.data.session, ringed: serverId != null),
-    );
-  }
-
-  /// Live session counts grouped by server ID in a single pass.
-  Map<String, int> liveCountsByServer() {
-    final counts = <String, int>{};
-    for (final tab in tabs) {
-      final serverId = tab.data.spi?.id;
-      if (serverId != null && tab.data.isLive) {
-        counts[serverId] = (counts[serverId] ?? 0) + 1;
-      }
-    }
-    return counts;
-  }
-
-  /// 1-based tab index of the first live session on [serverId], or null.
-  int? firstIndexForServer(String serverId) {
-    for (var i = 0; i < tabs.length; i++) {
-      final data = tabs[i].data;
-      if (data.spi?.id == serverId && data.isLive) return i + 1;
-    }
-    return null;
-  }
-
-  /// Rebuilds [builder] whenever the tab list or any tab's session or
-  /// lifecycle changes. A row showing a tab's program status or tmux state
-  /// listens to that tab alone ([listenTab]): one tab's progress bar does not
-  /// rebuild the list.
-  Widget listenSessions(Widget Function() builder) => ListenBuilder(
-    listenable: this,
-    builder: () => ListenBuilder(
-      listenable: Listenable.merge([
-        for (final tab in tabs) ...[tab.data.session, tab.data.lifecycle],
-      ]),
-      builder: builder,
-    ),
-  );
-}
-
-/// Rebuilds [builder] when [tab]'s program status or tmux state changes.
-Widget _listenTab(
-  SessionTab<_SshSession> tab,
-  Widget Function() builder, {
-  Key? key,
-}) {
-  final session = tab.data.session.value;
-  return ListenBuilder(
-    key: key,
-    listenable: Listenable.merge([?session?.status, ?session?.tmux]),
-    builder: builder,
-  );
-}
-
 class _SSHTabPageState extends ConsumerState<SSHTabPage>
-    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
+    with AutomaticKeepAliveClientMixin {
   // Named for what the page is, a list to pick from: "Add" with a plus read
   // as a button that did nothing (#1808).
-  late final _sessions = SessionTabsController<_SshSession>(
+  late final _sessions = SessionTabsController<_SshTabGroup>(
     leadingName: libL10n.select,
   );
 
   late final VoidCallback _hideFromAgent;
-
-  /// Notified whenever the picker's stored sort order changes (from the sort
-  /// sheet, sync restore, or MCP).
   late final Listenable _sortListenable = ServerPickerSortPref.ssh.listenable();
-
-  /// The bar's search: what is typed, and whether the bar is a field at all.
+  late final ValueListenable<bool> _railCollapsedListenable =
+      Stores.setting.paneListCollapsed.listenable();
   final _search = InlineSearchController();
-
-  /// Cached listenable for the server pickers so rebuilds do not churn
-  /// listener subscriptions in `didUpdateWidget`.
   late final _pickerVersion = Listenable.merge([_sortListenable, _search]);
-
-  /// Cached listenable for the narrow launchpad [SessionTabBar].
-  late final _tabBarVersion = Listenable.merge([_sessions, _sortListenable]);
-
-  /// Whether the platform software keyboard is currently open, tracked via
-  /// [WidgetsBindingObserver.didChangeMetrics] so it stays reactive even when
-  /// an ancestor [Scaffold] consumes `MediaQuery.viewInsets.bottom`.
-  final _platformKeyboardOpen = ValueNotifier<bool>(false);
-  FlutterView? _view;
-
-  double _headerDragDelta = 0;
-
-  /// Horizontal scroll offset shared across active narrow session docks so
-  /// hiding/showing a page or switching tabs preserves the dock viewport.
-  double _dockScrollOffset = 0;
-
-  /// Active server tag filter shared between the wide rail and the launchpad.
   final _tag = ValueNotifier<String>(TagSwitcher.kDefaultTag);
+  final _broadcastMirror = _TermBroadcastMirror();
 
-  /// The session floating over the tabs, mirrored out of the provider for the
-  /// bar's float button, which is drawn from a listenable.
   late final ValueNotifier<TerminalSession?> _floating;
+
+  int _paneSeq = 0;
 
   @override
   bool get wantKeepAlive => true;
@@ -329,13 +93,12 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
     super.initState();
     _hideFromAgent = AgentScreen.terminal(
       () => switch (_sessions.current) {
-        final tab? => tab.data.source,
+        final tab? => tab.data.focusedPane.source,
         null => null,
       },
     );
-    // Here and not lazily: [dispose] touches it, and `ref` is gone by then.
     _floating = ValueNotifier(ref.read(terminalShellProvider)?.session);
-    WidgetsBinding.instance.addObserver(this);
+    _sessions.addListener(_syncBroadcastMirror);
     Rootfs.removed.addListener(_onRootfsRemoved);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -345,55 +108,73 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _view = View.maybeOf(context);
-    _syncPlatformKeyboardInset();
-  }
-
-  @override
-  void didChangeMetrics() {
-    _syncPlatformKeyboardInset();
-  }
-
-  void _syncPlatformKeyboardInset() {
-    final bottom = _view?.viewInsets.bottom ?? 0;
-    _platformKeyboardOpen.value = bottom > 0;
-  }
-
-  @override
   void dispose() {
-    // The tabs' holder is going: their shells end with it, after the frame
-    // that takes their pages down.
-    final held = [for (final tab in _sessions.tabs) ?tab.data.held];
-    final sessions = [for (final tab in _sessions.tabs) tab.data];
+    _broadcastMirror.dispose();
+    _sessions.removeListener(_syncBroadcastMirror);
+    final held = [
+      for (final tab in _sessions.tabs) ...tab.data.allHeldSessions,
+    ];
+    final groups = [for (final tab in _sessions.tabs) tab.data];
+    // Detach tabVisible listeners before `_sessions.dispose()` disposes every
+    // `SessionTab.visible` ValueNotifier.
+    for (final group in groups) {
+      group.detachVisibility();
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       for (final session in held) {
         session.close();
       }
-      for (final s in sessions) {
-        s.disposeNotifiers();
+      for (final group in groups) {
+        group.disposeResources();
       }
     });
-    WidgetsBinding.instance.removeObserver(this);
     Rootfs.removed.removeListener(_onRootfsRemoved);
     _hideFromAgent();
     _sessions.dispose();
     _search.dispose();
     _tag.dispose();
     _floating.dispose();
-    _platformKeyboardOpen.dispose();
     super.dispose();
   }
 
-  /// Closes the terminals that were running in a system that has been deleted.
+  void _syncBroadcastMirror() {
+    if (!mounted) return;
+    final home = ref.read(currentHomeTabProvider);
+    final onScreen = home == null || home == AppTab.ssh;
+    _broadcastMirror.sync(
+      _sessions.current?.data,
+      excluded: _floating.value,
+      onScreen: onScreen,
+    );
+  }
+
+  /// Whether keyboard focus currently resides in a text input (such as the
+  /// rail search box), where terminal split/broadcast chords should not steal
+  /// input.
+  bool get _isEditingText =>
+      FocusManager.instance.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<EditableText>() !=
+      null;
+
+  void _focusActivePane() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _sessions.current?.data.focusedPane.pageKey.currentState?.focusTerminal(
+        keyboard: false,
+      );
+    });
+  }
+
+  /// Closes any terminal panes running in a Linux rootfs that has been deleted.
   void _onRootfsRemoved() {
     final id = Rootfs.removed.value;
     if (id == null || !mounted) return;
     for (final tab in [..._sessions.tabs]) {
-      final source = tab.data.source;
-      if (source is! LocalSource || !source.rootfs) continue;
-      if (source.profileId == id) _closeTab(tab.id);
+      for (final pane in [...tab.data.panes.values]) {
+        final source = pane.source;
+        if (source is! LocalSource || !source.rootfs) continue;
+        if (source.profileId == id) _closePaneImmediately(tab.id, pane.id);
+      }
     }
   }
 
@@ -404,52 +185,73 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
     ref.listen(terminalCloseAllRequestProvider, (_, _) => _drainCloseAll());
     ref.listen(
       terminalShellProvider.select((shell) => shell?.session),
-      (_, session) => _floating.value = session,
+      (_, session) {
+        _floating.value = session;
+        _syncBroadcastMirror();
+      },
     );
+    ref.listen(currentHomeTabProvider, (_, _) => _syncBroadcastMirror());
     ref.listen(tagRegistryProvider(TagScope.server), (prev, next) {
       final resolved = next.followFilter(prev, _tag.value, strict: false);
       if (resolved != _tag.value) _tag.value = resolved;
     });
-    return ListenBuilder(
-      listenable: _sessions,
-      builder: () => SbPaneList(
-        hasContent: _sessions.tabs.isNotEmpty,
-        sideBuilder: (_) => _SideBar(
-          sessions: _sessions,
-          sortVersion: _pickerVersion,
-          search: _search,
-          tag: _tag,
-          sortAction: _sortAction,
-          onOpen: _openServer,
-          onLocal: () => _open(const LocalSource()),
-          onRootfsOpen: _openRootfs,
-          onRootfsAdd: _addRootfs,
-          onRootfsRemove: _removeRootfs,
-          onEdit: (spi) =>
-              ServerEditPage.route.go(context, args: ServerEditArgs(spi)),
-          onSelect: _sessions.select,
-          onCloseId: _confirmCloseById,
-          onDuplicate: (spi) => _openServer(spi, skipAutoTmux: true),
-          isFloating: _isTabFloating,
-          onFloatTab: _toggleFloatTab,
-          onMoveTab: _moveTabToWorkspace,
-        ),
-        builder: (_, split) => _buildTerminals(split),
+
+    final useMeta =
+        defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.iOS;
+    final shortcuts = <ShortcutActivator, VoidCallback>{
+      SingleActivator(
+        LogicalKeyboardKey.keyK,
+        meta: useMeta,
+        control: !useMeta,
+        shift: !useMeta,
+      ): _openQuickSwitcher,
+      SingleActivator(
+        LogicalKeyboardKey.keyD,
+        meta: useMeta,
+        control: !useMeta,
+        shift: !useMeta,
+      ): () {
+        if (!_isEditingText) _splitCurrent(WsAxis.row);
+      },
+      // Apple platforms pair Cmd+D (right) with Cmd+Shift+D (down).
+      // Non-Apple platforms use Ctrl+Shift+D (right) and Ctrl+Shift+E (down)
+      // so the two split axes never collide on the same chord.
+      SingleActivator(
+        useMeta ? LogicalKeyboardKey.keyD : LogicalKeyboardKey.keyE,
+        meta: useMeta,
+        control: !useMeta,
+        shift: true,
+      ): () {
+        if (!_isEditingText) _splitCurrent(WsAxis.col);
+      },
+      SingleActivator(
+        LogicalKeyboardKey.keyI,
+        meta: useMeta,
+        control: !useMeta,
+        shift: true,
+      ): () {
+        if (!_isEditingText) _toggleBroadcast();
+      },
+    };
+
+    return CallbackShortcuts(
+      bindings: shortcuts,
+      child: ListenBuilder(
+        listenable: _sessions,
+        builder: () => _buildTerminals(context),
       ),
     );
   }
 
-  Widget _buildTerminals(bool split) {
-    final landOn = _firstTabToStart();
-    if (split && _sessions.index == 0 && landOn != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _sessions.index == 0) _sessions.select(landOn);
-      });
-    }
-
+  Widget _buildTerminals(BuildContext context) {
+    final reader = MediaQuery.accessibleNavigationOf(context);
     return LayoutBuilder(
       builder: (_, cons) {
         final wide = cons.maxWidth >= AdaptivePanes.kSplitWidth;
+        final hasLiveTab = _sessions.tabs.isNotEmpty && _sessions.index > 0;
+        final showSide = wide && hasLiveTab;
+
         final launchpad = _Launchpad(
           compact: !wide,
           sessions: _sessions,
@@ -464,747 +266,301 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
           onEdit: (spi) =>
               ServerEditPage.route.go(context, args: ServerEditArgs(spi)),
           onSelectSession: _sessions.select,
+          onJumpToServer: _jumpToServer,
           onCloseSessionId: _confirmCloseById,
         );
 
-        final tabsView = SessionTabsView<_SshSession>(
+        final tabsView = SessionTabsView<_SshTabGroup>(
           controller: _sessions,
           mayFocus: () => mounted && context.isOnScreen,
           leading: launchpad,
-          builder: (_, tab) => tab.data.page,
-        );
-
-        final showSessionBar = split || _sessions.index > 0;
-        final showDock = !split && _sessions.tabs.isNotEmpty;
-        // Read viewInsets above the inner Scaffold (which consumes them for
-        // `body`), combined with [_platformKeyboardOpen] for ancestor Scaffolds.
-        final mediaKeyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
-        return Scaffold(
-          appBar: showSessionBar
-              ? _buildSessionAppBar(wide: split)
-              : wide
-              ? _launchpadBar
-              : _tabBar,
-          // Keep the same wrapper tree across split/narrow transitions so
-          // SessionTabsView (and its PageView keep-alive shells) is never
-          // unmounted when resizing across the breakpoint.
-          body: ValBuilder<bool>.child(
-            listenable: _platformKeyboardOpen,
-            builder: (platformOpen, child) => TerminalSessionDockScope(
-              dockBuilder: showDock ? _buildSessionDock : null,
-              visible: !(mediaKeyboardOpen || platformOpen),
-              child: child!,
-            ),
-            child: tabsView,
+          builder: (_, tab) => _TermSplitArea(
+            group: tab.data,
+            tabFocus: tab.focus,
+            wide: wide,
+            onFocusPane: (paneId) {
+              tab.data.focusPane(paneId);
+              _syncBroadcastMirror();
+            },
+            onClosePane: (paneId) => _confirmClosePane(tab.id, paneId),
+            onToggleMaximize: (paneId) {
+              tab.data.toggleMaximize(paneId);
+              _syncBroadcastMirror();
+              _focusActivePane();
+            },
+            onSetRatio: tab.data.setRatio,
+            onToggleBroadcast: _toggleBroadcast,
+            onTogglePaneBroadcast: (paneId) {
+              tab.data.togglePaneBroadcast(paneId);
+              _syncBroadcastMirror();
+            },
           ),
         );
-      },
-    );
-  }
 
-  Widget _buildSessionDock(
-    BuildContext context, {
-    required bool safeBottom,
-    required bool active,
-  }) => _BottomSessionDock(
-    sessions: _sessions,
-    safeBottom: safeBottom,
-    active: active,
-    initialScrollOffset: _dockScrollOffset,
-    onScrollOffsetChanged: (offset) => _dockScrollOffset = offset,
-    onSelect: _sessions.select,
-    onCloseId: _confirmCloseById,
-    onOpenLaunchpad: () => _sessions.select(0),
-  );
-
-  PreferredSizeWidget get _tabBar {
-    return PreferredSizeListenBuilder(
-      listenable: _tabBarVersion,
-      preferSize: const Size.fromHeight(SessionTabBar.height),
-      builder: () => SessionTabBar(
-        names: _sessions.names,
-        index: _sessions.index,
-        leadingIcon: null,
-        onTap: _sessions.select,
-        onClose: _confirmClose,
-        detailOf: _sessionAddr,
-        leadingOf: _sessions.statusOf,
-        sessionActions: const [],
-        leadingActions: [_sortAction, _searchAction, _settingsAction],
-        search: _search,
-      ),
-    );
-  }
-
-  String? _sessionAddr(int index) {
-    final tab = _sessions.tabs.elementAtOrNull(index - 1);
-    return tab?.data.publicDetail;
-  }
-
-  PreferredSizeWidget get _launchpadBar {
-    return PreferredSizeListenBuilder(
-      listenable: _sortListenable,
-      preferSize: const Size.fromHeight(
-        CustomAppBar.appBarHeight + Hairline.thickness,
-      ),
-      builder: () => CustomAppBar(
-        title: Text(
-          libL10n.terminal,
-          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-        ),
-        actions: [
-          SizedBox(
-            width: 220,
-            child: SearchPill(
-              controller: _search.text,
-              hint: libL10n.search,
-              compact: true,
-              onChanged: (v) => _search.value = v.isEmpty ? null : v,
-            ),
-          ),
-          const SizedBox(width: 6),
-          _sortAction.button(),
-          _settingsAction.button(),
-          const SizedBox(width: 7),
-        ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(Hairline.thickness),
-          child: Divider(
-            height: Hairline.thickness,
-            thickness: Hairline.thickness,
-            color: Hairline.color(context),
-          ),
-        ),
-      ),
-    );
-  }
-
-  PreferredSizeWidget _buildSessionAppBar({required bool wide}) {
-    final reader = MediaQuery.accessibleNavigationOf(context);
-    return PreferredSizeListenBuilder(
-      listenable: _sessions,
-      preferSize: const Size.fromHeight(
-        CustomAppBar.appBarHeight + TerminalHeaderProgressHairline.height,
-      ),
-      builder: () {
-        final current = _sessions.current;
-        if (current == null) {
-          final hairline = Hairline.color(context);
-          return CustomAppBar(
-            title: Text(
-              libL10n.terminal,
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-            ),
-            actions: [_settingsAction.button(), const SizedBox(width: 7)],
-            bottom: PreferredSize(
-              preferredSize: const Size.fromHeight(
-                TerminalHeaderProgressHairline.height,
-              ),
-              child: Align(
-                alignment: Alignment.bottomCenter,
-                child: Divider(
-                  height: Hairline.thickness,
-                  thickness: Hairline.thickness,
-                  color: hairline,
+        final PreferredSizeWidget appBar;
+        if (wide) {
+          appBar = _DeskTabStrip(
+            sessions: _sessions,
+            search: _search,
+            sortVersion: _sortListenable,
+            railCollapsed: _railCollapsedListenable,
+            onToggleRail: () =>
+                PaneSettings.saveCollapsed(!_railCollapsedListenable.value),
+            onSelectTab: _sessions.select,
+            onOpenLaunchpad: () => _sessions.select(0),
+            onCloseTabId: _confirmCloseById,
+            onQuickSwitch: _openQuickSwitcher,
+            onSplitRight: () => _pickAndSplit(WsAxis.row),
+            onSplitDown: () => _pickAndSplit(WsAxis.col),
+            onToggleBroadcast: _toggleBroadcast,
+            onToggleMetrics: _toggleMetricsBar,
+            onOpenSnippets: _pickAndRunSnippet,
+            onOpenAi: () => _sessions.current?.data.focusedPane.pageKey
+                .currentState
+                ?.openAgent(),
+            sortAction: _sortAction,
+            settingsAction: _settingsAction,
+            overflowActions: (tab, {required compactTools}) =>
+                _sessionOverflowMenu(
+                  tab,
+                  wide: true,
+                  compactTools: compactTools,
+                  includeTextView: true,
                 ),
-              ),
+          );
+        } else if (_sessions.index > 0) {
+          appBar = _PhoneSessionHeader(
+            sessions: _sessions,
+            onTapPill: _showLiveSessionDeck,
+            onSwipePrev: () {
+              final idx = _sessions.index;
+              if (idx > 1) _sessions.select(idx - 1);
+            },
+            onSwipeNext: () {
+              final idx = _sessions.index;
+              if (idx < _sessions.tabs.length) _sessions.select(idx + 1);
+            },
+            onCyclePane: () {
+              _sessions.current?.data.cycleFocusedPane();
+              _syncBroadcastMirror();
+              _focusActivePane();
+            },
+            onOpenSnippets: _pickAndRunSnippet,
+            onOpenAi: () => _sessions.current?.data.focusedPane.pageKey
+                .currentState
+                ?.openAgent(),
+            onOpenTextView: reader
+                ? () => _sessions.current?.data.focusedPane.pageKey.currentState
+                      ?.openTextView()
+                : null,
+            overflowActions: (tab) => _sessionOverflowMenu(
+              tab,
+              wide: false,
+              compactTools: false,
+              includeTextView: !reader,
             ),
           );
+        } else {
+          appBar = _narrowLaunchpadBar;
         }
 
-        final primary = _sessionBarActions(
-          current,
-          wide: wide,
-          textView: reader,
-        );
-        final bar = CustomAppBar(
-          title: TerminalHeaderTitle(
-            session: current.data.session,
-            lifecycle: current.data.lifecycle,
-            serverName: current.name,
-            protocolLabel: () => current.data.protocolLabel,
-            fallbackUser: () => current.data.fallbackUser,
-            fallbackShellPath: current.data.fallbackShellPath,
-            trailingBadge: wide
-                ? (scheme) => _ProtoPill(
-                    label: current.data.protocolLabel,
-                    color: current.data.protocolColor(scheme),
-                  )
-                : null,
-            onTapTitle: wide ? null : _showSessionSwitcherSheet,
-            paneLabel: (pane) =>
-                current.data.pageKey.currentState?.tmuxPaneLabel(pane),
-          ),
-          actions: [
-            for (final action in primary) action.button(),
-            ContextMenuButton(
-              tooltip: libL10n.more,
-              actions: () => _sessionOverflowMenu(
-                current,
-                wide: wide,
-                includeTextView: !reader,
+        // Keep `_TerminalSideLayout` directly as `Scaffold.body` and keep
+        // `tabsView` at a fixed keyed `Expanded` slot across wide/narrow and
+        // Launchpad transitions so live `SSHPageState` instances are never
+        // unmounted.
+        return Scaffold(
+          appBar: appBar,
+          body: PaneSettings.listenAll(
+            (width, collapsed) => _TerminalSideLayout(
+              showSide: showSide,
+              collapsed: collapsed,
+              listWidth: width,
+              onListWidthChanged: PaneSettings.saveWidth,
+              onCollapsedChanged: PaneSettings.saveCollapsed,
+              sideBuilder: (_) => _SideBar(
+                sessions: _sessions,
+                sortVersion: _pickerVersion,
+                search: _search,
+                tag: _tag,
+                sortAction: _sortAction,
+                onOpen: _openServer,
+                onSplitServer: (spi) =>
+                    _splitWithSource(ServerSource(spi), WsAxis.row),
+                onSplitServerDown: (spi) =>
+                    _splitWithSource(ServerSource(spi), WsAxis.col),
+                onSplitTab: (tabId, spi) => _splitWithSource(
+                  ServerSource(spi),
+                  WsAxis.row,
+                  targetTabId: tabId,
+                ),
+                onLocal: () => _open(const LocalSource()),
+                onSplitLocal: () =>
+                    _splitWithSource(const LocalSource(), WsAxis.row),
+                onRootfsOpen: _openRootfs,
+                onRootfsAdd: _addRootfs,
+                onRootfsRemove: _removeRootfs,
+                onEdit: (spi) => ServerEditPage.route.go(
+                  context,
+                  args: ServerEditArgs(spi),
+                ),
+                onSelect: _sessions.select,
+                onJumpToServer: _jumpToServer,
+                onCloseId: _confirmCloseById,
+                onDuplicate: (spi) => _openServer(spi, skipAutoTmux: true),
+                isFloating: _isTabFloating,
+                onFloatTab: _toggleFloatTab,
+                onMoveTab: _moveTabToWorkspace,
               ),
+              child: tabsView,
             ),
-            const SizedBox(width: 7),
-          ],
-          bottom: TerminalHeaderProgressHairline(session: current.data.session),
-        );
-        if (wide) return bar;
-        // Narrow uses CustomAppBar (46+2px) instead of SwitcherBar (40px) to
-        // accommodate the two-line OSC 7501 status row and progress hairline;
-        // explicitly wrap in WindowControlsInset to clear iPadOS window chrome.
-        return WindowControlsInset(
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onHorizontalDragStart: (_) => _headerDragDelta = 0,
-            onHorizontalDragUpdate: (d) => _headerDragDelta += d.delta.dx,
-            onHorizontalDragEnd: _onSessionHeaderSwipe,
-            onHorizontalDragCancel: () => _headerDragDelta = 0,
-            child: bar,
           ),
         );
       },
     );
   }
 
-  void _onSessionHeaderSwipe(DragEndDetails details) {
-    final delta = _headerDragDelta;
-    _headerDragDelta = 0;
-    if (_sessions.tabs.length <= 1) return;
-    final velocity = details.primaryVelocity ?? 0;
-    final rtl = Directionality.of(context) == TextDirection.rtl;
-    final dir = rtl ? -1 : 1;
-    final signedVelocity = velocity * dir;
-    final signedDelta = delta * dir;
-    final goNext = signedVelocity < -250 || signedDelta <= -48;
-    final goPrev = signedVelocity > 250 || signedDelta >= 48;
-    final idx = _sessions.index;
-    if (goNext && idx < _sessions.tabs.length) {
-      _sessions.select(idx + 1);
-    } else if (goPrev && idx > 1) {
-      _sessions.select(idx - 1);
-    }
-  }
+  PreferredSizeWidget get _narrowLaunchpadBar => _PhoneLaunchpadBar(
+    sessions: _sessions,
+    sortVersion: _sortListenable,
+    search: _search,
+    onOpenDeck: _showLiveSessionDeck,
+    sortAction: _sortAction,
+    searchAction: _searchAction,
+    settingsAction: _settingsAction,
+  );
 
-  Future<void> _showSessionSwitcherSheet() async {
-    final tabs = List<SessionTab<_SshSession>>.of(_sessions.tabs);
-    if (tabs.isEmpty) return;
-    final result = await showRowsSheet<({String? id, bool close})>(
+  Future<void> _showLiveSessionDeck() async {
+    if (_sessions.tabs.isEmpty) return;
+    final state = ref.read(serversProvider);
+    final orderedIds = ServerPickerSortPref.ssh.read().apply(
+      state.serverOrder,
+      state.servers,
+    );
+    final servers = [for (final id in orderedIds) ?state.servers[id]];
+
+    final result = await _showLiveSessionDeckSheet(
       context,
-      title: libL10n.terminal,
-      rows: (ctx) => [
-        for (var i = 0; i < tabs.length; i++)
-          () {
-            final tab = tabs[i];
-            final selected = _sessions.current?.id == tab.id;
-            final signals = tab.data.titleSignals;
-            final formatted = TerminalTitleFormat.format(
-              template: Stores.setting.termTitleFormat.fetch(),
-              serverName: tab.name,
-              protocol: tab.data.protocolLabel,
-              workingDir: signals.workingDir,
-              userName: signals.userName,
-              binaryName: signals.binaryName,
-              oscTitle: signals.oscTitle,
-            );
-            final sub =
-                tab.data.publicDetail ??
-                (formatted != tab.name ? formatted : null);
-            return SheetChoiceTile(
-              leading: _sessions.statusOf(i + 1),
-              title: tab.name,
-              subtitle: sub,
-              selected: selected,
-              action: Btn.icon(
-                icon: const Icon(Icons.close, size: 18),
-                text: libL10n.close,
-                onTap: () => Navigator.of(ctx).pop((id: tab.id, close: true)),
-              ),
-              onTap: () => Navigator.of(ctx).pop((id: tab.id, close: false)),
-            );
-          }(),
-        SheetChoiceTile(
-          icon: Icons.add,
-          title: libL10n.select,
-          selected: false,
-          onTap: () => Navigator.of(ctx).pop((id: null, close: false)),
-        ),
-      ],
+      sessions: _sessions,
+      recentServers: servers,
     );
     if (result == null || !mounted) return;
-    if (result.id == null) {
+    if (result.openLaunchpad) {
       _sessions.select(0);
-    } else if (result.close) {
-      await _confirmCloseById(result.id!);
-    } else {
-      _reveal(result.id!);
+    } else if (result.openLocal) {
+      _open(const LocalSource());
+    } else if (result.openServer case final spi?) {
+      _openServer(spi);
+    } else if (result.tabId case final id?) {
+      if (result.close) {
+        await _confirmCloseById(id);
+      } else {
+        _reveal(id);
+      }
+    }
+  }
+
+  Future<void> _openQuickSwitcher() async {
+    final state = ref.read(serversProvider);
+    final orderedIds = ServerPickerSortPref.ssh.read().apply(
+      state.serverOrder,
+      state.servers,
+    );
+    final servers = [for (final id in orderedIds) ?state.servers[id]];
+    final snippets = ref.read(snippetProvider).snippets;
+    final current = _sessions.current;
+    final canSplit =
+        current != null && current.data.paneCount < kMaxTerminalPanesPerTab;
+
+    final action = await _showTerminalQuickSwitcherSheet(
+      context,
+      sessions: _sessions,
+      servers: servers,
+      snippets: snippets,
+      canSplit: canSplit,
+    );
+    if (action == null || !mounted) return;
+    switch (action) {
+      case _QuickSelectTab(:final tabId):
+        _reveal(tabId);
+      case _QuickOpenServer(:final spi, :final split):
+        if (split) {
+          _splitWithSource(ServerSource(spi), WsAxis.row);
+        } else {
+          _openServer(spi);
+        }
+      case _QuickOpenLocal(:final split):
+        if (split) {
+          _splitWithSource(const LocalSource(), WsAxis.row);
+        } else {
+          _open(const LocalSource());
+        }
+      case _QuickRunSnippet(:final snippet):
+        unawaited(_runSnippetInCurrent(snippet));
     }
   }
 }
 
-/// Thumb-zone horizontal session switcher anchored directly above virtual keys
-/// (or at the bottom edge when virtual keys are hidden) in the narrow terminal
-/// view, collapsing while the software keyboard is open.
-final class _BottomSessionDock extends StatefulWidget {
-  const _BottomSessionDock({
-    required this.sessions,
-    required this.safeBottom,
-    required this.active,
-    required this.initialScrollOffset,
-    required this.onScrollOffsetChanged,
-    required this.onSelect,
-    required this.onCloseId,
-    required this.onOpenLaunchpad,
-  });
-
-  final SessionTabsController<_SshSession> sessions;
-  final bool safeBottom;
-  final bool active;
-  final double initialScrollOffset;
-  final ValueChanged<double> onScrollOffsetChanged;
-  final ValueChanged<int> onSelect;
-  final ValueChanged<String> onCloseId;
-  final VoidCallback onOpenLaunchpad;
-
-  @override
-  State<_BottomSessionDock> createState() => _BottomSessionDockState();
-}
-
-final class _BottomSessionDockState extends State<_BottomSessionDock> {
-  static const _listPadH = 10.0;
-  static const _listPadV = 5.0;
-
-  ScrollController? _scrollCtrl;
-  final _pillKeys = <String, GlobalKey>{};
-  String? _lastRevealedId;
-  bool _revealScheduled = false;
-  bool _revealAnimate = false;
-  double? _lastViewportWidth;
-  double? _lastTextScale;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.sessions.addListener(_onSessionsChanged);
-    if (widget.active) {
-      _attachScrollController();
-      _scheduleReveal(animate: false);
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _BottomSessionDock oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.sessions != widget.sessions) {
-      oldWidget.sessions.removeListener(_onSessionsChanged);
-      widget.sessions.addListener(_onSessionsChanged);
-    }
-    if (!oldWidget.active && widget.active) {
-      _attachScrollController();
-      _scheduleReveal(animate: false);
-    } else if (oldWidget.active && !widget.active) {
-      _detachScrollController();
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.sessions.removeListener(_onSessionsChanged);
-    _detachScrollController();
-    super.dispose();
-  }
-
-  void _attachScrollController() {
-    _detachScrollController();
-    final ctrl = ScrollController(
-      initialScrollOffset: widget.initialScrollOffset,
-    );
-    ctrl.addListener(_onScroll);
-    _scrollCtrl = ctrl;
-  }
-
-  void _detachScrollController() {
-    final ctrl = _scrollCtrl;
-    if (ctrl == null) return;
-    if (ctrl.hasClients) {
-      widget.onScrollOffsetChanged(ctrl.offset);
-    }
-    ctrl
-      ..removeListener(_onScroll)
-      ..dispose();
-    _scrollCtrl = null;
-    _lastRevealedId = null;
-    _lastViewportWidth = null;
-    _lastTextScale = null;
-  }
-
-  void _onScroll() {
-    final ctrl = _scrollCtrl;
-    if (ctrl != null && ctrl.hasClients) {
-      widget.onScrollOffsetChanged(ctrl.offset);
-    }
-  }
-
-  void _onSessionsChanged() {
-    final liveIds = {for (final t in widget.sessions.tabs) t.id};
-    _pillKeys.removeWhere((id, _) => !liveIds.contains(id));
-    if (!widget.active) return;
-    final currentId = widget.sessions.current?.id;
-    if (currentId != null && currentId != _lastRevealedId) {
-      _scheduleReveal(animate: true);
-    }
-  }
-
-  void _scheduleReveal({required bool animate}) {
-    if (_revealScheduled) {
-      if (!animate) _revealAnimate = false;
-      return;
-    }
-    _revealScheduled = true;
-    _revealAnimate = animate;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _revealScheduled = false;
-      final shouldAnimate = _revealAnimate;
-      if (!mounted || !widget.active) return;
-      _revealSelected(animate: shouldAnimate);
-    });
-  }
-
-  void _revealSelected({required bool animate}) {
-    final ctrl = _scrollCtrl;
-    final currentId = widget.sessions.current?.id;
-    if (ctrl == null || !ctrl.hasClients || currentId == null) return;
-    final ctx = _pillKeys[currentId]?.currentContext;
-    if (ctx == null) return;
-    final renderObject = ctx.findRenderObject();
-    if (renderObject == null || !renderObject.attached) return;
-    final viewport = RenderAbstractViewport.maybeOf(renderObject);
-    if (viewport == null) return;
-
-    _lastRevealedId = currentId;
-    final pos = ctrl.position;
-    final leading = viewport.getOffsetToReveal(renderObject, 0.0).offset;
-    final trailing = viewport.getOffsetToReveal(renderObject, 1.0).offset;
-    final double? target;
-    if (pos.pixels < trailing) {
-      target = (trailing + _listPadH).clamp(
-        pos.minScrollExtent,
-        pos.maxScrollExtent,
-      );
-    } else if (trailing <= leading && pos.pixels > leading) {
-      target = (leading - _listPadH).clamp(
-        pos.minScrollExtent,
-        pos.maxScrollExtent,
-      );
-    } else {
-      target = null;
-    }
-    if (target == null || (target - pos.pixels).abs() < 0.5) return;
-    if (animate) {
-      unawaited(
-        ctrl.animateTo(
-          target,
-          duration: Durations.short3,
-          curve: Curves.easeOutCubic,
-        ),
-      );
-    } else {
-      ctrl.jumpTo(target);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final hairline = Hairline.color(context);
-    final clampedScaler = MediaQuery.textScalerOf(context)
-        .clamp(maxScaleFactor: 2.0);
-    final textHeight = clampedScaler.scale(16);
-    final barHeight = (textHeight + 20).clamp(36.0, 56.0);
-    final pillHeight = barHeight - _listPadV * 2;
-    final decoration = BoxDecoration(
-      color: scheme.surfaceContainerLow,
-      border: Border(
-        top: BorderSide(color: hairline, width: Hairline.thickness),
-        bottom: widget.safeBottom
-            ? BorderSide.none
-            : BorderSide(color: hairline, width: Hairline.thickness),
-      ),
-    );
-    if (!widget.active) {
-      final placeholder = SizedBox(height: barHeight);
-      return DecoratedBox(
-        decoration: decoration,
-        child: widget.safeBottom
-            ? SafeArea(
-                top: false,
-                left: false,
-                right: false,
-                child: placeholder,
-              )
-            : placeholder,
-      );
-    }
-    return MediaQuery.withClampedTextScaling(
-      maxScaleFactor: 2.0,
-      child: ListenBuilder(
-        listenable: widget.sessions,
-        builder: () {
-          final tabs = widget.sessions.tabs;
-          if (tabs.isEmpty) return const SizedBox.shrink();
-          final dark = scheme.brightness == Brightness.dark;
-          final row = SizedBox(
-            height: barHeight,
-            child: Row(
-              children: [
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final width = constraints.maxWidth;
-                      final scale = clampedScaler.scale(1.0);
-                      final viewportChanged =
-                          _lastViewportWidth != null &&
-                          (_lastViewportWidth! - width).abs() >= 0.5;
-                      final scaleChanged =
-                          _lastTextScale != null &&
-                          (_lastTextScale! - scale).abs() >= 0.01;
-                      _lastViewportWidth = width;
-                      _lastTextScale = scale;
-                      if (viewportChanged || scaleChanged) {
-                        _scheduleReveal(animate: false);
-                      }
-                      return EdgeFadeRow(
-                        controller: _scrollCtrl,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: _listPadH,
-                          vertical: _listPadV,
-                        ),
-                        child: Row(
-                          children: [
-                            for (var i = 0; i < tabs.length; i++) ...[
-                              if (i > 0) const SizedBox(width: 6),
-                              () {
-                                final tab = tabs[i];
-                                final selected = widget.sessions.index == i + 1;
-                                final pillKey = _pillKeys.putIfAbsent(
-                                  tab.id,
-                                  () => GlobalKey(debugLabel: 'dock-${tab.id}'),
-                                );
-                                final labelRow = Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    ValBuilder<
-                                      TermSessionLifecycle
-                                    >(
-                                      listenable: tab.data.lifecycle,
-                                      builder: (lifecycle) {
-                                        final live =
-                                            lifecycle.status !=
-                                            TermSessionStatus.disconnected;
-                                        final liveColor = live
-                                            ? (dark
-                                                  ? const Color(0xFF34D399)
-                                                  : const Color(0xFF15803D))
-                                            : scheme.error;
-                                        return TerminalStatusDot(
-                                          tab.data.session,
-                                          idle: SideMarkDot(
-                                            color: liveColor,
-                                            ringed: false,
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                    const SizedBox(width: 6),
-                                    ConstrainedBox(
-                                      constraints: const BoxConstraints(
-                                        maxWidth: 132,
-                                      ),
-                                      child: Text(
-                                        tab.name,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: UIs.text12.copyWith(
-                                          color: selected
-                                              ? scheme.onPrimaryContainer
-                                              : scheme.onSurfaceVariant,
-                                          fontWeight: selected
-                                              ? FontWeight.w600
-                                              : FontWeight.w500,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                );
-                                final pill = SizedBox(
-                                  key: pillKey,
-                                  height: pillHeight,
-                                  child: Material(
-                                    key: ValueKey('strip-${tab.id}'),
-                                    color: selected
-                                        ? scheme.primaryContainer
-                                        : Theme.of(context).cardColor,
-                                    shape: StadiumBorder(
-                                      side: selected
-                                          ? BorderSide.none
-                                          : BorderSide(
-                                              color: hairline,
-                                              width: Hairline.thickness,
-                                            ),
-                                    ),
-                                    clipBehavior: Clip.antiAlias,
-                                    child: selected
-                                        ? Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.stretch,
-                                            children: [
-                                              Semantics(
-                                                selected: true,
-                                                container: true,
-                                                child: Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                        left: 10,
-                                                        right: 4,
-                                                      ),
-                                                  child: Center(
-                                                    child: labelRow,
-                                                  ),
-                                                ),
-                                              ),
-                                              Tooltip(
-                                                message:
-                                                    '${libL10n.close} ${tab.name}',
-                                                child: Semantics(
-                                                  button: true,
-                                                  container: true,
-                                                  child: InkWell(
-                                                    key: ValueKey(
-                                                      'strip-close-${tab.id}',
-                                                    ),
-                                                    onTap: () => widget
-                                                        .onCloseId(tab.id),
-                                                    child: ConstrainedBox(
-                                                      constraints:
-                                                          const BoxConstraints(
-                                                            minWidth: 28,
-                                                          ),
-                                                      child: Center(
-                                                        child: Padding(
-                                                          padding:
-                                                              const EdgeInsets.fromLTRB(
-                                                                4,
-                                                                0,
-                                                                8,
-                                                                0,
-                                                              ),
-                                                          child: Icon(
-                                                            Icons.close,
-                                                            size: 14,
-                                                            color: scheme
-                                                                .onPrimaryContainer
-                                                                .withValues(
-                                                                  alpha: 0.78,
-                                                                ),
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          )
-                                        : InkWell(
-                                            onTap: () => widget.onSelect(i + 1),
-                                            child: Padding(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: 10,
-                                                  ),
-                                              child: labelRow,
-                                            ),
-                                          ),
-                                  ),
-                                );
-                                return selected
-                                    ? pill
-                                    : Semantics(
-                                        button: true,
-                                        selected: false,
-                                        child: pill,
-                                      );
-                              }(),
-                            ],
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                VerticalDivider(
-                  width: Hairline.thickness,
-                  thickness: Hairline.thickness,
-                  indent: 7,
-                  endIndent: 7,
-                  color: hairline,
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  child: Tooltip(
-                    message: libL10n.select,
-                    child: Semantics(
-                      button: true,
-                      container: true,
-                      child: Material(
-                        color: Colors.transparent,
-                        shape: StadiumBorder(
-                          side: BorderSide(
-                            color: hairline,
-                            width: Hairline.thickness,
-                          ),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: widget.onOpenLaunchpad,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            child: Center(
-                              child: Icon(
-                                Icons.add,
-                                size: 16,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
-          return DecoratedBox(
-            key: const ValueKey('bottom-session-dock'),
-            decoration: decoration,
-            child: widget.safeBottom
-                ? SafeArea(top: false, left: false, right: false, child: row)
-                : row,
-          );
-        },
-      ),
-    );
-  }
-}
-
-/// Opening and closing terminals.
+/// Opening, splitting, and closing terminals.
 extension _Sessions on _SSHTabPageState {
-  /// Opens a shell on [spi].
+  _SshPane _createPane({
+    required TerminalSource source,
+    required String Function() tabIdOf,
+    Snippet? snippet,
+    TerminalSession? session,
+    bool skipAutoTmux = false,
+  }) {
+    final paneId = 'pane-${++_paneSeq}';
+    final key = GlobalKey<SSHPageState>(debugLabel: '${source.label}-$paneId');
+    final live = _SafeValueNotifier<TerminalSession?>(session);
+    final lifecycle = _SafeValueNotifier<TermSessionLifecycle>((
+      status: session != null
+          ? TermSessionStatus.connected
+          : TermSessionStatus.connecting,
+      handOffReady: session?.foreground != null,
+    ));
+    final focusNode = FocusNode(debugLabel: 'term-pane-$paneId');
+    final visible = ValueNotifier<bool>(true);
+
+    return _SshPane(
+      id: paneId,
+      name: source.label,
+      pageKey: key,
+      session: live,
+      lifecycle: lifecycle,
+      focusNode: focusNode,
+      visible: visible,
+      page: SSHPage(
+        key: key,
+        args: SshPageArgs(
+          source: source,
+          initSnippet: snippet,
+          session: session,
+          skipAutoTmux: skipAutoTmux,
+          onSession: (s) {
+            live.updateIfOpen(s);
+            _syncBroadcastMirror();
+          },
+          onLifecycleChanged: (next) {
+            lifecycle.updateIfOpen(next);
+            _syncBroadcastMirror();
+          },
+          onReveal: () {
+            final id = tabIdOf();
+            _reveal(id);
+            final tab = _sessions.byId(id);
+            tab?.data.focusPane(paneId);
+            _focusActivePane();
+          },
+          notFromTab: false,
+          onSessionEnd: () => _closePaneImmediately(tabIdOf(), paneId),
+          focusNode: focusNode,
+          visibleListenable: visible,
+        ),
+      ),
+    );
+  }
+
+  /// Opens a shell on [spi] in a new terminal tab.
   void _openServer(
     Spi spi, {
     Snippet? snippet,
@@ -1217,50 +573,159 @@ extension _Sessions on _SSHTabPageState {
     skipAutoTmux: skipAutoTmux,
   );
 
-  /// Opens a shell wherever [source] says.
+  /// Opens a shell wherever [source] says in a new tab.
   void _open(
     TerminalSource source, {
     Snippet? snippet,
     TerminalSession? session,
     bool skipAutoTmux = false,
   }) {
-    late final String id;
+    late final String tabId;
     final tab = _sessions.add(
       preferred: source.label,
       build: (name, focus, visible) {
-        final key = GlobalKey<SSHPageState>(debugLabel: name);
-        final live = _SafeValueNotifier<TerminalSession?>(session);
-        final lifecycle = _SafeValueNotifier<TermSessionLifecycle>((
-          status: session != null
-              ? TermSessionStatus.connected
-              : TermSessionStatus.connecting,
-          handOffReady: session?.foreground != null,
-        ));
-        return _SshSession(
-          pageKey: key,
-          session: live,
-          lifecycle: lifecycle,
-          page: SSHPage(
-            key: key,
-            args: SshPageArgs(
-              source: source,
-              initSnippet: snippet,
-              session: session,
-              skipAutoTmux: skipAutoTmux,
-              onSession: live.updateIfOpen,
-              onLifecycleChanged: lifecycle.updateIfOpen,
-              onReveal: () => _reveal(id),
-              notFromTab: false,
-              onSessionEnd: () => _closeTab(id),
-              focusNode: focus,
-              visibleListenable: visible,
-            ),
-          ),
+        final pane = _createPane(
+          source: source,
+          tabIdOf: () => tabId,
+          snippet: snippet,
+          session: session,
+          skipAutoTmux: skipAutoTmux,
         );
+        return _SshTabGroup(initialPane: pane, tabVisible: visible);
       },
     );
-    id = tab.id;
-    _reveal(id);
+    tabId = tab.id;
+    _reveal(tabId);
+    _syncBroadcastMirror();
+    _focusActivePane();
+  }
+
+  /// Splits the active tab's focused pane with a duplicate shell of the same
+  /// source, or opens the first server if on Launchpad.
+  void _splitCurrent(WsAxis axis) {
+    final current = _sessions.current;
+    if (current == null) {
+      final state = ref.read(serversProvider);
+      final firstId = state.serverOrder.firstOrNull;
+      final firstSpi = firstId == null ? null : state.servers[firstId];
+      if (firstSpi != null) {
+        _openServer(firstSpi);
+      } else if (LocalShellBackend.isSupported) {
+        _open(const LocalSource());
+      }
+      return;
+    }
+    _splitWithSource(
+      current.data.focusedPane.source,
+      axis,
+      skipAutoTmux: true,
+    );
+  }
+
+  /// Opens the global server picker sheet (plus local/Linux targets) so the
+  /// user can split any server or local shell along [axis].
+  Future<void> _pickAndSplit(WsAxis axis) async {
+    final current = _sessions.current;
+    if (current != null && current.data.paneCount >= kMaxTerminalPanesPerTab) {
+      Toast.show(l10n.workspacePaneCount(kMaxTerminalPanesPerTab));
+      return;
+    }
+    final currentSource = current?.data.focusedPane.source;
+    final currentServerId = currentSource is ServerSource
+        ? currentSource.spi.id
+        : null;
+    final extras = <ServerPickerExtra<TerminalSource>>[
+      if (LocalShellBackend.isSupported)
+        ServerPickerExtra<TerminalSource>(
+          icon: Icons.terminal,
+          title: libL10n.device,
+          subtitle: _shortShellLabel(LocalShellBackend.shellPath),
+          value: const LocalSource(),
+          selected: currentSource is LocalSource && !currentSource.rootfs,
+        ),
+      if (Rootfs.isAvailable)
+        for (final profile in Rootfs.profiles)
+          ServerPickerExtra<TerminalSource>(
+            icon: Icons.memory,
+            title: profile.label,
+            subtitle: _describeRootfs(profile),
+            value: LocalSource(rootfs: true, profileId: profile.id),
+            selected:
+                currentSource is LocalSource &&
+                currentSource.rootfs &&
+                currentSource.profileId == profile.id,
+          ),
+    ];
+
+    final pick = await pickServerOr<TerminalSource>(
+      context,
+      title: axis == WsAxis.row
+          ? l10n.workspaceSplitRight
+          : l10n.workspaceSplitDown,
+      selectedId: currentServerId,
+      initialTag: _tag.value,
+      extras: extras,
+    );
+    if (pick == null || !mounted) return;
+    final TerminalSource source = switch (pick) {
+      PickedServer(:final spi) => ServerSource(spi),
+      PickedExtra(:final value) => value,
+    };
+    _splitWithSource(
+      source,
+      axis,
+      skipAutoTmux: source == currentSource,
+    );
+  }
+
+  /// Splits [source] into [targetTabId] (or the active tab) along [axis], or
+  /// opens a new tab when no target tab is available.
+  void _splitWithSource(
+    TerminalSource source,
+    WsAxis axis, {
+    String? targetTabId,
+    bool skipAutoTmux = false,
+  }) {
+    final target = targetTabId != null
+        ? _sessions.byId(targetTabId)
+        : _sessions.current;
+    if (target == null) {
+      _open(source, skipAutoTmux: skipAutoTmux);
+      return;
+    }
+    if (target.data.paneCount >= kMaxTerminalPanesPerTab) {
+      Toast.show(l10n.workspacePaneCount(kMaxTerminalPanesPerTab));
+      return;
+    }
+    // Avoid attaching two split panes of the same host to the exact same tmux
+    // session when auto-tmux is enabled.
+    final serverId = source is ServerSource ? source.spi.id : null;
+    final alreadyOpenOnHost =
+        serverId != null &&
+        _sessions.tabs.any(
+          (t) => t.data.panes.values.any(
+            (p) => p.spi?.id == serverId && p.isLive,
+          ),
+        );
+    final pane = _createPane(
+      source: source,
+      tabIdOf: () => target.id,
+      skipAutoTmux: skipAutoTmux || alreadyOpenOnHost,
+    );
+    target.data.splitFocused(pane, axis);
+    _reveal(target.id);
+    _syncBroadcastMirror();
+    _focusActivePane();
+  }
+
+  void _jumpToServer(String serverId) {
+    final loc = _sessions.firstLocationForServer(serverId);
+    if (loc == null) return;
+    final tab = _sessions.tabs.elementAtOrNull(loc.index - 1);
+    tab?.data.focusPane(loc.paneId);
+    _sessions.select(loc.index);
+    _syncBroadcastMirror();
+    _focusActivePane();
   }
 
   void _openRootfs(String profileId) =>
@@ -1278,24 +743,58 @@ extension _Sessions on _SSHTabPageState {
     await removeRootfs(context, profile: target);
   }
 
-  Future<void> _confirmClose(int index) async {
-    final tab = _sessions.tabs.elementAtOrNull(index - 1);
-    if (tab == null) return;
-    await _confirmCloseById(tab.id);
-  }
-
   Future<void> _confirmCloseById(String id) async {
     final tab = _sessions.byId(id);
     if (tab == null) return;
 
     final confirm = await contextSafe?.showSheet(
       title: libL10n.attention,
-      child: Text('${libL10n.close} ${libL10n.terminal}(${tab.name}) ?'),
+      child: Text(
+        '${libL10n.close} ${libL10n.terminal}(${tab.data.displayTitle}) ?',
+      ),
       actions: Btnx.okReds,
     );
-    if (confirm != true) return;
-    if (mounted) FocusScope.of(context).unfocus();
+    if (confirm != true || !mounted) return;
+    FocusScope.of(context).unfocus();
     _closeTab(id);
+  }
+
+  Future<void> _confirmClosePane(String tabId, String paneId) async {
+    final tab = _sessions.byId(tabId);
+    if (tab == null || !tab.data.panes.containsKey(paneId)) return;
+    if (tab.data.paneCount <= 1) {
+      await _confirmCloseById(tabId);
+      return;
+    }
+    final pane = tab.data.panes[paneId]!;
+    final confirm = await contextSafe?.showSheet(
+      title: libL10n.attention,
+      child: Text('${libL10n.close} ${libL10n.terminal}(${pane.name}) ?'),
+      actions: Btnx.okReds,
+    );
+    if (confirm != true || !mounted) return;
+    _closePaneImmediately(tabId, paneId);
+  }
+
+  void _closePaneImmediately(String tabId, String paneId) {
+    final tab = _sessions.byId(tabId);
+    // Verify `paneId` is still present before deciding whether to close the
+    // whole tab, so a stale confirmation for a pane that already exited never
+    // closes a surviving sibling pane.
+    if (tab == null || !tab.data.panes.containsKey(paneId)) return;
+    if (tab.data.paneCount <= 1) {
+      _closeTab(tabId);
+      return;
+    }
+    final removed = tab.data.removePane(paneId);
+    if (removed == null) return;
+    final held = removed.held;
+    _syncBroadcastMirror();
+    _focusActivePane();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      held?.close();
+      removed.disposeResources();
+    });
   }
 
   void _drainRequests() {
@@ -1311,14 +810,6 @@ extension _Sessions on _SSHTabPageState {
     }
   }
 
-  int? _firstTabToStart() {
-    final tabs = _sessions.tabs;
-    for (var i = 0; i < tabs.length; i++) {
-      if (tabs[i].data.source is! LocalSource) return i + 1;
-    }
-    return null;
-  }
-
   void _reveal(String id) {
     if (!mounted) return;
     final at = _sessions.tabs.indexWhere((tab) => tab.id == id);
@@ -1328,19 +819,20 @@ extension _Sessions on _SSHTabPageState {
   void _closeTab(String id) {
     final tab = _sessions.byId(id);
     if (tab == null) return;
-    final held = tab.data.held;
+    final held = tab.data.allHeldSessions;
+    tab.data.detachVisibility();
     _sessions.remove(id);
-    // Defer session disposal until after the frame unmounts the tab's page and
-    // header listeners so ChangeNotifiers (tmux/status/titleMeta) are never
-    // disposed while still observed by departing widgets.
+    _syncBroadcastMirror();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      held?.close();
-      tab.data.disposeNotifiers();
+      for (final session in held) {
+        session.close();
+      }
+      tab.data.disposeResources();
     });
   }
 }
 
-/// The buttons on the tab bar and overflow menus.
+/// Toolbar, broadcast, and overflow actions.
 extension _Actions on _SSHTabPageState {
   void _drainCloseAll() {
     if (!ref.read(terminalCloseAllRequestProvider)) return;
@@ -1354,72 +846,177 @@ extension _Actions on _SSHTabPageState {
     }
   }
 
-  /// Primary actions placed directly on the unified session AppBar.
-  List<BarAction> _sessionBarActions(
-    SessionTab<_SshSession> current, {
-    required bool wide,
-    required bool textView,
-  }) {
-    return [
-      _agentAction,
-      if (wide) _snippetAction,
-      if (textView) _textViewAction,
-      _floatAction,
-    ];
+  void _toggleBroadcast() {
+    final current = _sessions.current;
+    if (current == null) return;
+    if (!current.data.isMultiPane) {
+      _splitCurrent(WsAxis.row);
+      if (current.data.isMultiPane && !current.data.broadcast) {
+        current.data.toggleBroadcast();
+      }
+    } else {
+      current.data.toggleBroadcast();
+    }
+    _syncBroadcastMirror();
+    Toast.show(
+      current.data.broadcast
+          ? l10n.workspaceSyncOnToast
+          : l10n.workspaceSyncOffToast,
+    );
   }
 
-  /// Secondary actions grouped behind `⋮` on the unified session AppBar.
+  void _toggleMetricsBar() {
+    final prop = Stores.setting.termMetricsBar;
+    prop.put(!prop.fetch());
+  }
+
+  Future<void> _pickAndRunSnippet() async {
+    final current = _sessions.current;
+    if (current == null) return;
+    final broadcasting = current.data.broadcast && current.data.isMultiPane;
+    final allowServerMacros = broadcasting
+        ? current.data.orderedPanes.any(
+            (p) => p.broadcastIncluded && p.isLive && p.spi != null,
+          )
+        : current.data.focusedPane.spi != null;
+    final hasEligible = ref
+        .read(snippetProvider.select((p) => p.snippets))
+        .any((e) => allowServerMacros || !e.needsServer);
+    if (!hasEligible) {
+      Toast.show(libL10n.empty);
+      return;
+    }
+    final selected = await pickSnippet(
+      context,
+      allowServerMacros: allowServerMacros,
+    );
+    if (selected == null || !mounted) return;
+    await _runSnippetInCurrent(selected);
+  }
+
+  Future<void> _runSnippetInCurrent(Snippet snippet) async {
+    final current = _sessions.current;
+    if (current == null) return;
+    final broadcasting = current.data.broadcast && current.data.isMultiPane;
+    final targets = broadcasting
+        ? [
+            for (final p in current.data.orderedPanes)
+              if (p.broadcastIncluded &&
+                  p.isLive &&
+                  (!snippet.needsServer || p.spi != null))
+                p,
+          ]
+        : [current.data.focusedPane];
+
+    await Future.wait([
+      for (final pane in targets)
+        if (pane.pageKey.currentState case final state?)
+          state.runSnippet(snippet, isolateBroadcast: broadcasting),
+    ]);
+    _focusActivePane();
+  }
+
   List<ContextMenuAction> _sessionOverflowMenu(
-    SessionTab<_SshSession> tab, {
+    SessionTab<_SshTabGroup> tab, {
     required bool wide,
+    required bool compactTools,
     required bool includeTextView,
   }) {
-    final args = tab.data.page.args;
+    final group = tab.data;
+    final pane = group.focusedPane;
+    final args = pane.page.args;
     final spi = args.spi;
-    final pageState = tab.data.pageKey.currentState;
-    final canMove = tab.data.isReadyForHandOff;
+    final pageState = pane.pageKey.currentState;
+    final canMove = pane.isReadyForHandOff;
     final canTmux = pageState?.canTmux ?? false;
+    final canSplit = group.paneCount < kMaxTerminalPanesPerTab;
+
     return [
+      if (!wide)
+        ContextMenuAction(
+          icon: Icons.add,
+          text: libL10n.select,
+          onTap: () => _sessions.select(0),
+        ),
       if (args.canReconnect)
         ContextMenuAction(
           icon: Icons.refresh,
           text: l10n.reconnect,
-          onTap: () => tab.data.pageKey.currentState?.reconnect(),
+          onTap: () => pane.pageKey.currentState?.reconnect(),
         ),
       if (canTmux)
         ContextMenuAction(
           icon: Icons.window,
           text: 'tmux',
-          onTap: () => tab.data.pageKey.currentState?.showTmuxSwitcher(),
+          onTap: () => pane.pageKey.currentState?.showTmuxSwitcher(),
         ),
-      if (!wide)
+      if (!wide || compactTools) ...[
         ContextMenuAction(
           icon: Icons.code,
           text: libL10n.snippet,
-          onTap: () => tab.data.pageKey.currentState?.pickSnippet(),
+          onTap: _pickAndRunSnippet,
         ),
+        if (!wide)
+          ContextMenuAction(
+            icon: Icons.search,
+            text: l10n.workspaceQuickOpen,
+            onTap: _openQuickSwitcher,
+          ),
+        if (canSplit && !wide)
+          ContextMenuAction(
+            icon: Icons.vertical_split_outlined,
+            text: l10n.workspaceSplitRight,
+            onTap: () => _pickAndSplit(WsAxis.row),
+          ),
+        if (canSplit && compactTools)
+          ContextMenuAction(
+            icon: Icons.horizontal_split_outlined,
+            text: l10n.workspaceSplitDown,
+            onTap: () => _pickAndSplit(WsAxis.col),
+          ),
+        if (!wide && group.isMultiPane)
+          ContextMenuAction(
+            icon: Icons.podcasts,
+            text: group.broadcast
+                ? l10n.workspaceSyncOff
+                : l10n.workspaceSyncOn,
+            onTap: _toggleBroadcast,
+          ),
+        ContextMenuAction(
+          icon: Icons.monitor_heart_outlined,
+          text: l10n.termMetricsBar,
+          onTap: _toggleMetricsBar,
+        ),
+      ],
       if (spi != null)
         ContextMenuAction(
           icon: Icons.add,
           text: l10n.termNewShellHere,
           onTap: () => _openServer(spi, skipAutoTmux: true),
         ),
-      if (includeTextView) _textViewMenuItemFor(tab),
+      if (includeTextView) _textViewMenuItemFor(pane),
       ContextMenuAction(
         icon: Icons.title,
         text: l10n.termTitleFormat,
         onTap: () {
-          final signals = tab.data.titleSignals;
+          final signals = pane.titleSignals;
           showTerminalTitleFormatSheet(
             context,
-            sampleServer: tab.name,
-            sampleProto: tab.data.protocolLabel,
+            sampleServer: pane.name,
+            sampleProto: pane.protocolLabel,
             sampleDir: signals.workingDir,
             sampleUser: signals.userName,
             sampleBin: signals.binaryName,
             sampleOscTitle: signals.oscTitle,
           );
         },
+      ),
+      ContextMenuAction(
+        icon: _isTabFloating(tab)
+            ? Icons.picture_in_picture_alt
+            : Icons.picture_in_picture_alt_outlined,
+        text: _isTabFloating(tab) ? l10n.floatReturnToTab : l10n.floatOverTabs,
+        onTap: () => _toggleFloatTab(tab),
       ),
       if (spi != null)
         ContextMenuAction(
@@ -1437,6 +1034,13 @@ extension _Actions on _SSHTabPageState {
           target: NavTarget.root,
         ),
       ),
+      if (!wide && group.isMultiPane)
+        ContextMenuAction(
+          icon: Icons.close_fullscreen,
+          text: l10n.workspaceClosePane,
+          destructive: true,
+          onTap: () => _confirmClosePane(tab.id, pane.id),
+        ),
       ContextMenuAction(
         icon: Icons.close,
         text: libL10n.close,
@@ -1446,33 +1050,14 @@ extension _Actions on _SSHTabPageState {
     ];
   }
 
-  bool _isTabFloating(SessionTab<_SshSession> tab) {
-    final session = tab.data.held;
+  bool _isTabFloating(SessionTab<_SshTabGroup> tab) {
+    final session = tab.data.focusedPane.held;
     return session != null && identical(_floating.value, session);
   }
 
-  BarAction get _floatAction => BarAction.listen(
-    listenable: _floating,
-    build: (_) {
-      final session = _sessions.current?.data.pageKey.currentState?.session;
-      final floating = session != null && identical(_floating.value, session);
-      return BarAction(
-        icon: floating
-            ? Icons.picture_in_picture_alt
-            : Icons.picture_in_picture_alt_outlined,
-        label: floating ? l10n.floatReturnToTab : l10n.floatOverTabs,
-        onTap: _toggleFloat,
-      );
-    },
-  );
-
-  void _toggleFloat() {
-    final tab = _sessions.current;
-    if (tab != null) _toggleFloatTab(tab);
-  }
-
-  void _toggleFloatTab(SessionTab<_SshSession> tab) {
-    final state = tab.data.pageKey.currentState;
+  void _toggleFloatTab(SessionTab<_SshTabGroup> tab) {
+    final pane = tab.data.focusedPane;
+    final state = pane.pageKey.currentState;
     if (state == null) return;
 
     final shell = ref.read(terminalShellProvider.notifier);
@@ -1481,18 +1066,13 @@ extension _Actions on _SSHTabPageState {
       _reveal(tab.id);
       return;
     }
-    shell.float(state.session, title: tab.name);
+    shell.float(state.session, title: pane.name);
   }
 
-  BarAction get _agentAction => BarAction(
-    icon: Icons.auto_awesome,
-    label: l10n.askAi,
-    onTap: () => _sessions.current?.data.pageKey.currentState?.openAgent(),
-  );
-
-  Future<void> _moveTabToWorkspace(SessionTab<_SshSession> tab) async {
-    final state = tab.data.pageKey.currentState;
-    final spi = tab.data.spi;
+  Future<void> _moveTabToWorkspace(SessionTab<_SshTabGroup> tab) async {
+    final pane = tab.data.focusedPane;
+    final state = pane.pageKey.currentState;
+    final spi = pane.spi;
     if (state == null || spi == null || !state.isReadyForHandOff) return;
     final workspaces = ref.read(workspacesProvider).all;
     final target = await showRowsSheet<String>(
@@ -1505,18 +1085,18 @@ extension _Actions on _SSHTabPageState {
             title: ws.name,
             subtitle: l10n.workspaceIntoFocused,
             selected: false,
-            onTap: () => Navigator.of(ctx).pop(ws.id),
+            onTap: () => ctx.popSheet(ws.id),
           ),
         SheetChoiceTile(
           icon: Icons.add,
           title: l10n.workspaceNew,
           selected: false,
-          onTap: () => Navigator.of(ctx).pop(''),
+          onTap: () => ctx.popSheet(''),
         ),
       ],
     );
     if (target == null || !mounted) return;
-    final liveState = tab.data.pageKey.currentState;
+    final liveState = pane.pageKey.currentState;
     if (_sessions.byId(tab.id) == null ||
         liveState == null ||
         !liveState.mounted ||
@@ -1526,40 +1106,31 @@ extension _Actions on _SSHTabPageState {
     final session = liveState.handOff();
     final notifier = ref.read(workspacesProvider.notifier);
     notifier.adoptSession(target.isEmpty ? null : target, spi.id, session);
-    _sessions.remove(tab.id);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      tab.data.disposeNotifiers();
-    });
+    if (tab.data.paneCount <= 1) {
+      tab.data.detachVisibility();
+      _sessions.remove(tab.id);
+      _syncBroadcastMirror();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        tab.data.disposeResources();
+      });
+    } else {
+      final removed = tab.data.removePane(pane.id);
+      _syncBroadcastMirror();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        removed?.disposeResources();
+      });
+    }
     ref.read(homeTabRequestProvider.notifier).go(AppTab.workspace);
     Toast.show(
       l10n.workspaceMoved(spi.name, ref.read(workspacesProvider).current.name),
     );
   }
 
-  BarAction get _snippetAction => BarAction(
-    icon: Icons.code,
-    label: libL10n.snippet,
-    onTap: () => _sessions.current?.data.pageKey.currentState?.pickSnippet(),
-  );
-
-  BarAction get _textViewAction => BarAction(
+  ContextMenuAction _textViewMenuItemFor(_SshPane pane) => ContextMenuAction(
     icon: Icons.article_outlined,
-    label: l10n.termTextView,
-    onTap: _openTextView,
+    text: l10n.termTextView,
+    onTap: () => pane.pageKey.currentState?.openTextView(),
   );
-
-  ContextMenuAction _textViewMenuItemFor(SessionTab<_SshSession> tab) {
-    final id = tab.id;
-    return ContextMenuAction(
-      icon: Icons.article_outlined,
-      text: l10n.termTextView,
-      onTap: () =>
-          _sessions.byId(id)?.data.pageKey.currentState?.openTextView(),
-    );
-  }
-
-  void _openTextView() =>
-      _sessions.current?.data.pageKey.currentState?.openTextView();
 
   BarAction get _sortAction =>
       ServerPickerSortPref.ssh.barAction(listenable: _sortListenable);

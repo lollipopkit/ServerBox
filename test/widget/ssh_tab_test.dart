@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_pi_llm_ui/fl_pi_llm_ui.dart' show Composer, Llm, LlmL10nX;
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +14,7 @@ import 'package:server_box/core/extension/context/locale.dart';
 import 'package:server_box/core/extension/context/locale_delegates.dart';
 import 'package:server_box/core/route/spi_route_query.dart';
 import 'package:server_box/data/model/server/server_picker_sort.dart';
+import 'package:server_box/data/model/server/snippet.dart';
 import 'package:server_box/data/provider/ai/agent_scope.dart';
 import 'package:server_box/data/provider/app/session_requests.dart';
 import 'package:server_box/data/provider/app/terminal_shell.dart';
@@ -24,11 +27,11 @@ import 'package:server_box/view/page/agent/view.dart';
 import 'package:server_box/view/page/setting/app_page.dart';
 import 'package:server_box/view/page/ssh/page/page.dart';
 import 'package:server_box/view/page/ssh/tab.dart';
-import 'package:server_box/view/page/ssh/widget/session_dock_scope.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_header.dart';
 import 'package:xterm_plus/core.dart';
 import 'package:xterm_plus/ui.dart';
 
+import '../helpers/fake_shell.dart';
 import '../helpers/route_fixture.dart';
 import '../helpers/test_db.dart';
 
@@ -280,7 +283,7 @@ void main() {
         expect(find.byType(SSHPage), findsOneWidget);
         expect(find.byKey(ValueKey('srv-${web.id}')), findsOneWidget);
         expect(find.text('SSH'), findsAtLeastNWidgets(1));
-        expect(find.text(l10n.termLiveSessions(1)), findsOneWidget);
+        expect(find.byTooltip(l10n.termLiveSessions(1)), findsOneWidget);
 
         // Wide header overflow menu exposes "New shell here".
         await tester.tap(find.byType(ContextMenuButton));
@@ -291,23 +294,24 @@ void main() {
         await settleFrames(tester);
 
         // Same server now has 2 live sessions.
-        expect(find.text(l10n.termLiveSessions(2)), findsOneWidget);
+        expect(find.byTooltip(l10n.termLiveSessions(2)), findsOneWidget);
 
         // Open db from the rail so active session switches away from web.
         await tester.tap(find.byKey(ValueKey('srv-${db.id}')));
         await settleFrames(tester);
-        expect(find.text(l10n.termLiveSessions(1)), findsOneWidget);
+        expect(find.byTooltip(l10n.termLiveSessions(1)), findsOneWidget);
 
-        // Verify db is currently active in the wide session header before tap,
-        // with its private remote address hidden at rest.
-        final appBar = find.byType(CustomAppBar);
+        // Single-pane wide tabs omit the redundant pane header; verify db is
+        // active in the top strip and its private remote address stays hidden.
+        expect(find.byType(TerminalHeaderTitle), findsNothing);
+        final strip = find.byKey(const ValueKey('desk-terminal-strip'));
         expect(
-          find.descendant(of: appBar, matching: find.text('prod-db')),
+          find.descendant(of: strip, matching: find.text('prod-db')),
           findsOneWidget,
         );
         expect(
           find.descendant(
-            of: appBar,
+            of: strip,
             matching: find.text(SpiRouteQuery.displayAddrOf(db)),
           ),
           findsNothing,
@@ -318,23 +322,23 @@ void main() {
         await tester.tap(
           find.descendant(
             of: webRailRow,
-            matching: find.text(l10n.termLiveSessions(2)),
+            matching: find.byTooltip(l10n.termLiveSessions(2)),
           ),
         );
         await settleFrames(tester, 10);
-        expect(
-          find.descendant(of: appBar, matching: find.text('prod-web')),
-          findsOneWidget,
-        );
+        final activeSsh = tester
+            .stateList<SSHPageState>(find.byType(SSHPage))
+            .single;
+        expect(activeSsh.widget.args.spi?.id, web.id);
         expect(
           find.descendant(
-            of: appBar,
+            of: strip,
             matching: find.text(SpiRouteQuery.displayAddrOf(web)),
           ),
           findsNothing,
         );
-        expect(find.text(l10n.termLiveSessions(2)), findsOneWidget);
-        expect(find.text(l10n.termLiveSessions(3)), findsNothing);
+        expect(find.byTooltip(l10n.termLiveSessions(2)), findsOneWidget);
+        expect(find.byTooltip(l10n.termLiveSessions(3)), findsNothing);
 
         await closeAll(tester);
       },
@@ -376,7 +380,7 @@ void main() {
     });
 
     testWidgets(
-      'phone anchors session dock inside SSHPage for 1+ sessions, shows close only on selected chip, and returns to launchpad',
+      'phone uses compact Session Pill header + Live Session Deck sheet and returns to launchpad',
       (tester) async {
         Stores.setting.sshTermHelpShown.put(true);
         final web = seedSshServer(
@@ -394,49 +398,20 @@ void main() {
 
         await pump(tester, size: const Size(400, 800));
 
-        final dockFinder = find.byKey(const ValueKey('bottom-session-dock'));
-        final stripPills = find.byWidgetPredicate(
-          (w) =>
-              w is Material &&
-              w.key is ValueKey<String> &&
-              (w.key! as ValueKey<String>).value.startsWith('strip-'),
-        );
-        final stripCloseButtons = find.byWidgetPredicate(
-          (w) =>
-              w is InkWell &&
-              w.key is ValueKey<String> &&
-              (w.key! as ValueKey<String>).value.startsWith('strip-close-'),
-        );
+        final pillFinder = find.byKey(const ValueKey('phone-session-pill'));
+        final deckFinder = find.byKey(const ValueKey('live-session-deck-sheet'));
 
-        // Open first session: dock appears inside SSHPage (above virtual keys)
-        // with a single selected chip + inline close button and pinned '+'.
+        // Open first session: compact Session Pill header appears with no
+        // bottom session dock taking vertical space.
         final container = ProviderScope.containerOf(
           tester.element(find.byType(SSHTabPage)),
         );
         container.read(terminalRequestsProvider.notifier).add(web);
         await settleFrames(tester);
 
-        expect(dockFinder, findsOneWidget);
-        expect(
-          find.descendant(of: find.byType(SSHPage), matching: dockFinder),
-          findsOneWidget,
-        );
-        expect(stripPills, findsOneWidget);
-        expect(stripCloseButtons, findsOneWidget);
-        expect(
-          find.descendant(of: stripPills.first, matching: stripCloseButtons),
-          findsOneWidget,
-        );
+        expect(pillFinder, findsOneWidget);
         expect(find.byType(TerminalHeaderTitle), findsOneWidget);
-        // Single '+' lives in the dock, not duplicated in the AppBar.
-        expect(find.byTooltip(libL10n.select), findsOneWidget);
-        expect(
-          find.descendant(
-            of: dockFinder,
-            matching: find.byTooltip(libL10n.select),
-          ),
-          findsOneWidget,
-        );
+        expect(find.byKey(const ValueKey('phone-snippets-btn')), findsOneWidget);
         expect(
           find.descendant(
             of: find.byType(TerminalHeaderTitle),
@@ -445,38 +420,14 @@ void main() {
           findsOneWidget,
         );
 
-        // Opening the software keyboard hides the dock even with 1 session.
-        tester.view.viewInsets = const FakeViewPadding(bottom: 300);
-        await settleFrames(tester, 6);
-        expect(dockFinder, findsNothing);
-        tester.view.viewInsets = FakeViewPadding.zero;
-        await settleFrames(tester, 6);
-        expect(dockFinder, findsOneWidget);
+        // Emit output so Live Session Deck renders a real tail preview.
+        final firstState = tester.state<SSHPageState>(find.byType(SSHPage));
+        firstState.terminal.write('edge-1 ready\r\n');
+        await settleFrames(tester, 4);
 
-        // Open second session: bottom dock shows both pills + pinned '+', with
-        // close button only on the currently selected chip (edge-2).
+        // Open second session: Session Pill count updates to 2.
         container.read(terminalRequestsProvider.notifier).add(db);
         await settleFrames(tester);
-
-        expect(dockFinder, findsOneWidget);
-        expect(stripPills, findsNWidgets(2));
-        expect(stripCloseButtons, findsOneWidget);
-        expect(
-          find.descendant(of: stripPills.first, matching: stripCloseButtons),
-          findsNothing,
-        );
-        expect(
-          find.descendant(of: stripPills.last, matching: stripCloseButtons),
-          findsOneWidget,
-        );
-        // Opening the software keyboard hides the dock; closing restores it.
-        tester.view.viewInsets = const FakeViewPadding(bottom: 300);
-        await settleFrames(tester, 6);
-        expect(dockFinder, findsNothing);
-        tester.view.viewInsets = FakeViewPadding.zero;
-        await settleFrames(tester, 6);
-        expect(dockFinder, findsOneWidget);
-        expect(find.byTooltip(libL10n.select), findsOneWidget);
         expect(
           find.descendant(
             of: find.byType(TerminalHeaderTitle),
@@ -484,13 +435,26 @@ void main() {
           ),
           findsOneWidget,
         );
+        expect(
+          find.descendant(of: pillFinder, matching: find.text('2')),
+          findsOneWidget,
+        );
 
-        // 1-tap switch to edge-1 via bottom dock: header updates and the inline
-        // close button moves from edge-2 to edge-1.
+        // Tap Session Pill title to open Live Session Deck sheet with both
+        // session cards and live terminal tail preview.
         await tester.tap(
-          find.descendant(of: stripPills.first, matching: find.text('edge-1')),
+          find.byKey(const ValueKey('terminal-header-title-tap')),
+        );
+        await settleFrames(tester, 8);
+        expect(deckFinder, findsOneWidget);
+        expect(find.text('edge-1 ready'), findsOneWidget);
+
+        // Tap edge-1 card in deck to switch straight to edge-1.
+        await tester.tap(
+          find.descendant(of: deckFinder, matching: find.text('edge-1')),
         );
         await settleFrames(tester, 10);
+        expect(deckFinder, findsNothing);
         expect(
           find.descendant(
             of: find.byType(TerminalHeaderTitle),
@@ -498,29 +462,33 @@ void main() {
           ),
           findsOneWidget,
         );
-        expect(stripCloseButtons, findsOneWidget);
-        expect(
-          find.descendant(of: stripPills.first, matching: stripCloseButtons),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: stripPills.last, matching: stripCloseButtons),
-          findsNothing,
-        );
 
-        // Open launchpad via the pinned "+" button on the bottom dock.
-        await tester.tap(find.byTooltip(libL10n.select));
+        // Open launchpad via the Live Session Deck '+' action.
+        await tester.tap(pillFinder);
+        await settleFrames(tester, 8);
+        expect(deckFinder, findsOneWidget);
+        await tester.tap(
+          find.descendant(of: deckFinder, matching: find.byTooltip(libL10n.select)),
+        );
         await settleFrames(tester, 10);
         expect(
-          tester.widget<SessionTabBar>(find.byType(SessionTabBar)).index,
-          0,
+          find.byKey(const ValueKey('phone-launchpad-deck-pill')),
+          findsOneWidget,
         );
-        expect(dockFinder, findsNothing);
 
-        // Launchpad displays Running section and live-count pills for both servers,
-        // while keeping remote server IPs hidden at rest until revealed via menu.
+        // Tapping the launchpad top pill opens the redesigned Live Session Deck
+        // instead of the legacy SessionTabBar sheet.
+        await tester.tap(find.byKey(const ValueKey('phone-launchpad-deck-pill')));
+        await settleFrames(tester, 8);
+        expect(deckFinder, findsOneWidget);
+        Navigator.of(tester.element(find.byType(SSHTabPage))).pop();
+        await settleFrames(tester, 8);
+
+        // Launchpad displays Running section and live-count pills for both
+        // servers, while keeping remote server IPs hidden at rest until
+        // revealed via menu.
         expect(find.text(libL10n.running.toUpperCase()), findsOneWidget);
-        expect(find.text(l10n.termLiveSessions(1)), findsNWidgets(2));
+        expect(find.byTooltip(l10n.termLiveSessions(1)), findsNWidgets(2));
         final webAddr = SpiRouteQuery.displayAddrOf(web);
         final dbAddr = SpiRouteQuery.displayAddrOf(db);
         expect(find.text(webAddr), findsNothing);
@@ -539,13 +507,13 @@ void main() {
         expect(find.text(webAddr), findsOneWidget);
         expect(find.text(dbAddr), findsNothing);
 
-        // Tapping edge-2's live-count pill jumps straight back to edge-2 without
-        // creating a duplicate third session.
+        // Tapping edge-2's live-count pill jumps straight back to edge-2
+        // without creating a duplicate third session.
         final dbTile = find.byKey(ValueKey(db.id));
         await tester.tap(
           find.descendant(
             of: dbTile,
-            matching: find.text(l10n.termLiveSessions(1)),
+            matching: find.byTooltip(l10n.termLiveSessions(1)),
           ),
         );
         await settleFrames(tester, 10);
@@ -556,16 +524,7 @@ void main() {
           ),
           findsOneWidget,
         );
-        expect(stripPills, findsNWidgets(2));
 
-        // Tapping the selected chip's label does not open a close confirmation.
-        await tester.tap(
-          find.descendant(of: stripPills.last, matching: find.text('edge-2')),
-        );
-        await settleFrames(tester, 6);
-        expect(find.text(libL10n.attention), findsNothing);
-
-        // Tapping the inline close button and cancelling keeps the session open.
         final states = tester
             .stateList<SSHPageState>(find.byType(SSHPage, skipOffstage: false))
             .toList();
@@ -576,48 +535,330 @@ void main() {
             .firstWhere((s) => s.widget.args.spi?.id == db.id)
             .session;
 
-        await tester.tap(stripCloseButtons);
-        await settleFrames(tester, 8);
-        expect(find.text(libL10n.attention), findsOneWidget);
-        // Dismiss the confirmation sheet via its scrim without confirming.
-        await tester.tapAt(const Offset(10, 10));
-        await settleFrames(tester, 8);
-        expect(find.text(libL10n.attention), findsNothing);
-        expect(edge2Session.isClosed, isFalse);
-        expect(stripPills, findsNWidgets(2));
-
-        // Switch to non-last session (edge-1) and close it via its selected
-        // chip's inline close button: edge-1 closes while edge-2 remains live
-        // and becomes active with its own inline close button.
-        await tester.tap(
-          find.descendant(of: stripPills.first, matching: find.text('edge-1')),
+        // Close edge-1 via its Live Session Deck card close button: cancel
+        // keeps it open, confirm closes and disposes it while edge-2 stays live.
+        final deckCloseButtons = find.byWidgetPredicate(
+          (w) =>
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>).value.startsWith('deck-close-'),
         );
-        await settleFrames(tester, 10);
-        await tester.tap(stripCloseButtons);
-        await settleFrames(tester, 8);
-        await tester.tap(find.text(libL10n.ok));
+        await tester.tap(
+          find.byKey(const ValueKey('terminal-header-title-tap')),
+        );
         await settleFrames(tester, 12);
+        await tester.tap(deckCloseButtons.first);
+        await settleFrames(tester, 16);
+        expect(find.text(libL10n.attention), findsOneWidget);
+        await tester.tapAt(const Offset(10, 10));
+        await settleFrames(tester, 12);
+        expect(edge1Session.isClosed, isFalse);
+
+        await tester.tap(
+          find.byKey(const ValueKey('terminal-header-title-tap')),
+        );
+        await settleFrames(tester, 12);
+        await tester.tap(deckCloseButtons.first);
+        await settleFrames(tester, 16);
+        await tester.tap(find.text(libL10n.ok));
+        await settleFrames(tester, 16);
         expect(edge1Session.isClosed, isTrue);
         expect(edge2Session.isClosed, isFalse);
-        expect(stripPills, findsOneWidget);
-        expect(stripCloseButtons, findsOneWidget);
+
+        // Close the final session and return to launchpad.
+        await tester.tap(
+          find.byKey(const ValueKey('terminal-header-title-tap')),
+        );
+        await settleFrames(tester, 12);
+        await tester.tap(deckCloseButtons.first);
+        await settleFrames(tester, 16);
+        await tester.tap(find.text(libL10n.ok));
+        await settleFrames(tester, 16);
+        expect(edge2Session.isClosed, isTrue);
+        expect(find.byType(SSHPage), findsNothing);
+
+        await closeAll(tester);
+      },
+    );
+
+    testWidgets(
+      'wide launchpad hides the left sidebar and restores it when returning to a session',
+      (tester) async {
+        Stores.setting.sshTermHelpShown.put(true);
+        final srv = seedSshServer(
+          id: 'srv-lp-rail',
+          name: 'rail-node',
+          host: '10.2.1.1',
+          user: 'ops',
+        );
+
+        await pump(tester, size: const Size(1200, 900));
+
+        // On Launchpad, the sidebar and its toggle are hidden.
         expect(
-          find.descendant(
-            of: find.byType(TerminalHeaderTitle),
-            matching: find.text('edge-2'),
+          find.byKey(const ValueKey('terminal-rail-toggle')),
+          findsNothing,
+        );
+        expect(find.byKey(ValueKey('srv-${srv.id}')), findsNothing);
+
+        // Opening a server reveals the sidebar and the rail toggle.
+        await tester.tap(find.byKey(ValueKey(srv.id)));
+        await settleFrames(tester);
+        expect(
+          find.byKey(const ValueKey('terminal-rail-toggle')),
+          findsOneWidget,
+        );
+        expect(find.byKey(ValueKey('srv-${srv.id}')), findsOneWidget);
+
+        // Switching back to Launchpad via '+' collapses the sidebar again.
+        await tester.tap(find.byKey(const ValueKey('terminal-new-tab')));
+        await settleFrames(tester, 10);
+        expect(
+          find.byKey(const ValueKey('terminal-rail-toggle')),
+          findsNothing,
+        );
+        expect(find.byKey(ValueKey('srv-${srv.id}')), findsNothing);
+
+        // Returning to the open tab restores the sidebar.
+        await tester.tap(
+          find.byWidgetPredicate(
+            (w) =>
+                w is Material &&
+                w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>).value.startsWith('desk-tab-'),
           ),
+        );
+        await settleFrames(tester, 10);
+        expect(
+          find.byKey(const ValueKey('terminal-rail-toggle')),
+          findsOneWidget,
+        );
+        expect(find.byKey(ValueKey('srv-${srv.id}')), findsOneWidget);
+
+        await closeAll(tester);
+      },
+    );
+
+    testWidgets(
+      'split panes, broadcast input mirroring, maximize, and quick switcher work end to end',
+      (tester) async {
+        Stores.setting.sshTermHelpShown.put(true);
+        final s1 = seedSshServer(
+          id: 'srv-sp-1',
+          name: 'pve',
+          host: '10.3.0.1',
+          user: 'root',
+        );
+        seedSshServer(
+          id: 'srv-sp-2',
+          name: 'gpu01',
+          host: '10.3.0.2',
+          user: 'lk',
+        );
+
+        await pump(tester, size: const Size(1200, 900));
+        await tester.tap(find.byKey(ValueKey(s1.id)));
+        await settleFrames(tester);
+        expect(find.byType(SSHPage), findsOneWidget);
+
+        // Open Quick Switcher and split gpu01 into the active tab.
+        await tester.tap(find.byKey(const ValueKey('terminal-quick-switch')));
+        await settleFrames(tester, 8);
+        expect(
+          find.byKey(const ValueKey('terminal-quick-switcher-sheet')),
+          findsOneWidget,
+        );
+        final gpuRow = find.ancestor(
+          of: find.text('gpu01'),
+          matching: find.byType(SheetChoiceTile),
+        );
+        await tester.tap(
+          find.descendant(
+            of: gpuRow,
+            matching: find.byTooltip(l10n.workspaceSplitRight),
+          ),
+        );
+        await settleFrames(tester);
+
+        expect(find.byType(SSHPage), findsNWidgets(2));
+
+        // Enable broadcast input and verify typing in pane 1 mirrors to pane 2.
+        await tester.tap(find.byKey(const ValueKey('terminal-broadcast-btn')));
+        await settleFrames(tester, 8);
+        expect(
+          find.byKey(const ValueKey('terminal-broadcast-bar')),
           findsOneWidget,
         );
 
-        // Close the final session via its chip's inline close button and return
-        // to launchpad with no dock.
-        await tester.tap(stripCloseButtons);
+        final paneStates = tester
+            .stateList<SSHPageState>(find.byType(SSHPage))
+            .toList();
+        expect(paneStates, hasLength(2));
+        final shells = [FakeShellSession(), FakeShellSession()];
+        for (var i = 0; i < 2; i++) {
+          paneStates[i].session.bindForeground(shells[i]);
+          shells[i].written.clear();
+        }
+        paneStates[0].session.terminal.textInput('uptime\n');
+        paneStates[0].session.typeAsApp(
+          () => paneStates[0].session.terminal.textInput('secret\n'),
+        );
+        expect(shells[0].written.toString(), 'uptime\nsecret\n');
+        expect(shells[1].written.toString(), 'uptime\n');
+
+        // Maximize focused pane keeps both SSHPageStates mounted (one offstage).
+        await tester.tap(find.byTooltip(l10n.workspaceMaximize).first);
+        await settleFrames(tester, 8);
+        expect(find.byType(SSHPage), findsOneWidget);
+        expect(find.byType(SSHPage, skipOffstage: false), findsNWidgets(2));
+
+        // Restore split and check narrow viewport cycles focused pane via chip.
+        await tester.tap(find.byTooltip(l10n.workspaceRestore));
+        await settleFrames(tester, 8);
+        expect(find.byType(SSHPage), findsNWidgets(2));
+
+        tester.view.physicalSize = const Size(400, 800);
+        await settleFrames(tester, 10);
+        expect(find.byType(SSHPage), findsOneWidget);
+        expect(find.byType(SSHPage, skipOffstage: false), findsNWidgets(2));
+        expect(find.byKey(const ValueKey('phone-pane-cycle')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('phone-pane-cycle')));
+        await settleFrames(tester, 8);
+        expect(tester.takeException(), isNull);
+
+        await closeAll(tester);
+      },
+    );
+
+    testWidgets(
+      'non-macOS split shortcuts dispatch distinct row and column splits',
+      (tester) async {
+        Stores.setting.sshTermHelpShown.put(true);
+        debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+        final srv = seedSshServer(
+          id: 'srv-kbd',
+          name: 'linux-node',
+          host: '10.3.9.1',
+          user: 'ops',
+        );
+
+        await pump(tester, size: const Size(1200, 900));
+        await tester.tap(find.byKey(ValueKey(srv.id)));
+        await settleFrames(tester);
+        expect(find.byType(SSHPage), findsOneWidget);
+
+        // Ctrl+Shift+D splits horizontally (side-by-side).
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyD);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyD);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await settleFrames(tester);
+
+        expect(find.byType(SSHPage), findsNWidgets(2));
+        final rowLeft = tester.getTopLeft(find.byType(SSHPage).at(0));
+        final rowRight = tester.getTopLeft(find.byType(SSHPage).at(1));
+        expect(rowRight.dx, greaterThan(rowLeft.dx));
+        expect(rowRight.dy, closeTo(rowLeft.dy, 1.0));
+
+        // Ctrl+Shift+E splits vertically (stacked).
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyE);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyE);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await settleFrames(tester);
+
+        expect(find.byType(SSHPage), findsNWidgets(3));
+        final colTop = tester.getTopLeft(find.byType(SSHPage).at(1));
+        final colBottom = tester.getTopLeft(find.byType(SSHPage).at(2));
+        expect(colBottom.dy, greaterThan(colTop.dy));
+        expect(colBottom.dx, closeTo(colTop.dx, 1.0));
+
+        await closeAll(tester);
+      },
+    );
+
+    testWidgets(
+      'quick switcher runs snippet macros per pane and stale pane close confirm ignores exited pane',
+      (tester) async {
+        Stores.setting.sshTermHelpShown.put(true);
+        final s1 = seedSshServer(
+          id: 'srv-qs-1',
+          name: 'node-1',
+          host: '10.4.1.1',
+          user: 'ops',
+        );
+        seedSshServer(
+          id: 'srv-qs-2',
+          name: 'node-2',
+          host: '10.4.1.2',
+          user: 'ops',
+        );
+        Stores.snippet.put(
+          const Snippet(
+            id: 'snip-host-echo',
+            name: 'Host Echo',
+            script: r'echo ${host}',
+          ),
+        );
+
+        await pump(tester, size: const Size(1200, 900));
+        await tester.tap(find.byKey(ValueKey(s1.id)));
+        await settleFrames(tester);
+
+        // Split node-2 into the same tab via Quick Switcher.
+        await tester.tap(find.byKey(const ValueKey('terminal-quick-switch')));
+        await settleFrames(tester, 10);
+        final node2Row = find.ancestor(
+          of: find.text('node-2'),
+          matching: find.byType(SheetChoiceTile),
+        );
+        await tester.tap(
+          find.descendant(
+            of: node2Row,
+            matching: find.byTooltip(l10n.workspaceSplitRight),
+          ),
+        );
+        await settleFrames(tester);
+
+        // Enable broadcast and bind fake shells.
+        await tester.tap(find.byKey(const ValueKey('terminal-broadcast-btn')));
+        await settleFrames(tester, 8);
+        final paneStates = tester
+            .stateList<SSHPageState>(find.byType(SSHPage))
+            .toList();
+        expect(paneStates, hasLength(2));
+        final shells = [FakeShellSession(), FakeShellSession()];
+        for (var i = 0; i < 2; i++) {
+          paneStates[i].session.bindForeground(shells[i]);
+          shells[i].written.clear();
+        }
+
+        // Run snippet via Quick Switcher: each pane expands its own `${host}`
+        // without echoing into its peer.
+        await tester.tap(find.byKey(const ValueKey('terminal-quick-switch')));
+        await settleFrames(tester, 10);
+        await tester.tap(find.text('Host Echo'));
+        await settleFrames(tester, 12);
+        expect(shells[0].written.toString(), 'echo 10.4.1.1');
+        expect(shells[1].written.toString(), 'echo 10.4.1.2');
+
+        // Open close confirmation for pane 0, have pane 0 end on its own before
+        // confirming, and verify pane 1 survives.
+        await tester.tap(find.byTooltip(l10n.workspaceClosePane).first);
+        await settleFrames(tester, 10);
+        expect(find.text(libL10n.attention), findsOneWidget);
+        paneStates[0].widget.args.onSessionEnd?.call();
         await settleFrames(tester, 8);
         await tester.tap(find.text(libL10n.ok));
         await settleFrames(tester, 12);
-        expect(edge2Session.isClosed, isTrue);
-        expect(find.byType(SSHPage), findsNothing);
-        expect(dockFinder, findsNothing);
+
+        expect(find.byType(SSHPage), findsOneWidget);
+        expect(paneStates[1].session.isClosed, isFalse);
 
         await closeAll(tester);
       },
@@ -652,13 +893,13 @@ void main() {
             .toList();
         expect(statesBefore, hasLength(2));
 
-        final dockFinder = find.byKey(const ValueKey('bottom-session-dock'));
-        expect(dockFinder, findsNothing);
+        expect(find.byKey(const ValueKey('desk-terminal-strip')), findsOneWidget);
+        expect(find.byKey(const ValueKey('phone-session-pill')), findsNothing);
 
         // Shrink across breakpoint to narrow layout and expand back.
         tester.view.physicalSize = const Size(400, 800);
         await settleFrames(tester, 10);
-        expect(dockFinder, findsOneWidget);
+        expect(find.byKey(const ValueKey('phone-session-pill')), findsOneWidget);
         final statesNarrow = tester
             .stateList<SSHPageState>(find.byType(SSHPage, skipOffstage: false))
             .toList();
@@ -669,7 +910,7 @@ void main() {
 
         tester.view.physicalSize = const Size(1200, 900);
         await settleFrames(tester, 10);
-        expect(dockFinder, findsNothing);
+        expect(find.byKey(const ValueKey('desk-terminal-strip')), findsOneWidget);
         final statesAfter = tester
             .stateList<SSHPageState>(find.byType(SSHPage, skipOffstage: false))
             .toList();
@@ -703,7 +944,7 @@ void main() {
         await settleFrames(tester, 10);
         expect(tester.takeException(), isNull);
 
-        await tester.tap(find.byTooltip(libL10n.select));
+        await tester.tap(find.byKey(const ValueKey('phone-session-pill')));
         await settleFrames(tester, 10);
         expect(tester.takeException(), isNull);
 
@@ -712,109 +953,7 @@ void main() {
     );
 
     testWidgets(
-      'extreme text scale (3.0x) renders narrow multi-session dock without overflow',
-      (tester) async {
-        Stores.setting.sshTermHelpShown.put(true);
-        final s1 = seedSshServer(
-          id: 'srv-xs-1',
-          name: 'cluster-alpha-01',
-          host: '10.3.1.1',
-          user: 'ops',
-        );
-        final s2 = seedSshServer(
-          id: 'srv-xs-2',
-          name: 'cluster-beta-02',
-          host: '10.3.1.2',
-          user: 'ops',
-        );
-
-        final scale = ValueNotifier<double>(1.0);
-        addTearDown(scale.dispose);
-
-        await pump(
-          tester,
-          size: const Size(390, 800),
-          textScaleNotifier: scale,
-        );
-        final container = ProviderScope.containerOf(
-          tester.element(find.byType(SSHTabPage)),
-        );
-        container.read(terminalRequestsProvider.notifier).add(s1);
-        await settleFrames(tester);
-        container.read(terminalRequestsProvider.notifier).add(s2);
-        await settleFrames(tester);
-
-        scale.value = 3.0;
-        await settleFrames(tester, 8);
-
-        final dockFinder = find.byKey(const ValueKey('bottom-session-dock'));
-        expect(dockFinder, findsOneWidget);
-        expect(tester.getSize(dockFinder).height, lessThanOrEqualTo(58));
-        expect(tester.takeException(), isNull);
-
-        await closeAll(tester);
-      },
-    );
-
-    testWidgets(
-      'narrow session dock animates open and closed via Reveal on keyboard toggle',
-      (tester) async {
-        Stores.setting.sshTermHelpShown.put(true);
-        final srv = seedSshServer(
-          id: 'srv-dock-anim',
-          name: 'anim-node',
-          host: '10.3.3.1',
-          user: 'ops',
-        );
-
-        await pump(tester, size: const Size(400, 800));
-        final container = ProviderScope.containerOf(
-          tester.element(find.byType(SSHTabPage)),
-        );
-        container.read(terminalRequestsProvider.notifier).add(srv);
-        await settleFrames(tester);
-
-        final dockFinder = find.byKey(const ValueKey('bottom-session-dock'));
-        final revealFinder = find.ancestor(
-          of: dockFinder,
-          matching: find.byType(Reveal),
-        );
-        expect(dockFinder, findsOneWidget);
-        expect(revealFinder, findsOneWidget);
-        final fullHeight = tester.getSize(revealFinder).height;
-        expect(fullHeight, greaterThan(0));
-
-        // Opening the software keyboard folds the dock smoothly rather than
-        // dropping it on the first frame.
-        tester.view.viewInsets = const FakeViewPadding(bottom: 300);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 80));
-        expect(dockFinder, findsOneWidget);
-        final midHideHeight = tester.getSize(revealFinder).height;
-        expect(midHideHeight, greaterThan(0));
-        expect(midHideHeight, lessThan(fullHeight));
-
-        await settleFrames(tester, 6);
-        expect(dockFinder, findsNothing);
-
-        // Dismissing the keyboard unfolds the dock smoothly back to full height.
-        tester.view.viewInsets = FakeViewPadding.zero;
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 80));
-        expect(dockFinder, findsOneWidget);
-        final midShowHeight = tester.getSize(revealFinder).height;
-        expect(midShowHeight, greaterThan(0));
-        expect(midShowHeight, lessThan(fullHeight));
-
-        await settleFrames(tester, 6);
-        expect(tester.getSize(revealFinder).height, closeTo(fullHeight, 0.5));
-
-        await closeAll(tester);
-      },
-    );
-
-    testWidgets(
-      'floated narrow session keeps bottom dock visible and hides it on keyboard open',
+      'floated narrow session keeps Session Pill header accessible',
       (tester) async {
         Stores.setting.sshTermHelpShown.put(true);
         final srv = seedSshServer(
@@ -837,194 +976,11 @@ void main() {
             .float(sshState.session, title: srv.name);
         await settleFrames(tester, 8);
 
-        final dockFinder = find.byKey(const ValueKey('bottom-session-dock'));
         expect(find.text(l10n.termInFloatWindow), findsOneWidget);
-        expect(dockFinder, findsOneWidget);
-
-        tester.view.viewInsets = const FakeViewPadding(bottom: 300);
-        await settleFrames(tester, 6);
-        expect(dockFinder, findsNothing);
-
-        tester.view.viewInsets = FakeViewPadding.zero;
-        await settleFrames(tester, 6);
-        expect(dockFinder, findsOneWidget);
+        expect(find.byKey(const ValueKey('phone-session-pill')), findsOneWidget);
 
         container.read(terminalShellProvider.notifier).hide();
         await settleFrames(tester, 6);
-        await closeAll(tester);
-      },
-    );
-
-    testWidgets(
-      'session dock reveals selected offscreen pill and preserves scroll offset across hide/show',
-      (tester) async {
-        Stores.setting.sshTermHelpShown.put(true);
-        final servers = [
-          for (var i = 1; i <= 6; i++)
-            seedSshServer(
-              id: 'srv-scroll-$i',
-              name: 'production-node-0$i',
-              host: '10.8.0.$i',
-              user: 'ops',
-            ),
-        ];
-
-        await pump(tester, size: const Size(390, 800));
-        final container = ProviderScope.containerOf(
-          tester.element(find.byType(SSHTabPage)),
-        );
-        for (final srv in servers) {
-          container.read(terminalRequestsProvider.notifier).add(srv);
-          await settleFrames(tester, 8);
-        }
-
-        final dockFinder = find.byKey(const ValueKey('bottom-session-dock'));
-        final scrollFinder = find.descendant(
-          of: dockFinder,
-          matching: find.byType(SingleChildScrollView),
-        );
-        final closeFinder = find.byWidgetPredicate(
-          (w) =>
-              w is InkWell &&
-              w.key is ValueKey<String> &&
-              (w.key! as ValueKey<String>).value.startsWith('strip-close-'),
-        );
-
-        expect(dockFinder, findsOneWidget);
-        expect(scrollFinder, findsOneWidget);
-        expect(closeFinder, findsOneWidget);
-
-        // 6th session's selected pill and close button must be revealed inside
-        // the dock's horizontal scroll viewport without manual scrolling.
-        final viewportRect = tester.getRect(scrollFinder);
-        final closeRect = tester.getRect(closeFinder);
-        expect(closeRect.left, greaterThanOrEqualTo(viewportRect.left));
-        expect(closeRect.right, lessThanOrEqualTo(viewportRect.right));
-
-        final scrolledBeforeKeyboard = tester
-            .widget<SingleChildScrollView>(scrollFinder)
-            .controller!
-            .offset;
-        expect(scrolledBeforeKeyboard, greaterThan(0));
-
-        // Hiding and restoring the dock via software keyboard preserves the
-        // horizontal scroll offset while keeping the selected pill visible.
-        tester.view.viewInsets = const FakeViewPadding(bottom: 300);
-        await settleFrames(tester, 6);
-        expect(dockFinder, findsNothing);
-        tester.view.viewInsets = FakeViewPadding.zero;
-        await settleFrames(tester, 6);
-        expect(dockFinder, findsOneWidget);
-        final restoredOffset = tester
-            .widget<SingleChildScrollView>(scrollFinder)
-            .controller!
-            .offset;
-        expect(restoredOffset, closeTo(scrolledBeforeKeyboard, 1.0));
-
-        // Switching to the first session via the narrow title switcher scrolls
-        // the dock back to reveal the first pill and its close button.
-        await tester.tap(
-          find.byKey(const ValueKey('terminal-header-title-tap')),
-        );
-        await settleFrames(tester, 8);
-        await tester.tap(
-          find.descendant(
-            of: find.byType(SheetChoiceTile).first,
-            matching: find.text('production-node-01'),
-          ),
-        );
-        await settleFrames(tester, 12);
-
-        final firstCloseRect = tester.getRect(closeFinder);
-        expect(firstCloseRect.left, greaterThanOrEqualTo(viewportRect.left));
-        expect(firstCloseRect.right, lessThanOrEqualTo(viewportRect.right));
-        expect(
-          tester.widget<SingleChildScrollView>(scrollFinder).controller!.offset,
-          closeTo(0.0, 1.0),
-        );
-
-        await closeAll(tester);
-      },
-    );
-
-    testWidgets(
-      'session dock reveals selected pill on viewport shrink and preserves offset when it still fits',
-      (tester) async {
-        Stores.setting.sshTermHelpShown.put(true);
-        final servers = [
-          for (var i = 1; i <= 5; i++)
-            seedSshServer(
-              id: 'srv-vresize-$i',
-              name: 'cluster-node-0$i',
-              host: '10.9.0.$i',
-              user: 'ops',
-            ),
-        ];
-
-        // Start in narrow mode wide enough that tabs 1..3 fit at offset 0.
-        await pump(tester, size: const Size(600, 800));
-        final container = ProviderScope.containerOf(
-          tester.element(find.byType(SSHTabPage)),
-        );
-        for (final srv in servers) {
-          container.read(terminalRequestsProvider.notifier).add(srv);
-          await settleFrames(tester, 8);
-        }
-
-        final dockFinder = find.byKey(const ValueKey('bottom-session-dock'));
-        final scrollFinder = find.descendant(
-          of: dockFinder,
-          matching: find.byType(SingleChildScrollView),
-        );
-        final closeFinder = find.byWidgetPredicate(
-          (w) =>
-              w is InkWell &&
-              w.key is ValueKey<String> &&
-              (w.key! as ValueKey<String>).value.startsWith('strip-close-'),
-        );
-
-        // Switch to the 2nd session so it fits comfortably within 600px and
-        // 500px at offset 40, then gets clipped when shrunk to 280px.
-        await tester.tap(
-          find.byKey(const ValueKey('terminal-header-title-tap')),
-        );
-        await settleFrames(tester, 8);
-        await tester.tap(
-          find.descendant(
-            of: find.byType(SheetChoiceTile).at(1),
-            matching: find.text('cluster-node-02'),
-          ),
-        );
-        await settleFrames(tester, 12);
-
-        final ctrl = tester
-            .widget<SingleChildScrollView>(scrollFinder)
-            .controller!;
-        // Set a modest offset where tab #2 still fits in the viewport.
-        ctrl.jumpTo(40);
-        await settleFrames(tester, 4);
-        expect(ctrl.offset, closeTo(40.0, 0.5));
-
-        // Resizing while tab #2 still fits in the viewport must preserve the
-        // current scroll offset untouched.
-        tester.view.physicalSize = const Size(500, 800);
-        await settleFrames(tester, 8);
-        final midViewport = tester.getRect(scrollFinder);
-        final midCloseRect = tester.getRect(closeFinder);
-        expect(midCloseRect.left, greaterThanOrEqualTo(midViewport.left));
-        expect(midCloseRect.right, lessThanOrEqualTo(midViewport.right));
-        expect(ctrl.offset, closeTo(40.0, 0.5));
-
-        // Shrinking to 280px pushes tab #2 past the right edge at offset 40,
-        // so the dock must scroll to reveal tab #2 and its close button.
-        tester.view.physicalSize = const Size(280, 800);
-        await settleFrames(tester, 8);
-        final shrunkViewport = tester.getRect(scrollFinder);
-        final closeRect = tester.getRect(closeFinder);
-        expect(closeRect.left, greaterThanOrEqualTo(shrunkViewport.left));
-        expect(closeRect.right, lessThanOrEqualTo(shrunkViewport.right));
-        expect(ctrl.offset, greaterThan(40.0));
-
         await closeAll(tester);
       },
     );
@@ -1073,7 +1029,14 @@ void main() {
         await settleFrames(tester, 8);
 
         // Return to launchpad: filter follows renamed tag instead of resetting.
-        await tester.tap(find.byTooltip(libL10n.select));
+        await tester.tap(find.byKey(const ValueKey('phone-session-pill')));
+        await settleFrames(tester, 8);
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const ValueKey('live-session-deck-sheet')),
+            matching: find.byTooltip(libL10n.select),
+          ),
+        );
         await settleFrames(tester, 10);
         expect(find.text('production'), findsOneWidget);
         expect(find.byKey(ValueKey(web.id)), findsOneWidget);
@@ -1324,17 +1287,15 @@ void main() {
         container.read(terminalRequestsProvider.notifier).add(s2);
         await settleFrames(tester);
 
-        // Tap narrow Line 1 title to open session switcher and switch to alpha.
+        // Tap narrow Line 1 title to open Live Session Deck and switch to alpha.
         await tester.tap(
           find.byKey(const ValueKey('terminal-header-title-tap')),
         );
         await settleFrames(tester, 8);
-        expect(find.byType(SheetChoiceTile), findsNWidgets(3));
+        final deck = find.byKey(const ValueKey('live-session-deck-sheet'));
+        expect(deck, findsOneWidget);
         await tester.tap(
-          find.descendant(
-            of: find.byType(SheetChoiceTile).first,
-            matching: find.text('alpha'),
-          ),
+          find.descendant(of: deck, matching: find.text('alpha')),
         );
         await settleFrames(tester, 8);
         expect(
@@ -1407,15 +1368,10 @@ void main() {
                     .copyWith(textScaler: const TextScaler.linear(1.4)),
                 child: child!,
               ),
-              home: TerminalSessionDockScope(
-                dockBuilder: (_, {required safeBottom, required active}) =>
-                    const SizedBox(key: ValueKey('injected-standalone-dock')),
-                visible: true,
-                child: SSHPage(
-                  args: SshPageArgs(
-                    source: ServerSource(srv),
-                    notFromTab: true,
-                  ),
+              home: SSHPage(
+                args: SshPageArgs(
+                  source: ServerSource(srv),
+                  notFromTab: true,
                 ),
               ),
             ),
@@ -1438,10 +1394,6 @@ void main() {
         await settleFrames(tester, 6);
 
         expect(find.byType(TerminalHeaderTitle), findsOneWidget);
-        expect(
-          find.byKey(const ValueKey('injected-standalone-dock')),
-          findsNothing,
-        );
         expect(
           find.byKey(const ValueKey('terminal-status-line')),
           findsOneWidget,

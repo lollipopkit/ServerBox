@@ -33,7 +33,6 @@ import 'package:server_box/data/provider/app/terminal_shell.dart';
 import 'package:server_box/data/provider/server/await_client.dart';
 import 'package:server_box/data/provider/server/single.dart';
 import 'package:server_box/data/provider/snippet.dart';
-import 'package:server_box/data/provider/tag_registry.dart';
 import 'package:server_box/data/provider/virtual_keyboard.dart';
 import 'package:server_box/data/res/terminal.dart';
 import 'package:server_box/data/store/stores.dart';
@@ -64,7 +63,6 @@ import 'package:server_box/view/page/ssh/page/virt_key_intro.dart';
 import 'package:server_box/view/page/ssh/present_server.dart';
 import 'package:server_box/view/page/ssh/text_view.dart';
 import 'package:server_box/view/page/ssh/widget/mosh_status_banner.dart';
-import 'package:server_box/view/page/ssh/widget/session_dock_scope.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_connection_progress.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_header.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
@@ -73,6 +71,7 @@ import 'package:server_box/view/page/ssh/widget/terminal_title_format_sheet.dart
 import 'package:server_box/view/page/ssh/widget/tmux_session_picker_sheet.dart';
 import 'package:server_box/view/page/ssh/widget/tmux_window_bar.dart';
 import 'package:server_box/view/page/ssh/widget/virtual_key_semantics.dart';
+import 'package:server_box/view/widget/snippet_picker.dart' as snippet_picker;
 import 'package:server_box/view/widget/terminal_look_scope.dart';
 import 'package:xterm_plus/core.dart';
 import 'package:xterm_plus/ui.dart' hide TerminalThemes;
@@ -441,6 +440,43 @@ class SSHPageState extends ConsumerState<SSHPage>
   /// The output as plain text, for a screen reader or for selecting by line.
   void openTextView() => TerminalTextPage.route.go(context, _terminal);
 
+  /// Moves keyboard focus onto this terminal view.
+  void focusTerminal({bool keyboard = false}) =>
+      _focusTerminal(keyboard: keyboard);
+
+  /// Runs [snippet] inside this terminal through [SnippetRunnerX.runInTerm],
+  /// guarding shell identity across waits and isolating app-originated input
+  /// when [isolateBroadcast] or [Snippet.needsServer] applies.
+  Future<void> runSnippet(
+    Snippet snippet, {
+    bool isolateBroadcast = false,
+  }) async {
+    final spi = widget.args.spi;
+    if (snippet.needsServer && spi == null) return;
+    final shell = _session;
+    bool alive() => mounted && identical(_session, shell);
+    try {
+      await snippet.runInTerm(
+        _terminal,
+        spi,
+        alive: alive,
+        // `${host}`, `${pwd}` and the rest are filled in for this server, so
+        // the text is no other terminal's; broadcast callers also pass
+        // `isolateBroadcast: true` so each target pane expands independently
+        // without echoing into peers.
+        typeWith: (isolateBroadcast || snippet.needsServer)
+            ? _sess.typeAsApp
+            : null,
+      );
+    } catch (e, s) {
+      if (!mounted) return;
+      context.showErrSheet(e, s, '${libL10n.snippet}: ${snippet.name}');
+      return;
+    }
+    if (!mounted) return;
+    _focusTerminal();
+  }
+
   /// Reads out what a key did, while a screen reader is on.
   TerminalAnnouncer? _announcer;
 
@@ -790,9 +826,6 @@ class SSHPageState extends ConsumerState<SSHPage>
   /// difference between a terminal that moved and one that broke.
   Widget _buildFloatedAway() {
     final scheme = Theme.of(context).colorScheme;
-    final dockScope = widget.args.notFromTab
-        ? null
-        : TerminalSessionDockScope.maybeOf(context);
     return Scaffold(
       // Nothing floats a terminal opened as a route — the button is on the tab
       // strip — so this branch is not reached today. Kept because the cost of
@@ -827,9 +860,6 @@ class SSHPageState extends ConsumerState<SSHPage>
           ],
         ),
       ),
-      bottomNavigationBar: dockScope?.dockBuilder == null
-          ? null
-          : _buildScopedDock(dockScope!, safeBottom: true),
     );
   }
 
@@ -1109,10 +1139,6 @@ class SSHPageState extends ConsumerState<SSHPage>
       ],
     );
 
-    final dockScope = widget.args.notFromTab
-        ? null
-        : TerminalSessionDockScope.maybeOf(context);
-    final hasDock = dockScope?.dockBuilder != null;
     final hasVirtKeys = !isDesktop && _virtKeysHeight > 0;
 
     return Column(
@@ -1132,52 +1158,13 @@ class SSHPageState extends ConsumerState<SSHPage>
           onToggleZoom: _tmuxPageController.toggleZoom,
         ),
         Expanded(child: terminalContent),
-        // Under the terminal and above the session dock / virtual keys. When a
-        // dock is present it owns the bottom safe area (and only folds away for
-        // the software keyboard, where no home-indicator inset belongs).
+        // Under the terminal and above the virtual keys. When virtual keys are
+        // hidden on mobile, the metrics bar carries the bottom safe area inset.
         if (widget.args.spi case final spi?)
           TerminalMetricsBar(
             serverId: spi.id,
-            bottomInset: (!hasVirtKeys && !hasDock)
-                ? _media.padding.bottom
-                : 0,
+            bottomInset: !hasVirtKeys ? _media.padding.bottom : 0,
           ),
-        if (hasDock)
-          _buildScopedDock(
-            dockScope!,
-            safeBottom: !hasVirtKeys,
-            dimmed: _introStep != null,
-          ),
-      ],
-    );
-  }
-
-  Widget _buildScopedDock(
-    TerminalSessionDockScope dockScope, {
-    required bool safeBottom,
-    bool dimmed = false,
-  }) {
-    final dockBuilder = dockScope.dockBuilder!;
-    final visible = dockScope.visible;
-    final visibleListenable = widget.args.visibleListenable;
-    final dock = visibleListenable == null
-        ? dockBuilder(context, safeBottom: safeBottom, active: true)
-        : ValBuilder<bool>(
-            listenable: visibleListenable,
-            builder: (active) => dockBuilder(
-              context,
-              safeBottom: safeBottom,
-              active: active,
-            ),
-          );
-    return Reveal(
-      open: visible,
-      duration: Durations.short4,
-      children: [
-        IgnorePointer(
-          ignoring: dimmed || !visible,
-          child: Opacity(opacity: dimmed ? 0.35 : 1.0, child: dock),
-        ),
       ],
     );
   }
@@ -1338,62 +1325,21 @@ class SSHPageState extends ConsumerState<SSHPage>
       // On this device, only the ones that do not name a server. A script
       // saying `${host}` has no answer here, and substituting an empty string
       // would quietly run a different command rather than refuse.
-      final snippets = ref
+      final hasEligible = ref
           .read(snippetProvider.select((p) => p.snippets))
-          .where((e) => spi != null || !e.needsServer)
-          .toList();
-      if (snippets.isEmpty) {
+          .any((e) => spi != null || !e.needsServer);
+      if (!hasEligible) {
         if (!mounted) return;
         Toast.show(libL10n.empty);
         return;
       }
 
-      // By tag, which is what the virtual key used to offer and this did not.
-      // There is one picker now: the key called a copy of this that bailed
-      // without a word whenever there was no server, so the snippet key did
-      // nothing at all on a shell on this device.
-      final usedTags = ref.read(snippetProvider.select((p) => p.tags));
-      final tagRegistry = ref.read(tagRegistryProvider(TagScope.snippet));
-      final tags = <String>{
-        for (final t in tagRegistry.enabledNames)
-          if (usedTags.contains(t)) t,
-        for (final t in usedTags)
-          if (tagRegistry.isEnabled(t)) t,
-      };
-      final picked = await context.showPickWithTagSheet<Snippet>(
-        title: libL10n.snippet,
-        tags: tags.vn,
-        itemsBuilder: (tag) {
-          if (tag == TagSwitcher.kDefaultTag) return snippets;
-          return snippets.where((e) => e.tags?.contains(tag) ?? false).toList();
-        },
-        display: (snippet) => snippet.name,
+      final selected = await snippet_picker.pickSnippet(
+        context,
+        allowServerMacros: spi != null,
       );
-      final selected = picked?.firstOrNull;
-      if (selected == null) return;
-
-      // A snippet can wait (`${sleep N}`) through a reconnect or a switch to
-      // tmux, and what is left must not be typed into the shell that replaced
-      // it — the same rule the startup snippet path runs under (_runStartupInput).
-      final shell = _session;
-      bool alive() => mounted && identical(_session, shell);
-
-      try {
-        await selected.runInTerm(
-          _terminal,
-          spi,
-          alive: alive,
-          // `${host}`, `${pwd}` and the rest are filled in for this server,
-          // so the text is no other terminal's.
-          typeWith: selected.needsServer ? _sess.typeAsApp : null,
-        );
-      } catch (e, s) {
-        if (!mounted) return;
-        context.showErrSheet(e, s, '${libL10n.snippet}: ${selected.name}');
-        return;
-      }
-      if (!mounted) return;
-      _focusTerminal();
+      if (selected == null || !mounted) return;
+      await runSnippet(selected);
     } finally {
       _isPickingSnippet = false;
     }

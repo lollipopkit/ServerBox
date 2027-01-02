@@ -45,6 +45,9 @@ extension _Keyboard on SSHPageState {
     if (!mounted || !_keyboardHandlerActive || !_isVisibleSessionPage) {
       return false;
     }
+    if (widget.args.focusNode case final node? when !node.hasFocus) {
+      return false;
+    }
     // [VirtKeyIntroFocus] has the keys.
     if (_introStep != null) return false;
     if (event is KeyDownEvent) {
