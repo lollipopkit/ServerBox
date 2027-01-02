@@ -1132,6 +1132,87 @@ final class PluginStore {
     return out;
   }
 
+  /// Lists plugin IDs that have store files or scoped directories on disk
+  /// without reading or decoding their contents.
+  Future<List<String>> listPluginIdsOnDisk() async {
+    if (!await _dir.exists()) return const [];
+    final ids = <String>{};
+    try {
+      await for (final entity in _dir.list()) {
+        final name = entity.uri.pathSegments.where((s) => s.isNotEmpty).last;
+        if (entity is File && name.endsWith('.json')) {
+          final id = name.substring(0, name.length - 5);
+          if (_validPluginId(id)) ids.add(id);
+        } else if (entity is Directory && _validPluginId(name)) {
+          ids.add(name);
+        }
+      }
+    } on FileSystemException {
+      return const [];
+    }
+    return ids.toList()..sort();
+  }
+
+  /// Returns whether [pluginId] has at least one persistent, non-sensitive
+  /// entry (or active tombstone) eligible to initiate cross-device sync.
+  ///
+  /// Short-circuits on the first matching entry without base64-encoding values
+  /// or enforcing [exportSnapshot]'s total-snapshot byte cap.
+  Future<bool> hasSyncableData(String pluginId) async {
+    if (!_validPluginId(pluginId)) return false;
+    if (!await _dir.exists()) return false;
+    final nowMs = _nowMs();
+
+    Future<bool> slotHasSyncable(String? scopeHash) {
+      final slot = _slotKey(pluginId, scopeHash);
+      return _serialized(
+        pluginId,
+        slot,
+        (_) async {
+          final buckets = await _load(pluginId, scopeHash);
+          for (final bEntry in buckets.entries) {
+            for (final kEntry in bEntry.value.entries) {
+              final value = kEntry.value;
+              if (value.expiresAtMs != null ||
+                  value.isExpiredTombstone(nowMs, maxTombstoneAgeMs)) {
+                continue;
+              }
+              if (isSensitiveKey(bEntry.key, kEntry.key)) continue;
+              return true;
+            }
+          }
+          return false;
+        },
+        timeout: readTimeout,
+      );
+    }
+
+    final globalFile = File('${_dir.path}/$pluginId.json');
+    if (await globalFile.exists() && await slotHasSyncable(null)) {
+      return true;
+    }
+
+    final scopedDir = Directory('${_dir.path}/$pluginId');
+    if (!await scopedDir.exists()) return false;
+    final hashes = <String>[];
+    try {
+      await for (final f in scopedDir.list()) {
+        if (f is! File) continue;
+        final fname = f.uri.pathSegments.last;
+        if (!fname.endsWith('.json')) continue;
+        final hash = fname.substring(0, fname.length - 5);
+        if (_scopeHashRe.hasMatch(hash)) hashes.add(hash);
+      }
+    } on FileSystemException {
+      return false;
+    }
+    hashes.sort();
+    for (final hash in hashes) {
+      if (await slotHasSyncable(hash)) return true;
+    }
+    return false;
+  }
+
   /// Imports a snapshot previously produced by [exportSnapshot]. Sensitive keys,
   /// invalid identifiers, malformed base64 values, and oversized entries are
   /// skipped without failing the rest of the restore.
@@ -1139,14 +1220,18 @@ final class PluginStore {
   /// Returns the set of plugin IDs whose stored data was updated. When [force]
   /// is true, overwritten entries advance their timestamps to at least now (and
   /// past any newer local entry) so an explicit restore of an older archive
-  /// propagates over peer LWW merges.
+  /// propagates over peer LWW merges. When [onMaxWrittenTimestamp] is provided
+  /// and at least one entry is persisted, it is invoked with the highest
+  /// `updatedAtMs` written across all slots.
   Future<Set<String>> importSnapshot(
     Map<String, Object?> snapshot, {
     bool force = false,
     Map<String, String> scopeHashMap = const {},
+    void Function(int maxUpdatedAtMs)? onMaxWrittenTimestamp,
   }) async {
     final nowMs = _nowMs();
     final changedPlugins = <String>{};
+    var maxWrittenTs = 0;
 
     int forcedTimestamp(_StoredValue? existing, _StoredValue parsed) {
       final base = existing != null && existing.updatedAtMs >= nowMs
@@ -1246,6 +1331,7 @@ final class PluginStore {
           final nextBuckets = _cloneBuckets(buckets);
           _purgeExpired(nextBuckets, nowMs);
           var applied = false;
+          var slotMaxWrittenTs = 0;
           for (final (bucket, key, value) in updates) {
             final bucketMap = nextBuckets.putIfAbsent(bucket, () => {});
             final prev = bucketMap[key];
@@ -1260,6 +1346,9 @@ final class PluginStore {
               continue;
             }
             applied = true;
+            if (value.updatedAtMs > slotMaxWrittenTs) {
+              slotMaxWrittenTs = value.updatedAtMs;
+            }
           }
           if (!applied) return false;
           _purgeExpired(nextBuckets, nowMs);
@@ -1271,6 +1360,9 @@ final class PluginStore {
             timeout: writeTimeout,
           );
           _putCache(slot, nextBuckets);
+          if (slotMaxWrittenTs > maxWrittenTs) {
+            maxWrittenTs = slotMaxWrittenTs;
+          }
           return true;
         },
         timeout: writeTimeout,
@@ -1325,6 +1417,9 @@ final class PluginStore {
           }
         }
       }
+    }
+    if (maxWrittenTs > 0) {
+      onMaxWrittenTimestamp?.call(maxWrittenTs);
     }
     return changedPlugins;
   }

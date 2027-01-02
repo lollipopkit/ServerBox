@@ -1284,4 +1284,251 @@ void main() {
       isNotNull,
     );
   });
+
+  test('seedData seeds plugins past the 4 MiB exportSnapshot cap and skips sensitive-only or TTL-only plugins', () async {
+    final dir = await Directory.systemTemp.createTemp('plugin_seed_cap_');
+    addTearDown(() => dir.delete(recursive: true));
+    await openTestDb();
+    addTearDown(closeTestDb);
+    SyncRecorder.resetForTest();
+    installAppSyncRecords();
+    PluginBackup.syncRootDirForTest = dir;
+    addTearDown(() => PluginBackup.syncRootDirForTest = null);
+    addTearDown(PluginBackup.resetForTest);
+
+    final store = PluginStore(dir);
+    final payload = Uint8List.fromList(List<int>.filled(350 * 1024, 0x61));
+    for (var i = 0; i < 10; i++) {
+      await store.set('acme.p0$i', 'data', 'blob', payload);
+    }
+    await store.set(
+      'acme.secret',
+      'auth',
+      'api_token',
+      Uint8List.fromList(utf8.encode('shh')),
+    );
+    await store.set(
+      'acme.cache',
+      'cache',
+      'temp',
+      Uint8List.fromList(utf8.encode('ephemeral')),
+      ttlSecs: 300,
+    );
+    // Scoped-only plugin (no global <pluginId>.json) and tombstone-only plugin
+    // must both be discovered and seeded.
+    await store.set(
+      'acme.scoped',
+      'prefs',
+      'flag',
+      Uint8List.fromList(utf8.encode('on')),
+      scope: 'srv-1',
+    );
+    await store.set(
+      'acme.tombstone',
+      'prefs',
+      'removed',
+      Uint8List.fromList(utf8.encode('bye')),
+    );
+    await store.delete('acme.tombstone', 'prefs', 'removed');
+
+    // Sanity check: the aggregate snapshot exceeds exportSnapshot's 4 MiB cap
+    // so acme.p09 is omitted from a full snapshot export.
+    final fullSnap = await store.exportSnapshot();
+    expect(fullSnap.containsKey('acme.p09'), isFalse);
+
+    await PluginBackup.seedData();
+    final stamps = SyncRecorder.stampsOf([
+      for (var i = 0; i < 10; i++)
+        (PluginBackup.syncCollection, '${PluginBackup.syncDataPrefix}acme.p0$i'),
+      (PluginBackup.syncCollection, '${PluginBackup.syncDataPrefix}acme.scoped'),
+      (PluginBackup.syncCollection, '${PluginBackup.syncDataPrefix}acme.tombstone'),
+      (PluginBackup.syncCollection, '${PluginBackup.syncDataPrefix}acme.secret'),
+      (PluginBackup.syncCollection, '${PluginBackup.syncDataPrefix}acme.cache'),
+    ]);
+    for (var i = 0; i < 10; i++) {
+      expect(
+        stamps[(
+          PluginBackup.syncCollection,
+          '${PluginBackup.syncDataPrefix}acme.p0$i',
+        )],
+        isNotNull,
+        reason: 'acme.p0$i should be seeded despite 4 MiB exportSnapshot cap',
+      );
+    }
+    expect(
+      stamps[(
+        PluginBackup.syncCollection,
+        '${PluginBackup.syncDataPrefix}acme.scoped',
+      )],
+      isNotNull,
+    );
+    expect(
+      stamps[(
+        PluginBackup.syncCollection,
+        '${PluginBackup.syncDataPrefix}acme.tombstone',
+      )],
+      isNotNull,
+    );
+    expect(
+      stamps[(
+        PluginBackup.syncCollection,
+        '${PluginBackup.syncDataPrefix}acme.secret',
+      )],
+      isNull,
+    );
+    expect(
+      stamps[(
+        PluginBackup.syncCollection,
+        '${PluginBackup.syncDataPrefix}acme.cache',
+      )],
+      isNull,
+    );
+  });
+
+  test('installSyncOps does not bounce local TTL cache entries back to peers, but still converges TTL overwriting a remote persistent key', () async {
+    final dir = await Directory.systemTemp.createTemp('plugin_ttl_merge_');
+    addTearDown(() => dir.delete(recursive: true));
+    await openTestDb();
+    addTearDown(closeTestDb);
+    SyncRecorder.resetForTest();
+    installAppSyncRecords();
+    PluginBackup.syncRootDirForTest = dir;
+    addTearDown(() => PluginBackup.syncRootDirForTest = null);
+    addTearDown(PluginBackup.resetForTest);
+
+    const pluginId = 'acme.metrics';
+    const recordId = '${PluginBackup.syncDataPrefix}$pluginId';
+    final store = PluginStore(dir);
+    // Pure local TTL cache entries (one shared with remote TTL, one local-only
+    // absent on remote) must never trigger reverse touchData on merge.
+    await store.set(
+      pluginId,
+      'cache',
+      'poll',
+      Uint8List.fromList(utf8.encode('cached')),
+      ttlSecs: 300,
+    );
+    await store.set(
+      pluginId,
+      'cache',
+      'local_only',
+      Uint8List.fromList(utf8.encode('only-here')),
+      ttlSecs: 300,
+    );
+
+    final remoteNow = DateTime.now().millisecondsSinceEpoch;
+    final op1H = SyncRecorder.record(PluginBackup.syncCollection, 'other')!;
+    await PluginBackup.installSyncOps([
+      (
+        c: PluginBackup.syncCollection,
+        id: recordId,
+        h: op1H,
+        d: {
+          pluginId: {
+            'global': {
+              'prefs': {
+                'unit': {
+                  'v': base64Encode(utf8.encode('C')),
+                  'u': remoteNow,
+                },
+              },
+              'cache': {
+                'poll': {
+                  'v': base64Encode(utf8.encode('remote-old')),
+                  'u': remoteNow - 5000,
+                  'e': remoteNow + 60000,
+                },
+              },
+            },
+          },
+        },
+      ),
+    ]);
+    // Local TTL entry must not trigger a reverse touchData stamp.
+    expect(
+      SyncRecorder.stampsOf([(PluginBackup.syncCollection, recordId)])[(
+        PluginBackup.syncCollection,
+        recordId,
+      )],
+      op1H,
+    );
+
+    // Overwriting a previously persistent key with a newer TTL entry must still
+    // converge when a peer sends its older persistent value.
+    await store.set(
+      pluginId,
+      'prefs',
+      'unit',
+      Uint8List.fromList(utf8.encode('F')),
+      ttlSecs: 300,
+    );
+    final op2H = SyncRecorder.record(PluginBackup.syncCollection, 'other2')!;
+    await PluginBackup.installSyncOps([
+      (
+        c: PluginBackup.syncCollection,
+        id: recordId,
+        h: op2H,
+        d: {
+          pluginId: {
+            'global': {
+              'prefs': {
+                'unit': {
+                  'v': base64Encode(utf8.encode('C')),
+                  'u': remoteNow - 1000,
+                },
+              },
+            },
+          },
+        },
+      ),
+    ]);
+    final afterClearedNonTtl = SyncRecorder.stampsOf([
+      (PluginBackup.syncCollection, recordId),
+    ])[(PluginBackup.syncCollection, recordId)];
+    expect(afterClearedNonTtl, isNotNull);
+    expect(afterClearedNonTtl!.compareTo(op2H), greaterThan(0));
+  });
+
+  test('restoreSnapshot with force advances pluginDataUpdatedAtMs to the forced written entry timestamp', () async {
+    final dir = await Directory.systemTemp.createTemp('plugin_force_ts_');
+    addTearDown(() => dir.delete(recursive: true));
+    await openTestDb();
+    addTearDown(closeTestDb);
+
+    final futureTs = DateTime.now().millisecondsSinceEpoch + 60000;
+    final store = PluginStore(
+      dir,
+      now: () => DateTime.fromMillisecondsSinceEpoch(futureTs),
+    );
+    await store.set(
+      'serverbox.gpu',
+      'prefs',
+      'unit',
+      Uint8List.fromList(utf8.encode('new')),
+    );
+    Stores.setting.pluginDataUpdatedAtMs.put(0);
+
+    await PluginBackup.restoreSnapshot(
+      {
+        'schema': PluginBackup.schemaVersion,
+        'updatedAtMs': 1000,
+        'store': {
+          'serverbox.gpu': {
+            'global': {
+              'prefs': {
+                'unit': {
+                  'v': base64Encode(utf8.encode('old-archive')),
+                  'u': 500,
+                },
+              },
+            },
+          },
+        },
+      },
+      force: true,
+      rootDir: dir,
+    );
+
+    expect(Stores.setting.pluginDataUpdatedAtMs.fetch(), greaterThan(futureTs));
+  });
 }

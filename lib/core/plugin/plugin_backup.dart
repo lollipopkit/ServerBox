@@ -119,10 +119,13 @@ abstract final class PluginBackup {
     _bumpDataUpdatedAt();
     if (!_recordsSync) return;
     final now = DateTime.now();
-    final woken = (_dataWoken[pluginId] ??= [])
-      ..removeWhere((at) => now.difference(at).abs() >= _dataWakeWindow);
-    final wake = woken.length < _dataWakes;
-    if (wake) woken.add(now);
+    _dataWoken.removeWhere((_, times) {
+      times.removeWhere((at) => now.difference(at).abs() >= _dataWakeWindow);
+      return times.isEmpty;
+    });
+    final woken = _dataWoken[pluginId];
+    final wake = (woken?.length ?? 0) < _dataWakes;
+    if (wake) (_dataWoken[pluginId] ??= []).add(now);
     SyncRecorder.record(syncCollection, '$syncDataPrefix$pluginId', notify: wake);
   }
 
@@ -193,16 +196,24 @@ abstract final class PluginBackup {
       rootDir: syncRootDirForTest,
       activeBinding: _attachedBinding,
     );
-    final ids = (await target.store.exportSnapshot()).keys.toList();
-    if (!_recordsSync) return;
+    final candidates = await target.store.listPluginIdsOnDisk();
+    if (candidates.isEmpty || !_recordsSync) return;
     final pendingRetries = LocalSyncState.readStrings(_retryPrefix).keys.toSet();
     final known = SyncRecorder.stampsOf([
-      for (final id in ids) (syncCollection, '$syncDataPrefix$id'),
+      for (final id in candidates) (syncCollection, '$syncDataPrefix$id'),
     ]);
-    for (final id in ids) {
+    for (final id in candidates) {
       final recordId = '$syncDataPrefix$id';
       if (known.containsKey((syncCollection, recordId))) continue;
       if (pendingRetries.contains(recordId)) continue;
+      if (!await target.store.hasSyncableData(id)) continue;
+      if (!_recordsSync) return;
+      // Re-check after async I/O so an op or retry installed concurrently is
+      // never overwritten with a fresh local stamp.
+      if (LocalSyncState.readString('$_retryPrefix$recordId') != null) continue;
+      if (SyncRecorder.stampsOf([(syncCollection, recordId)]).isNotEmpty) {
+        continue;
+      }
       SyncRecorder.record(syncCollection, recordId, notify: false);
     }
   }
@@ -422,7 +433,14 @@ abstract final class PluginBackup {
       return t is int ? t : null;
     }
 
-    int? remoteUpdatedAt(
+    bool isTtlEntry(Object? entry) => entry is Map && entry['e'] is int;
+    bool isPersistentValue(Object? entry) =>
+        entry is Map &&
+        entry['v'] is String &&
+        entry['u'] is int &&
+        entry['e'] == null;
+
+    Object? remoteEntry(
       Object? remoteScopeMap,
       String bucket,
       String key,
@@ -430,7 +448,7 @@ abstract final class PluginBackup {
       if (remoteScopeMap is! Map) return null;
       final remoteBucket = remoteScopeMap[bucket];
       if (remoteBucket is! Map) return null;
-      return entryTimestamp(remoteBucket[key]);
+      return remoteBucket[key];
     }
 
     bool bucketsHaveExtra(Object? localBuckets, Object? remoteBuckets) {
@@ -444,7 +462,19 @@ abstract final class PluginBackup {
           if (key is! String) continue;
           final localTs = entryTimestamp(kEntry.value);
           if (localTs == null) continue;
-          final remoteTs = remoteUpdatedAt(remoteBuckets, bucket, key);
+          final remote = remoteEntry(remoteBuckets, bucket, key);
+          final remoteTs = entryTimestamp(remote);
+          if (isTtlEntry(kEntry.value)) {
+            // Pure local TTL cache entries never trigger sync on write; only
+            // converge them when overwriting a peer's persistent entry
+            // (matching `clearedNonTtl` in `PluginStore.set`).
+            if (isPersistentValue(remote) &&
+                remoteTs != null &&
+                localTs > remoteTs) {
+              return true;
+            }
+            continue;
+          }
           if (remoteTs == null || localTs > remoteTs) return true;
         }
       }
@@ -881,6 +911,7 @@ abstract final class PluginBackup {
     }
 
     var changedDataPlugins = const <String>{};
+    var maxWrittenDataAt = 0;
     final rawStore = raw['store'];
     if (rawStore is Map) {
       final filtered = <String, Object?>{
@@ -900,6 +931,9 @@ abstract final class PluginBackup {
         filtered,
         force: force,
         scopeHashMap: scopeHashMap,
+        onMaxWrittenTimestamp: (ts) {
+          if (ts > maxWrittenDataAt) maxWrittenDataAt = ts;
+        },
       );
     }
 
@@ -950,7 +984,10 @@ abstract final class PluginBackup {
         Stores.setting.pluginStateUpdatedAtMs.put(remoteAt);
       }
     }
-    _advanceDataUpdatedAt(_remoteDataUpdatedAt(raw));
+    final remoteDataAt = _remoteDataUpdatedAt(raw);
+    _advanceDataUpdatedAt(
+      maxWrittenDataAt > remoteDataAt ? maxWrittenDataAt : remoteDataAt,
+    );
 
     if (missing.isNotEmpty) {
       _log.info('Plugins missing on this device after restore: $missing');
