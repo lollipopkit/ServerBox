@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_tty/fl_tty.dart';
 import 'package:flutter/foundation.dart';
@@ -145,6 +147,7 @@ final class TerminalHeaderTitle extends StatefulWidget {
     this.paneLabel,
     this.compact = false,
     this.showDisconnectedDot = true,
+    this.showStatusLine = true,
   });
 
   final ValueListenable<TerminalSession?> session;
@@ -158,6 +161,7 @@ final class TerminalHeaderTitle extends StatefulWidget {
   final String? Function(TmuxPaneId pane)? paneLabel;
   final bool compact;
   final bool showDisconnectedDot;
+  final bool showStatusLine;
 
   @override
   State<TerminalHeaderTitle> createState() => _TerminalHeaderTitleState();
@@ -243,6 +247,7 @@ final class _TerminalHeaderTitleState extends State<TerminalHeaderTitle> {
     final headline = status?.headline;
     final statusColor = headline?.colorIn(scheme);
     final hasStatusLine =
+        widget.showStatusLine &&
         status != null &&
         headline != null &&
         headline.state != ProgramState.idle &&
@@ -274,10 +279,19 @@ final class _TerminalHeaderTitleState extends State<TerminalHeaderTitle> {
             titleText,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
+            strutStyle: widget.compact
+                ? const StrutStyle(
+                    fontSize: 12.5,
+                    height: 1.0,
+                    leading: 0,
+                    forceStrutHeight: true,
+                  )
+                : null,
             style: TextStyle(
               fontSize: widget.compact ? 12.5 : 13.5,
               fontWeight: FontWeight.w600,
-              height: 1.2,
+              height: widget.compact ? 1.0 : 1.2,
+              leadingDistribution: TextLeadingDistribution.even,
             ),
           ),
         ),
@@ -291,6 +305,7 @@ final class _TerminalHeaderTitleState extends State<TerminalHeaderTitle> {
     if (widget.onTapTitle != null) {
       line1 = InkWell(
         key: const ValueKey('terminal-header-title-tap'),
+        canRequestFocus: false,
         onTap: widget.onTapTitle,
         borderRadius: BorderRadius.circular(6),
         child: Padding(
@@ -477,6 +492,284 @@ final class _StatusSecondLine extends StatelessWidget {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+/// On-demand floating frosted sub-pill for OSC 7501 / OSC 9;4 status reports
+/// on narrow layouts. Collapses to 0px when idle, and spans the available row
+/// width when active so long program messages, progress bars, `+N` badges, and
+/// inline dismiss buttons remain unobstructed beside multi-session top pills.
+final class TerminalStatusSubPill extends StatelessWidget {
+  const TerminalStatusSubPill({
+    super.key,
+    required this.session,
+    required this.inAlt,
+    this.paneLabel,
+  });
+
+  static const double pillHeight = 26.0;
+
+  final ValueListenable<TerminalSession?> session;
+  final bool inAlt;
+  final String? Function(TmuxPaneId pane)? paneLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = context.motion(Durations.short3);
+    return ListenBuilder(
+      listenable: session,
+      builder: () {
+        final status = session.value?.status;
+        if (status == null) {
+          return AnimatedSizeX(
+            duration: duration,
+            curve: Curves.easeOutCubic,
+            alignment: AlignmentDirectional.topStart,
+            child: const SizedBox.shrink(),
+          );
+        }
+        return ListenBuilder(
+          listenable: status,
+          builder: () {
+            final scheme = Theme.of(context).colorScheme;
+            final headline = status.headline;
+            final color = headline?.colorIn(scheme);
+            final visible =
+                headline != null &&
+                headline.state != ProgramState.idle &&
+                color != null;
+            return AnimatedSizeX(
+              duration: duration,
+              curve: Curves.easeOutCubic,
+              alignment: AlignmentDirectional.topStart,
+              child: visible
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: _buildPill(
+                        context,
+                        scheme: scheme,
+                        status: status,
+                        headline: headline,
+                        color: color,
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildPill(
+    BuildContext context, {
+    required ColorScheme scheme,
+    required TerminalStatus status,
+    required TerminalStatusHeadline headline,
+    required Color color,
+  }) {
+    final dark = scheme.brightness == Brightness.dark;
+    final baseBg = dark
+        ? scheme.surfaceContainerLow
+        : scheme.surfaceContainerLowest;
+    final fill = inAlt ? baseBg : baseBg.withValues(alpha: dark ? 0.74 : 0.80);
+    final progress = headline.progress;
+    final detailTitle = headline.report?.title ?? headline.app;
+    final msg = headline.report?.msg;
+    final detailParts = <String>[
+      if (detailTitle != null && detailTitle.isNotEmpty) detailTitle,
+      if (msg != null && msg.isNotEmpty && msg != detailTitle) msg,
+    ];
+    final extraCount = status.reportCount - 1;
+    final canDismiss = headline.state.persists && headline.recordId != null;
+    final showProgress =
+        headline.state == ProgramState.working ||
+        headline.state == ProgramState.blocked;
+    final progressValue = progress != null
+        ? progress.clamp(0, 100) / 100
+        : (headline.state == ProgramState.blocked ? 1.0 : null);
+
+    final Widget indicator =
+        headline.state == ProgramState.working && progress != null
+        ? SizedBox.square(
+            dimension: 11,
+            child: CircularProgressIndicator(
+              value: progress.clamp(0, 100) / 100,
+              strokeWidth: 1.8,
+              color: color,
+              backgroundColor: color.withValues(alpha: 0.24),
+            ),
+          )
+        : Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          );
+
+    final inner = Stack(
+      alignment: Alignment.bottomCenter,
+      children: [
+        MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.2,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Flexible(
+                child: Semantics(
+                  button: true,
+                  label: headline.describe(),
+                  child: InkWell(
+                    key: const ValueKey('terminal-status-line'),
+                    canRequestFocus: false,
+                    onTap: () => showTerminalStatusSheet(
+                      context,
+                      status,
+                      paneLabel: paneLabel,
+                    ),
+                    child: SizedBox(
+                      height: pillHeight,
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          9,
+                          0,
+                          canDismiss ? 4 : 9,
+                          0,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            indicator,
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text.rich(
+                                TextSpan(
+                                  children: [
+                                    TextSpan(
+                                      text: headline.compactStateLabel,
+                                      style: UIs.text11Grey.copyWith(
+                                        color: color,
+                                        fontWeight: FontWeight.w700,
+                                        height: 1.0,
+                                        leadingDistribution:
+                                            TextLeadingDistribution.even,
+                                      ),
+                                    ),
+                                    if (detailParts.isNotEmpty)
+                                      TextSpan(
+                                        text: ' · ${detailParts.join(' · ')}',
+                                        style: UIs.text11Grey.copyWith(
+                                          color: scheme.onSurfaceVariant,
+                                          height: 1.0,
+                                          leadingDistribution:
+                                              TextLeadingDistribution.even,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (extraCount > 0) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: scheme.surfaceContainerHighest,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  '+$extraCount',
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    height: 1.1,
+                                    fontWeight: FontWeight.w700,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (canDismiss)
+                Semantics(
+                  button: true,
+                  label: libL10n.clear,
+                  child: Tooltip(
+                    message: libL10n.clear,
+                    child: InkWell(
+                      key: const ValueKey('terminal-status-dismiss'),
+                      canRequestFocus: false,
+                      onTap: () => status.dismiss(
+                        headline.recordId!,
+                        pane: headline.pane,
+                      ),
+                      child: SizedBox(
+                        width: 26,
+                        height: pillHeight,
+                        child: Center(
+                          child: Icon(
+                            MingCute.close_line,
+                            size: 12.5,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (showProgress)
+          Positioned(
+            left: 10,
+            right: 10,
+            bottom: 0,
+            child: IgnorePointer(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: SizedBox(
+                  height: TerminalHeaderProgressHairline.height,
+                  child: LinearProgressIndicator(
+                    key: const ValueKey('terminal-status-progress'),
+                    value: progressValue,
+                    minHeight: TerminalHeaderProgressHairline.height,
+                    backgroundColor: color.withValues(alpha: 0.16),
+                    color: color,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+
+    final material = Material(
+      key: const ValueKey('terminal-status-sub-pill'),
+      color: fill,
+      shape: const StadiumBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: inner,
+    );
+    if (inAlt) return material;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(999),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: material,
       ),
     );
   }

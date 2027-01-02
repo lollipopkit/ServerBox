@@ -23,6 +23,7 @@ import 'package:server_box/view/page/ssh/present_server.dart';
 import 'package:server_box/view/page/ssh/widget/mosh_status_banner.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_header.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_shortcuts.dart';
+import 'package:server_box/view/page/ssh/widget/virtual_key_metrics.dart';
 import 'package:server_box/view/page/ssh/widget/virtual_key_semantics.dart';
 import 'package:server_box/view/widget/float_shell.dart';
 import 'package:server_box/view/widget/terminal_look_scope.dart';
@@ -90,11 +91,33 @@ class _FloatTerminalState extends ConsumerState<_FloatTerminal> {
   final _focusNode = FocusNode();
   final _termKey = GlobalKey<TerminalViewState>();
   final _ctrlACShortcuts = TerminalCtrlACHandler();
+  ValueNotifier<double>? _termSizeNoti;
+  bool _termSizeBindScheduled = false;
 
   Terminal get _terminal => widget.session.terminal;
 
   @override
+  void initState() {
+    super.initState();
+    _scheduleTermSizeBind();
+  }
+
+  void _scheduleTermSizeBind() {
+    if (_termSizeBindScheduled) return;
+    _termSizeBindScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _termSizeBindScheduled = false;
+      if (!mounted) return;
+      final noti = _termKey.currentState?.textSizeNoti;
+      if (identical(noti, _termSizeNoti)) return;
+      _termSizeNoti = noti;
+      setState(() {});
+    });
+  }
+
+  @override
   void dispose() {
+    _termSizeNoti = null;
     _ctrlACShortcuts.dispose();
     _controller.dispose();
     _focusNode.dispose();
@@ -239,40 +262,50 @@ extension _Utils on _FloatTerminalState {
 
 }
 
-/// One row, as tall as the tab's rows are.
-const _keyRowHeight = 37.0;
-
-/// Wide enough for `PgDn` and for a 17pt icon to sit in the middle of.
-const _keyWidth = 46.0;
-
 extension _Widgets on _FloatTerminalState {
   /// One row that scrolls sideways, rather than the tab's grid of seven per
   /// row: this window is as wide as it was dragged to, and a row that reflowed
   /// as it was resized would move every key under the thumb reaching for one.
   Widget _buildKeys(bool isDark) {
-    return Consumer(
-      builder: (context, ref, _) {
-        final state = ref.watch(virtualKeyboardProvider);
-        final notifier = ref.read(virtualKeyboardProvider.notifier);
-        // The modifiers are the terminal's, not the strip's, and while this
-        // window is up the tab is drawing a placeholder — so nothing else is
-        // setting this.
-        notifier.attach(_terminal);
+    final sizeNoti = _termKey.currentState?.textSizeNoti ?? _termSizeNoti;
+    if (sizeNoti == null) _scheduleTermSizeBind();
+    return ListenBuilder(
+      listenable: Listenable.merge([
+        Stores.setting.termFontSize.listenable(),
+        ?sizeNoti,
+      ]),
+      builder: () {
+        final termFontSize =
+            sizeNoti?.value ?? Stores.setting.termFontSize.fetch();
+        final metrics = VirtKeyMetrics.fromFontSize(termFontSize);
+        return Consumer(
+          builder: (context, ref, _) {
+            final state = ref.watch(virtualKeyboardProvider);
+            final notifier = ref.read(virtualKeyboardProvider.notifier);
+            // The modifiers are the terminal's, not the strip's, and while this
+            // window is up the tab is drawing a placeholder — so nothing else is
+            // setting this.
+            notifier.attach(_terminal);
 
-        final keys = _keys;
-        if (keys.isEmpty) return const SizedBox.shrink();
+            final keys = _keys;
+            if (keys.isEmpty) return const SizedBox.shrink();
 
-        return SizedBox(
-          height: _keyRowHeight,
-          child: EdgeFadeScroll(
-            builder: (_, controller) => ListView.builder(
-              controller: controller,
-              scrollDirection: Axis.horizontal,
-              itemCount: keys.length,
-              itemBuilder: (_, at) =>
-                  _buildKey(keys[at], state, notifier, isDark),
-            ),
-          ),
+            return Padding(
+              padding: metrics.outerPadding,
+              child: SizedBox(
+                height: metrics.rowHeight,
+                child: EdgeFadeScroll(
+                  builder: (_, controller) => ListView.builder(
+                    controller: controller,
+                    scrollDirection: Axis.horizontal,
+                    itemCount: keys.length,
+                    itemBuilder: (_, at) =>
+                        _buildKey(keys[at], state, notifier, isDark, metrics),
+                  ),
+                ),
+              ),
+            );
+          },
         );
       },
     );
@@ -283,6 +316,7 @@ extension _Widgets on _FloatTerminalState {
     VirtKeyState state,
     VirtualKeyboard notifier,
     bool isDark,
+    VirtKeyMetrics metrics,
   ) {
     final latch = state.of(item.key) ?? ModifierLatch.off;
     final color = isDark ? Colors.white : Colors.black;
@@ -293,19 +327,24 @@ extension _Widgets on _FloatTerminalState {
       child: InkWell(
         onTap: () => _press(item, notifier),
         child: SizedBox(
-          width: _keyWidth,
-          height: _keyRowHeight,
+          width: metrics.floatKeyWidth,
+          height: metrics.rowHeight,
           child: Center(
             child: ExcludeSemantics(
               child: item.icon != null
-                  ? Icon(item.icon, size: 17, color: color)
-                  : Text(
-                      item.text,
-                      style: TextStyle(
-                        fontSize: 15,
-                        color: latch.isOn ? UIs.primaryColor : color,
-                        decoration: latch.decoration,
-                        decorationThickness: 2,
+                  ? Icon(item.icon, size: metrics.iconSize, color: color)
+                  : FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        item.text,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: TextStyle(
+                          fontSize: metrics.fontSize,
+                          color: latch.isOn ? UIs.primaryColor : color,
+                          decoration: latch.decoration,
+                          decorationThickness: 2,
+                        ),
                       ),
                     ),
             ),

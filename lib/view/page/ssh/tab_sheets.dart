@@ -80,48 +80,16 @@ Future<_LiveDeckResult?> _showLiveSessionDeckSheet(
                       final cols = cons.maxWidth >= 520 ? 3 : 2;
                       const gap = 9.0;
                       const padH = 13.0;
-                      final cardWidth =
-                          (cons.maxWidth - padH * 2 - gap * (cols - 1)) / cols;
+                      final rowCount = (tabs.length + cols - 1) ~/ cols;
                       return ListView(
                         shrinkWrap: true,
                         padding: const EdgeInsets.fromLTRB(padH, 11, padH, 16),
                         children: [
-                          Wrap(
-                            spacing: gap,
-                            runSpacing: gap,
-                            children: [
-                              for (final tab in tabs)
-                                SizedBox(
-                                  width: cardWidth,
-                                  child: _LiveDeckCard(
-                                    tab: tab,
-                                    selected: tab.id == activeId,
-                                    onTap: () =>
-                                        ctx.popSheet<_LiveDeckResult>((
-                                          tabId: tab.id,
-                                          close: false,
-                                          openLaunchpad: false,
-                                          openServer: null,
-                                          openLocal: false,
-                                        )),
-                                    onClose: () =>
-                                        ctx.popSheet<_LiveDeckResult>((
-                                          tabId: tab.id,
-                                          close: true,
-                                          openLaunchpad: false,
-                                          openServer: null,
-                                          openLocal: false,
-                                        )),
-                                  ),
-                                ),
-                            ],
-                          ),
                           if (showLocal || quickServers.isNotEmpty) ...[
-                            const SizedBox(height: 13),
                             EdgeFadeRow(
                               child: Row(
                                 children: [
-                                  if (showLocal) ...[
+                                  if (showLocal)
                                     _DeckQuickChip(
                                       label: libL10n.device,
                                       onTap: () =>
@@ -133,34 +101,71 @@ Future<_LiveDeckResult?> _showLiveSessionDeckSheet(
                                             openLocal: true,
                                           )),
                                     ),
-                                    const SizedBox(width: 6),
-                                  ],
-                                  for (final spi in quickServers.take(4)) ...[
+                                  for (
+                                    var i = 0;
+                                    i < quickServers.length;
+                                    i++
+                                  ) ...[
+                                    if (showLocal || i > 0)
+                                      const SizedBox(width: 6),
                                     _DeckQuickChip(
-                                      label: spi.name,
+                                      label: quickServers[i].name,
                                       onTap: () =>
                                           ctx.popSheet<_LiveDeckResult>((
                                             tabId: null,
                                             close: false,
                                             openLaunchpad: false,
-                                            openServer: spi,
+                                            openServer: quickServers[i],
                                             openLocal: false,
                                           )),
                                     ),
-                                    const SizedBox(width: 6),
                                   ],
-                                  _DeckQuickChip(
-                                    label: libL10n.select,
-                                    primary: true,
-                                    onTap: () =>
-                                        ctx.popSheet<_LiveDeckResult>((
-                                          tabId: null,
-                                          close: false,
-                                          openLaunchpad: true,
-                                          openServer: null,
-                                          openLocal: false,
-                                        )),
-                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 11),
+                          ],
+                          for (var r = 0; r < rowCount; r++) ...[
+                            if (r > 0) const SizedBox(height: gap),
+                            IntrinsicHeight(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  for (var c = 0; c < cols; c++) ...[
+                                    if (c > 0) const SizedBox(width: gap),
+                                    Expanded(
+                                      child: r * cols + c < tabs.length
+                                          ? _LiveDeckCard(
+                                              tab: tabs[r * cols + c],
+                                              selected:
+                                                  tabs[r * cols + c].id ==
+                                                  activeId,
+                                              onTap: () =>
+                                                  ctx.popSheet<_LiveDeckResult>(
+                                                    (
+                                                      tabId:
+                                                          tabs[r * cols + c].id,
+                                                      close: false,
+                                                      openLaunchpad: false,
+                                                      openServer: null,
+                                                      openLocal: false,
+                                                    ),
+                                                  ),
+                                              onClose: () =>
+                                                  ctx.popSheet<_LiveDeckResult>(
+                                                    (
+                                                      tabId:
+                                                          tabs[r * cols + c].id,
+                                                      close: true,
+                                                      openLaunchpad: false,
+                                                      openServer: null,
+                                                      openLocal: false,
+                                                    ),
+                                                  ),
+                                            )
+                                          : const SizedBox.shrink(),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
@@ -195,154 +200,236 @@ final class _LiveDeckCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final hairline = Hairline.color(context);
     final group = tab.data;
-    final pane = group.focusedPane;
-    final liveColor = group.isLive ? _okColor(scheme) : scheme.error;
-    final preview =
-        pane.tailPreview ?? pane.publicDetail ?? pane.titleSignals.workingDir;
-    final protoLabel = group.isMultiPane
-        ? '${pane.protocolLabel} ×${group.paneCount}'
-        : pane.protocolLabel;
+    return ListenBuilder(
+      listenable: group.revision,
+      builder: () {
+        final pane = group.focusedPane;
+        return ListenBuilder(
+          listenable: Listenable.merge([pane.lifecycle, pane.session]),
+          builder: () {
+            final session = pane.session.value;
+            return _TerminalOutputObserver(
+              terminal: session?.terminal,
+              builder: () => ListenBuilder(
+                listenable: Listenable.merge([?session?.status]),
+                builder: () {
+                  final liveColor =
+                      group.isLive ? _okColor(scheme) : scheme.error;
+                  final preview =
+                      pane.tailPreview ??
+                      pane.publicDetail ??
+                      pane.titleSignals.workingDir;
+                  final protoLabel = group.isMultiPane
+                      ? '${pane.protocolLabel} ×${group.paneCount}'
+                      : pane.protocolLabel;
+                  final headline = session?.status.headline;
+                  final statusColor =
+                      headline != null && headline.state != ProgramState.idle
+                      ? headline.colorIn(scheme)
+                      : null;
 
-    return Material(
-      key: ValueKey('deck-card-${tab.id}'),
-      color: selected
-          ? scheme.primary.withValues(alpha: 0.1)
-          : scheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(
-        borderRadius: CardX.borderRadius,
-        side: BorderSide(
-          color: selected ? scheme.primary : hairline,
-          width: selected ? 1.5 : Hairline.thickness,
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 8, 4, 9),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  TerminalStatusDot(
-                    pane.session,
-                    ringed: false,
-                    idle: SideMarkDot(color: liveColor, ringed: false),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      group.displayTitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
+                  return Material(
+                    key: ValueKey('deck-card-${tab.id}'),
+                    color: selected
+                        ? scheme.primary.withValues(alpha: 0.1)
+                        : scheme.surfaceContainerLow,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: CardX.borderRadius,
+                      side: BorderSide(
+                        color: selected ? scheme.primary : hairline,
+                        width: selected ? 1.5 : Hairline.thickness,
                       ),
                     ),
-                  ),
-                  Btn.icon(
-                    key: ValueKey('deck-close-${tab.id}'),
-                    icon: Icon(
-                      Icons.close,
-                      size: 15,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                    text: libL10n.close,
-                    onTap: onClose,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 5),
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerLowest,
-                    borderRadius: BorderRadius.circular(7),
-                    border: Border.all(
-                      color: hairline,
-                      width: Hairline.thickness,
-                    ),
-                  ),
-                  child: SizedBox(
-                    height: 38,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 5,
-                      ),
-                      child: Align(
-                        alignment: AlignmentDirectional.topStart,
-                        child: Text(
-                          preview ?? '—',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 10,
-                            height: 1.35,
-                            color: scheme.onSurfaceVariant,
-                          ),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: onTap,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 7, 4, 10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              children: [
+                                TerminalStatusDot(
+                                  pane.session,
+                                  ringed: false,
+                                  idle: SideMarkDot(
+                                    color: liveColor,
+                                    ringed: false,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          group.displayTitle,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 5),
+                                      _ProtoPill(
+                                        label: protoLabel,
+                                        color: pane.protocolColor(scheme),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Btn.icon(
+                                  key: ValueKey('deck-close-${tab.id}'),
+                                  icon: Icon(
+                                    Icons.close,
+                                    size: 15,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                  text: libL10n.close,
+                                  onTap: onClose,
+                                ),
+                              ],
+                            ),
+                            if (statusColor != null && headline != null) ...[
+                              const SizedBox(height: 3),
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: Text(
+                                  headline.describe(),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: UIs.text11Grey.copyWith(
+                                    color: statusColor,
+                                    fontWeight: FontWeight.w600,
+                                    height: 1.2,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 5),
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: scheme.surfaceContainerLowest,
+                                    borderRadius: BorderRadius.circular(7),
+                                    border: Border.all(
+                                      color: hairline,
+                                      width: Hairline.thickness,
+                                    ),
+                                  ),
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      minHeight: 66,
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 5,
+                                      ),
+                                      child: Align(
+                                        alignment:
+                                            AlignmentDirectional.topStart,
+                                        child: Text(
+                                          preview ?? '—',
+                                          maxLines: 5,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontFamily: 'monospace',
+                                            fontSize: 10,
+                                            height: 1.38,
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
-              const SizedBox(height: 6),
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: Row(
-                  children: [
-                    _ProtoPill(
-                      label: protoLabel,
-                      color: pane.protocolColor(scheme),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        pane.publicDetail ?? '',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.end,
-                        style: UIs.text11Grey,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+            );
+          },
+        );
+      },
     );
   }
+}
+
+/// Bridges `xterm_plus`'s [Terminal] (`Observable`) notifications into Flutter
+/// rebuilds so live session previews refresh while the Deck sheet stays open.
+final class _TerminalOutputObserver extends StatefulWidget {
+  const _TerminalOutputObserver({
+    required this.terminal,
+    required this.builder,
+  });
+
+  final Terminal? terminal;
+  final Widget Function() builder;
+
+  @override
+  State<_TerminalOutputObserver> createState() =>
+      _TerminalOutputObserverState();
+}
+
+final class _TerminalOutputObserverState extends State<_TerminalOutputObserver> {
+  @override
+  void initState() {
+    super.initState();
+    widget.terminal?.addListener(_onChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _TerminalOutputObserver oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.terminal, widget.terminal)) {
+      oldWidget.terminal?.removeListener(_onChanged);
+      widget.terminal?.addListener(_onChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.terminal?.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder();
 }
 
 final class _DeckQuickChip extends StatelessWidget {
   const _DeckQuickChip({
     required this.label,
     required this.onTap,
-    this.primary = false,
   });
 
   final String label;
   final VoidCallback onTap;
-  final bool primary;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final hairline = Hairline.color(context);
     return Material(
-      color: primary ? scheme.primaryContainer : scheme.surfaceContainerLow,
+      color: scheme.surfaceContainerLow,
       shape: StadiumBorder(
-        side: primary
-            ? BorderSide.none
-            : BorderSide(color: hairline, width: Hairline.thickness),
+        side: BorderSide(color: hairline, width: Hairline.thickness),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -355,9 +442,7 @@ final class _DeckQuickChip extends StatelessWidget {
               Icon(
                 Icons.add,
                 size: 13,
-                color: primary
-                    ? scheme.onPrimaryContainer
-                    : scheme.onSurfaceVariant,
+                color: scheme.onSurfaceVariant,
               ),
               const SizedBox(width: 4),
               Text(
@@ -365,7 +450,7 @@ final class _DeckQuickChip extends StatelessWidget {
                 maxLines: 1,
                 style: UIs.text12.copyWith(
                   fontWeight: FontWeight.w500,
-                  color: primary ? scheme.onPrimaryContainer : scheme.onSurface,
+                  color: scheme.onSurface,
                 ),
               ),
             ],

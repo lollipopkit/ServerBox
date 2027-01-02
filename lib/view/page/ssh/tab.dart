@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:fl_lib/fl_lib.dart';
 import 'package:fl_tty/fl_tty.dart';
@@ -35,8 +37,8 @@ import 'package:server_box/view/page/setting/app_page.dart';
 import 'package:server_box/view/page/ssh/page/page.dart';
 import 'package:server_box/view/page/ssh/present_server.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_header.dart';
+import 'package:server_box/view/page/ssh/widget/terminal_overlay_scope.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_status_dot.dart';
-import 'package:server_box/view/page/ssh/widget/terminal_title_format_sheet.dart';
 import 'package:server_box/view/widget/dist_icon.dart';
 import 'package:server_box/view/widget/group_title.dart';
 import 'package:server_box/view/widget/pane_settings.dart';
@@ -48,6 +50,7 @@ import 'package:server_box/view/widget/snippet_picker.dart';
 import 'package:server_box/view/widget/status/server_side_tile.dart';
 import 'package:server_box/view/widget/tag_manager_sheet.dart';
 import 'package:server_box/view/widget/terminal_look_scope.dart';
+import 'package:xterm_plus/core.dart' show ProgramState, Terminal;
 
 part 'tab_model.dart';
 part 'tab_split_area.dart';
@@ -84,6 +87,7 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
   late final ValueNotifier<TerminalSession?> _floating;
 
   int _paneSeq = 0;
+  bool _allowTabViewAutoFocus = true;
 
   @override
   bool get wantKeepAlive => true;
@@ -156,13 +160,58 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
           ?.findAncestorWidgetOfExactType<EditableText>() !=
       null;
 
-  void _focusActivePane() {
+  void _focusActivePane({String? expectTabId, String? expectPaneId}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _sessions.current?.data.focusedPane.pageKey.currentState?.focusTerminal(
+      final current = _sessions.current;
+      if (current == null) return;
+      if (expectTabId != null && current.id != expectTabId) return;
+      if (expectPaneId != null && current.data.focusedPaneId != expectPaneId) {
+        return;
+      }
+      current.data.focusedPane.pageKey.currentState?.focusTerminal(
         keyboard: false,
       );
     });
+  }
+
+  /// Switches to tab [index]:
+  /// - Moving to Launchpad (`index == 0`) drops terminal focus immediately so
+  ///   hidden terminals never keep the mobile soft keyboard open or capture keys.
+  /// - Moving between live sessions preserves the user's current focus/IME
+  ///   state (handing focus directly to the incoming terminal in the same frame
+  ///   without bouncing through `tab.focus`, or keeping the keyboard hidden if
+  ///   the user had dismissed it).
+  void _selectSessionTab(int index, {bool forceFocus = false}) {
+    final prevIndex = _sessions.index;
+    final hadFocus =
+        _sessions.current?.data.focusedPane.focusNode.hasFocus ?? false;
+    if (index <= 0) {
+      _allowTabViewAutoFocus = false;
+      _sessions.select(index);
+      _sessions.syncVisibility();
+      FocusManager.instance.primaryFocus?.unfocus();
+      unawaited(SystemChannels.textInput.invokeMethod<void>('TextInput.hide'));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _sessions.index == 0) {
+          FocusManager.instance.primaryFocus?.unfocus();
+          unawaited(
+            SystemChannels.textInput.invokeMethod<void>('TextInput.hide'),
+          );
+        }
+      });
+      return;
+    }
+
+    final fromLaunchpad = prevIndex <= 0;
+    _allowTabViewAutoFocus = forceFocus || fromLaunchpad;
+    _sessions.select(index);
+    if (!hadFocus) return;
+    _sessions.syncVisibility();
+    final target = _sessions.current?.data.focusedPane;
+    if (target != null && target.focusNode.context != null) {
+      target.focusNode.requestFocus();
+    }
   }
 
   /// Closes any terminal panes running in a Linux rootfs that has been deleted.
@@ -265,35 +314,47 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
           onRootfsRemove: _removeRootfs,
           onEdit: (spi) =>
               ServerEditPage.route.go(context, args: ServerEditArgs(spi)),
-          onSelectSession: _sessions.select,
+          onSelectSession: _selectSessionTab,
           onJumpToServer: _jumpToServer,
           onCloseSessionId: _confirmCloseById,
         );
 
         final tabsView = SessionTabsView<_SshTabGroup>(
           controller: _sessions,
-          mayFocus: () => mounted && context.isOnScreen,
+          // Keep page transition single-frame so focus hands off directly
+          // between terminals without a multi-frame gap that collapses the
+          // mobile soft keyboard (must stay > Duration.zero for animateToPage).
+          duration: const Duration(milliseconds: 1),
+          mayFocus: () =>
+              mounted &&
+              context.isOnScreen &&
+              _allowTabViewAutoFocus &&
+              !(_sessions.current?.data.focusedPane.focusNode.hasFocus ??
+                  false),
           leading: launchpad,
-          builder: (_, tab) => _TermSplitArea(
-            group: tab.data,
-            tabFocus: tab.focus,
-            wide: wide,
-            onFocusPane: (paneId) {
-              tab.data.focusPane(paneId);
-              _syncBroadcastMirror();
-            },
-            onClosePane: (paneId) => _confirmClosePane(tab.id, paneId),
-            onToggleMaximize: (paneId) {
-              tab.data.toggleMaximize(paneId);
-              _syncBroadcastMirror();
-              _focusActivePane();
-            },
-            onSetRatio: tab.data.setRatio,
-            onToggleBroadcast: _toggleBroadcast,
-            onTogglePaneBroadcast: (paneId) {
-              tab.data.togglePaneBroadcast(paneId);
-              _syncBroadcastMirror();
-            },
+          builder: (_, tab) => ExcludeFocus(
+            excluding: _sessions.index == 0,
+            child: _TermSplitArea(
+              group: tab.data,
+              tabFocus: tab.focus,
+              wide: wide,
+              onFocusPane: (paneId) {
+                tab.data.focusPane(paneId);
+                _syncBroadcastMirror();
+              },
+              onClosePane: (paneId) => _confirmClosePane(tab.id, paneId),
+              onToggleMaximize: (paneId) {
+                tab.data.toggleMaximize(paneId);
+                _syncBroadcastMirror();
+                _focusActivePane();
+              },
+              onSetRatio: tab.data.setRatio,
+              onToggleBroadcast: _toggleBroadcast,
+              onTogglePaneBroadcast: (paneId) {
+                tab.data.togglePaneBroadcast(paneId);
+                _syncBroadcastMirror();
+              },
+            ),
           ),
         );
 
@@ -306,8 +367,8 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
             railCollapsed: _railCollapsedListenable,
             onToggleRail: () =>
                 PaneSettings.saveCollapsed(!_railCollapsedListenable.value),
-            onSelectTab: _sessions.select,
-            onOpenLaunchpad: () => _sessions.select(0),
+            onSelectTab: _selectSessionTab,
+            onOpenLaunchpad: () => _selectSessionTab(0),
             onCloseTabId: _confirmCloseById,
             onQuickSwitch: _openQuickSwitcher,
             onSplitRight: () => _pickAndSplit(WsAxis.row),
@@ -331,14 +392,15 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
         } else if (_sessions.index > 0) {
           appBar = _PhoneSessionHeader(
             sessions: _sessions,
+            onSelectTab: _selectSessionTab,
             onTapPill: _showLiveSessionDeck,
             onSwipePrev: () {
               final idx = _sessions.index;
-              if (idx > 1) _sessions.select(idx - 1);
+              if (idx > 1) _selectSessionTab(idx - 1);
             },
             onSwipeNext: () {
               final idx = _sessions.index;
-              if (idx < _sessions.tabs.length) _sessions.select(idx + 1);
+              if (idx < _sessions.tabs.length) _selectSessionTab(idx + 1);
             },
             onCyclePane: () {
               _sessions.current?.data.cycleFocusedPane();
@@ -364,55 +426,84 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
           appBar = _narrowLaunchpadBar;
         }
 
-        // Keep `_TerminalSideLayout` directly as `Scaffold.body` and keep
-        // `tabsView` at a fixed keyed `Expanded` slot across wide/narrow and
-        // Launchpad transitions so live `SSHPageState` instances are never
-        // unmounted.
+        final narrowLive = !wide && _sessions.index > 0;
+        final topSafe = MediaQuery.paddingOf(context).top;
+        final topBarLayoutInset = narrowLive
+            ? 0.0
+            : topSafe + appBar.preferredSize.height;
+
+        // Place the header in a fixed `Stack` overlay instead of toggling
+        // `Scaffold.extendBodyBehindAppBar` (which swaps `Scaffold`'s internal
+        // `MediaQuery.removePadding` wrapper and would unmount live `SSHPage`
+        // instances across wide/narrow breakpoint transitions).
         return Scaffold(
-          appBar: appBar,
-          body: PaneSettings.listenAll(
-            (width, collapsed) => _TerminalSideLayout(
-              showSide: showSide,
-              collapsed: collapsed,
-              listWidth: width,
-              onListWidthChanged: PaneSettings.saveWidth,
-              onCollapsedChanged: PaneSettings.saveCollapsed,
-              sideBuilder: (_) => _SideBar(
-                sessions: _sessions,
-                sortVersion: _pickerVersion,
-                search: _search,
-                tag: _tag,
-                sortAction: _sortAction,
-                onOpen: _openServer,
-                onSplitServer: (spi) =>
-                    _splitWithSource(ServerSource(spi), WsAxis.row),
-                onSplitServerDown: (spi) =>
-                    _splitWithSource(ServerSource(spi), WsAxis.col),
-                onSplitTab: (tabId, spi) => _splitWithSource(
-                  ServerSource(spi),
-                  WsAxis.row,
-                  targetTabId: tabId,
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              Padding(
+                padding: EdgeInsets.only(top: topBarLayoutInset),
+                child: MediaQuery.removePadding(
+                  context: context,
+                  removeTop: !narrowLive,
+                  child: _NarrowOverlayScopeBridge(
+                    active: narrowLive,
+                    statusBarInset: topSafe,
+                    group: _sessions.current?.data,
+                    child: PaneSettings.listenAll(
+                      (width, collapsed) => _TerminalSideLayout(
+                        showSide: showSide,
+                        collapsed: collapsed,
+                        listWidth: width,
+                        onListWidthChanged: PaneSettings.saveWidth,
+                        onCollapsedChanged: PaneSettings.saveCollapsed,
+                        sideBuilder: (_) => _SideBar(
+                          sessions: _sessions,
+                          sortVersion: _pickerVersion,
+                          search: _search,
+                          tag: _tag,
+                          sortAction: _sortAction,
+                          onOpen: _openServer,
+                          onSplitServer: (spi) =>
+                              _splitWithSource(ServerSource(spi), WsAxis.row),
+                          onSplitServerDown: (spi) =>
+                              _splitWithSource(ServerSource(spi), WsAxis.col),
+                          onSplitTab: (tabId, spi) => _splitWithSource(
+                            ServerSource(spi),
+                            WsAxis.row,
+                            targetTabId: tabId,
+                          ),
+                          onLocal: () => _open(const LocalSource()),
+                          onSplitLocal: () =>
+                              _splitWithSource(const LocalSource(), WsAxis.row),
+                          onRootfsOpen: _openRootfs,
+                          onRootfsAdd: _addRootfs,
+                          onRootfsRemove: _removeRootfs,
+                          onEdit: (spi) => ServerEditPage.route.go(
+                            context,
+                            args: ServerEditArgs(spi),
+                          ),
+                          onSelect: _selectSessionTab,
+                          onJumpToServer: _jumpToServer,
+                          onCloseId: _confirmCloseById,
+                          onDuplicate: (spi) =>
+                              _openServer(spi, skipAutoTmux: true),
+                          isFloating: _isTabFloating,
+                          onFloatTab: _toggleFloatTab,
+                          onMoveTab: _moveTabToWorkspace,
+                        ),
+                        child: tabsView,
+                      ),
+                    ),
+                  ),
                 ),
-                onLocal: () => _open(const LocalSource()),
-                onSplitLocal: () =>
-                    _splitWithSource(const LocalSource(), WsAxis.row),
-                onRootfsOpen: _openRootfs,
-                onRootfsAdd: _addRootfs,
-                onRootfsRemove: _removeRootfs,
-                onEdit: (spi) => ServerEditPage.route.go(
-                  context,
-                  args: ServerEditArgs(spi),
-                ),
-                onSelect: _sessions.select,
-                onJumpToServer: _jumpToServer,
-                onCloseId: _confirmCloseById,
-                onDuplicate: (spi) => _openServer(spi, skipAutoTmux: true),
-                isFloating: _isTabFloating,
-                onFloatTab: _toggleFloatTab,
-                onMoveTab: _moveTabToWorkspace,
               ),
-              child: tabsView,
-            ),
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: appBar,
+              ),
+            ],
           ),
         );
       },
@@ -445,7 +536,7 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
     );
     if (result == null || !mounted) return;
     if (result.openLaunchpad) {
-      _sessions.select(0);
+      _selectSessionTab(0);
     } else if (result.openLocal) {
       _open(const LocalSource());
     } else if (result.openServer case final spi?) {
@@ -468,6 +559,8 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
     final servers = [for (final id in orderedIds) ?state.servers[id]];
     final snippets = ref.read(snippetProvider).snippets;
     final current = _sessions.current;
+    final originTabId = current?.id;
+    final originPaneId = current?.data.focusedPaneId;
     final canSplit =
         current != null && current.data.paneCount < kMaxTerminalPanesPerTab;
 
@@ -495,7 +588,15 @@ class _SSHTabPageState extends ConsumerState<SSHTabPage>
           _open(const LocalSource());
         }
       case _QuickRunSnippet(:final snippet):
-        unawaited(_runSnippetInCurrent(snippet));
+        if (originTabId != null && originPaneId != null) {
+          unawaited(
+            _runSnippetInTab(
+              snippet,
+              originTabId: originTabId,
+              originPaneId: originPaneId,
+            ),
+          );
+        }
     }
   }
 }
@@ -595,7 +696,7 @@ extension _Sessions on _SSHTabPageState {
       },
     );
     tabId = tab.id;
-    _reveal(tabId);
+    _reveal(tabId, forceFocus: true);
     _syncBroadcastMirror();
     _focusActivePane();
   }
@@ -723,9 +824,8 @@ extension _Sessions on _SSHTabPageState {
     if (loc == null) return;
     final tab = _sessions.tabs.elementAtOrNull(loc.index - 1);
     tab?.data.focusPane(loc.paneId);
-    _sessions.select(loc.index);
+    _selectSessionTab(loc.index);
     _syncBroadcastMirror();
-    _focusActivePane();
   }
 
   void _openRootfs(String profileId) =>
@@ -810,10 +910,10 @@ extension _Sessions on _SSHTabPageState {
     }
   }
 
-  void _reveal(String id) {
+  void _reveal(String id, {bool forceFocus = false}) {
     if (!mounted) return;
     final at = _sessions.tabs.indexWhere((tab) => tab.id == id);
-    if (at >= 0) _sessions.select(at + 1);
+    if (at >= 0) _selectSessionTab(at + 1, forceFocus: forceFocus);
   }
 
   void _closeTab(String id) {
@@ -873,6 +973,8 @@ extension _Actions on _SSHTabPageState {
   Future<void> _pickAndRunSnippet() async {
     final current = _sessions.current;
     if (current == null) return;
+    final originTabId = current.id;
+    final originPaneId = current.data.focusedPaneId;
     final broadcasting = current.data.broadcast && current.data.isMultiPane;
     final allowServerMacros = broadcasting
         ? current.data.orderedPanes.any(
@@ -891,29 +993,43 @@ extension _Actions on _SSHTabPageState {
       allowServerMacros: allowServerMacros,
     );
     if (selected == null || !mounted) return;
-    await _runSnippetInCurrent(selected);
+    await _runSnippetInTab(
+      selected,
+      originTabId: originTabId,
+      originPaneId: originPaneId,
+    );
   }
 
-  Future<void> _runSnippetInCurrent(Snippet snippet) async {
-    final current = _sessions.current;
-    if (current == null) return;
-    final broadcasting = current.data.broadcast && current.data.isMultiPane;
+  Future<void> _runSnippetInTab(
+    Snippet snippet, {
+    required String originTabId,
+    required String originPaneId,
+  }) async {
+    final targetTab = _sessions.byId(originTabId);
+    if (targetTab == null) return;
+    final group = targetTab.data;
+    final originPane = group.panes[originPaneId];
+    if (originPane == null) return;
+    final broadcasting = group.broadcast && group.isMultiPane;
     final targets = broadcasting
         ? [
-            for (final p in current.data.orderedPanes)
+            for (final p in group.orderedPanes)
               if (p.broadcastIncluded &&
                   p.isLive &&
                   (!snippet.needsServer || p.spi != null))
                 p,
           ]
-        : [current.data.focusedPane];
+        : [
+            if (!snippet.needsServer || originPane.spi != null) originPane,
+          ];
+    if (targets.isEmpty) return;
 
     await Future.wait([
       for (final pane in targets)
         if (pane.pageKey.currentState case final state?)
           state.runSnippet(snippet, isolateBroadcast: broadcasting),
     ]);
-    _focusActivePane();
+    _focusActivePane(expectTabId: originTabId, expectPaneId: originPaneId);
   }
 
   List<ContextMenuAction> _sessionOverflowMenu(
@@ -932,12 +1048,6 @@ extension _Actions on _SSHTabPageState {
     final canSplit = group.paneCount < kMaxTerminalPanesPerTab;
 
     return [
-      if (!wide)
-        ContextMenuAction(
-          icon: Icons.add,
-          text: libL10n.select,
-          onTap: () => _sessions.select(0),
-        ),
       if (args.canReconnect)
         ContextMenuAction(
           icon: Icons.refresh,
@@ -950,67 +1060,34 @@ extension _Actions on _SSHTabPageState {
           text: 'tmux',
           onTap: () => pane.pageKey.currentState?.showTmuxSwitcher(),
         ),
-      if (!wide || compactTools) ...[
-        ContextMenuAction(
-          icon: Icons.code,
-          text: libL10n.snippet,
-          onTap: _pickAndRunSnippet,
-        ),
-        if (!wide)
-          ContextMenuAction(
-            icon: Icons.search,
-            text: l10n.workspaceQuickOpen,
-            onTap: _openQuickSwitcher,
-          ),
-        if (canSplit && !wide)
-          ContextMenuAction(
-            icon: Icons.vertical_split_outlined,
-            text: l10n.workspaceSplitRight,
-            onTap: () => _pickAndSplit(WsAxis.row),
-          ),
-        if (canSplit && compactTools)
+      if (wide && compactTools) ...[
+        if (canSplit)
           ContextMenuAction(
             icon: Icons.horizontal_split_outlined,
             text: l10n.workspaceSplitDown,
             onTap: () => _pickAndSplit(WsAxis.col),
           ),
-        if (!wide && group.isMultiPane)
-          ContextMenuAction(
-            icon: Icons.podcasts,
-            text: group.broadcast
-                ? l10n.workspaceSyncOff
-                : l10n.workspaceSyncOn,
-            onTap: _toggleBroadcast,
-          ),
+        ContextMenuAction(
+          icon: Icons.code,
+          text: libL10n.snippet,
+          onTap: _pickAndRunSnippet,
+        ),
+      ],
+      if (!wide || compactTools)
         ContextMenuAction(
           icon: Icons.monitor_heart_outlined,
           text: l10n.termMetricsBar,
           onTap: _toggleMetricsBar,
         ),
-      ],
-      if (spi != null)
+      if (!wide && group.isMultiPane)
         ContextMenuAction(
-          icon: Icons.add,
-          text: l10n.termNewShellHere,
-          onTap: () => _openServer(spi, skipAutoTmux: true),
+          icon: Icons.podcasts,
+          text: group.broadcast
+              ? l10n.workspaceSyncOff
+              : l10n.workspaceSyncOn,
+          onTap: _toggleBroadcast,
         ),
       if (includeTextView) _textViewMenuItemFor(pane),
-      ContextMenuAction(
-        icon: Icons.title,
-        text: l10n.termTitleFormat,
-        onTap: () {
-          final signals = pane.titleSignals;
-          showTerminalTitleFormatSheet(
-            context,
-            sampleServer: pane.name,
-            sampleProto: pane.protocolLabel,
-            sampleDir: signals.workingDir,
-            sampleUser: signals.userName,
-            sampleBin: signals.binaryName,
-            sampleOscTitle: signals.oscTitle,
-          );
-        },
-      ),
       ContextMenuAction(
         icon: _isTabFloating(tab)
             ? Icons.picture_in_picture_alt

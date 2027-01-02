@@ -104,9 +104,12 @@ class SnippetPickerList extends StatelessWidget {
         bindings: {
           if (searchController.text.isNotEmpty)
             const SingleActivator(LogicalKeyboardKey.escape): _clearSearch,
-          if (snippets.isNotEmpty)
+          if (snippets.isNotEmpty) ...{
             const SingleActivator(LogicalKeyboardKey.enter): () =>
                 onSelect(snippets.first),
+            const SingleActivator(LogicalKeyboardKey.numpadEnter): () =>
+                onSelect(snippets.first),
+          },
         },
         child: SearchPill(
           controller: searchController,

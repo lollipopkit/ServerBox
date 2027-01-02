@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -28,6 +29,8 @@ import 'package:server_box/view/page/setting/app_page.dart';
 import 'package:server_box/view/page/ssh/page/page.dart';
 import 'package:server_box/view/page/ssh/tab.dart';
 import 'package:server_box/view/page/ssh/widget/terminal_header.dart';
+import 'package:server_box/view/page/ssh/widget/terminal_title_format_sheet.dart';
+import 'package:server_box/view/page/ssh/widget/virtual_key_metrics.dart';
 import 'package:xterm_plus/core.dart';
 import 'package:xterm_plus/ui.dart';
 
@@ -220,7 +223,7 @@ void main() {
       await openOnPhone(tester);
       expect(find.byTooltip(l10n.termTextView), findsNothing);
 
-      await tester.tap(find.byType(ContextMenuButton));
+      await tester.tap(find.byTooltip(libL10n.more));
       for (var i = 0; i < 5; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
@@ -285,12 +288,19 @@ void main() {
         expect(find.text('SSH'), findsAtLeastNWidgets(1));
         expect(find.byTooltip(l10n.termLiveSessions(1)), findsOneWidget);
 
-        // Wide header overflow menu exposes "New shell here".
+        // Wide header overflow menu omits redundant "New shell here".
         await tester.tap(find.byType(ContextMenuButton));
         await settleFrames(tester, 8);
-        expect(find.text(l10n.termNewShellHere), findsOneWidget);
+        expect(find.text(l10n.termNewShellHere), findsNothing);
+        expect(find.text(libL10n.setting), findsOneWidget);
+        await tester.tapAt(const Offset(10, 10));
+        await settleFrames(tester, 6);
 
-        await tester.tap(find.text(l10n.termNewShellHere));
+        // Opening a second shell on the same server increments its live count.
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(SSHTabPage)),
+        );
+        container.read(terminalRequestsProvider.notifier).add(web);
         await settleFrames(tester);
 
         // Same server now has 2 live sessions.
@@ -425,7 +435,8 @@ void main() {
         firstState.terminal.write('edge-1 ready\r\n');
         await settleFrames(tester, 4);
 
-        // Open second session: Session Pill count updates to 2.
+        // Open second session: both active edge-2 and sibling edge-1 render
+        // side by side beside the downward sessions indicator.
         container.read(terminalRequestsProvider.notifier).add(db);
         await settleFrames(tester);
         expect(
@@ -436,9 +447,10 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.descendant(of: pillFinder, matching: find.text('2')),
+          find.byKey(const ValueKey('phone-sessions-indicator')),
           findsOneWidget,
         );
+        expect(find.text('edge-1'), findsOneWidget);
 
         // Tap Session Pill title to open Live Session Deck sheet with both
         // session cards and live terminal tail preview.
@@ -1227,11 +1239,20 @@ void main() {
           findsOneWidget,
         );
 
-        // Overflow menu opens the title format customizer sheet.
-        await tester.tap(find.byType(ContextMenuButton));
+        // Overflow menu stays lean (redundant actions removed; title format
+        // lives in terminal settings).
+        await tester.tap(find.byTooltip(libL10n.more));
         await settleFrames(tester, 8);
-        expect(find.text(l10n.termTitleFormat), findsOneWidget);
-        await tester.tap(find.text(l10n.termTitleFormat));
+        expect(find.text(l10n.termTitleFormat), findsNothing);
+        expect(find.text(l10n.termNewShellHere), findsNothing);
+        expect(find.text(l10n.workspaceQuickOpen), findsNothing);
+        expect(find.text(libL10n.select), findsNothing);
+        await tester.tapAt(const Offset(10, 10));
+        await settleFrames(tester, 6);
+
+        // Title format customizer sheet still works directly from settings.
+        final ctx = tester.element(find.byType(SSHTabPage));
+        unawaited(showTerminalTitleFormatSheet(ctx, sampleServer: 'pve'));
         await settleFrames(tester, 8);
         expect(find.text(l10n.termTitleFormatPresets), findsOneWidget);
         expect(tester.takeException(), isNull);
@@ -1320,7 +1341,7 @@ void main() {
 
         // Close alpha via overflow menu: must close alpha without throwing
         // use-after-dispose while keeping beta open and active.
-        await tester.tap(find.byType(ContextMenuButton));
+        await tester.tap(find.byTooltip(libL10n.more));
         await settleFrames(tester, 8);
         await tester.tap(find.text(libL10n.close));
         await settleFrames(tester, 8);
@@ -1574,6 +1595,256 @@ void main() {
             connect: () => throw UnimplementedError(),
           ),
         );
+      },
+    );
+
+    testWidgets(
+      'narrow floating island fills full height in shell, shrinks below island on AltBuffer, and pulls top lines down',
+      (tester) async {
+        Stores.setting.sshTermHelpShown.put(true);
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final srv = seedSshServer(
+          id: 'srv-alt-1',
+          name: 'pve',
+          host: '10.8.0.1',
+          user: 'sbm',
+        );
+        final shell = FakeShellSession();
+        final session = TerminalSession(source: ServerSource(srv))
+          ..bindForeground(shell);
+
+        await pump(tester, size: const Size(390, 800));
+        // Simulate a phone status bar so we also cover transparent status-bar
+        // bleed and full statusBar + island reveal/shrink distances.
+        tester.view.padding = const FakeViewPadding(top: 44);
+        addTearDown(tester.view.resetPadding);
+        await settleFrames(tester, 4);
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(SSHTabPage)),
+        );
+        container.read(terminalRequestsProvider.notifier).add(
+              srv,
+              session: session,
+            );
+        await settleFrames(tester);
+
+        final term = session.terminal;
+
+        double terminalTop() => tester.getTopLeft(find.byType(TerminalView)).dy;
+        double terminalHeight() => tester.getSize(find.byType(TerminalView)).height;
+
+        // Fill scrollback so the terminal releases initial short-shell reveal
+        // and extends full-height behind both the transparent status bar and
+        // the frosted floating islands.
+        for (var i = 0; i < 60; i++) {
+          term.write('line $i\r\n');
+        }
+        await settleFrames(tester, 12);
+        final normalHeight = terminalHeight();
+        expect(terminalTop(), lessThan(16));
+
+        // Enter fullscreen TUI (`htop` / `vim` via CSI ? 1049 h): viewport
+        // shrinks cleanly below the status bar + top floating island.
+        term.write('\x1b[?1049h');
+        await settleFrames(tester, 12);
+        expect(term.isUsingAltBuffer, isTrue);
+        final altTop = terminalTop();
+        final altHeight = terminalHeight();
+        expect(altTop, greaterThanOrEqualTo(44 + 46));
+        expect(altHeight, lessThan(normalHeight - 80));
+
+        // Exit fullscreen TUI (CSI ? 1049 l): terminal expands back behind glass.
+        term.write('\x1b[?1049l');
+        await settleFrames(tester, 12);
+        expect(term.isUsingAltBuffer, isFalse);
+        expect(terminalHeight(), closeTo(normalHeight, 2));
+
+        // Scroll all the way to the top of scrollback, then pull down manually
+        // to reveal line 1 cleanly below the status bar + floating island
+        // without resizing the PTY.
+        final center = tester.getCenter(find.byType(TerminalView));
+        for (var i = 0; i < 6; i++) {
+          await tester.dragFrom(center, const Offset(0, 260));
+          await settleFrames(tester, 4);
+        }
+        expect(terminalTop(), greaterThanOrEqualTo(44 + 46));
+        expect(terminalHeight(), closeTo(normalHeight, 2));
+
+        // Pushing back up returns the terminal cleanly behind the glass island.
+        await tester.dragFrom(center, const Offset(0, -160));
+        await settleFrames(tester, 10);
+        expect(terminalTop(), lessThan(16));
+
+        await closeAll(tester);
+      },
+    );
+
+    testWidgets(
+      'virtual key metrics and terminal style track terminal font size updates',
+      (tester) async {
+        final small = VirtKeyMetrics.fromFontSize(10.0);
+        final medium = VirtKeyMetrics.fromFontSize(13.0);
+        final large = VirtKeyMetrics.fromFontSize(18.0);
+        final tiny = VirtKeyMetrics.fromFontSize(6.0);
+        final huge = VirtKeyMetrics.fromFontSize(64.0);
+
+        expect(small.fontSize, closeTo(10.0, 0.01));
+        expect(medium.fontSize, closeTo(13.0, 0.01));
+        expect(large.fontSize, closeTo(18.0, 0.01));
+        expect(tiny.fontSize, closeTo(8.5, 0.01));
+        expect(huge.fontSize, closeTo(22.0, 0.01));
+
+        expect(large.rowHeight, greaterThan(medium.rowHeight));
+        expect(medium.rowHeight, greaterThan(small.rowHeight));
+        expect(large.iconSize, greaterThan(small.iconSize));
+        expect(
+          large.outerPadding.vertical,
+          greaterThan(small.outerPadding.vertical),
+        );
+        expect(
+          large.outerPadding.horizontal,
+          greaterThan(small.outerPadding.horizontal),
+        );
+        expect(
+          large.totalHeight(visibleRows: 2, pageCount: 2),
+          greaterThan(small.totalHeight(visibleRows: 2, pageCount: 2)),
+        );
+
+        Stores.setting.sshTermHelpShown.put(true);
+        Stores.setting.termFontSize.put(10.0);
+        addTearDown(() => Stores.setting.termFontSize.put(13.0));
+
+        final srv = seedSshServer(
+          id: 'srv-vkey-scale',
+          name: 'pve',
+          host: '10.9.0.1',
+          user: 'sbm',
+        );
+        final shell = FakeShellSession();
+        final session = TerminalSession(source: ServerSource(srv))
+          ..bindForeground(shell);
+
+        await pump(tester, size: const Size(390, 800));
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(SSHTabPage)),
+        );
+        container.read(terminalRequestsProvider.notifier).add(
+              srv,
+              session: session,
+            );
+        await settleFrames(tester);
+
+        TerminalView termView() =>
+            tester.widget<TerminalView>(find.byType(TerminalView));
+        expect(termView().textStyle.fontSize, closeTo(10.0, 0.01));
+
+        Stores.setting.termFontSize.put(18.0);
+        await settleFrames(tester, 8);
+        expect(termView().textStyle.fontSize, closeTo(18.0, 0.01));
+        expect(tester.takeException(), isNull);
+
+        await closeAll(tester);
+      },
+    );
+
+    testWidgets(
+      'narrow active-rich bar shows multiple sessions, +N overflow indicator with hidden alert dot, direct sibling switch, and OSC sub-pill',
+      (tester) async {
+        Stores.setting.sshTermHelpShown.put(true);
+        final servers = [
+          seedSshServer(id: 'ms-1', name: 'pve', host: '10.10.0.1', user: 'ops'),
+          seedSshServer(id: 'ms-2', name: 'gpu01', host: '10.10.0.2', user: 'ops'),
+          seedSshServer(id: 'ms-3', name: 'router', host: '10.10.0.3', user: 'ops'),
+          seedSshServer(id: 'ms-4', name: 'lkd', host: '10.10.0.4', user: 'ops'),
+        ];
+        final sessions = [
+          for (final s in servers)
+            TerminalSession(source: ServerSource(s))
+              ..bindForeground(FakeShellSession()),
+        ];
+
+        await pump(tester, size: const Size(390, 800));
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(SSHTabPage)),
+        );
+        for (var i = 0; i < servers.length; i++) {
+          container.read(terminalRequestsProvider.notifier).add(
+                servers[i],
+                session: sessions[i],
+              );
+        }
+        await settleFrames(tester);
+
+        // At 390px with 4 sessions, active `lkd` + 1 sibling (`pve`) are shown
+        // directly alongside the `+2` downward indicator.
+        final indicator = find.byKey(const ValueKey('phone-sessions-indicator'));
+        expect(indicator, findsOneWidget);
+        expect(
+          find.descendant(of: indicator, matching: find.text('+2')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(TerminalHeaderTitle),
+            matching: find.text('lkd'),
+          ),
+          findsOneWidget,
+        );
+
+        String b64(String v) => base64.encode(utf8.encode(v));
+
+        // A hidden session (`router`) entering OSC 7501 blocked state surfaces
+        // an alert dot on the `+2 ▾` overflow indicator.
+        expect(
+          find.byKey(const ValueKey('phone-hidden-alert-dot')),
+          findsNothing,
+        );
+        sessions[2].status.shell.apply(
+          ProgramStatusReport.parse([
+            'state=blocked:id=sudo:app=sudo:msg=${b64('Waiting for password')}',
+          ])!,
+        );
+        await settleFrames(tester, 6);
+        expect(
+          find.byKey(const ValueKey('phone-hidden-alert-dot')),
+          findsOneWidget,
+        );
+
+        // Tapping the visible sibling chip (`pve`) switches straight to it.
+        await tester.tap(find.text('pve').first);
+        await settleFrames(tester, 8);
+        expect(
+          find.descendant(
+            of: find.byType(TerminalHeaderTitle),
+            matching: find.text('pve'),
+          ),
+          findsOneWidget,
+        );
+
+        // Active session emitting OSC 7501 working renders the frosted sub-pill
+        // below the top bar with progress bar and opens status sheet on tap.
+        expect(
+          find.byKey(const ValueKey('terminal-status-sub-pill')),
+          findsNothing,
+        );
+        sessions[0].status.shell.apply(
+          ProgramStatusReport.parse([
+            'state=working:id=build:app=cargo:progress=68:msg=${b64('Compiling sbm-core')}',
+          ])!,
+        );
+        await settleFrames(tester, 8);
+        expect(
+          find.byKey(const ValueKey('terminal-status-sub-pill')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('terminal-status-progress')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+
+        await closeAll(tester);
       },
     );
   });

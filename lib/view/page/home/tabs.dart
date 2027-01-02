@@ -41,17 +41,20 @@ extension _HomePageTabs on _HomePageState {
           // splitter's own divider is above any app bar that could have
           // spent the inset.
           //
-          // Full screen takes the insets itself, so its black reaches
-          // the window's edges.
+          // Full screen and the terminal tab take the top inset themselves:
+          // fullscreen so its black reaches the window edges, and the terminal
+          // tab so its narrow floating islands sit directly over the terminal
+          // canvas behind a transparent status bar.
           rootBuilder: (_) => Consumer(
             child: _tabs[index].page,
             builder: (_, ref, page) {
               final whole =
                   _tabs[index] == AppTab.server &&
                   ref.watch(serverFullScreenProvider);
+              final ownTopSafe = _tabs[index] == AppTab.ssh;
               return SafeArea(
                 bottom: false,
-                top: !whole,
+                top: !whole && !ownTopSafe,
                 left: !whole,
                 right: !whole,
                 child: page!,

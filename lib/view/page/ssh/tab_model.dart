@@ -35,7 +35,7 @@ final class _SafeValueNotifier<T> extends ValueNotifier<T> {
 
 /// Extracts the last [maxLines] non-empty screen lines for compact previews
 /// inside the narrow Live Session Deck sheet.
-String? terminalTailPreview(TerminalSession? session, {int maxLines = 2}) {
+String? terminalTailPreview(TerminalSession? session, {int maxLines = 5}) {
   if (session == null || session.isClosed) return null;
   final raw = session.screenText;
   if (raw.isEmpty) return null;
@@ -253,6 +253,9 @@ final class _SshTabGroup {
   void focusPane(String paneId) {
     if (!panes.containsKey(paneId) || focusedPaneId == paneId) return;
     focusedPaneId = paneId;
+    if (maximizedPaneId != null && maximizedPaneId != paneId) {
+      maximizedPaneId = null;
+    }
     _syncPaneVisibilities();
     _bump();
   }

@@ -611,7 +611,7 @@ class _SideBar extends StatelessWidget {
                         for (var i = 0; i < tabs.length; i++)
                           _listenPane(
                             tabs[i].data.focusedPane,
-                            key: ValueKey('run-${tabs[i].id}'),
+                            key: ValueKey('run-listen-${tabs[i].id}'),
                             () => _buildRunningRow(
                               context,
                               tab: tabs[i],
