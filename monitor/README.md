@@ -169,4 +169,5 @@ Notes:
   device.
 
 ## License
-`GPL v3. lollipopkit 2023`
+
+`AGPL v3 lollipopkit & all contributors`

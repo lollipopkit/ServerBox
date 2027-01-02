@@ -136,4 +136,5 @@ monitor 服务器不提供 SFTP：Monitor 的文件 API 传输的是文件内容
 - 登录失败按来源地址限流；没有登录过的客户端还共用一个计数。登录成功后设备会得到一个 token，带着它登录的设备单独计数，其他地方的失败不会把它锁住。修改密码会让所有设备 token 失效。
 
 ## 许可证
-`GPL v3. lollipopkit 2023`
+
+`AGPL v3 lollipopkit & 所有贡献者`
