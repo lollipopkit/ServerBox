@@ -167,7 +167,3 @@ Notes:
   the device a token; a device that sends it is throttled on its own, so
   failures elsewhere cannot lock it out. Changing the password forgets every
   device.
-
-## License
-
-`AGPL v3 lollipopkit & all contributors`
