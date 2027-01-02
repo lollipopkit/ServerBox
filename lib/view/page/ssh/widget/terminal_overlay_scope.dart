@@ -274,8 +274,11 @@ final class _TerminalOverlayViewportState extends State<TerminalOverlayViewport>
     }
   }
 
-  bool get _canPullDownToReveal =>
-      _atScrollTop || (_atLiveBottom && _shouldAutoReveal);
+  // Manual downward pull-to-reveal only starts when the scrollable is already
+  // clamped at offset 0 (no scrollback or scrolled to top of history), so
+  // dragging down at live bottom with retained scrollback smoothly scrolls into
+  // history without moving both scroll offset and reveal translation at once.
+  bool get _canPullDownToReveal => _atScrollTop;
 
   bool get _hasSelection => widget.controller?.selection != null;
 

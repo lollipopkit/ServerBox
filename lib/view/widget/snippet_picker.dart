@@ -42,6 +42,25 @@ Future<Snippet?> pickSnippet(
   );
 }
 
+/// Filters [eligible] snippets by [activeTag] and case-insensitive [query]
+/// across name, script, and note.
+List<Snippet> filterSnippets(
+  Iterable<Snippet> eligible, {
+  required String activeTag,
+  required String query,
+}) {
+  final needle = query.trim().toLowerCase();
+  return [
+    for (final s in eligible)
+      if (matchesTagFilter(activeTag, s.tags) &&
+          (needle.isEmpty ||
+              s.name.toLowerCase().contains(needle) ||
+              s.script.toLowerCase().contains(needle) ||
+              (s.note?.toLowerCase().contains(needle) ?? false)))
+        s,
+  ];
+}
+
 /// Reusable search + tag-strip + snippet list body shared by [pickSnippet] and
 /// embedded flows such as `showSnippetFlowSheet`.
 class SnippetPickerList extends StatelessWidget {
@@ -55,6 +74,7 @@ class SnippetPickerList extends StatelessWidget {
     required this.query,
     required this.onQueryChanged,
     required this.onSelect,
+    this.onSubmit,
     this.searchFocusNode,
     this.tagCounts = const {},
     this.totalCount,
@@ -73,6 +93,11 @@ class SnippetPickerList extends StatelessWidget {
   final String query;
   final ValueChanged<String> onQueryChanged;
   final ValueChanged<Snippet> onSelect;
+
+  /// Called with the submitted search text when the user presses Enter inside
+  /// the search field. Callers should recompute matches synchronously from the
+  /// submitted text rather than relying on the previous build's [snippets].
+  final ValueChanged<String>? onSubmit;
   final Map<String, int> tagCounts;
   final int? totalCount;
   final int ungroupedCount;
@@ -112,7 +137,9 @@ class SnippetPickerList extends StatelessWidget {
           compact: compact,
           enableSuggestions: false,
           onChanged: onQueryChanged,
-          onSubmitted: snippets.isEmpty ? null : (_) => onSelect(snippets.first),
+          onSubmitted:
+              onSubmit ??
+              (snippets.isEmpty ? null : (_) => onSelect(snippets.first)),
           onClear: _clearSearch,
         ),
       ),
@@ -412,18 +439,38 @@ final class _SnippetPickerSheetState extends ConsumerState<_SnippetPickerSheet> 
     super.dispose();
   }
 
+  List<Snippet> _eligibleOf(List<Snippet> allRaw) => [
+    for (final s in allRaw)
+      if ((widget.allowServerMacros || !s.needsServer) &&
+          (widget.where?.call(s) ?? true))
+        s,
+  ];
+
+  void _handleSubmit(String submittedText) {
+    final allRaw = ref.read(snippetProvider).snippets;
+    final registry = ref.read(tagRegistryProvider(TagScope.snippet));
+    final eligible = _eligibleOf(allRaw);
+    final summary = TagFilterSummary.of(
+      eligible.map((s) => s.tags),
+      registry: registry,
+    );
+    final activeTag = summary.resolveVisibleTag(_tag);
+    final matches = filterSnippets(
+      eligible,
+      activeTag: activeTag,
+      query: submittedText,
+    );
+    if (matches.isEmpty) return;
+    context.popSheet<Snippet>(matches.first);
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final allRaw = ref.watch(snippetProvider.select((s) => s.snippets));
     final registry = ref.watch(tagRegistryProvider(TagScope.snippet));
 
-    final eligible = <Snippet>[
-      for (final s in allRaw)
-        if ((widget.allowServerMacros || !s.needsServer) &&
-            (widget.where?.call(s) ?? true))
-          s,
-    ];
+    final eligible = _eligibleOf(allRaw);
 
     final summary = TagFilterSummary.of(
       eligible.map((s) => s.tags),
@@ -449,16 +496,11 @@ final class _SnippetPickerSheetState extends ConsumerState<_SnippetPickerSheet> 
       }
     }
 
-    final needle = _query.trim().toLowerCase();
-    final filtered = <Snippet>[
-      for (final s in eligible)
-        if (matchesTagFilter(activeTag, s.tags) &&
-            (needle.isEmpty ||
-                s.name.toLowerCase().contains(needle) ||
-                s.script.toLowerCase().contains(needle) ||
-                (s.note?.toLowerCase().contains(needle) ?? false)))
-          s,
-    ];
+    final filtered = filterSnippets(
+      eligible,
+      activeTag: activeTag,
+      query: _query,
+    );
 
     return Column(
       key: const ValueKey('snippet-picker-sheet'),
@@ -522,6 +564,7 @@ final class _SnippetPickerSheetState extends ConsumerState<_SnippetPickerSheet> 
             query: _query,
             onQueryChanged: (v) => setState(() => _query = v),
             onSelect: (s) => context.popSheet<Snippet>(s),
+            onSubmit: _handleSubmit,
           ),
         ),
       ],

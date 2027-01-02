@@ -261,18 +261,13 @@ final class _SnippetFlowSheetState extends ConsumerState<_SnippetFlowSheet> {
     Toast.success(libL10n.success);
   }
 
-  List<Snippet> get _filteredSnippets {
-    final needle = _query.trim().toLowerCase();
-    return [
-      for (final s in widget.snippets)
-        if ((_tag == TagSwitcher.kDefaultTag ||
-                (s.tags?.contains(_tag) ?? false)) &&
-            (needle.isEmpty ||
-                s.name.toLowerCase().contains(needle) ||
-                s.script.toLowerCase().contains(needle)))
-          s,
-    ];
-  }
+  List<Snippet> _filterForQuery(String query) => filterSnippets(
+    widget.snippets,
+    activeTag: _tag,
+    query: query,
+  );
+
+  List<Snippet> get _filteredSnippets => _filterForQuery(_query);
 
   @override
   Widget build(BuildContext context) {
@@ -524,6 +519,10 @@ final class _SnippetFlowSheetState extends ConsumerState<_SnippetFlowSheet> {
               query: _query,
               onQueryChanged: (v) => setState(() => _query = v),
               onSelect: _prepareConfirm,
+              onSubmit: (submitted) {
+                final matches = _filterForQuery(submitted);
+                if (matches.isNotEmpty) _prepareConfirm(matches.first);
+              },
               horizontalPadding: 13,
               compact: true,
               scrollable: !tight,
