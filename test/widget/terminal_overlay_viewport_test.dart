@@ -428,4 +428,44 @@ void main() {
       expect(currentShiftY(tester), closeTo(0.0, 0.01));
     },
   );
+
+  testWidgets(
+    'coalesced clear-screen followed by multi-line prompt in the same frame still auto-reveals',
+    (tester) async {
+      final terminal = Terminal(maxLines: 1000);
+      final scroll = ScrollController();
+      final controller = TerminalController();
+      final termKey = GlobalKey<TerminalViewState>();
+      final heightNoti = ValueNotifier<double>(600);
+      addTearDown(() {
+        scroll.dispose();
+        controller.dispose();
+        heightNoti.dispose();
+      });
+
+      const totalInset = 100.0;
+      await pumpHarness(
+        tester,
+        terminal: terminal,
+        scroll: scroll,
+        controller: controller,
+        termKey: termKey,
+        heightNoti: heightNoti,
+      );
+
+      for (var i = 0; i < 60; i++) {
+        terminal.write('line $i\r\n');
+      }
+      await tester.pumpAndSettle();
+      expect(currentShiftY(tester), closeTo(0.0, 0.01));
+
+      // Two separate writes before the next frame: clear to row 0, then advance
+      // to row 2 with a multi-line prompt/banner that still fits safely.
+      terminal.write('\x1b[2J\x1b[Hprompt');
+      terminal.write('\r\nsecond\r\nthird');
+      await tester.pumpAndSettle();
+      expect(terminal.buffer.cursorY, 2);
+      expect(currentShiftY(tester), closeTo(totalInset, 0.01));
+    },
+  );
 }

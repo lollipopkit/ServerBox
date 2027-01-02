@@ -301,6 +301,12 @@ final class _TerminalOverlayViewportState extends State<TerminalOverlayViewport>
       }
       return;
     }
+    // Retain a near-top clear-screen signal across coalesced notifications in
+    // the same frame (e.g. `\x1b[2J\x1b[H` followed immediately by a multi-line
+    // prompt) so `_syncAutoReveal` honors it if final safe-row checks still pass.
+    if (!_inAltBuffer && widget.terminal.buffer.cursorY <= 1) {
+      _pendingFullAutoReveal = true;
+    }
     // Defer sync until post-frame so `RenderTerminal.performLayout()` has
     // already reconciled `pos.pixels` via `correctBy(followOffset - offset)`
     // before `_atLiveBottom` compares `pos.pixels` against `followOffset`.
