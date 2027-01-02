@@ -888,7 +888,12 @@ class SSHPageState extends ConsumerState<SSHPage>
   void _followBottom() {
     if (!_terminalScroll.hasClients) return;
     final position = _terminalScroll.position;
-    _terminalScroll.jumpTo(position.maxScrollExtent);
+    if (!position.hasContentDimensions) return;
+    final follow = _termKey.currentState?.laidOutRenderTerminal?.followOffset;
+    final target = follow == null
+        ? position.maxScrollExtent
+        : follow.clamp(position.minScrollExtent, position.maxScrollExtent);
+    _terminalScroll.jumpTo(target);
   }
 
   /// What the tab shows while the terminal is in the floating window.
@@ -1259,6 +1264,7 @@ class SSHPageState extends ConsumerState<SSHPage>
             scrollController: _terminalScroll,
             hasTopBarAbove: hasTmuxBar,
             controller: _terminalController,
+            terminalViewKey: _termKey,
             child: terminalContent,
           ),
         ),
