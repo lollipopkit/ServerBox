@@ -13,6 +13,7 @@ class SearchPill extends StatelessWidget {
     this.autofocus = false,
     this.autocorrect = false,
     this.enableSuggestions,
+    this.onSubmitted,
     this.onClear,
     this.emptyTrailing,
     this.compact = false,
@@ -31,6 +32,9 @@ class SearchPill extends StatelessWidget {
   /// Defaults to [PrefProps.imeSuggestions] (falling back to `true`), matching
   /// `fl_lib`'s [Input].
   final bool? enableSuggestions;
+
+  /// Called when the user submits the search field directly via Enter.
+  final ValueChanged<String>? onSubmitted;
 
   /// Optional custom clear handler; defaults to clearing [controller] and
   /// invoking [onChanged] with `''`.
@@ -80,6 +84,7 @@ class SearchPill extends StatelessWidget {
               enableSuggestions:
                   enableSuggestions ?? PrefProps.imeSuggestions.get() ?? true,
               onChanged: onChanged,
+              onSubmitted: onSubmitted,
               textInputAction: TextInputAction.search,
               style: text,
               strutStyle: StrutStyle.disabled,

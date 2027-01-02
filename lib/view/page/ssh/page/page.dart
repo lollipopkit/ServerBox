@@ -460,6 +460,7 @@ class SSHPageState extends ConsumerState<SSHPage>
   Future<void> runSnippet(
     Snippet snippet, {
     bool isolateBroadcast = false,
+    bool restoreFocus = true,
   }) async {
     final spi = widget.args.spi;
     if (snippet.needsServer && spi == null) return;
@@ -484,7 +485,7 @@ class SSHPageState extends ConsumerState<SSHPage>
       return;
     }
     if (!mounted) return;
-    _focusTerminal();
+    if (restoreFocus) _focusTerminal();
   }
 
   /// Reads out what a key did, while a screen reader is on.

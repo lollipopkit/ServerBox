@@ -524,9 +524,10 @@ Future<_QuickAction?> _showTerminalQuickSwitcherSheet(
             color: Hairline.color(ctx),
           ),
           Flexible(
-            child: ValBuilder<String>(
-              listenable: query,
-              builder: (needle) {
+            child: sessions.listenSessions(
+              () => ValBuilder<String>(
+                listenable: query,
+                builder: (needle) {
                 final current = sessions.current;
                 final activeId = current?.id;
                 final hasServerTarget = current != null &&
@@ -685,6 +686,7 @@ Future<_QuickAction?> _showTerminalQuickSwitcherSheet(
                   ],
                 );
               },
+            ),
             ),
           ),
         ],

@@ -1900,7 +1900,7 @@ final class _TerminalSideLayoutState extends State<_TerminalSideLayout>
 
   void _onDrag(double dx) {
     if (widget.collapsed) return;
-    final unclamped = (_dragWidth ?? _width) + dx;
+    final unclamped = math.min((_dragWidth ?? _width) + dx, _maxWidth);
     _dragWidth = unclamped;
     if (unclamped <
         _TerminalSideLayout._kMinWidth - _TerminalSideLayout._kPushToFold) {

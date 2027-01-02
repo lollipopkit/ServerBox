@@ -436,15 +436,18 @@ extension _SessionTabsGroupX on SessionTabsController<_SshTabGroup> {
     listenable: this,
     builder: () => ListenBuilder(
       listenable: Listenable.merge([
-        for (final tab in tabs) ...[
-          tab.data.revision,
-          for (final pane in tab.data.panes.values) ...[
-            pane.session,
-            pane.lifecycle,
-          ],
-        ],
+        for (final tab in tabs) tab.data.revision,
       ]),
-      builder: builder,
+      builder: () => ListenBuilder(
+        listenable: Listenable.merge([
+          for (final tab in tabs)
+            for (final pane in tab.data.panes.values) ...[
+              pane.session,
+              pane.lifecycle,
+            ],
+        ]),
+        builder: builder,
+      ),
     ),
   );
 }

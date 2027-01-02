@@ -822,9 +822,19 @@ extension _Sessions on _SSHTabPageState {
   void _jumpToServer(String serverId) {
     final loc = _sessions.firstLocationForServer(serverId);
     if (loc == null) return;
+    final hadFocus =
+        _sessions.current?.data.focusedPane.focusNode.hasFocus ?? false;
     final tab = _sessions.tabs.elementAtOrNull(loc.index - 1);
     tab?.data.focusPane(loc.paneId);
     _selectSessionTab(loc.index);
+    if (hadFocus) {
+      final target = _sessions.current?.data.focusedPane;
+      if (target != null &&
+          target.focusNode.context != null &&
+          !target.focusNode.hasFocus) {
+        target.focusNode.requestFocus();
+      }
+    }
     _syncBroadcastMirror();
   }
 
@@ -1027,7 +1037,11 @@ extension _Actions on _SSHTabPageState {
     await Future.wait([
       for (final pane in targets)
         if (pane.pageKey.currentState case final state?)
-          state.runSnippet(snippet, isolateBroadcast: broadcasting),
+          state.runSnippet(
+            snippet,
+            isolateBroadcast: broadcasting,
+            restoreFocus: false,
+          ),
     ]);
     _focusActivePane(expectTabId: originTabId, expectPaneId: originPaneId);
   }

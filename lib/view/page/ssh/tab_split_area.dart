@@ -87,8 +87,14 @@ final class _TermSplitAreaState extends State<_TermSplitArea> {
         listenable: group.revision,
         builder: () {
           final showBroadcastBar = group.broadcast && group.isMultiPane;
+          final overlay = TerminalTopOverlayScope.maybeOf(context);
+          final narrowOverlayTop =
+              showBroadcastBar && overlay != null && overlay.active
+              ? overlay.totalInset
+              : 0.0;
           return Column(
             children: [
+              if (narrowOverlayTop > 0) SizedBox(height: narrowOverlayTop),
               if (showBroadcastBar)
                 _BroadcastBar(
                   group: group,
@@ -96,8 +102,18 @@ final class _TermSplitAreaState extends State<_TermSplitArea> {
                   onStop: widget.onToggleBroadcast,
                 ),
               Expanded(
-                child: LayoutBuilder(
-                  builder: (context, cons) {
+                child: TerminalTopOverlayScope(
+                  statusBarInset: narrowOverlayTop > 0
+                      ? 0
+                      : (overlay?.statusBarInset ?? 0),
+                  islandHeight: narrowOverlayTop > 0
+                      ? 0
+                      : (overlay?.islandHeight ?? 0),
+                  child: MediaQuery.removePadding(
+                    context: context,
+                    removeTop: narrowOverlayTop > 0,
+                    child: LayoutBuilder(
+                      builder: (context, cons) {
                     final full = Offset.zero & cons.biggest;
                     final empty = full.isEmpty;
 
@@ -151,6 +167,8 @@ final class _TermSplitAreaState extends State<_TermSplitArea> {
                       ],
                     );
                   },
+                ),
+                  ),
                 ),
               ),
             ],
@@ -454,7 +472,9 @@ final class _TermSplitSeamState extends State<_TermSplitSeam> {
               },
               onPanUpdate: (d) {
                 if (seam.extent <= 0) return;
-                _ratio += (row ? d.delta.dx : d.delta.dy) / seam.extent;
+                _ratio = WsSplit.clampRatio(
+                  _ratio + (row ? d.delta.dx : d.delta.dy) / seam.extent,
+                );
                 widget.onSetRatio(seam.path, _ratio);
               },
               onPanEnd: (_) => _endDrag(),
