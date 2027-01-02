@@ -777,8 +777,8 @@ jobs:
           scripts/release/winget.sh render "$RUNNER_TEMP/winget"
           scripts/release/winget.sh check "$RUNNER_TEMP/winget"
 
-  # Validates Linux .deb/.rpm/tarball packaging and the Flathub manifest
-  # without running a full Flutter Linux build.
+  # Validates Linux AppImage AppDir, .deb/.rpm/tarball packaging, and the
+  # Flathub manifest without running a full Flutter Linux build.
   linux-packaging:
     name: Linux packaging
     needs: changes
@@ -808,7 +808,7 @@ jobs:
             scripts/release/install-nfpm.sh \
             scripts/release/package-linux-native.sh \
             scripts/release/flathub.sh
-      - name: Smoke-test deb, rpm, and tarball packaging
+      - name: Smoke-test AppImage AppDir, deb, rpm, and tarball packaging
         run: |
           set -euo pipefail
           scripts/release/install-nfpm.sh "$RUNNER_TEMP/nfpm-bin"
@@ -821,10 +821,65 @@ jobs:
             "$RUNNER_TEMP/fake-bundle/data/icudtl.dat"
           ln -s libayatana-appindicator3.so.1.0.0 \
             "$RUNNER_TEMP/fake-bundle/lib/libayatana-appindicator3.so.1"
+          # Stub appimagetool verifies the staged AppDir payload, env vars, and
+          # runtime flag forwarding without needing FUSE in this lightweight CI job.
+          appstream_ver="$(appstreamcli --version | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n 1)"
+          [[ "${appstream_ver%%.*}" -ge 1 ]] || {
+            echo "expected appstreamcli >= 1.0 in CI, got: $appstream_ver" >&2
+            exit 1
+          }
+          touch "$RUNNER_TEMP/fake-runtime"
+          cat > "$RUNNER_TEMP/fake-appimagetool" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          [[ "${ARCH:-}" == "x86_64" ]] || { echo "unexpected ARCH: ${ARCH:-}" >&2; exit 1; }
+          [[ "${VERSION:-}" == "1.0.9999" ]] || { echo "unexpected VERSION: ${VERSION:-}" >&2; exit 1; }
+          [[ "${APPIMAGE_EXTRACT_AND_RUN:-}" == "1" ]] || { echo "unexpected APPIMAGE_EXTRACT_AND_RUN: ${APPIMAGE_EXTRACT_AND_RUN:-}" >&2; exit 1; }
+          [[ "${1:-}" == "--no-appstream" ]] || {
+            echo "missing expected --no-appstream argument" >&2
+            exit 1
+          }
+          [[ "${2:-}" == "--runtime-file" && -f "${3:-}" ]] || {
+            echo "missing expected --runtime-file argument" >&2
+            exit 1
+          }
+          appdir="$4"
+          out="$5"
+          for req in \
+            AppRun \
+            ServerBox \
+            tech.lolli.toolbox.desktop \
+            tech.lolli.toolbox.png \
+            .DirIcon \
+            usr/share/applications/tech.lolli.toolbox.desktop \
+            usr/share/metainfo/tech.lolli.toolbox.metainfo.xml \
+            usr/share/icons/hicolor/512x512/apps/tech.lolli.toolbox.png \
+            usr/share/licenses/tech.lolli.toolbox/LICENSE; do
+            [[ -e "$appdir/$req" ]] || {
+              echo "AppDir missing $req" >&2
+              exit 1
+            }
+          done
+          [[ "$(readlink "$appdir/.DirIcon")" == "tech.lolli.toolbox.png" ]] || {
+            echo ".DirIcon must be a relative symlink to tech.lolli.toolbox.png" >&2
+            exit 1
+          }
+          cmp -s "$appdir/tech.lolli.toolbox.desktop" "$appdir/usr/share/applications/tech.lolli.toolbox.desktop"
+          grep -Fxq "Exec=ServerBox %U" "$appdir/tech.lolli.toolbox.desktop"
+          grep -Fxq "Icon=tech.lolli.toolbox" "$appdir/tech.lolli.toolbox.desktop"
+          grep -Fq 'version="1.0.9999"' "$appdir/usr/share/metainfo/tech.lolli.toolbox.metainfo.xml"
+          "$appdir/AppRun"
+          printf '#!/bin/sh\nexit 0\n' > "$out"
+          EOF
+          chmod 755 "$RUNNER_TEMP/fake-appimagetool"
           PATH="$RUNNER_TEMP/nfpm-bin:$PATH" scripts/release/package-linux-native.sh \
             --bundle "$RUNNER_TEMP/fake-bundle" \
             --version 1.0.9999 \
+            --with-appimage \
+            --appimagetool "$RUNNER_TEMP/fake-appimagetool" \
+            --appimage-runtime "$RUNNER_TEMP/fake-runtime" \
             --out "$RUNNER_TEMP/dist"
+          [[ -x "$RUNNER_TEMP/dist/ServerBox_v1.0.9999_amd64.AppImage" ]]
           # Read whole, not piped: `grep -q` stops at the match and closes the
           # pipe, and under pipefail the listing cut short fails the step.
           contents="$(dpkg-deb --contents "$RUNNER_TEMP/dist/ServerBox_v1.0.9999_amd64.deb")"

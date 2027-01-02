@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 # Package a built Flutter Linux release bundle into:
+#   - <APP_NAME>_v<VERSION>_amd64.AppImage (when --with-appimage is passed)
 #   - <APP_NAME>_v<VERSION>_amd64.deb
 #   - <APP_NAME>_v<VERSION>_x86_64.rpm
 #   - <APP_NAME>_v<VERSION>_linux_amd64.tar.gz (portable bundle + freedesktop
 #     metadata; also consumed as the upstream archive by the Flathub manifest)
+#
+# Always stages and validates a complete freedesktop AppDir (AppRun, standard
+# .desktop, PNG .DirIcon, AppStream metainfo, icons, and LICENSE) so CI catches
+# desktop-file and `appstreamcli validate-tree` issues even without appimagetool.
 #
 # Usage:
 #   scripts/release/package-linux-native.sh \
@@ -12,6 +17,9 @@
 #     --out dist \
 #     [--app-name ServerBox] \
 #     [--release-date YYYY-MM-DD] \
+#     [--with-appimage] \
+#     [--appimagetool /usr/bin/appimagetool] \
+#     [--appimage-runtime /usr/share/appimagetool/runtime-fuse3-x86_64] \
 #     [--skip-nfpm]
 set -euo pipefail
 
@@ -25,18 +33,24 @@ VERSION=""
 OUT_DIR=""
 RELEASE_DATE="$(date -u +%Y-%m-%d)"
 SKIP_NFPM=false
+WITH_APPIMAGE=false
+APPIMAGETOOL="appimagetool"
+APPIMAGE_RUNTIME=""
 
 usage() {
   cat >&2 <<'EOF'
 Usage: package-linux-native.sh --bundle <dir> --version <X.Y.Z> --out <dir> [options]
 
 Options:
-  --bundle <dir>         Path to build/linux/x64/release/bundle
-  --version <X.Y.Z>      Package version without leading "v" (e.g. 1.0.1962)
-  --out <dir>            Output directory for .deb, .rpm, and .tar.gz
-  --app-name <name>      Artifact name prefix (default: ServerBox)
-  --release-date <date>  Release date YYYY-MM-DD for AppStream metainfo (default: today UTC)
-  --skip-nfpm            Only validate metadata and build the .tar.gz archive
+  --bundle <dir>            Path to build/linux/x64/release/bundle
+  --version <X.Y.Z>         Package version without leading "v" (e.g. 1.0.1962)
+  --out <dir>               Output directory for packaged artifacts
+  --app-name <name>         Artifact name prefix (default: ServerBox)
+  --release-date <date>     Release date YYYY-MM-DD for AppStream metainfo (default: today UTC)
+  --with-appimage           Package <APP_NAME>_v<VERSION>_amd64.AppImage from the validated AppDir
+  --appimagetool <path>     appimagetool executable (default: appimagetool from PATH)
+  --appimage-runtime <path> Optional --runtime-file passed to appimagetool
+  --skip-nfpm               Skip .deb/.rpm packaging (still validates metadata, AppDir, builds .tar.gz, and builds AppImage if --with-appimage)
 EOF
   exit 2
 }
@@ -48,6 +62,9 @@ while [[ $# -gt 0 ]]; do
     --out) [[ $# -ge 2 ]] || usage; OUT_DIR="$2"; shift 2 ;;
     --app-name) [[ $# -ge 2 ]] || usage; APP_NAME="$2"; shift 2 ;;
     --release-date) [[ $# -ge 2 ]] || usage; RELEASE_DATE="$2"; shift 2 ;;
+    --with-appimage) WITH_APPIMAGE=true; shift ;;
+    --appimagetool) [[ $# -ge 2 ]] || usage; APPIMAGETOOL="$2"; shift 2 ;;
+    --appimage-runtime) [[ $# -ge 2 ]] || usage; APPIMAGE_RUNTIME="$2"; shift 2 ;;
     --skip-nfpm) SKIP_NFPM=true; shift ;;
     -h|--help) usage ;;
     *) echo "unknown option: $1" >&2; usage ;;
@@ -55,6 +72,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "$BUNDLE_DIR" && -n "$VERSION" && -n "$OUT_DIR" ]] || usage
+[[ "$APP_NAME" =~ ^[A-Za-z0-9._-]+$ ]] || {
+  echo "::error::invalid app name '$APP_NAME' (expected [A-Za-z0-9._-]+)" >&2
+  exit 1
+}
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
   echo "::error::invalid version '$VERSION' (expected X.Y.Z without leading v)" >&2
   exit 1
@@ -180,12 +201,139 @@ with open(dst, "ab") as f:
     f.write(b"\n")
 PY
 
+# AppStream 1.0 schema tags (e.g. `<url type="vcs-browser">`, `<developer>`)
+# require appstreamcli >= 1.0; older hosts such as Ubuntu 22.04 ship 0.15.2
+# which rejects valid 1.0 metainfo.
+appstreamcli_supports_v1() {
+  command -v appstreamcli >/dev/null 2>&1 || return 1
+  local ver major
+  ver="$(appstreamcli --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n 1 || true)"
+  major="${ver%%.*}"
+  [[ "$major" =~ ^[0-9]+$ && "$major" -ge 1 ]]
+}
+
 if command -v desktop-file-validate >/dev/null 2>&1; then
   desktop-file-validate "$DESKTOP_SRC"
 fi
 
-if command -v appstreamcli >/dev/null 2>&1; then
+if appstreamcli_supports_v1; then
   appstreamcli validate --pedantic --no-net "$STAGED_METAINFO"
+elif command -v appstreamcli >/dev/null 2>&1; then
+  echo "warning: skipping appstreamcli validation (requires >= 1.0 for AppStream 1.0 schema)" >&2
+fi
+
+# Stage and validate the freedesktop-compliant AppDir (standard .desktop,
+# AppStream metainfo, hicolor + root PNG icon, .DirIcon symlink, and AppRun)
+# matching both `appimagetool` and AppImageHub's `appdir-lint.sh`.
+APPDIR="$WORK_DIR/${APP_NAME}.AppDir"
+APPIMAGE_DESKTOP="$WORK_DIR/${APP_ID}.appimage.desktop"
+mkdir -p \
+  "$APPDIR/usr/share/applications" \
+  "$APPDIR/usr/share/metainfo" \
+  "$APPDIR/usr/share/icons/hicolor/512x512/apps" \
+  "$APPDIR/usr/share/licenses/${APP_ID}"
+
+cp -a "$BUNDLE_DIR/." "$APPDIR/"
+
+cat > "$APPDIR/AppRun" <<EOF
+#!/bin/sh
+set -eu
+HERE="\$(CDPATH='' cd -- "\$(dirname -- "\$0")" && pwd)"
+cd "\$HERE"
+exec "\$HERE/${APP_NAME}" "\$@"
+EOF
+chmod 755 "$APPDIR/AppRun"
+
+python3 - "$DESKTOP_SRC" "$APPIMAGE_DESKTOP" "$APP_NAME" <<'PY'
+import re
+import sys
+
+src, dst, app_name = sys.argv[1:4]
+with open(src, encoding="utf-8") as f:
+    text = f.read()
+
+rendered, count = re.subn(
+    r"^Exec=.*$",
+    lambda _: f"Exec={app_name} %U",
+    text,
+    flags=re.MULTILINE,
+)
+if count != 1:
+    sys.exit(f"expected exactly one Exec= line in {src}, found {count}")
+with open(dst, "w", encoding="utf-8") as f:
+    f.write(rendered)
+PY
+
+install -m 644 "$APPIMAGE_DESKTOP" "$APPDIR/${APP_ID}.desktop"
+install -m 644 "$APPIMAGE_DESKTOP" "$APPDIR/usr/share/applications/${APP_ID}.desktop"
+install -m 644 "$STAGED_METAINFO" "$APPDIR/usr/share/metainfo/${APP_ID}.metainfo.xml"
+install -m 644 "$ICON_SRC" "$APPDIR/${APP_ID}.png"
+install -m 644 "$ICON_SRC" "$APPDIR/usr/share/icons/hicolor/512x512/apps/${APP_ID}.png"
+ln -sf "${APP_ID}.png" "$APPDIR/.DirIcon"
+install -m 644 "$LICENSE_SRC" "$APPDIR/usr/share/licenses/${APP_ID}/LICENSE"
+
+# Sanity-check AppDir invariants required by AppImageHub's appdir-lint.sh.
+desktop_count="$(find "$APPDIR" -maxdepth 1 -name '*.desktop' | wc -l | tr -d ' ')"
+if [[ "$desktop_count" != "1" ]]; then
+  echo "::error::AppDir must contain exactly one top-level .desktop file (found $desktop_count)" >&2
+  exit 1
+fi
+[[ -x "$APPDIR/AppRun" ]] || {
+  echo "::error::AppDir/AppRun is not executable" >&2
+  exit 1
+}
+python3 - "$APPDIR/.DirIcon" <<'PY'
+import os
+import sys
+
+path = os.path.realpath(sys.argv[1])
+if not os.path.isfile(path):
+    sys.exit(f".DirIcon target does not exist: {path}")
+with open(path, "rb") as f:
+    sig = f.read(8)
+if sig != b"\x89PNG\r\n\x1a\n":
+    sys.exit(f".DirIcon is not a PNG file: {path}")
+PY
+
+if command -v desktop-file-validate >/dev/null 2>&1; then
+  desktop-file-validate "$APPDIR/${APP_ID}.desktop"
+fi
+if appstreamcli_supports_v1; then
+  appstreamcli validate-tree --no-net "$APPDIR"
+fi
+
+APPIMAGE_PATH=""
+if [[ "$WITH_APPIMAGE" == true ]]; then
+  if [[ "$APPIMAGETOOL" == */* ]]; then
+    [[ -f "$APPIMAGETOOL" && -x "$APPIMAGETOOL" ]] || {
+      echo "::error::appimagetool is not an executable file: $APPIMAGETOOL" >&2
+      exit 1
+    }
+  else
+    command -v "$APPIMAGETOOL" >/dev/null 2>&1 || {
+      echo "::error::appimagetool not found in PATH: $APPIMAGETOOL" >&2
+      exit 1
+    }
+  fi
+  APPIMAGE_PATH="$OUT_DIR/${APP_NAME}_v${VERSION}_amd64.AppImage"
+  # We already validated the staged AppDir with `appstreamcli validate --pedantic
+  # --no-net` and `appstreamcli validate-tree --no-net` (when >= 1.0); pass
+  # `--no-appstream` so `appimagetool` does not re-run AppStream validation with
+  # live network fetches.
+  appimagetool_args=(--no-appstream)
+  if [[ -n "$APPIMAGE_RUNTIME" ]]; then
+    [[ -f "$APPIMAGE_RUNTIME" ]] || {
+      echo "::error::appimage runtime file not found: $APPIMAGE_RUNTIME" >&2
+      exit 1
+    }
+    appimagetool_args+=(--runtime-file "$APPIMAGE_RUNTIME")
+  fi
+  appimagetool_args+=("$APPDIR" "$APPIMAGE_PATH")
+  ARCH=x86_64 \
+    VERSION="$VERSION" \
+    APPIMAGE_EXTRACT_AND_RUN="${APPIMAGE_EXTRACT_AND_RUN:-1}" \
+    "$APPIMAGETOOL" "${appimagetool_args[@]}"
+  chmod +x "$APPIMAGE_PATH"
 fi
 
 # Build the portable tarball with a single top-level directory so manual
@@ -224,7 +372,12 @@ for entry in \
 done
 
 if [[ "$SKIP_NFPM" == true ]]; then
-  echo "created: $TAR_PATH"
+  echo "created:"
+  if [[ -n "$APPIMAGE_PATH" ]]; then
+    ls -lh "$APPIMAGE_PATH" "$TAR_PATH"
+  else
+    ls -lh "$TAR_PATH"
+  fi
   exit 0
 fi
 
@@ -310,4 +463,8 @@ if command -v rpm >/dev/null 2>&1; then
 fi
 
 echo "created:"
-ls -lh "$DEB_PATH" "$RPM_PATH" "$TAR_PATH"
+if [[ -n "$APPIMAGE_PATH" ]]; then
+  ls -lh "$APPIMAGE_PATH" "$DEB_PATH" "$RPM_PATH" "$TAR_PATH"
+else
+  ls -lh "$DEB_PATH" "$RPM_PATH" "$TAR_PATH"
+fi

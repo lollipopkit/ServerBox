@@ -1094,27 +1094,24 @@ jobs:
           first="$(readelf -d build/linux/x64/release/bundle/ServerBox | awk '/NEEDED/{print $NF; exit}')"
           echo "$first"
           [ "$first" = "[libgcc_s.so.1]" ]
-      - name: Rename
-        shell: bash
-        run: |
-          for f in *_"${BUILD_NUMBER}"_*.AppImage; do
-            mv "$f" "${f/_${BUILD_NUMBER}_/_v1.0.${BUILD_NUMBER}_}"
-          done
-      - name: Stage Linux release assets
+      - name: Package AppImage, deb, rpm, and portable tarball
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p dist
-          mv "${APP_NAME}_v1.0.${BUILD_NUMBER}_amd64.AppImage" dist/
-      - name: Package deb, rpm, and portable tarball
-        shell: bash
-        run: |
-          set -euo pipefail
+          # Replace fl_build's minimal AppImage (default.desktop without
+          # AppStream metainfo) with one built from the validated standard
+          # freedesktop AppDir (tech.lolli.toolbox.desktop + metainfo.xml).
+          # `/usr/bin/appimagetool` and `/usr/share/appimagetool/runtime-fuse3-x86_64`
+          # are installed during `dart run fl_build` via `packages/fl_build/lib/res.dart`.
+          rm -f "${APP_NAME}_"*"_amd64.AppImage"
           scripts/release/install-nfpm.sh "$RUNNER_TEMP/nfpm-bin"
           PATH="$RUNNER_TEMP/nfpm-bin:$PATH" scripts/release/package-linux-native.sh \
             --bundle build/linux/x64/release/bundle \
             --version "1.0.${BUILD_NUMBER}" \
             --app-name "${APP_NAME}" \
+            --with-appimage \
+            --appimagetool /usr/bin/appimagetool \
+            --appimage-runtime /usr/share/appimagetool/runtime-fuse3-x86_64 \
             --out dist
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
